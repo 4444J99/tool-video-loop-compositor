@@ -54,7 +54,6 @@ ORIENTATIONS = ('portrait', 'landscape')
 # store, issue #154) must strip them before its clips can be published. Long markers only:
 # short ones occur by chance in compressed video data.
 FORBIDDEN_METADATA = (b'\xa9xyz', b'mdta', b'com.apple', b'creation', b'location')
-EMPTY_ILST = b'\x00\x00\x00\x08ilst'
 
 
 class LibrarySiteError(ValueError):
@@ -223,7 +222,9 @@ def check_library(library: Path) -> list[dict]:
             raise LibrarySiteError(f'library clip size does not match its manifest entry ({len(data)} bytes)')
         if hashlib.sha256(data).hexdigest()[:12] != clip['id']:
             raise LibrarySiteError('library clip content does not match its manifest id')
-        if any(marker in data for marker in FORBIDDEN_METADATA) or data.count(b'ilst') != data.count(EMPTY_ILST):
+        # Only the location, time and device markers are refused here. check_library is also the
+        # input gate for build_boomerangs, whose sources legitimately carry the muxer's encoder tag.
+        if any(marker in data for marker in FORBIDDEN_METADATA):
             raise LibrarySiteError('library clip carries location, time or device metadata; '
                                    'strip it (see build_public_demo) before publishing')
     return clips

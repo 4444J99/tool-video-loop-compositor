@@ -212,8 +212,7 @@ class StageLibrarySiteTests(unittest.TestCase):
         from tools.publishing.stage_library_site import FORBIDDEN_METADATA
         self.assertEqual(set(FORBIDDEN_METADATA), set(FORBIDDEN_BYTES))
         tagged_atoms = [b'\xa9xyz+40.7128-074.0060/', b'mdta', b'com.apple.quicktime.location.ISO6709',
-                        b'creation_time', b'location',
-                        b'\x00\x00\x00\x20ilst' + b'\x00' * 24]
+                        b'creation_time', b'location']
         for atom in tagged_atoms:
             with self.subTest(atom=atom[:16]):
                 document = json.loads(json.dumps(self.manifest))
@@ -227,9 +226,9 @@ class StageLibrarySiteTests(unittest.TestCase):
                 document['clips'][0].update({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'bytes': len(data)})
                 self.write_manifest(document)
                 self.refused('location, time or device metadata')
-        # The muxer's empty 8-byte ilst written by build_public_demo stays accepted.
+        # A plain FFmpeg encoder tag (ilst carrying only \xa9too) is not location, time or device data.
         document = json.loads(json.dumps(self.manifest))
-        data = clip_bytes(1) + b'\x00\x00\x00\x08ilst'
+        data = clip_bytes(1) + b'\x00\x00\x00\x25ilst\x00\x00\x00\x1d\xa9too\x00\x00\x00\x15dataLavf61.7.100'
         clip_id = hashlib.sha256(data).hexdigest()[:12]
         for entry in (self.library / 'clips').iterdir():
             entry.unlink()

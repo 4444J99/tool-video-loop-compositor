@@ -176,7 +176,15 @@ def convert_still(source: pathlib.Path, target: pathlib.Path) -> bool:
     if result.returncode != 0 or not partial.exists():
         partial.unlink(missing_ok=True)
         return False
-    os.replace(partial, target)
+    stripped = target.with_name(target.name + ".stripped.jpg")
+    stripped_cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", str(partial),
+                    "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "mjpeg", "-q:v", "3", str(stripped)]
+    if run(stripped_cmd).returncode != 0 or not stripped.exists():
+        stripped.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+        return False
+    os.replace(stripped, target)
+    partial.unlink(missing_ok=True)
     return True
 
 
@@ -269,7 +277,7 @@ def build_boomerang(src: pathlib.Path, dst: pathlib.Path, has_audio: bool) -> bo
     # (location, creation time, device) into a published boomerang.
     cmd += ["-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+            "-pix_fmt", "yuv420p", "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart"]
     if has_audio:
         cmd += ["-c:a", "aac", "-b:a", "64k", "-ac", "1"]
     cmd += [str(dst)]

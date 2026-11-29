@@ -176,7 +176,15 @@ def convert_still(source: pathlib.Path, target: pathlib.Path) -> bool:
     if result.returncode != 0 or not partial.exists():
         partial.unlink(missing_ok=True)
         return False
-    os.replace(partial, target)
+    stripped = target.with_name(target.name + ".stripped.jpg")
+    stripped_cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", str(partial),
+                    "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "mjpeg", "-q:v", "3", str(stripped)]
+    if run(stripped_cmd).returncode != 0 or not stripped.exists():
+        stripped.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+        return False
+    os.replace(stripped, target)
+    partial.unlink(missing_ok=True)
     return True
 
 

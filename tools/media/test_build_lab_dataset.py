@@ -336,6 +336,45 @@ class StillConversionTests(DatasetCase):
                 self.assertEqual(max(image.size), 1280)
             self.assertNotIn("stills skipped", out)
 
+    def test_a_still_from_a_gps_tagged_input_carries_no_exif_or_gps(self):
+        from PIL import Image
+        exif = Image.Exif()
+        exif[270] = "GPS test"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp).resolve()
+            root, dest, uuid = base / "root", base / "dest", UUIDS["speech"]
+            folder = root / "originals" / uuid
+            folder.mkdir(parents=True)
+            (root / "analysis" / "tags").mkdir(parents=True)
+            (root / "analysis" / "tags" / f"{uuid}.json").write_text(json.dumps(tag_record(uuid)))
+            ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x240:rate=24:duration=1", "-c:v", "libx264",
+                   "-pix_fmt", "yuv420p", str(folder / f"{uuid}.mov"))
+            img = Image.new("RGB", (2000, 1500), (10, 120, 200))
+            img.save(folder / f"{uuid}.jpg", exif=exif)
+            code, out, _ = self.run_builder(root, dest)
+            self.assertEqual(code, 0, out)
+            clip = json.loads((dest / "data" / "clips.json").read_text())["clips"][0]
+            with Image.open(dest / clip["still"]) as image:
+                self.assertFalse(image.getexif())
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp).resolve()
+            root, dest, uuid = base / "root", base / "dest", UUIDS["speech"]
+            folder = root / "originals" / uuid
+            folder.mkdir(parents=True)
+            (root / "analysis" / "tags").mkdir(parents=True)
+            (root / "analysis" / "tags" / f"{uuid}.json").write_text(json.dumps(tag_record(uuid)))
+            ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x240:rate=24:duration=1", "-c:v", "libx264",
+                   "-pix_fmt", "yuv420p", str(folder / f"{uuid}.mov"))
+            Image.new("RGB", (2000, 1500), (10, 120, 200)).save(folder / f"{uuid}.jpg")
+            code, out, _ = self.run_builder(root, dest)
+            self.assertEqual(code, 0, out)
+            clip = json.loads((dest / "data" / "clips.json").read_text())["clips"][0]
+            self.assertEqual(clip["still"], f"still/{clip['id']}.jpg")
+            with Image.open(dest / clip["still"]) as image:
+                self.assertEqual(max(image.size), 1280)
+            self.assertNotIn("stills skipped", out)
+
 
 class EligibilityTests(unittest.TestCase):
     def test_only_v2_error_free_clear_review_free_records_with_sensitivity_qualify(self):

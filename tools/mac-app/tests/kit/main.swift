@@ -25,6 +25,8 @@ let registry: [(String, XCTestCase.Type, (XCTestCase) async throws -> Void)] = [
     ("ManifestTests.testEveryBoundTheStudioEnforcesIsEnforcedHere", ManifestTests.self, { try await ($0 as! ManifestTests).testEveryBoundTheStudioEnforcesIsEnforcedHere() }),
     ("ManifestTests.testManifestNeedsClipsAndRefusesDuplicates", ManifestTests.self, { try await ($0 as! ManifestTests).testManifestNeedsClipsAndRefusesDuplicates() }),
     ("ManifestTests.testEnvelopeLengthMatchesPythonCeilingForEveryWholeMillisecondDuration", ManifestTests.self, { try await ($0 as! ManifestTests).testEnvelopeLengthMatchesPythonCeilingForEveryWholeMillisecondDuration() }),
+    ("MetadataStripTests.testAGpsTaggedSmallMp4IsReExportedCleanNotPassedThrough", MetadataStripTests.self, { try await ($0 as! MetadataStripTests).testAGpsTaggedSmallMp4IsReExportedCleanNotPassedThrough() }),
+    ("MetadataStripTests.testIngestRefusesAFileThatStillCarriesLocation", MetadataStripTests.self, { try await ($0 as! MetadataStripTests).testIngestRefusesAFileThatStillCarriesLocation() }),
     ("SelectionTests.testDurationBoundsFavouritesAndLibraryLimitsApply", SelectionTests.self, { try await ($0 as! SelectionTests).testDurationBoundsFavouritesAndLibraryLimitsApply() }),
     ("SelectionTests.testNewestFirstWithAStableTieBreakAndALimit", SelectionTests.self, { try await ($0 as! SelectionTests).testNewestFirstWithAStableTieBreakAndALimit() }),
     ("SelectionTests.testAlreadyImportedAndRefusedVideosAreNotPlannedAgain", SelectionTests.self, { try await ($0 as! SelectionTests).testAlreadyImportedAndRefusedVideosAreNotPlannedAgain() }),

@@ -5,7 +5,7 @@ import Foundation
 /// Writes a small real H.264/AAC MP4 so the probe, hashing and library paths run on genuine media.
 enum FixtureVideo {
     static func write(to url: URL, width: Int, height: Int, seconds: Double, tone: Double?, amplitude: Float = 0.5,
-                      rotate: Bool = false) async throws {
+                      rotate: Bool = false, privateMetadata: Bool = false) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -15,6 +15,7 @@ enum FixtureVideo {
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height])
         writer.add(video)
+        if privateMetadata { writer.metadata = Self.cameraMetadata() }
         var audio: AVAssetWriterInput?
         if tone != nil {
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
@@ -57,6 +58,19 @@ enum FixtureVideo {
         }
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? NSError(domain: "fixture", code: 3) }
+    }
+
+    /// What a phone camera stamps into a clip: GPS, creation time, make/model/software.
+    static func cameraMetadata() -> [AVMetadataItem] {
+        func item(_ id: AVMetadataIdentifier, _ value: String) -> AVMutableMetadataItem {
+            let made = AVMutableMetadataItem()
+            made.identifier = id; made.value = value as NSString; made.dataType = kCMMetadataBaseDataType_UTF8 as String
+            return made
+        }
+        return [item(.quickTimeMetadataLocationISO6709, "+37.7749-122.4194+016.000/"),
+                item(.quickTimeMetadataCreationDate, "2025-06-01T12:34:56-0700"),
+                item(.quickTimeMetadataMake, "Apple"), item(.quickTimeMetadataModel, "iPhone 15 Pro"),
+                item(.quickTimeMetadataSoftware, "17.5")]
     }
 
     static func sampleBuffer(samples: [Float], frames: Int, start: Int) throws -> CMSampleBuffer {

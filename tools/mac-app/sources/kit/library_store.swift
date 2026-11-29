@@ -51,6 +51,7 @@ public final class LibraryStore {
         guard bytes > 0, bytes <= LibraryLimits.maxClipBytes else {
             throw LibraryError("\(file.lastPathComponent) is \(bytes) bytes; the library takes 1 to \(LibraryLimits.maxClipBytes)")
         }
+        try MetadataAudit.requireClean(file)   // no location/creation/device metadata may reach library/clips
         let id = try ContentID.of(fileAt: file)
         let asset = ClipAsset(id: id, width: facts.width, height: facts.height, bytes: bytes,
                               durationSeconds: facts.duration, audio: facts.audio, tags: tags)

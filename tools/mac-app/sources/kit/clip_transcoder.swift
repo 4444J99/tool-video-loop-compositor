@@ -5,13 +5,11 @@ import Foundation
 public enum ClipTranscoder {
     public static let presets = [AVAssetExportPreset1920x1080, AVAssetExportPreset1280x720, AVAssetExportPreset640x480]
 
-    /// Returns the input unchanged when it already fits, otherwise a re-encoded copy in `scratch`.
+    /// Always returns a re-exported copy in `scratch` with all source metadata (GPS, creation date,
+    /// device) removed. A camera MP4 that "already fits" is NOT passed through: it would carry its
+    /// location tags straight into the library.
     public static func prepare(_ source: URL, scratch: URL) async throws -> URL {
-        if source.pathExtension.lowercased() == "mp4", try fits(source) {
-            let (width, height) = try await MediaProbe.displaySize(of: source)
-            if needsExport(width: width, height: height, bytes: try byteCount(source)) == false { return source }
-        }
-        return try await export(asset: AVURLAsset(url: source), scratch: scratch)
+        try await export(asset: AVURLAsset(url: source), scratch: scratch)
     }
 
     /// An MP4 can be used as it is only when it already meets every library bound.
@@ -39,10 +37,23 @@ public enum ClipTranscoder {
             session.outputURL = target
             session.outputFileType = .mp4
             session.shouldOptimizeForNetworkUse = true
+            session.metadata = []
+            session.metadataItemFilter = .forSharing()
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 session.exportAsynchronously { done.resume() }
             }
+            if session.status == .completed {
+                // The export session passes MP4 location/date atoms through, so remux the media into a
+                // fresh container with no metadata, then prove the result clean. Fail closed on any doubt.
+                let clean = scratch.appendingPathComponent("\(UUID().uuidString).mp4")
+                defer { try? FileManager.default.removeItem(at: clean) }
+                try await MetadataStripper.remux(target, to: clean)
+                try FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: clean, to: target)
+            }
             if session.status == .completed, try fits(target) {
+                try MetadataAudit.requireClean(target)
+                try await MetadataAudit.requireClean(asset: AVURLAsset(url: target), name: target.lastPathComponent)
                 let (width, height) = try await MediaProbe.displaySize(of: target)
                 if !needsExport(width: width, height: height, bytes: try byteCount(target)) { return target }
             }

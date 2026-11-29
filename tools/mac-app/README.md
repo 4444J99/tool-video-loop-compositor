@@ -61,3 +61,7 @@ swift run --build-system native simv-tests          # the Swift suite
   and a favourites switch.
 - Variants (boomerang seams) and per-clip tags are not produced natively; clips play forward.
 - No Developer ID signing or notarisation.
+
+## Privacy
+
+Every clip written to `library/clips` is stripped of location, creation-date and device metadata (refs #154). `ClipTranscoder.prepare` always re-exports (even an MP4 that already fits), `MetadataStripper` remuxes the media into a fresh container with no source metadata (`AVAssetExportSession` passes MP4 `udta` GPS/date atoms through), and `MetadataAudit` fails closed on any remaining atom or marker. `LibraryStore.ingest` re-checks, so no path can bypass it.

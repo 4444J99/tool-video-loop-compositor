@@ -50,6 +50,9 @@ from tools.media import tag_clips
 from tools.media.private_root import inside_photos_library, resolve_private_root
 from tools.media.video_geometry import display_size, orientation_for, stream_rotation
 from tools.paths import REPO_ROOT, VAR_DIR
+from simvltanea.media_metadata import (
+    ALLOWED_FORMAT_TAGS, BITEXACT_ARGS, FORBIDDEN_BYTES, STRIP_METADATA_ARGS, metadata_problem,
+)
 
 SCHEMA = "simvltanea.public-demo/1"
 MAX_LONG_SIDE = 480
@@ -61,13 +64,6 @@ EXIT_VERIFY_FAILED = 3
 EXIT_IO_ERROR = 5
 FFMPEG_TIMEOUT = 600
 HDR_TRANSFERS = frozenset({"smpte2084", "arib-std-b67"})
-# What the mp4 muxer writes by itself under bitexact. Any other tag (creation_time, location, encoder, make, ...) fails.
-ALLOWED_FORMAT_TAGS = frozenset({"major_brand", "minor_version", "compatible_brands"})
-ALLOWED_STREAM_TAGS = {"handler_name": frozenset({"VideoHandler", "SoundHandler"}),
-                       "language": frozenset({"und"}),
-                       "vendor_id": frozenset({"[0][0][0][0]"}),
-                       "encoder": frozenset({"Lavc libx264", "Lavc aac"})}  # bitexact form: names no version or host
-FORBIDDEN_BYTES = (b"\xa9xyz", b"mdta", b"com.apple", b"creation", b"location")  # long markers only: short ones occur by chance in video data
 
 # Exclusion reasons in the order they are tested; a clip is counted under the first that applies.
 REASONS = ("unreadable_tags", "no_analysis", "needs_review", "unsafe", "document_or_screen", "license_plate",
@@ -215,14 +211,13 @@ def encode_command(original: pathlib.Path, destination: pathlib.Path, size: tupl
     command = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", str(original),
                "-map", "0:v:0"]
     command += ["-an"] if audio == "mute" else ["-map", "0:a:0?"]
-    command += ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-                "-map_metadata:s:v", "-1", "-map_metadata:s:a", "-1",
+    command += ["-sn", "-dn", *STRIP_METADATA_ARGS,
                 "-vf", f"scale={size[0]}:{size[1]}:flags=lanczos:out_range=tv,format=yuv420p,setsar=1",
                 "-c:v", "libx264", "-preset", "medium", "-profile:v", "main", "-crf", str(CRF),
                 "-maxrate", "1000k", "-bufsize", "2000k", "-pix_fmt", "yuv420p"]
     if audio == "keep":
         command += ["-c:a", "aac", "-b:a", "64k", "-ac", "1"]
-    command += ["-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
+    command += [*BITEXACT_ARGS,
                 "-movflags", "+faststart", "-f", "mp4", str(destination)]
     return command
 
@@ -288,12 +283,6 @@ def verify_output(path: pathlib.Path, audio: str) -> dict:
             raise VerificationError("stream side data present (rotation or other)")
         if stream_rotation(stream):
             raise VerificationError("rotation left in output")
-        for key, value in (stream.get("tags") or {}).items():
-            if value not in ALLOWED_STREAM_TAGS.get(key, ()):
-                raise VerificationError("unexpected stream tag")
-    for key in (data.get("format") or {}).get("tags") or {}:
-        if key not in ALLOWED_FORMAT_TAGS:
-            raise VerificationError("unexpected container tag")
     width, height = int(video.get("width") or 0), int(video.get("height") or 0)
     if min(width, height) < 2 or max(width, height) > MAX_LONG_SIDE or width % 2 or height % 2:
         raise VerificationError("bad size")
@@ -303,13 +292,11 @@ def verify_output(path: pathlib.Path, audio: str) -> dict:
     boxes = top_level_boxes(path)
     if "moov" not in boxes or "mdat" not in boxes or boxes.index("moov") > boxes.index("mdat"):
         raise VerificationError("not faststart")
-    blob = path.read_bytes()
-    if any(marker in blob for marker in FORBIDDEN_BYTES):
-        raise VerificationError("metadata marker in file bytes")
-    if blob.count(b"ilst") != blob.count(b"\x00\x00\x00\x08ilst"):  # the muxer's empty ilst (8 bytes) is fine
-        raise VerificationError("non-empty metadata item list")
+    problem = metadata_problem(path, data)
+    if problem:
+        raise VerificationError(problem)
     return {"width": width, "height": height, "orientation": orientation_for(width, height),
-            "duration_seconds": round(duration, 3), "bytes": len(blob)}
+            "duration_seconds": round(duration, 3), "bytes": path.stat().st_size}
 
 
 # -- manifest ----------------------------------------------------------------------

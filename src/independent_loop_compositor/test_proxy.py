@@ -18,8 +18,11 @@ import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
+
+from independent_loop_compositor import proxy
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 PROGRAM = "independent-loop-compositor"
@@ -300,6 +303,64 @@ class ProxyCommandTests(unittest.TestCase):
         for name, (size, _rotation) in CONVERTED.items():
             with self.subTest(name=name):
                 self.assertPromised(self.proxies / f"{Path(name).stem}.mp4", size, self.phone / name)
+
+    def test_proxy_strips_gps_and_private_stream_handler(self):
+        tagged = self.scratch / "tagged.mp4"
+        coordinates = "+12.3456-045.6789/"
+        handler = "Private camera handler"
+        ffmpeg("-i", str(self.phone / "landscape-h264.mov"), "-c", "copy",
+               "-metadata", f"location={coordinates}", "-metadata:s:v:0", f"handler_name={handler}", str(tagged))
+        original = probe(tagged)
+        self.assertEqual(original["format"]["tags"]["location"], coordinates)
+        self.assertEqual(video_stream(original)["tags"]["handler_name"], handler)
+
+        out = self.workspace / "gps-proxies"
+        result = self.run_command("proxy", str(tagged), "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = out / tagged.name
+        cleaned = probe(output)
+        self.assertLessEqual(cleaned["format"]["tags"].keys(), {"major_brand", "minor_version", "compatible_brands"})
+        self.assertEqual(video_stream(cleaned)["tags"]["handler_name"], "VideoHandler")
+        blob = output.read_bytes()
+        for marker in (coordinates.encode(), handler.encode(), b"loci", b"\xa9xyz", b"location"):
+            self.assertNotIn(marker, blob)
+
+    def test_unexpected_output_tags_preserve_previous_proxy_on_force(self):
+        name = "landscape-h264.mov"
+        source = self.phone / name
+        out = self.workspace / "force-proxies"
+        out.mkdir()
+        final = out / "landscape-h264.mp4"
+        shutil.copyfile(self.proxies / final.name, final)
+        previous = final.read_bytes()
+        clip = proxy.Clip(source, final.name, source=proxy.probe_source(source, {}))
+        settings = proxy.Settings(540, 28, FPS)
+        for option, tag, reason in (("-metadata:s:v", "handler_name=Private camera", "unexpected stream tag"),
+                                    ("-metadata", "title=Private title", "unexpected container tag")):
+            with self.subTest(reason=reason):
+                command = proxy.encode_command(source, final, clip.source, CONVERTED[name][0], settings)
+                # Preserve the real temporary destination while simulating encoder metadata leakage.
+                def leaky_command(path, destination, source, size, settings):
+                    return [*command[:-1], option, tag, str(destination)]
+
+                with patch.object(proxy, "encode_command", leaky_command), self.assertRaisesRegex(proxy.ClipError, reason):
+                    proxy.convert(clip, out, settings, CONVERTED[name][0], force=True)
+                self.assertEqual(list(out.iterdir()), [final])
+                self.assertEqual(final.read_bytes(), previous)
+
+    def test_validator_rejects_private_bytes_hidden_from_ffprobe(self):
+        name = "landscape-h264.mov"
+        clean = self.proxies / "landscape-h264.mp4"
+        source = proxy.probe_source(self.phone / name, {})
+        settings = proxy.Settings(540, 28, FPS)
+        for payload, reason in ((b"com.apple", "metadata marker in file bytes"),
+                                (b"\x00\x00\x00\x09ilst!", "non-empty metadata item list")):
+            with self.subTest(reason=reason):
+                output = self.scratch / "tampered.mp4"
+                box = (8 + len(payload)).to_bytes(4, "big") + b"free" + payload
+                output.write_bytes(clean.read_bytes() + box)
+                problems, _ = proxy.validate_output(output, source, CONVERTED[name][0], settings)
+                self.assertEqual(problems, [reason])
 
     def test_rotation_is_baked_into_the_displayed_orientation(self):
         # Stored left edge (black band) appears at the top after a clockwise (-90) display rotation,

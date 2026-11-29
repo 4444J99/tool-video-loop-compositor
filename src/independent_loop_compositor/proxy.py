@@ -21,6 +21,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS, metadata_problem
+
 PROGRAM = "independent-loop-compositor proxy"
 DOCTOR_HINT = "Run `independent-loop-compositor doctor` to check prerequisites."
 VIDEO_SUFFIXES = (".mov", ".mp4", ".m4v", ".mkv", ".webm", ".avi")
@@ -497,14 +499,14 @@ def encode_command(path: Path, destination: Path, source: Source, size: tuple[in
     return [
         "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
         "-i", str(path),
-        "-map", f"0:{source.stream_index}", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-map", f"0:{source.stream_index}", "-an", "-sn", "-dn", *STRIP_METADATA_ARGS,
         "-vf", filter_graph(source, size, settings.fps),
         "-t", f"{source.duration:.6f}", "-fps_mode", "cfr",
         "-c:v", ENCODER, "-preset", PRESET, "-profile:v", PROFILE, "-crf", str(settings.crf),
         "-pix_fmt", OUTPUT_PIX_FMT,
         "-color_range", "tv", "-colorspace", OUTPUT_COLOR, "-color_primaries", OUTPUT_COLOR,
         "-color_trc", OUTPUT_COLOR,
-        "-movflags", "+faststart", "-f", "mp4", str(destination),
+        *BITEXACT_ARGS, "-movflags", "+faststart", "-f", "mp4", str(destination),
     ]
 
 
@@ -588,6 +590,9 @@ def validate_output(path: Path, source: Source, size: tuple[int, int], settings:
     boxes = top_level_boxes(path)
     if "moov" not in boxes or ("mdat" in boxes and boxes.index("moov") > boxes.index("mdat")):
         problems.append("moov atom is not before the media data (faststart)")
+    problem = metadata_problem(path, data)
+    if problem:
+        problems.append(problem)
     return problems, duration
 
 

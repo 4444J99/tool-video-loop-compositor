@@ -19,7 +19,8 @@ the studio output must hold exactly the declared studio files; the library must 
 only ``manifest.json`` and ``clips/*.mp4``, with a valid
 ``simvltanea.public-demo/1`` manifest; every clip must be listed, every listed
 forward/variant clip present, and each file's size and SHA-256 prefix must match
-its entry. No symlinks or hidden files are accepted. ``--site`` must be absent or empty.
+its entry. No clip may carry location, capture-time or device metadata (the
+byte markers ``build_public_demo`` already refuses). No symlinks or hidden files are accepted. ``--site`` must be absent or empty.
 Output is counts only. Standard library only.
 """
 from __future__ import annotations
@@ -47,6 +48,12 @@ MAX_SIDE = 4096
 MIN_SECONDS = 0.25
 MAX_SECONDS = 600
 ORIENTATIONS = ('portrait', 'landscape')
+# Byte markers of location, capture-time and device metadata (QuickTime/MP4 user data and
+# Apple keys). Kept in step with tools.media.build_public_demo.FORBIDDEN_BYTES, which writes
+# clips that never carry them; any other producer (for example the Mac app's library
+# store, issue #154) must strip them before its clips can be published. Long markers only:
+# short ones occur by chance in compressed video data.
+FORBIDDEN_METADATA = (b'\xa9xyz', b'mdta', b'com.apple', b'creation', b'location')
 
 
 class LibrarySiteError(ValueError):
@@ -215,6 +222,11 @@ def check_library(library: Path) -> list[dict]:
             raise LibrarySiteError(f'library clip size does not match its manifest entry ({len(data)} bytes)')
         if hashlib.sha256(data).hexdigest()[:12] != clip['id']:
             raise LibrarySiteError('library clip content does not match its manifest id')
+        # Only the location, time and device markers are refused here. check_library is also the
+        # input gate for build_boomerangs, whose sources legitimately carry the muxer's encoder tag.
+        if any(marker in data for marker in FORBIDDEN_METADATA):
+            raise LibrarySiteError('library clip carries location, time or device metadata; '
+                                   'strip it (see build_public_demo) before publishing')
     return clips
 
 

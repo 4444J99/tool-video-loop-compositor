@@ -205,6 +205,40 @@ class StageLibrarySiteTests(unittest.TestCase):
         first.symlink_to(self.library / self.manifest['clips'][1]['file'])
         self.refused('regular files')
 
+    def test_refuses_clips_that_carry_location_time_or_device_metadata(self):
+        # Issue #154: a raw camera MP4 (for example one the Mac app copied verbatim) must
+        # never reach the public site, even when its manifest entry is otherwise correct.
+        from tools.media.build_public_demo import FORBIDDEN_BYTES
+        from tools.publishing.stage_library_site import FORBIDDEN_METADATA
+        self.assertEqual(set(FORBIDDEN_METADATA), set(FORBIDDEN_BYTES))
+        tagged_atoms = [b'\xa9xyz+40.7128-074.0060/', b'mdta', b'com.apple.quicktime.location.ISO6709',
+                        b'creation_time', b'location']
+        for atom in tagged_atoms:
+            with self.subTest(atom=atom[:16]):
+                document = json.loads(json.dumps(self.manifest))
+                data = clip_bytes(1) + atom
+                clip_id = hashlib.sha256(data).hexdigest()[:12]
+                for entry in (self.library / 'clips').iterdir():
+                    entry.unlink()
+                for number, clip in enumerate(document['clips'][1:], start=2):
+                    (self.library / clip['file']).write_bytes(clip_bytes(number))
+                (self.library / 'clips' / f'{clip_id}.mp4').write_bytes(data)
+                document['clips'][0].update({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'bytes': len(data)})
+                self.write_manifest(document)
+                self.refused('location, time or device metadata')
+        # A plain FFmpeg encoder tag (ilst carrying only \xa9too) is not location, time or device data.
+        document = json.loads(json.dumps(self.manifest))
+        data = clip_bytes(1) + b'\x00\x00\x00\x25ilst\x00\x00\x00\x1d\xa9too\x00\x00\x00\x15dataLavf61.7.100'
+        clip_id = hashlib.sha256(data).hexdigest()[:12]
+        for entry in (self.library / 'clips').iterdir():
+            entry.unlink()
+        for number, clip in enumerate(document['clips'][1:], start=2):
+            (self.library / clip['file']).write_bytes(clip_bytes(number))
+        (self.library / 'clips' / f'{clip_id}.mp4').write_bytes(data)
+        document['clips'][0].update({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'bytes': len(data)})
+        self.write_manifest(document)
+        self.assertEqual(stage_library_site(self.studio, self.library, self.site), 3)
+
     def test_refuses_a_studio_output_that_is_not_exactly_the_studio(self):
         (self.studio / 'extra.js').write_text('x')
         self.refused('exactly')

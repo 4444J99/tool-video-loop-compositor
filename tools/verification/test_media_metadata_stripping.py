@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
+from simvltanea import subprocess_retry as retry
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,12 +25,12 @@ def tagged_source(path: Path, *, audio: bool = True) -> Path:
     command += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 "-metadata", "location=+40.7128-074.0060/", "-metadata", "creation_time=2024-05-01T10:00:00Z",
                 "-metadata", "make=Apple", "-metadata", "model=iPhone", str(path)]
-    subprocess.run(command, check=True, capture_output=True)
+    retry.run(command, check=True, capture_output=True)
     return path
 
 
 def leaks(path: Path) -> list[str]:
-    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags:stream_tags",
+    probe = retry.run(["ffprobe", "-v", "error", "-show_entries", "format_tags:stream_tags",
                             "-of", "json", str(path)], check=True, capture_output=True, text=True)
     data = json.loads(probe.stdout)
     tags = dict(data.get("format", {}).get("tags", {}))
@@ -84,9 +84,9 @@ class MetadataStrippingTests(unittest.TestCase):
             args = render_visual_sketch.parse_args()
         with mock.patch.object(render_visual_sketch, "SCRIPT_DIR", self.tmp):
             command = render_visual_sketch.build_command({"clips": [{"path": str(self.source)}]}, self.tmp, args)
-        subprocess.run(command, check=True, capture_output=True)
+        retry.run(command, check=True, capture_output=True)
         self.assertEqual(leaks(output), [])
-        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=comment",
+        probe = retry.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=comment",
                                 "-of", "default=nw=1:nk=1", str(output)], check=True, capture_output=True, text=True)
         self.assertTrue(probe.stdout.startswith("style:"), probe.stdout)
 

@@ -338,7 +338,6 @@ class StillConversionTests(DatasetCase):
 
     def test_a_still_from_a_gps_tagged_input_carries_no_exif_or_gps(self):
         from PIL import Image
-        from PIL.ExifTags import GPSTAGS
         exif = Image.Exif()
         exif[270] = "GPS test"
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,7 +1,7 @@
 """Public site text must not reveal the build machine's absolute paths."""
 from pathlib import Path
 import shutil
-import subprocess
+from simvltanea import subprocess_retry as retry
 import tempfile
 import unittest
 
@@ -104,9 +104,9 @@ class PublicMediaTagTests(unittest.TestCase):
             base = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=15:duration=1",
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
             clean, located = Path(tmp) / "clean.mp4", Path(tmp) / "located.mp4"
-            subprocess.run([*base, str(clean)], check=True, capture_output=True)
-            subprocess.run([*base, "-metadata", "location=+40.7128-074.0060/", str(located)],
-                           check=True, capture_output=True)
+            retry.run([*base, str(clean)], check=True, capture_output=True)
+            retry.run([*base, "-metadata", "location=+40.7128-074.0060/", str(located)],
+                      check=True, capture_output=True)
             errors: list[str] = []
             self.assertIsNotNone(ffprobe_json(clean, "clean", errors))
             self.assertEqual(errors, [])

@@ -508,24 +508,57 @@ def run_command(command: list[str], dry_run: bool) -> None:
 def convert_with_sips(source_path: Path, converted_path: Path, dry_run: bool) -> bool:
     if shutil.which("sips") is None:
         return False
-    command = ["sips", "-s", "format", "jpeg", str(source_path), "--out", str(converted_path)]
+    converted_path.parent.mkdir(parents=True, exist_ok=True)
+    partial = converted_path.with_name(converted_path.name + ".part.jpg")
+    command = ["sips", "-s", "format", "jpeg", str(source_path), "--out", str(partial)]
     print(" ".join(command), flush=True)
+    # #154: sips preserves EXIF and GPS tags; re-encode through ffmpeg to strip them.
+    stripped = converted_path.with_name(converted_path.name + ".stripped.jpg")
+    stripped_cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(partial),
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-c:v",
+        "mjpeg",
+        "-q:v",
+        "3",
+        str(stripped),
+    ]
+    print(" ".join(stripped_cmd), flush=True)
     if dry_run:
         return True
     completed = subprocess.run(command)
-    return completed.returncode == 0 and converted_path.exists()
+    if completed.returncode != 0 or not partial.exists():
+        partial.unlink(missing_ok=True)
+        return False
+    stripped_res = subprocess.run(stripped_cmd)
+    if stripped_res.returncode != 0 or not stripped.exists():
+        stripped.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+        return False
+    os.replace(stripped, converted_path)
+    partial.unlink(missing_ok=True)
+    return True
 
 
-def render_motion_clip(
+def build_motion_command(
     source_path: Path,
     destination_path: Path,
     duration: float,
     mode: str,
     args: argparse.Namespace,
-    dry_run: bool,
-) -> None:
+) -> list[str]:
     frames = max(1, round(duration * args.fps))
-    command = [
+    return [
         "ffmpeg",
         "-hide_banner",
         "-loglevel",
@@ -540,6 +573,13 @@ def render_motion_clip(
         "-vf",
         motion_filter(mode, args.width, args.height, args.fps, frames),
         "-an",
+        "-sn",
+        "-dn",
+        # #154: drop source location, capture time, EXIF and device tags.
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
         "-c:v",
         "libx264",
         "-preset",
@@ -554,6 +594,17 @@ def render_motion_clip(
         "+faststart",
         str(destination_path),
     ]
+
+
+def render_motion_clip(
+    source_path: Path,
+    destination_path: Path,
+    duration: float,
+    mode: str,
+    args: argparse.Namespace,
+    dry_run: bool,
+) -> None:
+    command = build_motion_command(source_path, destination_path, duration, mode, args)
     print(" ".join(command), flush=True)
     if dry_run:
         return
@@ -568,8 +619,10 @@ def render_motion_clip(
     retry = list(command)
     retry[retry.index(str(source_path))] = str(converted_path)
     print(" ".join(retry), flush=True)
-    subprocess.run(retry, check=True)
-    converted_path.unlink(missing_ok=True)
+    try:
+        subprocess.run(retry, check=True)
+    finally:
+        converted_path.unlink(missing_ok=True)
 
 
 def source_for_item(

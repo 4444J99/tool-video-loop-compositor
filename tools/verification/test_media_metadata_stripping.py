@@ -90,6 +90,22 @@ class MetadataStrippingTests(unittest.TestCase):
                                 "-of", "default=nw=1:nk=1", str(output)], check=True, capture_output=True, text=True)
         self.assertTrue(probe.stdout.startswith("style:"), probe.stdout)
 
+    def test_photos_visual_motion_clip_drops_source_metadata(self):
+        import argparse
+        from tools.media import import_photos_visuals
+
+        output = self.tmp / "photos-visual.mp4"
+        img = self.tmp / "source_tagged.png"
+        command = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=15:duration=1",
+                   "-frames:v", "1", "-metadata", "location=+40.7128-074.0060/",
+                   "-metadata", "creation_time=2024-05-01T10:00:00Z",
+                   "-metadata", "make=Apple", "-metadata", "model=iPhone", str(img)]
+        retry.run(command, check=True, capture_output=True)
+        args = argparse.Namespace(width=64, height=48, fps=15, preset="ultrafast", crf=38)
+        command = import_photos_visuals.build_motion_command(img, output, 1.0, "zoom-in", args)
+        retry.run(command, check=True, capture_output=True)
+        self.assertEqual(leaks(output), [])
+
 
 if __name__ == "__main__":
     unittest.main()

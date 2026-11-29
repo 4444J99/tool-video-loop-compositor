@@ -942,6 +942,12 @@ def build_command(project: dict[str, Any], project_base: Path, args: argparse.Na
             "-map",
             "[outv]",
             "-an",
+            # #154: never inherit the first input clip's location, time or device metadata;
+            # the explicit -metadata comment below is still written.
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
             "-c:v",
             "libx264",
             "-preset",

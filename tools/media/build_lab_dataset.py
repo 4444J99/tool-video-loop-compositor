@@ -265,6 +265,9 @@ def build_boomerang(src: pathlib.Path, dst: pathlib.Path, has_audio: bool) -> bo
               "[vr0]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[vr2];"
               "[vf2][vr2]concat=n=2:v=1:a=0[vout]")
         cmd += ["-filter_complex", fc, "-map", "[vout]"]
+    # #154: the filter graph would otherwise inherit the source's global metadata
+    # (location, creation time, device) into a published boomerang.
+    cmd += ["-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     if has_audio:

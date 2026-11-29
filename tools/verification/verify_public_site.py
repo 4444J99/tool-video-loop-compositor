@@ -376,6 +376,8 @@ def ffprobe_json(path: Path, label: str, errors: list[str]) -> dict[str, Any] | 
         "stream=codec_type,width,height",
         "-show_entries",
         "format=duration,size",
+        "-show_entries",
+        "format_tags:stream_tags",
         "-of",
         "json",
         str(path),
@@ -394,7 +396,33 @@ def ffprobe_json(path: Path, label: str, errors: list[str]) -> dict[str, Any] | 
     except json.JSONDecodeError as error:
         errors.append(f"{label}: ffprobe returned invalid JSON: {error}")
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    leaked = private_media_tags(data)
+    if leaked:
+        errors.append(f"{label}: carries location, time or device metadata ({', '.join(leaked)}); "
+                      "strip it before publishing (#154)")
+    return data
+
+
+# Tag names that reveal where, when or on what a clip was captured (#154). FFmpeg reports a
+# 3GPP `loci` box as `location`, QuickTime keys as `com.apple.quicktime.*`.
+PRIVATE_TAG_WORDS = ("location", "creation_time", "com.apple", "make", "model", "gps")
+
+
+def private_media_tags(data: dict[str, Any]) -> list[str]:
+    """Names of format or stream tags in an ffprobe result that carry capture metadata."""
+    sections = [data.get("format")] + list(data.get("streams") or [])
+    found: list[str] = []
+    for section in sections:
+        tags = section.get("tags") if isinstance(section, dict) else None
+        if not isinstance(tags, dict):
+            continue
+        for key in tags:
+            lowered = str(key).lower()
+            if any(word in lowered for word in PRIVATE_TAG_WORDS) and key not in found:
+                found.append(str(key))
+    return sorted(found)
 
 
 def numeric_field(value: Any) -> float | None:

@@ -1,5 +1,7 @@
 """Public site text must not reveal the build machine's absolute paths."""
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -78,3 +80,36 @@ class PrivatePathScanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PublicMediaTagTests(unittest.TestCase):
+    """#154: every probed public media file is refused when it carries capture metadata."""
+
+    def test_private_tag_names_are_found_in_format_and_stream_tags(self):
+        from tools.verification.verify_public_site import private_media_tags
+
+        clean = {"format": {"tags": {"major_brand": "isom", "encoder": "Lavf"}},
+                 "streams": [{"tags": {"handler_name": "VideoHandler", "language": "und", "vendor_id": "0"}}]}
+        self.assertEqual(private_media_tags(clean), [])
+        tagged = {"format": {"tags": {"location": "+40.7-074.0/", "com.apple.quicktime.make": "Apple"}},
+                  "streams": [{"tags": {"creation_time": "2024-05-01T10:00:00Z"}}, {"codec_type": "audio"}]}
+        self.assertEqual(private_media_tags(tagged),
+                         ["com.apple.quicktime.make", "creation_time", "location"])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg prerequisite")
+    def test_ffprobe_reports_a_located_clip_and_passes_a_clean_one(self):
+        from tools.verification.verify_public_site import ffprobe_json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=15:duration=1",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+            clean, located = Path(tmp) / "clean.mp4", Path(tmp) / "located.mp4"
+            subprocess.run([*base, str(clean)], check=True, capture_output=True)
+            subprocess.run([*base, "-metadata", "location=+40.7128-074.0060/", str(located)],
+                           check=True, capture_output=True)
+            errors: list[str] = []
+            self.assertIsNotNone(ffprobe_json(clean, "clean", errors))
+            self.assertEqual(errors, [])
+            self.assertIsNotNone(ffprobe_json(located, "located", errors))
+            self.assertEqual(len(errors), 1)
+            self.assertIn("location", errors[0])

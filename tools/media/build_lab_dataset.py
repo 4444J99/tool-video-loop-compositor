@@ -277,7 +277,7 @@ def build_boomerang(src: pathlib.Path, dst: pathlib.Path, has_audio: bool) -> bo
     # (location, creation time, device) into a published boomerang.
     cmd += ["-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
-            "-pix_fmt", "yuv420p", "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart"]
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     if has_audio:
         cmd += ["-c:a", "aac", "-b:a", "64k", "-ac", "1"]
     cmd += [str(dst)]

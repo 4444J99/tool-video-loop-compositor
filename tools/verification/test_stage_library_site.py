@@ -239,6 +239,32 @@ class StageLibrarySiteTests(unittest.TestCase):
         self.write_manifest(document)
         self.assertEqual(stage_library_site(self.studio, self.library, self.site), 3)
 
+    def test_refuses_a_loci_location_box_inside_moov_but_not_by_chance_in_media_data(self):
+        # FFmpeg stores `-metadata location=...` as a binary 3GPP `loci` box (#154).
+        def box(kind, payload):
+            return (8 + len(payload)).to_bytes(4, 'big') + kind + payload
+        ftyp = box(b'ftyp', b'isom\x00\x00\x02\x00')
+        loci = box(b'loci', b'\x00' * 4 + b'\x15\xc7\x00\x00\xff\xb5\xfe\x77')
+        cases = [(ftyp + box(b'moov', box(b'udta', loci)) + box(b'mdat', b'\x01' * 64), True),
+                 (ftyp + box(b'moov', box(b'mvhd', b'\x00' * 32)) + box(b'mdat', b'xxloci' * 8), False)]
+        for data, refused in cases:
+            with self.subTest(refused=refused):
+                document = json.loads(json.dumps(self.manifest))
+                clip_id = hashlib.sha256(data).hexdigest()[:12]
+                for entry in (self.library / 'clips').iterdir():
+                    entry.unlink()
+                for number, clip in enumerate(document['clips'][1:], start=2):
+                    (self.library / clip['file']).write_bytes(clip_bytes(number))
+                (self.library / 'clips' / f'{clip_id}.mp4').write_bytes(data)
+                document['clips'][0].update({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'bytes': len(data)})
+                self.write_manifest(document)
+                if refused:
+                    self.refused('location, time or device metadata')
+                else:
+                    if self.site.exists():
+                        shutil.rmtree(self.site)
+                    self.assertEqual(stage_library_site(self.studio, self.library, self.site), 3)
+
     def test_refuses_a_studio_output_that_is_not_exactly_the_studio(self):
         (self.studio / 'extra.js').write_text('x')
         self.refused('exactly')

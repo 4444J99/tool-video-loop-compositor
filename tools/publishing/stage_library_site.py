@@ -54,6 +54,32 @@ ORIENTATIONS = ('portrait', 'landscape')
 # store, issue #154) must strip them before its clips can be published. Long markers only:
 # short ones occur by chance in compressed video data.
 FORBIDDEN_METADATA = (b'\xa9xyz', b'mdta', b'com.apple', b'creation', b'location')
+# FFmpeg writes a global `location` tag as a binary 3GPP `loci` box, which none of the byte
+# markers above match. Four bytes is too short to scan a whole file for (it occurs by chance
+# in compressed media), so it is looked for only inside the top-level `moov` box.
+MOOV_ONLY_METADATA = (b'loci',)
+
+
+def _moov_payload(data: bytes) -> bytes:
+    """Return the bytes of the top-level ``moov`` box, or b'' when the layout is not parseable."""
+    offset = 0
+    while offset + 8 <= len(data):
+        size = int.from_bytes(data[offset:offset + 4], 'big')
+        kind = data[offset + 4:offset + 8]
+        header = 8
+        if size == 1:
+            if offset + 16 > len(data):
+                return b''
+            size = int.from_bytes(data[offset + 8:offset + 16], 'big')
+            header = 16
+        elif size == 0:
+            size = len(data) - offset
+        if size < header or offset + size > len(data):
+            return b''
+        if kind == b'moov':
+            return data[offset + header:offset + size]
+        offset += size
+    return b''
 
 
 class LibrarySiteError(ValueError):
@@ -224,7 +250,9 @@ def check_library(library: Path) -> list[dict]:
             raise LibrarySiteError('library clip content does not match its manifest id')
         # Only the location, time and device markers are refused here. check_library is also the
         # input gate for build_boomerangs, whose sources legitimately carry the muxer's encoder tag.
-        if any(marker in data for marker in FORBIDDEN_METADATA):
+        moov = _moov_payload(data)
+        if any(marker in data for marker in FORBIDDEN_METADATA) or any(
+                marker in moov for marker in MOOV_ONLY_METADATA):
             raise LibrarySiteError('library clip carries location, time or device metadata; '
                                    'strip it (see build_public_demo) before publishing')
     return clips

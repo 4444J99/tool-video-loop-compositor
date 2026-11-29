@@ -717,6 +717,12 @@ def probe_audio_stream(path: Path) -> bool:
     return completed.returncode == 0 and bool(completed.stdout.strip())
 
 
+# Public web proxies must not carry the source's location, capture time or device tags
+# (#154). FFmpeg copies the first input's global metadata (including the 3GPP `loci`
+# location box) unless told not to; chapters likewise.
+STRIP_METADATA = ("-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn")
+
+
 def web_media_settings(project: dict[str, Any]) -> dict[str, Any]:
     landing = project.get("landing_page", {})
     settings: dict[str, Any] = {
@@ -810,6 +816,9 @@ def build_source_media_proxies(
                 "-map",
                 "0:v:0",
                 "-an",
+                *STRIP_METADATA,
+                "-map_metadata:s:v",
+                "-1",
                 "-vf",
                 video_filter,
                 "-c:v",
@@ -842,6 +851,9 @@ def build_source_media_proxies(
                 "-map",
                 "0:a:0",
                 "-vn",
+                *STRIP_METADATA,
+                "-map_metadata:s:a",
+                "-1",
                 *audio_filter_options,
                 "-ar",
                 str(audio_sample_rate),

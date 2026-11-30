@@ -34,6 +34,7 @@ let registry: [(String, XCTestCase.Type, (XCTestCase) async throws -> Void)] = [
     ("SelectionTests.testPickedDaysBecomeWholeLocalDaysWithTheLastDayIncluded", SelectionTests.self, { try await ($0 as! SelectionTests).testPickedDaysBecomeWholeLocalDaysWithTheLastDayIncluded() }),
     ("SelectionTests.testRequestCarriesAlbumFavouritesAndAClipCountCappedByLibraryRoom", SelectionTests.self, { try await ($0 as! SelectionTests).testRequestCarriesAlbumFavouritesAndAClipCountCappedByLibraryRoom() }),
     ("SelectionTests.testRequestProblemsNameWhatToFix", SelectionTests.self, { try await ($0 as! SelectionTests).testRequestProblemsNameWhatToFix() }),
+    ("SelectionTests.testAChosenAlbumMissingFromTheListingBlocksTheImport", SelectionTests.self, { try await ($0 as! SelectionTests).testAChosenAlbumMissingFromTheListingBlocksTheImport() }),
     ("SelectionTests.testOfferedAlbumsHoldVideosAndSortByTitleThenIdentifier", SelectionTests.self, { try await ($0 as! SelectionTests).testOfferedAlbumsHoldVideosAndSortByTitleThenIdentifier() }),
     ("ServerTests.testServesTheStudioAndTheLibraryWithTheirTypes", ServerTests.self, { try await ($0 as! ServerTests).testServesTheStudioAndTheLibraryWithTheirTypes() }),
     ("ServerTests.testRangeRequestsReturnExactlyTheRequestedBytes", ServerTests.self, { try await ($0 as! ServerTests).testRangeRequestsReturnExactlyTheRequestedBytes() }),

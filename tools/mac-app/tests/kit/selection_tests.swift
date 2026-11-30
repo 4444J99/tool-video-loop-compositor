@@ -117,6 +117,21 @@ final class SelectionTests: XCTestCase {
         XCTAssertNotNil(request.problem(calendar: calendar, libraryClips: LibraryLimits.maxClips))
     }
 
+    func testAChosenAlbumMissingFromTheListingBlocksTheImport() {
+        let calendar = newYork()
+        let listed = [PhotoAlbum(localIdentifier: "kept", title: "Kept", videoCount: 3)]
+        var request = ImportRequest()
+        request.albumIdentifier = "gone"
+        XCTAssertNil(request.problem(calendar: calendar, libraryClips: 0), "before any listing the importer itself refuses a vanished album")
+        XCTAssertEqual(request.problem(calendar: calendar, libraryClips: 0, albums: listed),
+                       "The chosen album is gone from Photos or has no videos. Choose another album or All videos.")
+        XCTAssertEqual(request.criteria(calendar: calendar, libraryClips: 0).albumIdentifier, "gone", "never widened to every video")
+        request.albumIdentifier = "kept"
+        XCTAssertNil(request.problem(calendar: calendar, libraryClips: 0, albums: listed))
+        request.albumIdentifier = nil
+        XCTAssertNil(request.problem(calendar: calendar, libraryClips: 0, albums: []), "All videos is always valid")
+    }
+
     func testOfferedAlbumsHoldVideosAndSortByTitleThenIdentifier() {
         let albums = [PhotoAlbum(localIdentifier: "z", title: "Trips", videoCount: 4),
                       PhotoAlbum(localIdentifier: "b", title: "Album 10", videoCount: 1),

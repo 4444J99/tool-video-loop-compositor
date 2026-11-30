@@ -78,8 +78,13 @@ public struct ImportRequest: Equatable {
         lastDay = today
     }
 
-    /// Why the request cannot run, or nil when it can.
-    public func problem(calendar: Calendar, libraryClips: Int) -> String? {
+    /// Why the request cannot run, or nil when it can. `albums` is the last album listing, or nil
+    /// before one was made; a chosen album missing from it blocks the import rather than widening
+    /// it to every video.
+    public func problem(calendar: Calendar, libraryClips: Int, albums: [PhotoAlbum]? = nil) -> String? {
+        if let chosen = albumIdentifier, let albums, !albums.contains(where: { $0.localIdentifier == chosen }) {
+            return "The chosen album is gone from Photos or has no videos. Choose another album or All videos."
+        }
         if limitDates && calendar.startOfDay(for: lastDay) < calendar.startOfDay(for: firstDay) {
             return "The last day is before the first day."
         }

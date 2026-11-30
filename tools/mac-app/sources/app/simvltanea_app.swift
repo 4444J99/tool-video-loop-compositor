@@ -17,6 +17,15 @@ final class AppModel: ObservableObject {
     @Published var albums: [PhotoAlbum] = []
     @Published var albumNote = "Every video in Photos. List albums to choose one."
     @Published var listingAlbums = false
+    @Published var listedAlbums = false
+
+    /// A chosen album that the last listing no longer contains; kept selected so the import is
+    /// blocked instead of silently widening to every video.
+    var missingAlbum: String? {
+        guard listedAlbums, let chosen = request.albumIdentifier,
+              !albums.contains(where: { $0.localIdentifier == chosen }) else { return nil }
+        return chosen
+    }
 
     let store: LibraryStore
     private var server: LocalSiteServer?
@@ -67,15 +76,13 @@ final class AppModel: ObservableObject {
             albumNote = "Reading albums"
             let found = await Task.detached(priority: .userInitiated) { PhotosImporter.albums() }.value
             albums = found
-            if let chosen = request.albumIdentifier, !found.contains(where: { $0.localIdentifier == chosen }) {
-                request.albumIdentifier = nil
-            }
+            listedAlbums = true
             albumNote = found.isEmpty ? "No albums with videos; importing from every video." : "\(found.count) albums with videos"
         }
     }
 
     var requestProblem: String? {
-        request.problem(calendar: .current, libraryClips: clipCount)
+        request.problem(calendar: .current, libraryClips: clipCount, albums: listedAlbums ? albums : nil)
     }
 
     func importChosen() {
@@ -107,6 +114,8 @@ final class AppModel: ObservableObject {
             } catch is CancellationError {
                 refreshCount(); status += " (import stopped)"
             } catch {
+                // Earlier checkpoints may have committed clips before the failure.
+                refreshCount()
                 status = "Import failed: \(error)"
             }
         }
@@ -172,6 +181,9 @@ struct ImportPicker: View {
                 HStack {
                     Picker("Album", selection: $model.request.albumIdentifier) {
                         Text("All videos").tag(String?.none)
+                        if let missing = model.missingAlbum {
+                            Text("Album no longer available").tag(Optional(missing))
+                        }
                         ForEach(model.albums) { album in
                             Text("\(album.title) (\(album.videoCount))").tag(Optional(album.localIdentifier))
                         }

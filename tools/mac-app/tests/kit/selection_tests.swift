@@ -38,4 +38,91 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(PhotosIndex.load(from: url), index)
         XCTAssertEqual(PhotosIndex.load(from: url.appendingPathExtension("missing")), PhotosIndex())
     }
+
+    func testDateWindowIncludesItsStartExcludesItsEndAndDropsUndatedVideos() {
+        let undated = PhotoCandidate(localIdentifier: "undated", duration: 3, pixelWidth: 1080, pixelHeight: 1920, created: nil)
+        let pool = [candidate("d0", 3, day: 0), candidate("d1", 3, day: 1), candidate("d2", 3, day: 2), undated]
+        var criteria = PhotoCriteria()
+        XCTAssertEqual(Set(ExportPlanner.select(pool, criteria: criteria, index: PhotosIndex()).map(\.localIdentifier)),
+                       ["d0", "d1", "d2", "undated"], "no window keeps undated videos")
+        criteria.createdFrom = Date(timeIntervalSince1970: 1_700_000_000 + 86_400)
+        criteria.createdBefore = Date(timeIntervalSince1970: 1_700_000_000 + 2 * 86_400)
+        XCTAssertEqual(ExportPlanner.select(pool, criteria: criteria, index: PhotosIndex()).map(\.localIdentifier), ["d1"])
+        criteria.createdBefore = nil
+        XCTAssertEqual(ExportPlanner.select(pool, criteria: criteria, index: PhotosIndex()).map(\.localIdentifier), ["d2", "d1"])
+        criteria.createdFrom = nil; criteria.createdBefore = Date(timeIntervalSince1970: 1_700_000_000 + 86_400)
+        XCTAssertEqual(ExportPlanner.select(pool, criteria: criteria, index: PhotosIndex()).map(\.localIdentifier), ["d0"])
+    }
+
+    func newYork() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        return calendar
+    }
+
+    func testPickedDaysBecomeWholeLocalDaysWithTheLastDayIncluded() throws {
+        let calendar = newYork()
+        let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 15)))
+        let last = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 9)))
+        var request = ImportRequest(today: first)
+        request.lastDay = last
+        request.limitDates = true
+        let criteria = request.criteria(calendar: calendar, libraryClips: 0)
+        XCTAssertEqual(criteria.createdFrom, calendar.date(from: DateComponents(year: 2026, month: 3, day: 7)))
+        XCTAssertEqual(criteria.createdBefore, calendar.date(from: DateComponents(year: 2026, month: 3, day: 9)))
+        // 8 March 2026 is the US clock change: the window still ends at local midnight, 47 hours later.
+        XCTAssertEqual(try XCTUnwrap(criteria.createdBefore).timeIntervalSince(try XCTUnwrap(criteria.createdFrom)), 47 * 3600)
+        let lateOnLastDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 23, minute: 59)))
+        let nextMorning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 0)))
+        let pool = [PhotoCandidate(localIdentifier: "late", duration: 3, pixelWidth: 10, pixelHeight: 10, created: lateOnLastDay),
+                    PhotoCandidate(localIdentifier: "next", duration: 3, pixelWidth: 10, pixelHeight: 10, created: nextMorning)]
+        XCTAssertEqual(ExportPlanner.select(pool, criteria: criteria, index: PhotosIndex()).map(\.localIdentifier), ["late"])
+        request.limitDates = false
+        let open = request.criteria(calendar: calendar, libraryClips: 0)
+        XCTAssertNil(open.createdFrom); XCTAssertNil(open.createdBefore)
+    }
+
+    func testRequestCarriesAlbumFavouritesAndAClipCountCappedByLibraryRoom() {
+        let calendar = newYork()
+        var request = ImportRequest()
+        XCTAssertTrue(request.limitClips)
+        XCTAssertEqual(request.clipCount, ImportRequest.defaultClipCount)
+        request.albumIdentifier = "album-1"; request.favoritesOnly = true; request.clipCount = 12
+        var criteria = request.criteria(calendar: calendar, libraryClips: 100)
+        XCTAssertEqual(criteria.albumIdentifier, "album-1")
+        XCTAssertTrue(criteria.favoritesOnly)
+        XCTAssertEqual(criteria.limit, 12)
+        criteria = request.criteria(calendar: calendar, libraryClips: LibraryLimits.maxClips - 5)
+        XCTAssertEqual(criteria.limit, 5, "never plans past the library's clip ceiling")
+        request.limitClips = false
+        XCTAssertEqual(request.criteria(calendar: calendar, libraryClips: 0).limit, LibraryLimits.maxClips)
+        XCTAssertEqual(request.criteria(calendar: calendar, libraryClips: 4990).limit, 10)
+    }
+
+    func testRequestProblemsNameWhatToFix() throws {
+        let calendar = newYork()
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 5, day: 2, hour: 12)))
+        var request = ImportRequest(today: day)
+        XCTAssertNil(request.problem(calendar: calendar, libraryClips: 0))
+        request.limitDates = true
+        XCTAssertNil(request.problem(calendar: calendar, libraryClips: 0), "a single day is a valid window")
+        request.lastDay = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: day))
+        XCTAssertEqual(request.problem(calendar: calendar, libraryClips: 0), "The last day is before the first day.")
+        request.limitDates = false
+        XCTAssertNil(request.problem(calendar: calendar, libraryClips: 0), "a reversed window is ignored while dates are off")
+        request.clipCount = 0
+        XCTAssertEqual(request.problem(calendar: calendar, libraryClips: 0), "Import at least one clip.")
+        request.limitClips = false
+        XCTAssertNil(request.problem(calendar: calendar, libraryClips: 0))
+        XCTAssertNotNil(request.problem(calendar: calendar, libraryClips: LibraryLimits.maxClips))
+    }
+
+    func testOfferedAlbumsHoldVideosAndSortByTitleThenIdentifier() {
+        let albums = [PhotoAlbum(localIdentifier: "z", title: "Trips", videoCount: 4),
+                      PhotoAlbum(localIdentifier: "b", title: "Album 10", videoCount: 1),
+                      PhotoAlbum(localIdentifier: "a", title: "Album 9", videoCount: 2),
+                      PhotoAlbum(localIdentifier: "y", title: "Trips", videoCount: 1),
+                      PhotoAlbum(localIdentifier: "c", title: "Stills only", videoCount: 0)]
+        XCTAssertEqual(PhotoAlbum.offered(albums).map(\.localIdentifier), ["a", "b", "y", "z"])
+    }
 }

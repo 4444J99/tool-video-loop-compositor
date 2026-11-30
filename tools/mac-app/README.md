@@ -8,13 +8,17 @@ one the web site ships; the app adds a private clip library built from Photos wi
 | Part | Path | Job |
 | --- | --- | --- |
 | Kit | `sources/kit` | Library format, audio analysis, local server, Photos import planning |
-| App | `sources/app` | SwiftUI window around a web view, plus the Photos import button |
+| App | `sources/app` | SwiftUI window around a web view, plus the Photos import picker |
 | Tool | `sources/tool` | `simv-library`: import a folder, verify a library, serve a Studio without the app |
 | Tests | `tests/kit` | `simv-tests`, an assertion runner (the Command Line Tools ship no XCTest) |
 
 ## How it works
 
-1. **Import.** PhotoKit lists your videos. `ExportPlanner` keeps those between 1 and 30 seconds
+1. **Import.** "Import from Photos…" opens a picker: an album (or every video), an optional
+   range of days (the last day included, in the Mac's time zone), favourites only, and at most
+   how many clips (48 by default, never more than the library has room for). Albums are listed
+   only when you press "List albums", after Photos access is granted. PhotoKit then lists that
+   album's videos and `ExportPlanner` keeps those between 1 and 30 seconds, inside the days,
    that were not imported or refused before, favourites first and then newest first. Each is
    exported to MP4 (at most 64 MiB and 4096 px, with smaller presets as fallbacks) and
    probed for size and duration.
@@ -57,8 +61,9 @@ swift run --build-system native simv-tests          # the Swift suite
 - The app was built and its library and server were exercised, but the Photos permission
   prompt and the web view playing a real Photos import have not been observed in a running
   app window.
-- No in-app choice of album, date range or clip count; the import button takes the defaults
-  and a favourites switch.
+- The import picker (album, days, favourites, clip count) is built and its planning is covered
+  by `simv-tests`, but the sheet and the album list have not been seen in a running window
+  with real Photos access.
 - Variants (boomerang seams) and per-clip tags are not produced natively; clips play forward.
 - No Developer ID signing or notarisation.
 

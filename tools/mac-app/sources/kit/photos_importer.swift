@@ -71,9 +71,24 @@ public final class PhotosImporter {
         let plan = ExportPlanner.select(try candidates(albumIdentifier: criteria.albumIdentifier), criteria: criteria, index: PhotosIndex.load(from: store.photosIndexURL))
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("simvltanea-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
-        return try await ImportRunner.run(plan: plan, store: store, export: { [self] candidate in
-            try await exportVideo(identifier: candidate.localIdentifier, scratch: scratch)
-        }, progress: progress)
+        return try await ImportRunner.run(plan: plan, store: store,
+                                          export: { [self] candidate in
+                                              try await exportVideo(identifier: candidate.localIdentifier, scratch: scratch)
+                                          },
+                                          tagsFor: { candidate in
+                                              Self.tags(for: candidate)
+                                          },
+                                          scratch: scratch, progress: progress)
+    }
+
+    /// Tags derived from what the planner already knows about a candidate: its orientation as the
+    /// `shot`, plus a `favorite` keyword when it is marked in Photos. These drive the Studio's
+    /// look/mood variety and are stored per clip in the manifest.
+    public static func tags(for candidate: PhotoCandidate) -> ClipTags {
+        let shot = candidate.pixelHeight > candidate.pixelWidth ? "portrait" : "landscape"
+        var keywords: [String] = []
+        if candidate.isFavorite { keywords.append("favorite") }
+        return ClipTags(keywords: keywords, shot: shot)
     }
 
     func exportVideo(identifier: String, scratch: URL) async throws -> URL {

@@ -74,4 +74,19 @@ final class ManifestTests: XCTestCase {
         XCTAssertEqual(AudioProfile.envelopeCount(duration: 1.1), 11)
         XCTAssertEqual(AudioProfile.envelopeCount(duration: 2.5), 25)
     }
+
+    func testClipTagsRoundTripThroughJSON() throws {
+        var tags = ClipTags(keywords: ["nature", "outdoor"], mood: ["calm"], shot: "landscape",
+                            palette: ["green", "blue"])
+        let encoded = try JSONEncoder().encode(tags)
+        let decoded = try JSONDecoder().decode(ClipTags.self, from: encoded)
+        XCTAssertEqual(decoded, tags)
+
+        // Empty tags are the Studio-friendly default: arrays present, shot absent.
+        let empty = ClipTags()
+        XCTAssertEqual(empty.keywords, [])
+        XCTAssertEqual(empty.mood, [])
+        XCTAssertNil(empty.shot)
+        XCTAssertEqual(empty.palette, [])
+    }
 }

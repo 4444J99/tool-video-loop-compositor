@@ -34,6 +34,21 @@ func XCTAssertEqual<T: Equatable>(_ a: @autoclosure () throws -> T, _ b: @autocl
     do { let (x, y) = (try a(), try b()); if x != y { fail("\(x) is not equal to \(y) \(message())", line) } } catch { fail("threw \(error)", line) }
 }
 
+func XCTAssertGreaterThan<T: Comparable>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T, _ message: @autoclosure () -> String = "", file: StaticString = #filePath, line: UInt = #line) {
+    assertionCount += 1
+    do { let (x, y) = (try a(), try b()); if !(x > y) { fail("\(x) is not greater than \(y) \(message())", line) } } catch { fail("threw \(error)", line) }
+}
+
+func XCTAssertGreaterThanOrEqual<T: Comparable>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T, _ message: @autoclosure () -> String = "", file: StaticString = #filePath, line: UInt = #line) {
+    assertionCount += 1
+    do { let (x, y) = (try a(), try b()); if !(x >= y) { fail("\(x) is not greater than or equal to \(y) \(message())", line) } } catch { fail("threw \(error)", line) }
+}
+
+func XCTAssertLessThan<T: Comparable>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T, _ message: @autoclosure () -> String = "", file: StaticString = #filePath, line: UInt = #line) {
+    assertionCount += 1
+    do { let (x, y) = (try a(), try b()); if !(x < y) { fail("\(x) is not less than \(y) \(message())", line) } } catch { fail("threw \(error)", line) }
+}
+
 func XCTAssertEqual<T: FloatingPoint>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T, accuracy: T, _ message: @autoclosure () -> String = "", file: StaticString = #filePath, line: UInt = #line) {
     assertionCount += 1
     do { let (x, y) = (try a(), try b()); if !(abs(x - y) <= accuracy) { fail("\(x) is not within \(accuracy) of \(y) \(message())", line) } } catch { fail("threw \(error)", line) }

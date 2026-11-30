@@ -10,7 +10,10 @@ import Foundation
 public enum ImportRunner {
     public static func run(plan: [PhotoCandidate], store: LibraryStore,
                            export: (PhotoCandidate) async throws -> URL,
+                           tagsFor: (PhotoCandidate) async throws -> ClipTags = { _ in .init() },
+                           scratch: URL = FileManager.default.temporaryDirectory,
                            progress: (ImportProgress) -> Void) async throws -> ImportProgress {
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         var index = PhotosIndex.load(from: store.photosIndexURL)
         var state = ImportProgress(done: 0, total: plan.count, added: 0, skipped: 0, failed: 0)
         var pending: [ClipAsset] = []
@@ -28,7 +31,15 @@ public enum ImportRunner {
                 defer { try? FileManager.default.removeItem(at: exported) }
                 do {
                     let facts = try await MediaProbe.facts(of: exported)
-                    let asset = try store.ingest(file: exported, facts: facts)
+                    let tags = try await tagsFor(candidate)
+                    var asset = try store.ingest(file: exported, facts: facts, tags: tags)
+                    // Every imported clip earns a boomerang variant the Studio can play in place
+                    // of the forward clip when loop mode is boomerang.
+                    let (variantAsset, variantURL) = try await ClipTranscoder.boomerangVariant(of: exported, scratch: scratch)
+                    let variantFacts = try await MediaProbe.facts(of: variantURL)
+                    _ = try store.ingest(file: variantURL, facts: variantFacts)
+                    try? FileManager.default.removeItem(at: variantURL)
+                    asset.variants = ["boomerang": variantAsset]
                     pending.append(asset)
                     index.imported[candidate.localIdentifier] = asset.id
                     state.added += 1

@@ -45,7 +45,7 @@ public final class LibraryStore {
 
     /// Hash and copy one finished MP4 into `clips/`, returning the manifest entry it earns.
     /// An identical file already present is reused, never rewritten.
-    public func ingest(file: URL, facts: MediaFacts, tags: [String: String] = [:]) throws -> ClipAsset {
+    public func ingest(file: URL, facts: MediaFacts, tags: ClipTags = .init()) throws -> ClipAsset {
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         let bytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
         guard bytes > 0, bytes <= LibraryLimits.maxClipBytes else {
@@ -95,7 +95,9 @@ public final class LibraryStore {
     public func verify() throws -> LibraryManifest {
         guard let manifest = try loadManifest() else { throw LibraryError("library has no manifest.json") }
         try verifyClips(manifest)
-        let listed = Set(manifest.clips.map { "\($0.id).mp4" })
+        let listed = Set(manifest.clips.flatMap { clip in
+            [(clip.file as NSString).lastPathComponent] + clip.variants.values.map { (($0.file as NSString).lastPathComponent) }
+        })
         let present = try FileManager.default.contentsOfDirectory(atPath: clipsDirectory.path)
         let strays = present.filter { !listed.contains($0) }
         guard strays.isEmpty else { throw LibraryError("library clips/ holds \(strays.count) files the manifest does not list") }

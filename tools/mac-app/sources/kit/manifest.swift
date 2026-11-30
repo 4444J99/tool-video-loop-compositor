@@ -13,6 +13,26 @@ public enum LibraryLimits {
     public static let envelopeHz = 10
 }
 
+/// A clip's tags as the Studio reads them: `keywords`, `mood` and `palette` are arrays of
+/// controlled-vocabulary strings and `shot` is a single string. Nothing from them is ever shown;
+/// they only drive variety (a clip's look is `palette|shot` and its mood is `mood`). The public
+/// demo pipeline writes the same four fields, so a native library and the public manifest share
+/// one tag shape.
+public struct ClipTags: Codable, Equatable {
+    public var keywords: [String]
+    public var mood: [String]
+    public var shot: String?
+    public var palette: [String]
+
+    public init(keywords: [String] = [], mood: [String] = [], shot: String? = nil,
+                palette: [String] = []) {
+        self.keywords = keywords
+        self.mood = mood
+        self.shot = shot
+        self.palette = palette
+    }
+}
+
 public struct LibraryError: Error, CustomStringConvertible, Equatable {
     public let message: String
     public init(_ message: String) { self.message = message }
@@ -32,7 +52,16 @@ public struct ClipAsset: Codable, Equatable {
     public var peakDbfs: Double?
     public var envelopeHz: Int
     public var rmsEnvelope: [Double]
-    public var tags: [String: String]
+    public var tags: ClipTags
+    /// `30` for a boomerang rendition; omitted (nil) for an ordinary forward clip.
+    public var fps: Int?
+    /// Total frames in a boomerang rendition; omitted (nil) for an ordinary forward clip.
+    public var frameCount: Int?
+    /// Seconds into the rendition where the forward half ends and the reverse half begins.
+    public var seamOffsetSeconds: Double?
+    /// Nested renditions of this clip, e.g. `["boomerang": <asset>]`. The Studio plays a variant
+    /// in place of the forward clip when loop mode is boomerang; variants are not top-level clips.
+    public var variants: [String: ClipAsset]
 
     enum CodingKeys: String, CodingKey {
         case id, file, width, height, orientation, bytes, tags
@@ -42,10 +71,13 @@ public struct ClipAsset: Codable, Equatable {
         case peakDbfs = "peak_dbfs"
         case envelopeHz = "envelope_hz"
         case rmsEnvelope = "rms_envelope"
+        case fps, frameCount = "frame_count", seamOffsetSeconds = "seam_offset_seconds", variants
     }
 
     public init(id: String, width: Int, height: Int, bytes: Int, durationSeconds: Double,
-                audio: AudioProfile, tags: [String: String] = [:]) {
+                audio: AudioProfile, tags: ClipTags = .init(), fps: Int? = nil,
+                frameCount: Int? = nil, seamOffsetSeconds: Double? = nil,
+                variants: [String: ClipAsset] = [:]) {
         self.id = id
         self.file = "clips/\(id).mp4"
         self.width = width
@@ -59,6 +91,10 @@ public struct ClipAsset: Codable, Equatable {
         self.envelopeHz = LibraryLimits.envelopeHz
         self.rmsEnvelope = audio.rmsEnvelope
         self.tags = tags
+        self.fps = fps
+        self.frameCount = frameCount
+        self.seamOffsetSeconds = seamOffsetSeconds
+        self.variants = variants
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -77,6 +113,10 @@ public struct ClipAsset: Codable, Equatable {
         try container.encode(envelopeHz, forKey: .envelopeHz)
         try container.encode(rmsEnvelope, forKey: .rmsEnvelope)
         try container.encode(tags, forKey: .tags)
+        try container.encodeIfPresent(fps, forKey: .fps)
+        try container.encodeIfPresent(frameCount, forKey: .frameCount)
+        try container.encodeIfPresent(seamOffsetSeconds, forKey: .seamOffsetSeconds)
+        if !variants.isEmpty { try container.encode(variants, forKey: .variants) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,7 +133,11 @@ public struct ClipAsset: Codable, Equatable {
         peakDbfs = try container.decodeIfPresent(Double.self, forKey: .peakDbfs)
         envelopeHz = try container.decode(Int.self, forKey: .envelopeHz)
         rmsEnvelope = try container.decode([Double].self, forKey: .rmsEnvelope)
-        tags = try container.decodeIfPresent([String: String].self, forKey: .tags) ?? [:]
+        tags = try container.decodeIfPresent(ClipTags.self, forKey: .tags) ?? .init()
+        fps = try container.decodeIfPresent(Int.self, forKey: .fps)
+        frameCount = try container.decodeIfPresent(Int.self, forKey: .frameCount)
+        seamOffsetSeconds = try container.decodeIfPresent(Double.self, forKey: .seamOffsetSeconds)
+        variants = (try? container.decode([String: ClipAsset].self, forKey: .variants)) ?? [:]
     }
 
     /// Throws the first rule this clip breaks, with the same wording class as the Python validator.
@@ -130,6 +174,17 @@ public struct ClipAsset: Codable, Equatable {
               rmsEnvelope.count == Int((durationSeconds * Double(LibraryLimits.envelopeHz)).rounded(.up)),
               rmsEnvelope.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else {
             throw LibraryError("\(location): rms_envelope must contain bounded 10 Hz samples for the duration")
+        }
+        // A variant rendition (boomerang) is CFR 30 fps with an exact frame count and a seam
+        // inside the rendition, matching what the Studio validates when it plays a variant.
+        if let fps { guard fps == 30 else { throw LibraryError("\(location): a variant rendition must be 30 fps") } }
+        if let frameCount { guard (1...18_000).contains(frameCount) else { throw LibraryError("\(location): frame_count out of range") } }
+        if let seamOffsetSeconds { guard (0...durationSeconds).contains(seamOffsetSeconds) else { throw LibraryError("\(location): seam_offset_seconds out of range") } }
+        if let frameCount {
+            let expected = Double(frameCount) / 30.0
+            guard abs(expected - durationSeconds) < 0.001 else {
+                throw LibraryError("\(location): frame_count and duration_seconds do not agree at 30 fps")
+            }
         }
     }
 }

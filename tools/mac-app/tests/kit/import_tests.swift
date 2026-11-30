@@ -117,4 +117,28 @@ final class ImportTests: XCTestCase {
         plain.append(interleaved: [5, 6], startSeconds: nil)
         XCTAssertEqual(plain.left, [1, 3, 5]); XCTAssertEqual(plain.right, [2, 4, 6])
     }
+
+    func testImportStoresPerClipTagsAndABoomerangVariant() async throws {
+        try await makeSources(1)
+        let store = LibraryStore(root: work.appendingPathComponent("root"))
+        let state = try await ImportRunner.run(plan: candidates(1), store: store, export: { candidate in
+            try self.copyOf(0)
+        }, progress: { _ in })
+        XCTAssertEqual(state, ImportProgress(done: 1, total: 1, added: 1, skipped: 0, failed: 0))
+        let manifest = try store.verify()
+        XCTAssertEqual(manifest.clips.count, 1)
+        let clip = manifest.clips[0]
+        // Per-clip tags derived from the source: orientation becomes the shot.
+        XCTAssertEqual(clip.tags.shot, "landscape")
+        XCTAssertTrue(clip.tags.keywords.isEmpty)
+        // A boomerang variant is produced alongside the forward clip.
+        let variant = try XCTUnwrap(clip.variants["boomerang"])
+        XCTAssertEqual(variant.fps, 30)
+        XCTAssertNotNil(variant.frameCount)
+        XCTAssertGreaterThan(try XCTUnwrap(variant.frameCount), 0)
+        XCTAssertNotNil(variant.seamOffsetSeconds)
+        XCTAssertGreaterThan(variant.durationSeconds, 0)
+        let variantFile = store.libraryDirectory.appendingPathComponent(variant.file)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: variantFile.path))
+    }
 }

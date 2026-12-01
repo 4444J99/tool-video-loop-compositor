@@ -440,6 +440,23 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/COMPOSITION_FORMAT.md", "docs/authoring/STUDIO_COMPOSITIONS.md"),
         ),
         Ask(
+            key="studio-clocking",
+            title="Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display",
+            sources=("#238",),
+            asked="Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free "
+                  "mode, with a display of where each loop is in its cycle, saved with the composition and its link.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_clocking.py::ParityTests",
+                "src/simvltanea/browser/test_browser_clocking.py::LinkTests",
+                "src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests",
+                "src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests",
+                "src/simvltanea/browser/test_browser_starting_points.py::StartingPointTableTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md", "docs/COMPOSITION_FORMAT.md",
+                    "docs/architecture/PLAY_MODES.md"),
+        ),
+        Ask(
             key="panels-listen",
             title="Panels that listen to each other: ducking and equal-power crossfades",
             sources=("#219",),
@@ -663,7 +680,6 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#229", "Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app"),
     ("#230", "Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt"),
     ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
-    ("#238", "Studio clocking: per-panel ratio, phase and drift with a cycle display, saved in the composition"),
     ("#239", "Own-folder compositions: save, name and reopen a composition of your own clips on this device"),
     ("#240", "Boomerang loops for your own clips: build forward-and-back variants on the device"),
     ("#241", "Export: hold the same flash limit as the screen"),

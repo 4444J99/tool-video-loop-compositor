@@ -141,6 +141,23 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #fx-curve{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
 font:inherit;padding:7px;width:100%;min-height:44px;margin-top:4px}
 #fx-reset{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#clocking-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
+border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
+box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#clocking-settings::backdrop{background:rgba(0,0,0,.35)}
+#clocking-settings header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#clocking-settings h2{font-size:18px;margin:0}#clocking-settings p{font-size:13px;color:var(--dim);margin:4px 0 12px}
+#clk-status{min-height:1.4em;color:var(--fg)!important}
+.clk-check{display:flex;align-items:center;gap:8px;margin:10px 0}
+#cycles{position:fixed;z-index:2;left:calc(14px + env(safe-area-inset-left));bottom:calc(76px + env(safe-area-inset-bottom));
+width:min(22rem,calc(100vw - 28px));padding:10px 12px;border-radius:14px;background:rgba(12,12,14,.82);
+border:1px solid var(--edge);font-size:12px;pointer-events:none}
+#cycles-head{margin:0 0 6px;color:var(--fg)}
+#cycles-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+#cycles-list li{display:grid;grid-template-columns:1.4em 1fr auto;gap:8px;align-items:center;font-variant-numeric:tabular-nums}
+.cyc-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}
+.cyc-fill{display:block;height:100%;background:#fff}
+.cyc-text{color:var(--dim);white-space:nowrap}
 #export-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
 box-shadow:0 20px 60px rgba(0,0,0,.5)}
@@ -358,6 +375,8 @@ flashes a second. Calm mode makes no automatic changes, crossfades slowly and al
 <button id="effects" type="button" aria-label="Filters" aria-pressed="true" title="Filters on" aria-keyshortcuts="E">ƒx</button>
 <button id="filter-tune" type="button" aria-label="Filter settings" aria-haspopup="dialog"
 aria-controls="filter-settings" aria-expanded="false" title="Filter settings" aria-keyshortcuts="T">☷</button>
+<button id="clocking-open" type="button" aria-label="Clocking" aria-haspopup="dialog" aria-controls="clocking-settings"
+aria-expanded="false" title="Clocking: rates and phases" aria-keyshortcuts="G">◷</button>
 <button id="loop-mode" type="button" aria-label="Play forward loops" title="Boomerang loops" aria-keyshortcuts="B" hidden>↔</button>
 <button id="library-open" type="button" aria-label="Your library" aria-haspopup="dialog"
 aria-controls="library" aria-expanded="false" title="Play a folder of your own clips" aria-keyshortcuts="O">''' + ICONS['library'] + '''</button>
@@ -422,6 +441,36 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 </fieldset>
 <button id="fx-reset" type="button">Reset filters</button>
 </dialog>
+<dialog id="clocking-settings" aria-labelledby="clocking-title">
+<header><h2 id="clocking-title">Clocking</h2><button id="clk-close" type="button" aria-label="Close clocking">×</button></header>
+<p>Each panel's rate as a ratio of a master clock, and where in its cycle it starts. Sync locks the ratios exactly;
+free lets a small drift slide the loops apart. Saved with the composition.</p>
+<div class="export-field"><label for="clk-mode">Mode</label>
+<select id="clk-mode"><option value="off">Off: each loop at its own length</option><option value="sync">Sync</option>
+<option value="free">Free</option></select></div>
+<div class="export-field"><label for="clk-master">Master rate</label>
+<input id="clk-master" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="clk-master-about">
+<small id="clk-master-about">1 is real time; 1/16 to 8.</small></div>
+<div class="export-field"><label for="clk-cycle">Master cycle in seconds</label>
+<input id="clk-cycle" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"></div>
+<div class="export-field"><label for="clk-ratios">Ratios, panel by panel</label>
+<input id="clk-ratios" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-ratios-about">
+<small id="clk-ratios-about">Cycles per master cycle, like 1, 3/2, 2. The list repeats over the panels.</small></div>
+<div class="export-field"><label for="clk-phases">Phases, panel by panel</label>
+<input id="clk-phases" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-phases-about">
+<small id="clk-phases-about">Where each starts in its cycle, from 0 up to 1, like 0, 1/4; or even.</small></div>
+<div class="export-field" id="clk-drift-row" hidden><label for="clk-drift">Drift, panel by panel</label>
+<input id="clk-drift" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-drift-about">
+<small id="clk-drift-about">A small change of rate, from -1/50 to 1/50, like 0, 1/200.</small></div>
+<label class="clk-check"><input id="clk-show" type="checkbox" aria-keyshortcuts="D"> Show where each loop is in its cycle</label>
+<p id="clk-status" role="status" aria-live="polite"></p>
+<div class="export-actions"><button id="clk-apply" type="button">Apply</button>
+<button id="clk-off" type="button">Turn off</button></div>
+</dialog>
+<section id="cycles" aria-label="Where each loop is in its cycle" hidden>
+<p id="cycles-head"></p>
+<ol id="cycles-list"></ol>
+</section>
 <dialog id="export-settings" aria-labelledby="export-title">
 <header><h2 id="export-title">Export video</h2><button id="export-close" type="button" aria-label="Close export">×</button></header>
 <p>Renders the panels on screen, with their sound, into one video file on this device: MP4 where this browser can write it, else WebM. Nothing is uploaded.</p>
@@ -453,7 +502,7 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 <input id="cmp-file" class="visually-hidden" type="file" tabindex="-1" aria-hidden="true" accept=".json,application/json"></div>
 <p id="cmp-status" role="status" aria-live="polite"></p>
 <h3 id="cmp-start-title">Starting points</h3>
-<p>Ten compositions of the public library, each a different relationship between its loops.</p>
+<p>Eleven compositions of the public library, each a different relationship between its loops.</p>
 <p id="cmp-start-note" role="status" aria-live="polite" hidden></p>
 <ul id="cmp-start" aria-labelledby="cmp-start-title"></ul>
 <h3 id="cmp-saved-title">Saved in this browser</h3>
@@ -528,7 +577,7 @@ def studio_files() -> dict[str, bytes]:
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
-                                ('browser.audio.js', 'browser.mix.js', 'browser.presence.js', 'browser.ecosystem.js',
+                                ('browser.audio.js', 'browser.mix.js', 'browser.clocking.js', 'browser.presence.js', 'browser.ecosystem.js',
                                  'browser.safety.js', 'browser.touch.js', 'browser.live.js')),
         'support.js': (HERE / 'browser.support.js').read_bytes(),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),

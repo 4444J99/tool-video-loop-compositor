@@ -89,7 +89,7 @@ pixels wide or less, both rows move into one dock at the bottom; see
 | Add yours | none | Opens the file picker for your own videos |
 | Your library | O; Esc closes | Plays a folder or files of your own clips, read in this browser; see [Your own library](#your-own-library) |
 | ∞ Hold changes | H | Holds the current loops, or lets the field evolve again |
-| ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
+| ↔ Loop direction | B | Boomerang or forward loops; shown for a library with boomerang variants, and for your own library where the browser has WebCodecs (see [Boomerang loops of your own clips](#boomerang-loops-of-your-own-clips)) |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | ◷ Clocking | G; Esc closes | Sets each panel's rate as a ratio of a master clock and where in its cycle it starts; see [Clocking](#clocking) |
@@ -202,7 +202,7 @@ it pages with one fault each so every check is shown to fail when it should.
 | `?seconds=<n>` | Length of one pass of the piece, in seconds (default 120). At the end it starts again |
 | `?gen=1` | Plays the built-in loops even when a library is deployed, without requesting it |
 | `&fx=0` / `&fx=1` | Bypasses / enables clip presence filters; reduced motion keeps them disabled |
-| `&loop=forward` | Forward loops instead of boomerang loops, for a library with boomerang variants |
+| `&loop=forward` | Forward loops instead of boomerang loops, for a library with boomerang variants. Your own library starts with forward loops and writes `&loop=forward` |
 | `&evolve=0` | Holds the loops instead of letting the field evolve |
 | `&vol=<0-100>` | Master level (default 70); written when the volume changes |
 | `&mute=1.3` | Panels muted on their own, numbered from 1; written when a panel is muted or unmuted |
@@ -557,9 +557,72 @@ once and checked like a dropped video: container, codec and a decoded frame. A
 clip with the same bytes as another one already playing is left out, and its
 panel gets a different clip. Shuffle, the panel keys, the panel count, the
 layouts, hold and evolve, the filters and their settings, sound and the
-per-panel mutes all work as with the public library. Loop direction (↔) needs
-prepared boomerang variants, which only a published library has, so your own
-clips play forward and the button stays hidden.
+per-panel mutes all work as with the public library. Your clips start as
+forward loops; loop direction (↔) builds their boomerang loops on this device,
+as described next.
+
+### Boomerang loops of your own clips
+
+A published library carries boomerang variants prepared by
+`tools.media.build_boomerangs`. Your own clips have none, so the page builds
+them itself when you choose ↔ (or press B), in `browser.boomerang.js`:
+
+- **Only when a panel needs one, one at a time.** Each panel's clip is built in
+  turn, and the panel shows **Boomerang** with a percentage while its clip is
+  built. Meanwhile every panel keeps playing its forward loop, and each switches
+  to its boomerang loop as soon as all of the panels' variants are ready. Spare
+  clips held for the next shuffle are not built in advance.
+- **The same rule as the published variants.** The clip's whole frames at 24
+  fps play forward, then back from the frame before the last to the frame after
+  the first, so neither turnaround frame is shown twice and the loop never
+  freezes: a clip of M frames gives 2M − 2 frames. The sound plays forward
+  through the forward pass, then forward again from one frame in for the way
+  back, as the published variants' default sound does; a clip without sound gets
+  silence. The sound is scaled to a peak of at most 0.85 of full scale and
+  fades over 64 samples at both ends. (The published variants also crossfade two
+  frames at the far end; a variant built here does not.)
+- **How it is made.** Each frame is read by seeking the clip in a muted video
+  (the browser's own decoder), converted to limited-range BT.601 so it plays at
+  the forward clip's levels, and encoded as VP8 (VP9 where VP8 is missing) with
+  WebCodecs. The sound is decoded with Web Audio and encoded as 48 kHz stereo
+  Opus. Both are written into a WebM file with the export's own encoders and
+  writer. The same clip gives the same bytes in the same browser.
+- **Kept for the visit.** A built variant stays in the page, so turning ↔ off
+  and on again, or a clip coming back after a shuffle, plays it at once. Up to
+  512 MiB of variants are kept; past that, those of clips not on screen are let
+  go first and built again if a panel needs them.
+- **Caps.** A clip longer than 20 seconds, or a file larger than 256 MiB, is
+  not built: the page says so in one line, for example “long.mov lasts 25 s;
+  boomerang loops are built for clips up to 20 s, so it keeps playing
+  forward.”, and that clip keeps playing forward. The picture is encoded at the
+  clip's own size, scaled down to at most 1920 pixels on its longest side. A
+  build that fails is said in one line too, and that clip keeps playing forward.
+- **Turning it off** returns every panel to its forward loop. A panel whose clip
+  stayed forward (over a cap) is not restarted.
+- **Where WebCodecs is missing** the ↔ button stays hidden and your clips play
+  forward. That is any browser without `VideoEncoder`, `VideoFrame`,
+  `AudioEncoder`, `AudioData` or `OfflineAudioContext`: older Safari and
+  Firefox releases, which shipped WebCodecs late or in part (Safari had the
+  video encoder well before the audio one), and every browser on a page that is
+  not HTTPS or localhost. Current Chrome, Edge and Firefox can build them, as
+  they can export. A browser that has these but no VP8, VP9 or Opus encoder for
+  the clip's size is told so in one line when ↔ is chosen.
+- **Nothing leaves the device.** The clip is read from its file in this
+  browser and the variant is a blob in this page; nothing is requested or
+  uploaded. Dropped videos (rather than a folder or files chosen through Your
+  library) play forward.
+
+`src/simvltanea/browser/test_browser_boomerang.py` checks the frame order, the
+length, the sound rule, the colour conversion and the caps under Node. In
+headless Chromium it builds the variant of a clip whose frames carry their own
+number as a grey level and reads it back with FFmpeg: forward then reverse with
+no repeated turnaround frame, exact frame count and duration, sound as long as
+the picture, the same bytes twice, and the forward clip's levels. It then plays
+a folder of three short clips and one 21-second clip: ↔ builds the three
+variants one at a time with their progress on the panels, the panels play them,
+the long clip is refused in one line and keeps playing forward, nothing is
+requested, and turning ↔ off returns to forward loops without restarting that
+panel. Without `VideoEncoder` the button stays hidden.
 
 The clips stay on this device, so a composition of them cannot be saved or
 shared, and the address carries no `&mix=`.
@@ -638,8 +701,9 @@ gesture it presents that same plan as plan v2 `spatial_loops`, with
 `lab.html`, `lab_model.js`, `lab_engine.js`, `lab_ui.js`, `lab_audio.js`,
 `lab_compiler.js`, and `lab_layouts.js`. It
 refuses a directory that holds anything else, and staging twice yields
-identical bytes. `studio.js` is `browser.export.js` followed by
-`browser.studio.js`, so the export engine is present before the studio starts.
+identical bytes. `studio.js` is `browser.export.js`, then
+`browser.boomerang.js`, then `browser.studio.js`, so the export engine and the
+boomerang builder are present before the studio starts.
 
 The **Effects Lab** link opens an editing workspace for spatial panels with
 overlapping visual layers, swept comb and pass filters, and independently evolving sound

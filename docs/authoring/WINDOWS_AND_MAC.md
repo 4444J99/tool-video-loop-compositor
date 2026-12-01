@@ -20,8 +20,9 @@ unchanged on Windows, macOS and Linux (see [Checks on every system](#checks-on-e
 
 Linux CI runs all three on every pull request. The Windows job below has not been
 added to the repository's workflows yet, so on Windows these checks run only when
-someone runs them there. If a command fails on Windows, please open an issue with
-the full error message.
+someone runs them there. [One command](#run-the-checks-on-a-windows-pc-with-one-command)
+runs them on a Windows PC and writes a receipt. If a command fails on Windows,
+please open an issue with the full error message.
 
 ## What works where
 
@@ -200,3 +201,59 @@ checkout is usually under `D:\a\` and temporary folders under `C:\Users\`, so
 the path checks there also cover a project and its clips on different drives. The
 same three files run on macOS by adding the last step to the existing `macOS
 WebKit playback` job, with `python3` in place of `python`.
+
+## Run the checks on a Windows PC with one command
+
+The launch checklist asks for the three checks to run once on a real Windows PC.
+`tools.verification.windows_check` does that in one command and writes a receipt
+that anyone can verify later. It runs in PowerShell or cmd; it needs no other
+shell.
+
+On a fresh Windows 10 or 11 PC:
+
+1. Install Python 3.12 or newer from [python.org](https://www.python.org/downloads/).
+   The installer adds the `py` launcher used below.
+2. In PowerShell, install Git and FFmpeg, then close and reopen PowerShell so the
+   new `PATH` takes effect:
+
+   ```powershell
+   winget install Git.Git
+   winget install Gyan.FFmpeg
+   ```
+
+3. Clone the repository, install it with its checks, and run the command:
+
+   ```powershell
+   git clone https://github.com/4444J99/tool-video-loop-compositor.git
+   cd tool-video-loop-compositor
+   py -3 -m pip install -e ".[verification]"
+   py -3 -m playwright install chromium
+   py -3 -m tools.verification.windows_check
+   py -3 -m tools.verification.windows_check --verify-receipt var\proofs\windows-check\receipt.json
+   ```
+
+The command first checks the prerequisites and prints one line for each: Python,
+Git and an unchanged checkout, FFmpeg and ffprobe (through `doctor`), pytest, and
+a Chromium that Playwright can launch. A missing one is named with what to run,
+and nothing else happens. Then it runs the three checks, prints one line per
+check with its duration, and writes `var\proofs\windows-check\receipt.json`. The
+output of each check is kept beside it in `logs\`.
+
+The receipt records the commit, the Windows version, the Python, FFmpeg,
+ffprobe, Playwright, pytest and browser versions, and each check's result. A
+SHA-256 digest covers all of that; durations are kept in a separate `timings`
+block that the digest does not cover, so the same PC and commit give the same
+digest. The receipt holds no user name, computer name or home folder: the command
+refuses to write one that would.
+
+`--verify-receipt` recomputes the digest and confirms that the commit exists in
+the repository, that the checks ran on an unchanged checkout, and that every
+check passed. It prints one line and exits with status 0 only if all of that
+holds.
+
+**Where the receipt goes.** `var\` is never committed, so attach
+`receipt.json` to a comment on
+[#167](https://github.com/4444J99/tool-video-loop-compositor/issues/167), the
+issue that asked for Windows. The launch checklist cites that comment once the
+receipt verifies; anyone can download it into a checkout and run
+`--verify-receipt` on it.

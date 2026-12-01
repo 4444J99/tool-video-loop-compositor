@@ -128,6 +128,7 @@ the list the Studio shows.
 | J K | Chosen panel quieter or louder |
 | M | All sound on or off |
 | S | Save, open or share this composition |
+| V | Export this composition as a video with sound |
 | F | Full screen |
 | C | Calm mode on or off |
 | ? | Show or hide these keys |

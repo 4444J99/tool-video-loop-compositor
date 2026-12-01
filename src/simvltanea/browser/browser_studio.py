@@ -166,8 +166,6 @@ width:min(48rem,calc(100vw - 28px));max-height:calc(100vh - 160px);flex-directio
 #first-screen>*{flex:1 1 0;min-width:0}#welcome{padding:12px 14px}#welcome-keys,#welcome-note{display:none}
 #welcome-line{font-size:14px;margin-bottom:10px}.welcome-actions button{height:40px;padding:0 12px}#safety{font-size:12px}}
 @media (hover:none) and (pointer:coarse){#welcome-keys dd{display:none}}
-/* Below 480px the page controls wrap onto two rows: the first screen starts under them. */
-@media (max-width:480px){#first-screen{top:calc(120px + env(safe-area-inset-top))}}
 #compositions{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,26rem);max-height:82vh;overflow:auto;
 box-shadow:0 20px 60px rgba(0,0,0,.5)}
@@ -201,7 +199,7 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
 .dragging #drop{display:flex}
 @media (max-width:480px){button{width:40px;height:40px}#bar{padding:4px;gap:0}.sep{margin:0 2px}
-#corner{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100vw - 24px);border-radius:24px}
+#corner{gap:0;padding:4px;right:calc(8px + env(safe-area-inset-right))}.lab-link{padding:10px 4px;font-size:11px}
 #families button[aria-checked=false]{display:none}
 #sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
 #sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}

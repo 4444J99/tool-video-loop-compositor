@@ -37,13 +37,15 @@ from simvltanea.browser.browser_lab import LAB_FILES, lab_files
 
 HERE = Path(__file__).resolve().parent
 STUDIO_TITLE = 'SIMVLTANEA studio: loops on their own clocks'
+# The one line a first-time visitor reads: README.md's own description, verbatim (a test holds them equal).
+WELCOME_LINE = 'Reusable software for independently clocked simultaneous audiovisual compositions.'
 STUDIO_FILES = ('shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', *LAB_FILES)
 
 STYLE = '''
 :root{color-scheme:dark;--bg:#0a0a0b;--fg:rgba(255,255,255,.88);--dim:rgba(255,255,255,.55);
---glass:rgba(20,20,23,.52);--edge:rgba(255,255,255,.09);--ease:cubic-bezier(.2,.7,.2,1)}
+--glass:rgba(20,20,23,.74);--edge:rgba(255,255,255,.09);--ease:cubic-bezier(.2,.7,.2,1)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);
 font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
@@ -106,6 +108,7 @@ border:1.5px solid rgba(255,255,255,.7);animation:pulse 2.4s var(--ease) infinit
 background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
 #start svg{width:34px;height:34px}
 .held #start{display:inline-flex}
+.welcoming #start{display:none}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,6px);
 max-width:min(92vw,32rem);padding:10px 16px;border-radius:14px;background:var(--glass);border:1px solid var(--edge);
 -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);text-align:center;font-size:14px;opacity:0;
@@ -139,6 +142,30 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #fx-curve{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
 font:inherit;padding:7px;width:100%;margin-top:4px}
 #fx-reset{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#first-screen{position:fixed;z-index:3;left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top));
+width:min(24rem,calc(100vw - 28px));max-height:calc(100vh - 120px);overflow:auto;display:flex;flex-direction:column;gap:10px}
+#welcome{position:relative;padding:16px 18px 14px;border-radius:18px;
+background:rgba(12,12,14,.9);border:1px solid var(--edge);box-shadow:0 20px 60px rgba(0,0,0,.5);
+-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px)}
+#welcome-line{margin:0 34px 12px 0;color:#fff;font-size:16px;line-height:1.4}
+#welcome-keys{display:grid;grid-template-columns:1fr auto;gap:6px 14px;margin:0 0 14px;font-size:14px}
+#welcome-keys dt{color:var(--fg)}
+#welcome-keys dd{margin:0;text-align:right;white-space:nowrap}
+kbd{font:600 12px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;padding:3px 6px;border-radius:6px;
+border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.08)}
+.welcome-actions{display:flex;flex-wrap:wrap;gap:8px}
+.welcome-actions button{width:auto;padding:0 16px;border:1px solid rgba(255,255,255,.5);font-weight:500;color:#fff}
+#welcome-play{background:#fff;color:#0a0a0b;border-color:#fff}
+#welcome-play:hover{background:#e6e6e6;color:#0a0a0b}
+#welcome-note{margin:10px 0 0;font-size:13px;color:rgba(255,255,255,.74)}
+#welcome-close{position:absolute;top:6px;right:6px;font-size:22px;line-height:1}
+@media (max-width:900px){#first-screen{left:50%;transform:translateX(-50%);top:calc(76px + env(safe-area-inset-top))}}
+@media (max-height:760px) and (max-width:900px),(max-height:620px){.noticed #welcome-keys{display:none}}
+@media (max-height:520px){#first-screen{left:calc(14px + env(safe-area-inset-left));transform:none;top:calc(76px + env(safe-area-inset-top));
+width:min(48rem,calc(100vw - 28px));max-height:calc(100vh - 160px);flex-direction:row;align-items:flex-start}
+#first-screen>*{flex:1 1 0;min-width:0}#welcome{padding:12px 14px}#welcome-keys,#welcome-note{display:none}
+#welcome-line{font-size:14px;margin-bottom:10px}.welcome-actions button{height:40px;padding:0 12px}#safety{font-size:12px}}
+@media (hover:none) and (pointer:coarse){#welcome-keys dd{display:none}}
 #compositions{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,26rem);max-height:82vh;overflow:auto;
 box-shadow:0 20px 60px rgba(0,0,0,.5)}
@@ -163,15 +190,13 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #families button[aria-checked=false]{display:none}
 #sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
 #sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
-#safety{position:fixed;z-index:3;left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top));
-width:min(calc(100vw - 28px),21rem);margin:0;padding:12px 14px;border-radius:14px;background:rgba(16,16,18,.88);
+#safety{margin:0;padding:12px 14px;border-radius:14px;background:rgba(16,16,18,.88);
 border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);font-size:13px}
 #safety h2{font-size:14px;margin:0 0 4px}.safety-text{margin:0 0 10px}
 .safety-row{display:flex;gap:6px;flex-wrap:wrap}
 .safety-row button,#about-calm{width:auto;padding:0 14px;border:1px solid var(--edge)}
 #calm[aria-pressed=true],#about-calm[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
 .calm [data-sound=locked] #speaker::after,.calm #speaker::after{animation:none}
-@media (max-width:820px){#safety{top:calc(70px + env(safe-area-inset-top));width:auto;right:calc(14px + env(safe-area-inset-right))}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -227,6 +252,30 @@ INDEX_HTML = '''<!doctype html>
 <div id="preview" aria-hidden="true"></div>
 <div id="ghost" aria-hidden="true"></div>
 </div>
+<div id="first-screen">
+<section id="welcome" aria-labelledby="welcome-line">
+<p id="welcome-line">''' + WELCOME_LINE + '''</p>
+<dl id="welcome-keys" aria-label="Controls that matter">
+<dt>Shuffle</dt><dd><kbd>R</kbd></dd>
+<dt>Fewer or more panels</dt><dd><kbd>← →</kbd></dd>
+<dt>Sound on or off</dt><dd><kbd>M</kbd></dd>
+<dt>Every key</dt><dd><kbd>?</kbd></dd>
+</dl>
+<div class="welcome-actions">
+<button id="welcome-play" type="button">Play with sound</button>
+<button id="welcome-own" type="button" aria-describedby="welcome-note">Use your own videos</button>
+</div>
+<p id="welcome-note">Pick or drop video files. They never leave this device.</p>
+<button id="welcome-close" type="button" aria-label="Close welcome">×</button>
+</section>
+<aside id="safety" aria-labelledby="safety-title">
+<h2 id="safety-title">Flashing</h2>
+<div class="safety-text">Several fast loops at once can flash. This page measures the picture and softens it to stay under three
+flashes a second. Calm mode makes no automatic changes, crossfades slowly and allows at most one.</div>
+<div class="safety-row"><button id="calm" type="button" aria-pressed="false" aria-keyshortcuts="C">Calm mode</button>
+<button id="safety-ok" type="button">OK</button></div>
+</aside>
+</div>
 <button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
 <div id="bar" role="toolbar" aria-label="Controls">
 <button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
@@ -262,13 +311,6 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
-<aside id="safety" aria-labelledby="safety-title">
-<h2 id="safety-title">Flashing</h2>
-<div class="safety-text">Several fast loops at once can flash. This page measures the picture and softens it to stay under three
-flashes a second. Calm mode makes no automatic changes, crossfades slowly and allows at most one.</div>
-<div class="safety-row"><button id="calm" type="button" aria-pressed="false" aria-keyshortcuts="C">Calm mode</button>
-<button id="safety-ok" type="button">OK</button></div>
-</aside>
 <dialog id="filter-settings" aria-labelledby="filter-title">
 <header><h2 id="filter-title">Clip filters</h2><button id="fx-close" type="button" aria-label="Close filter settings">×</button></header>
 <p>Each clip rises and recedes on its own. Set any effect to zero to bypass it.</p>

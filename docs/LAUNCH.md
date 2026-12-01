@@ -32,6 +32,10 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Continuous playback, boomerang loops and evolving sound](#continuous-playback) | Proven by tests; a check remains that only the owner can make |
 | [Choose which clips play: gravity and play modes](#play-modes) | Proven by tests |
 | [Save and reopen what was played](#session-playlists) | Proven by tests |
+| [Save, name, reopen and share a composition by link](#compositions) | Proven by tests |
+| [Viewer safety: flash limits and a calm mode](#viewer-safety) | Proven by tests |
+| [End-to-end tests against the built Studio](#studio-end-to-end) | Proven by tests |
+| [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start) | Proven by tests; a check remains that only the owner can make |
 | [Light, colour-correct, browser-playable proxies](#proxies) | Proven by tests |
 | [An installed command with a version, a prerequisite check and one-line errors](#cli-doctor) | Proven by tests |
 | [Export Live Photos safely at album scale](#safe-export) | Proven by tests; a check remains that only the owner can make |
@@ -64,16 +68,18 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Clips play with sound, checked with four panels at once
 
-- **Asked in:** [#166](https://github.com/4444J99/tool-video-loop-compositor/issues/166), [#167](https://github.com/4444J99/tool-video-loop-compositor/issues/167), [#184](https://github.com/4444J99/tool-video-loop-compositor/issues/184)
-- **Ask:** Every panel is heard, and the check plays four panels at once.
+- **Asked in:** [#166](https://github.com/4444J99/tool-video-loop-compositor/issues/166), [#167](https://github.com/4444J99/tool-video-loop-compositor/issues/167), [#185](https://github.com/4444J99/tool-video-loop-compositor/issues/185), [#184](https://github.com/4444J99/tool-video-loop-compositor/issues/184)
+- **Ask:** Every panel is heard and mixed sensibly (per-panel volume, loudness matching), and the check plays four panels at once.
 - **Status:** Proven by tests; a check remains that only the owner can make
-- **Guide:** [docs/authoring/OWN_LIBRARY.md](authoring/OWN_LIBRARY.md)
+- **Guide:** [docs/authoring/OWN_LIBRARY.md](authoring/OWN_LIBRARY.md), [docs/architecture/AUDIO_ARCHITECTURE.md](architecture/AUDIO_ARCHITECTURE.md)
 - **Proof:**
   - `tools/verification/test_verify_library_playback.py::LibraryPlaybackCheckTests::test_four_fixture_panels_play_and_each_is_heard`
   - `tools/verification/test_verify_library_playback.py::LibraryPlaybackCheckTests::test_silent_clips_fail_the_sound_check`
   - `tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests::test_four_panels_play_with_audio_from_every_panel`
   - `tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests::test_a_clip_without_audio_is_reported_silent`
   - `src/simvltanea/browser/test_browser_live_audio.py`
+  - `src/simvltanea/browser/test_browser_studio_sound.py::LoudnessMatchTests`
+  - `src/simvltanea/browser/test_browser_studio_sound.py::FourPanelSoundTests`
 - **Run it:**
   - `python3 -m tools.verification.verify_library_playback`
 - **Only the owner:** Listen. The checks read the Web Audio graph in a muted headless Chromium; nothing is played through a speaker. An audible review of four panels on real footage is the owner's.
@@ -234,14 +240,16 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Choose which clips play: gravity and play modes
 
-- **Asked in:** [#66](https://github.com/4444J99/tool-video-loop-compositor/issues/66)
-- **Ask:** Stickiness between related clips, presets as data, the same seed giving the same bytes.
+- **Asked in:** [#66](https://github.com/4444J99/tool-video-loop-compositor/issues/66), [#174](https://github.com/4444J99/tool-video-loop-compositor/issues/174), [#175](https://github.com/4444J99/tool-video-loop-compositor/issues/175)
+- **Ask:** Stickiness between related clips, presets as data, the same seed giving the same bytes at every library edge, and a worked example for every mode.
 - **Status:** Proven by tests
 - **Guide:** [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md), [docs/architecture/GRAVITY.md](architecture/GRAVITY.md)
 - **Proof:**
   - `src/simvltanea/authoring/test_play_modes.py`
   - `src/simvltanea/authoring/test_gravity_scheduler.py`
   - `tools/media/test_play_state.py`
+  - `src/simvltanea/authoring/test_play_mode_edges.py`
+  - `tools/media/test_play_examples_doc.py`
 
 <a id="session-playlists"></a>
 
@@ -254,6 +262,54 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Proof:**
   - `src/simvltanea/authoring/test_play_session.py`
   - `tools/media/test_play_session_cli.py`
+
+<a id="compositions"></a>
+
+### Save, name, reopen and share a composition by link
+
+- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186)
+- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests`
+  - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests`
+
+<a id="viewer-safety"></a>
+
+### Viewer safety: flash limits and a calm mode
+
+- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198)
+- **Ask:** Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/VIEWER_SAFETY.md](authoring/VIEWER_SAFETY.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_safety.py::FlashMeterTests`
+  - `src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests`
+  - `src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests`
+
+<a id="studio-end-to-end"></a>
+
+### End-to-end tests against the built Studio
+
+- **Asked in:** [#189](https://github.com/4444J99/tool-video-loop-compositor/issues/189)
+- **Ask:** A headless browser walks the built Studio from first load to playing, in the gate.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Proof:**
+  - `tests/test_studio_e2e.py::StudioEndToEndTests`
+
+<a id="quick-start"></a>
+
+### A new person playing their own clips in ten minutes on Mac or Windows
+
+- **Asked in:** [#181](https://github.com/4444J99/tool-video-loop-compositor/issues/181)
+- **Ask:** One guide takes a newcomer from nothing to their own clips playing, on either system.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/QUICK_START.md](authoring/QUICK_START.md)
+- **Proof:**
+  - `tests/test_quick_start.py::QuickStartTests`
+- **Only the owner:** Hand the quick start to someone new, on a Mac and on a Windows PC, and time it; the test runs every command in the guide but cannot time a person.
 
 ## Clips, privacy and the command line
 
@@ -343,13 +399,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 These asks have their own open issues; each records its proof when it closes.
 
-- [#174](https://github.com/4444J99/tool-video-loop-compositor/issues/174): Docs: how each play mode chooses clips, with worked examples
-- [#175](https://github.com/4444J99/tool-video-loop-compositor/issues/175): Play modes: seeded, repeatable selection with tests for every mode
 - [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180): Speed on a large library: measure start-up and clip switching, and hold a budget
-- [#181](https://github.com/4444J99/tool-video-loop-compositor/issues/181): Quick start: a new person playing their own library in ten minutes on Mac or Windows
-- [#185](https://github.com/4444J99/tool-video-loop-compositor/issues/185): Sound: every panel audible, mixed sensibly, with a four-panel check that runs headless
-- [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186): Compositions: save, name, reopen and share an arrangement by link
 - [#187](https://github.com/4444J99/tool-video-loop-compositor/issues/187): Record a composition: export what is playing as one video with sound
 - [#188](https://github.com/4444J99/tool-video-loop-compositor/issues/188): First minute: a landing state that shows what this is and gets a new person playing
-- [#189](https://github.com/4444J99/tool-video-loop-compositor/issues/189): End-to-end tests against the built Studio in a headless browser, run in the gate
 - [#190](https://github.com/4444J99/tool-video-loop-compositor/issues/190): Clocking: tempo relationships between loops (ratios, phase, drift) as a composable control

@@ -125,8 +125,11 @@ the list the Studio shows.
 | N or . | Next clip in the chosen panel |
 | P or , | Previous clip in the chosen panel |
 | X | Mute or unmute the chosen panel |
+| J K | Chosen panel quieter or louder |
 | M | All sound on or off |
+| S | Save, open or share this composition |
 | F | Full screen |
+| C | Calm mode on or off |
 | ? | Show or hide these keys |
 | Esc | Close this list |
 

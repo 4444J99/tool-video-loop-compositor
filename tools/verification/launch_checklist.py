@@ -87,8 +87,9 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="four-panels-sound",
             title="Clips play with sound, checked with four panels at once",
-            sources=("#166", "#167", "#184"),
-            asked="Every panel is heard, and the check plays four panels at once.",
+            sources=("#166", "#167", "#185", "#184"),
+            asked="Every panel is heard and mixed sensibly (per-panel volume, loudness matching), and the check "
+                  "plays four panels at once.",
             status="proven-owner-check",
             proofs=(
                 "tools/verification/test_verify_library_playback.py::LibraryPlaybackCheckTests::"
@@ -100,8 +101,10 @@ GROUPS: tuple[Group, ...] = (
                 "tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests::"
                 "test_a_clip_without_audio_is_reported_silent",
                 "src/simvltanea/browser/test_browser_live_audio.py",
+                "src/simvltanea/browser/test_browser_studio_sound.py::LoudnessMatchTests",
+                "src/simvltanea/browser/test_browser_studio_sound.py::FourPanelSoundTests",
             ),
-            guides=("docs/authoring/OWN_LIBRARY.md",),
+            guides=("docs/authoring/OWN_LIBRARY.md", "docs/architecture/AUDIO_ARCHITECTURE.md"),
             commands=("python3 -m tools.verification.verify_library_playback",),
             owner="Listen. The checks read the Web Audio graph in a muted headless Chromium; nothing is played "
                   "through a speaker. An audible review of four panels on real footage is the owner's.",
@@ -272,13 +275,16 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="play-modes",
             title="Choose which clips play: gravity and play modes",
-            sources=("#66",),
-            asked="Stickiness between related clips, presets as data, the same seed giving the same bytes.",
+            sources=("#66", "#174", "#175"),
+            asked="Stickiness between related clips, presets as data, the same seed giving the same bytes at every "
+                  "library edge, and a worked example for every mode.",
             status="proven",
             proofs=(
                 "src/simvltanea/authoring/test_play_modes.py",
                 "src/simvltanea/authoring/test_gravity_scheduler.py",
                 "tools/media/test_play_state.py",
+                "src/simvltanea/authoring/test_play_mode_edges.py",
+                "tools/media/test_play_examples_doc.py",
             ),
             guides=("docs/architecture/PLAY_MODES.md", "docs/architecture/GRAVITY.md"),
         ),
@@ -294,6 +300,51 @@ GROUPS: tuple[Group, ...] = (
                 "tools/media/test_play_session_cli.py",
             ),
             guides=("docs/authoring/SESSION_PLAYLISTS.md",),
+        ),
+        Ask(
+            key="compositions",
+            title="Save, name, reopen and share a composition by link",
+            sources=("#186",),
+            asked="An arrangement can be saved under a name, reopened, and shared as a link.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests",
+                "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests",
+            ),
+            guides=("docs/authoring/STUDIO_COMPOSITIONS.md",),
+        ),
+        Ask(
+            key="viewer-safety",
+            title="Viewer safety: flash limits and a calm mode",
+            sources=("#198",),
+            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_safety.py::FlashMeterTests",
+                "src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests",
+                "src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests",
+            ),
+            guides=("docs/authoring/VIEWER_SAFETY.md",),
+        ),
+        Ask(
+            key="studio-end-to-end",
+            title="End-to-end tests against the built Studio",
+            sources=("#189",),
+            asked="A headless browser walks the built Studio from first load to playing, in the gate.",
+            status="proven",
+            proofs=("tests/test_studio_e2e.py::StudioEndToEndTests",),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+        ),
+        Ask(
+            key="quick-start",
+            title="A new person playing their own clips in ten minutes on Mac or Windows",
+            sources=("#181",),
+            asked="One guide takes a newcomer from nothing to their own clips playing, on either system.",
+            status="proven-owner-check",
+            proofs=("tests/test_quick_start.py::QuickStartTests",),
+            guides=("docs/authoring/QUICK_START.md",),
+            owner="Hand the quick start to someone new, on a Mac and on a Windows PC, and time it; the test "
+                  "runs every command in the guide but cannot time a person.",
         ),
     )),
     Group("Clips, privacy and the command line", (
@@ -392,15 +443,9 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
 )
 
 IN_FLIGHT: tuple[tuple[str, str], ...] = (
-    ("#174", "Docs: how each play mode chooses clips, with worked examples"),
-    ("#175", "Play modes: seeded, repeatable selection with tests for every mode"),
     ("#180", "Speed on a large library: measure start-up and clip switching, and hold a budget"),
-    ("#181", "Quick start: a new person playing their own library in ten minutes on Mac or Windows"),
-    ("#185", "Sound: every panel audible, mixed sensibly, with a four-panel check that runs headless"),
-    ("#186", "Compositions: save, name, reopen and share an arrangement by link"),
     ("#187", "Record a composition: export what is playing as one video with sound"),
     ("#188", "First minute: a landing state that shows what this is and gets a new person playing"),
-    ("#189", "End-to-end tests against the built Studio in a headless browser, run in the gate"),
     ("#190", "Clocking: tempo relationships between loops (ratios, phase, drift) as a composable control"),
 )
 

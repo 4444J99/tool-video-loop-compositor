@@ -130,6 +130,7 @@ the runtime error state; they are never represented as successful silent audio.
 
 The Studio ([`browser.live.js`](../../src/simvltanea/browser/browser.live.js),
 [`browser.audio.js`](../../src/simvltanea/browser/browser.audio.js),
+[`browser.mix.js`](../../src/simvltanea/browser/browser.mix.js),
 [`browser.studio.js`](../../src/simvltanea/browser/browser.studio.js)) gives every
 panel its own Web Audio chain:
 
@@ -148,6 +149,8 @@ Each panel's gain is the product of:
 | Panel mute | visitor: X key | 0 or 1 |
 | Loudness match | the clip's manifest `lufs_integrated` and `peak_dbfs` | −24 dB to +12 dB |
 | Presence | the filter's rise and fall, when filters are on | 0 to 1 |
+| Ducking | the other panels' loudness envelopes, when the panels listen to each other | −12 dB to 0 dB |
+| Crossfade weight | equal-power, during a clip change | 0 to 1 |
 
 Loudness matching (`SimvltaneaLiveAudio.loudnessGain`) turns each clip toward
 −20 LUFS: a cut of at most 24 dB, a boost of at most 12 dB, and never a boost
@@ -165,6 +168,41 @@ No audio context exists until the first click, tap or key press. Every video
 stays muted before it, and the context is created and resumed on that gesture,
 which is the browser's autoplay rule. A suspended context is resumed by the next
 gesture; a failure to start shows “Tap the speaker to enable sound”.
+
+#### Panels that listen to each other
+
+[`browser.mix.js`](../../src/simvltanea/browser/browser.mix.js) shapes the mix
+from the per-clip loudness envelopes in the manifest (`rms_envelope` at
+`envelope_hz` 10). It is off by default. The composition's `interaction`
+(0 to 100, link `?listen=`, the “Listen to each other” slider under Filter
+settings) sets how strongly the panels interact.
+
+- **Level.** A panel's level at a moment is its envelope sample in dBFS plus its
+  loudness match, so clips recorded far apart compare on one scale. The envelope
+  wraps as the clip loops. A muted or resting panel takes no part, and neither
+  does a clip without sound or without an envelope. A panel below −60 dB never
+  makes another yield.
+- **Ducking.** Each panel yields to the loudest other panel standing above it:
+  `interaction / 100 × 12 dB × min(1, excess / 12 dB)`. At 100, a panel 12 dB
+  or more under another yields 12 dB; at 50 it yields half that.
+- **Movement.** The yield takes hold with a 0.08 s attack and lets go with a
+  0.6 s release. A panel that takes the lead (above every other) comes back at
+  the attack speed, so a peak is never held down by its own earlier yield.
+- **Crossfades.** At a clip change the outgoing and incoming sound cross with
+  equal power (cos and sin of the fade's progress), so the summed power stays
+  level through the change instead of dipping at the midpoint. This applies with
+  or without interaction; the picture still fades as before.
+- **Export.** With interaction above 0, the export computes the same ducking
+  over its own timeline (each loop's segments, whose starting phase the seed
+  sets) and ramps each panel's gain through the points at 10 Hz. The live
+  follower and the export track give the same gains for the same input.
+
+Everything is a pure function of the envelopes, the segments and the strength:
+no clock, no randomness. The same composition and seed give the same ducking,
+to the bit. [`test_browser_mix.py`](../../src/simvltanea/browser/test_browser_mix.py)
+proves the rule on synthetic envelopes in Node, the export's scheduled ramps, the
+composition field, and, in headless Chromium, a quiet steady panel yielding
+while a bursting panel peaks.
 
 [`test_browser_studio_sound.py`](../../src/simvltanea/browser/test_browser_studio_sound.py)
 plays four library clips recorded 18 dB apart in headless Chromium. It checks

@@ -59,9 +59,10 @@ The card shares one top-left column with the flashing notice, which sits
 below it. On screens up to 900 pixels wide the column is centred below the top
 controls. On touch screens, and on screens up to 600 pixels wide, it sits at
 the top, above the bottom dock. When both
-show on a short narrow screen, the card drops its key list. On short landscape
-screens the two sit side by side and the card also drops its privacy note,
-which the **?** overlay keeps. Neither overlaps the control bar or the top
+show on a short narrow screen, the card drops its key list. When both show on
+a screen up to 600 pixels wide and 900 tall, it also drops its privacy note,
+which the **?** overlay keeps. On short landscape screens the two sit side by
+side and the card drops that note too. Neither overlaps the control bar or the top
 controls, and the page never scrolls. Its text
 keeps at least 4.5:1 contrast over a white or a black picture. The control
 bar's icons keep at least 3:1. The card has no motion, so reduced motion
@@ -86,11 +87,13 @@ pixels wide or less, both rows move into one dock at the bottom; see
 | Speaker | M | Three states: tap for sound, sound on, muted by you |
 | Volume | none | Master level; appears when the speaker is hovered or focused, and always shows on a touch screen |
 | Add yours | none | Opens the file picker for your own videos |
+| Your library | O; Esc closes | Plays a folder or files of your own clips, read in this browser; see [Your own library](#your-own-library) |
 | ∞ Hold changes | H | Holds the current loops, or lets the field evolve again |
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file, and opens the [starting points](STARTING_POINTS.md); see [Studio compositions](STUDIO_COMPOSITIONS.md) |
+| ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one WebM file (see [Export a video](#export-a-video)) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
 | Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
@@ -198,6 +201,79 @@ and quiet granular ticks. Each voice is scheduled on its loop's clock, so it
 repeats with the picture. Web Audio produces the voices, which feed the
 runtime's per-loop pan and gain.
 
+## Export a video
+
+The ⤓ button, or V, opens the export dialog. It renders the composition on
+screen, with its mixed sound, into one WebM file on this device. Nothing is
+uploaded and the page keeps playing while it works.
+
+| Setting | Choices |
+| --- | --- |
+| Length | 1 to 300 whole seconds (default 30) |
+| Shape | Landscape or portrait; the dialog opens on the screen's shape |
+| Size | 360p, 720p or 1080p at 16:9 (640 × 360 to 1920 × 1080, or the portrait sizes) |
+
+A progress bar and a line of status follow the render: the sound first, then
+"Frame n of total (p%)", then the file. Cancel stops it. When it finishes, a
+**Save** link offers `simvltanea-<seed>-<width>x<height>-<seconds>s.webm` and
+its size. Closing the dialog does not stop an export; reopening it shows the
+progress again.
+
+The export renders the composition rather than recording the screen:
+
+- The studio compiles a plan for the chosen length with `compiler.js`, from the
+  panels on screen, their layout family and the composition's seed. The seed
+  sets each loop's starting phase (a whole frame within the loop) and the
+  strips' slice windows.
+- **Picture.** For every frame at 24 fps, each panel's video is seeked to the
+  plan's time and drawn into its cell with the cell's fit, focal point, slice
+  window and lateral jitter. Cells are painted in layout order with the same
+  bleed and rounded corners as live playback (`rasterLayout`), so a layout
+  file's presentation carries into the file. Built-in loops are drawn directly from their
+  drawings at that time; the in-page recordings are not used. Frames are
+  encoded as VP8 (VP9 where VP8 is missing) with WebCodecs, with a key frame
+  every two seconds.
+- **Sound.** Each panel's own audio plays for exactly the plan's spans in an
+  `OfflineAudioContext`, at about 1/√N per loop, panned by panel position in
+  landscape and centred in portrait. Built-in loops schedule their generated
+  voices instead. The sound is rendered from a short lead-in before the start
+  and that lead-in is cut, so a voice that began before a loop's starting phase
+  is already sounding in the first second. A panel muted with X stays silent, and each panel keeps its
+  own level (J, K) and its clip's loudness match. The mix passes through the
+  same master bus as live playback, at the volume slider's level. The result is
+  encoded as 48 kHz stereo Opus.
+- **File.** Both streams are written into a WebM file by `browser.export.js`,
+  with cues for seeking and no clock, random identifier or library version.
+
+The same composition and seed give the same file, byte for byte, in the same
+browser: nothing in the chain reads the clock or a random source, and every
+mixing node in the offline sound sums at most two inputs, whose floating-point
+sum does not depend on order. A different browser or version may encode
+different bytes. The clip presence filters (ƒx) and the evolving field are
+live behaviour and are not part of the export: each panel keeps its clip for
+the whole length. Calm mode and the flash guard also act only on live playback
+(see [Viewer safety](VIEWER_SAFETY.md)).
+
+A browser that lacks a piece is told which, in one sentence, and the Export
+button stays disabled: `VideoEncoder`, `VideoFrame`, `AudioEncoder`,
+`AudioData`, `OfflineAudioContext`, a VP8 or VP9 encoder for the chosen size,
+or an Opus encoder. Current Chrome, Edge and Firefox can export. Loops so short
+that the plan would need more than 1,024 spans per panel are refused with a
+request for a shorter length. `SimvltaneaStudio.exportComposition({seconds,
+width, height})` runs the same export from script and resolves to the blob,
+its name and its SHA-256.
+
+`src/simvltanea/browser/test_browser_export.py` checks the pure helpers under
+Node (limits, seeded phases, plan sampling, cell framing with the live bleed
+and corners, panning, voices sounding at the starting phase, the summing ladder
+and the WebM writer's structure). A dropped layout file with rounded, bleeding
+cells also exports. It then exports headless at 160 × 90,
+90 × 160 and 640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus
+at the requested size, length and frame count, with audible sound. The same
+seed must give the same bytes in the same page and after a reload. The dialog
+must show progress and offer the file, Cancel must stop an export, and a
+browser without WebCodecs must be told so.
+
 ## Built-in loops
 
 Twelve canvas drawings (drift, bands, sweep, grain, tide, lattice, orbit, bloom,
@@ -297,6 +373,64 @@ optional `library/` from its own origin. Built-in loops, library clips, and your
 own videos play from local `blob:` URLs. The page uses no analytics, fonts,
 CDNs, or other network requests. Its one typeface is the system UI stack.
 
+## Your own library
+
+**Your library** (the folder icon in the top corner, or O) plays a folder of
+your own clips with nothing installed and nothing uploaded. Choose a folder,
+choose files, or drop a folder anywhere on the page. Subfolders are included.
+The clips then replace the built-in loops or the public library and play
+exactly as library clips do.
+
+When you choose, the page:
+
+1. Lists the video files (`.mp4`, `.m4v`, `.mov`, `.qt`, `.webm`, `.mkv`),
+   sorted by their path inside the folder. Hidden files and folders, such as
+   `.DS_Store`, `._clip.mov` and `__MACOSX`, are skipped. Empty files, files
+   over 1024 MiB, and files beyond the first 5,000 are left out, and the
+   dialog says how many and why.
+2. Names each clip by the first 12 hex digits of a SHA-256 over its relative
+   path, size and modification time. Naming reads none of the media, so the
+   same file has the same name on every visit.
+3. Loads each clip once into a muted video, without reading the whole file.
+   This records its picture size and duration and draws a small thumbnail
+   from early in the clip. A clip this browser cannot decode is refused by
+   name.
+4. Builds the library's manifest (`simvltanea.local-library/1`). Durations are
+   floored to whole frames at 24 fps. A clip shorter than a quarter of a
+   second or longer than six hours is refused. The same files give the same
+   manifest bytes, whatever order the browser lists them in.
+
+The dialog lists every clip with its thumbnail, path and duration. The clips
+on screen are outlined.
+
+A clip is read in full only when a panel first needs it. It is then hashed
+once and checked like a dropped video: container, codec and a decoded frame. A
+clip with the same bytes as another one already playing is left out, and its
+panel gets a different clip. Shuffle, the panel keys, the panel count, the
+layouts, hold and evolve, the filters and their settings, sound and the
+per-panel mutes all work as with the public library. Loop direction (↔) needs
+prepared boomerang variants, which only a published library has, so your own
+clips play forward and the button stays hidden.
+
+The clips stay on this device, so a composition of them cannot be saved or
+shared, and the address carries no `&mix=`.
+
+### Remembering the choice
+
+What the page can remember depends on the browser:
+
+| Browser | What is remembered | Next visit |
+| --- | --- | --- |
+| Chrome, Edge | The folder or files themselves, plus each clip's thumbnail and duration | The library reopens by itself when the browser still allows reading it (for example after **Allow on every visit**). Otherwise **Reopen** asks once |
+| Safari, Firefox | Which folder was chosen and how many clips it held, plus each clip's thumbnail and duration | These browsers do not let a page reopen a folder. The dialog says so: choose the same folder again, and it opens without probing the clips again |
+| A private window, or site data blocked | Nothing | The dialog says the folder must be chosen again |
+
+An address that names a composition (`?seed=`, `&mix=`, `?gen=1`) keeps that
+composition. A remembered library is then only offered, never opened by
+itself. **Forget** deletes the remembered choice and every remembered
+thumbnail and duration. Everything is kept in this site's IndexedDB
+(`simvltanea-local-library`) and is never sent anywhere.
+
 ## Your own videos
 
 Drop video files anywhere on the page, or use the add-yours icon. They replace
@@ -355,7 +489,8 @@ gesture it presents that same plan as plan v2 `spatial_loops`, with
 `lab.html`, `lab_model.js`, `lab_engine.js`, `lab_ui.js`, `lab_audio.js`,
 `lab_compiler.js`, and `lab_layouts.js`. It
 refuses a directory that holds anything else, and staging twice yields
-identical bytes.
+identical bytes. `studio.js` is `browser.export.js` followed by
+`browser.studio.js`, so the export engine is present before the studio starts.
 
 The **Effects Lab** link opens an editing workspace for spatial panels with
 overlapping visual layers, swept comb and pass filters, and independently evolving sound
@@ -379,6 +514,11 @@ subpath in headless Chrome. It proves the following:
 - a panel tap rerolls only that panel;
 - the picker and a drop replace the loops;
 - refusals (ProRes, over the cap, a duplicate) show a toast;
+- a chosen folder becomes your library, with thumbnails and durations, and
+  plays with every play-mode control
+  (`test_browser_studio_own_library.py`, which also covers remembering with and
+  without folder handles, a dropped folder, chosen files, and the reading and
+  manifest helpers under Node);
 - reduced motion starts paused;
 - the control bar fits from 360 pixels to 1440;
 - nothing is requested beyond the staged files and the library manifest.

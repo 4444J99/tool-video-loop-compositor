@@ -68,7 +68,8 @@ address overrides both. It is not part of a saved or shared composition.
 
 The first screen shows a short warning that fast loops can flash, with the
 **Calm mode** switch beside it and **OK** to dismiss it. Dismissing it is
-remembered in this browser. The same switch is in the **?** panel, and **C**
+remembered in this browser. A press anywhere else puts it away for this visit
+only, so it never covers a panel. The same switch is in the **?** panel, and **C**
 turns calm mode on or off at any time.
 
 ## What the tests prove

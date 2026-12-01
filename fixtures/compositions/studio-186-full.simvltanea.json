@@ -1,0 +1,27 @@
+{
+  "format": "simvltanea.composition/1",
+  "name": "Night window",
+  "seed": 4242,
+  "roll": 2,
+  "mix": "s5.3.11",
+  "builtin": true,
+  "seconds": 90,
+  "loop": "forward",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 2.5,
+    "curve": "smooth",
+    "tail": 0.3,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 35,
+  "muted_panels": [
+    1,
+    3
+  ]
+}

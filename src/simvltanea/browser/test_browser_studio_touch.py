@@ -312,9 +312,9 @@ class TouchStudioTests(unittest.TestCase):
                                                             'Hold a panel', 'Swipe up or down'])
                 # Upright, the gestures fit beside the flashing notice; a phone on its side keeps only the essentials.
                 self.assertEqual(geometry['welcomeTouchShown'], size != PHONE_TURNED, name)
+                # Closing the card is a press outside the flashing notice, which puts both away for this visit.
                 page.tap('#welcome-close')
                 self.assertFalse(self.snapshot(page)['welcome'])
-                page.tap('#safety-ok')
                 wait_for(page, "document.querySelector('#safety').hidden")
                 self.check_reach(page, name + ' without the cards')
 

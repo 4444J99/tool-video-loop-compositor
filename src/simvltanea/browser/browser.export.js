@@ -1,0 +1,606 @@
+/* SIMVLTANEA studio export: the composition on screen, rendered to one WebM file with its mixed sound.
+ *
+ * A classic script without dependencies. browser_studio.stage_studio prepends it to studio.js, so the
+ * page gets globalThis.SimvltaneaExport before the studio controller runs; Node tests require() it for
+ * the pure helpers (request checks, plan sampling, cell framing, the WebM writer).
+ *
+ * The export never records the screen. It renders a compiled plan (browser.compiler.js) frame by frame:
+ *   - picture: for every output frame and every track, the plan's span gives the source and its time;
+ *     each video is seeked to that time and drawn into its cell with the cell's fit, focal point,
+ *     slice window and lateral overscan, on a software 2D canvas; built-in drawings are drawn directly
+ *     at that time. Each canvas frame is encoded with WebCodecs (VP8, else VP9).
+ *   - sound: an OfflineAudioContext plays each track's decoded audio for exactly the plan's spans
+ *     (built-in loops schedule their generated voices instead), at each panel's level and pan, through the studio's master bus (compressor, soft clip and peak guard). The rendered
+ *     buffer is encoded with WebCodecs Opus.
+ *   - file: both streams are written into a WebM (Matroska) file here, with no clock, random id or
+ *     library version in it.
+ * Nothing in that chain reads the wall clock or a random source, so the same plan, sources, size and
+ * length give the same bytes in the same browser. The studio compiles the plan from the composition and
+ * its seed (loop phases and slice windows), so the same composition and seed give the same cut.
+ *
+ * Where a browser lacks a piece (VideoEncoder, AudioEncoder, VideoFrame, AudioData, OfflineAudioContext,
+ * or a VP8/VP9 or Opus encoder for the chosen size), exportSupport says which, in one sentence.
+ */
+(function (root) {
+  'use strict';
+  const FPS = 24, SAMPLE_RATE = 48000, CHANNELS = 2;
+  const MIN_SECONDS = 1, MAX_SECONDS = 300, DEFAULT_SECONDS = 30;
+  const MIN_SIDE = 64, MAX_SIDE = 3840;
+  const KEYFRAME_SECONDS = 2;
+  // Short side of each offered size; the long side follows 16:9.
+  const SIZES = [360, 720, 1080];
+  const VIDEO_CODECS = [{config: 'vp8', matroska: 'V_VP8'}, {config: 'vp09.00.10.08', matroska: 'V_VP9'}];
+  const WRITING_APP = 'SIMVLTANEA studio export';
+
+  class ExportError extends Error {
+    constructor(message) { super(message); this.name = 'ExportError'; }
+  }
+
+  // ---- Pure helpers --------------------------------------------------------------------------
+
+  const fraction = value => {
+    if (typeof value === 'number') return value;
+    const [n, d = '1'] = String(value).split('/');
+    const result = Number(n) / Number(d);
+    if (!Number.isFinite(result)) throw new ExportError(`Not a number: ${value}`);
+    return result;
+  };
+
+  /* The width and height of an offered size: `short` pixels on the short side, 16:9, even sides. */
+  function sizeFor(orientation, short) {
+    const long = 2 * Math.round(short * 16 / 9 / 2);
+    return orientation === 'portrait' ? {width: short, height: long} : {width: long, height: short};
+  }
+  function sizeChoices(orientation) {
+    return SIZES.map(short => ({short, ...sizeFor(orientation, short),
+      label: `${short}p (${sizeFor(orientation, short).width} × ${sizeFor(orientation, short).height})`}));
+  }
+
+  /* Check an export request. Sides are even whole numbers in [64, 3840], the length whole seconds in
+   * [1, 300]. Returns the normalized request (with frames and orientation) or throws ExportError. */
+  function exportRequest({seconds, width, height} = {}) {
+    if (!Number.isInteger(seconds) || seconds < MIN_SECONDS || seconds > MAX_SECONDS)
+      throw new ExportError(`Choose a length of ${MIN_SECONDS} to ${MAX_SECONDS} whole seconds.`);
+    for (const [name, side] of [['width', width], ['height', height]]) {
+      if (!Number.isInteger(side) || side < MIN_SIDE || side > MAX_SIDE || side % 2)
+        throw new ExportError(`The ${name} must be an even number of pixels from ${MIN_SIDE} to ${MAX_SIDE}.`);
+    }
+    return {seconds, width, height, fps: FPS, frames: seconds * FPS,
+      orientation: height > width ? 'portrait' : 'landscape'};
+  }
+
+  /* mulberry32, as in the studio: the same seed gives the same phases everywhere. */
+  function seededRandom(seed) {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* Each loop's starting phase in the export, as a compiler offset "k/fps" with 0 <= k < the loop's
+   * whole frames: drawn from the seed in panel order, so a seed fixes how the clocks meet. */
+  function exportOffsets(seed, loopFrames, fps = FPS) {
+    const random = seededRandom((seed ^ 0x5eed0e1d) >>> 0);
+    return loopFrames.map(frames => {
+      if (!Number.isInteger(frames) || frames < 1) throw new ExportError('Every loop needs at least one whole frame.');
+      return `${Math.floor(random() * frames)}/${fps}`;
+    });
+  }
+
+  /* The span of `track` that is showing at `frame` (spans are in frame order and the first starts at 0). */
+  function spanAt(track, frame) {
+    const spans = track.spans;
+    let low = 0, high = spans.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (spans[middle].frame <= frame) low = middle; else high = middle - 1;
+    }
+    return spans[low];
+  }
+
+  /* What every track shows at output frame `frame`: its source, the source time in seconds and the
+   * slice window. A held span stays on its first source time. */
+  function sampleFrame(plan, frame) {
+    return plan.tracks.map(track => {
+      const span = spanAt(track, frame);
+      const elapsed = span.held ? 0 : (frame - span.frame) * fraction(span.rate) / plan.fps;
+      return {track: track.id, source: span.source, time: fraction(span.source_offset) + elapsed,
+        slice: span.slice_rect ? span.slice_rect.map(fraction) : null};
+    });
+  }
+
+  /* Each track's sound as playable segments in seconds: [start, end) of output time playing the source
+   * from `offset` at `rate`. Held spans are silent (the plan mutes a loop on hold). */
+  function trackSegments(plan, track) {
+    const segments = [];
+    track.spans.forEach((span, index) => {
+      const end = index + 1 < track.spans.length ? track.spans[index + 1].frame : plan.frames;
+      if (span.held || end <= span.frame) return;
+      segments.push({source: span.source, start: span.frame / plan.fps, end: end / plan.fps,
+        offset: fraction(span.source_offset), rate: fraction(span.rate)});
+    });
+    return segments;
+  }
+
+  /* Whole-pixel cell boxes for `layout` on a width x height canvas: edges are rounded once, so cells
+   * that share an edge in the layout share it in pixels and the canvas is covered without gaps. */
+  function cellBoxes(layout, width, height) {
+    return layout.cells.map(cell => {
+      const [x, y, w, h] = cell.rect.map(fraction);
+      const left = Math.round(x * width), top = Math.round(y * height);
+      return {loop: cell.loop, x: left, y: top, w: Math.round((x + w) * width) - left, h: Math.round((y + h) * height) - top};
+    });
+  }
+
+  const SIDE_CORNERS = {top: [0, 1], right: [1, 2], bottom: [2, 3], left: [3, 0]};
+  /* The cells as live playback paints them, in layout order (later cells over earlier ones): each whole-pixel
+   * box grown by its presentation bleed and the corner radii [top-left, top-right, bottom-right, bottom-left]
+   * that `raster` (browser.live.js rasterLayout at pixel ratio 1) gives it. Without a raster, plain boxes. */
+  function presentedCells(layout, width, height, raster = null) {
+    const boxes = cellBoxes(layout, width, height);
+    return layout.cells.map((cell, index) => {
+      const box = boxes[index], decided = raster && raster.cells[index];
+      if (!decided) return {cell, box, radii: [0, 0, 0, 0]};
+      const {top = 0, right = 0, bottom = 0, left = 0} = decided.grow || {};
+      const radii = [0, 0, 0, 0];
+      for (const side of decided.rounded || []) for (const corner of SIDE_CORNERS[side] || []) radii[corner] = decided.radius;
+      return {cell, radii, box: {loop: box.loop, x: box.x - left, y: box.y - top, w: box.w + left + right, h: box.h + top + bottom}};
+    });
+  }
+
+  /* Where a source of sourceWidth x sourceHeight lands for one cell, as the live studio places it
+   * (browser.live.js placeMedia): the slice window (default the whole frame) fitted to the cell's media
+   * target with the cell's fit and focal point. The target is the cell box, stretched along one axis by
+   * the presentation's lateral jitter when the cell has a lateral offset. Returns the drawImage arguments
+   * for the whole source ({x, y, w, h} in canvas pixels) and the window crop; the caller clips to the box. */
+  function placement(cell, box, layout, orientation, sourceWidth, sourceHeight, slice = null) {
+    const [sx, sy, sw, sh] = slice || [0, 0, 1, 1];
+    const fit = cell.fit === 'contain' ? 'contain' : 'cover';
+    const [fx, fy] = (cell.focal || ['1/2', '1/2']).map(fraction);
+    const target = {x: box.x, y: box.y, w: box.w, h: box.h};
+    const jitter = layout.presentation && layout.presentation.lateral_jitter !== undefined ?
+      fraction(layout.presentation.lateral_jitter) : 0;
+    if (jitter > 0 && cell.lateral_offset !== undefined) {
+      const [, , w, h] = cell.rect.map(fraction), offset = fraction(cell.lateral_offset);
+      const fullWidth = Math.abs(w - 1) <= 1e-12, fullHeight = Math.abs(h - 1) <= 1e-12;
+      const axis = fullWidth && !fullHeight ? 'x' : fullHeight && !fullWidth ? 'y' :
+        fullWidth && fullHeight ? (orientation === 'portrait' ? 'x' : 'y') : box.w >= box.h ? 'x' : 'y';
+      if (axis === 'x') { target.x = box.x + (offset - jitter) * box.w; target.w = (1 + 2 * jitter) * box.w; }
+      else { target.y = box.y + (offset - jitter) * box.h; target.h = (1 + 2 * jitter) * box.h; }
+    }
+    const windowWidth = sw * sourceWidth, windowHeight = sh * sourceHeight;
+    const scale = (fit === 'cover' ? Math.max : Math.min)(target.w / windowWidth, target.h / windowHeight);
+    const windowLeft = target.x + (target.w - windowWidth * scale) * fx;
+    const windowTop = target.y + (target.h - windowHeight * scale) * fy;
+    return {fit, scale,
+      draw: {x: windowLeft - sx * sourceWidth * scale, y: windowTop - sy * sourceHeight * scale,
+        w: sourceWidth * scale, h: sourceHeight * scale},
+      window: {x: windowLeft, y: windowTop, w: windowWidth * scale, h: windowHeight * scale}};
+  }
+
+  /* The overlap of two {x, y, w, h} rectangles, or null when they do not overlap. */
+  function intersect(a, b) {
+    const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+    const w = Math.min(a.x + a.w, b.x + b.w) - x, h = Math.min(a.y + a.h, b.y + b.h) - y;
+    return w > 0 && h > 0 ? {x, y, w, h} : null;
+  }
+
+  /* The stereo position of a panel: across the canvas in landscape, centred in portrait (as live). */
+  function panFor(cell, orientation) {
+    if (orientation !== 'landscape') return 0;
+    const [x, , w] = cell.rect.map(fraction);
+    return Math.max(-1, Math.min(1, 2 * (x + w / 2) - 1));
+  }
+
+  function exportFileName(seed, width, height, seconds) {
+    return `simvltanea-${seed >>> 0}-${width}x${height}-${seconds}s.webm`;
+  }
+
+  // ---- WebM (Matroska) writer ----------------------------------------------------------------
+
+  const ID = {
+    EBML: 0x1a45dfa3, EBMLVersion: 0x4286, EBMLReadVersion: 0x42f7, EBMLMaxIDLength: 0x42f2,
+    EBMLMaxSizeLength: 0x42f3, DocType: 0x4282, DocTypeVersion: 0x4287, DocTypeReadVersion: 0x4285,
+    Segment: 0x18538067, SeekHead: 0x114d9b74, Seek: 0x4dbb, SeekID: 0x53ab, SeekPosition: 0x53ac,
+    Info: 0x1549a966, TimecodeScale: 0x2ad7b1, Duration: 0x4489, MuxingApp: 0x4d80, WritingApp: 0x5741,
+    Tracks: 0x1654ae6b, TrackEntry: 0xae, TrackNumber: 0xd7, TrackUID: 0x73c5, TrackType: 0x83,
+    FlagLacing: 0x9c, CodecID: 0x86, CodecPrivate: 0x63a2, CodecDelay: 0x56aa, SeekPreRoll: 0x56bb,
+    DefaultDuration: 0x23e383, Video: 0xe0, PixelWidth: 0xb0, PixelHeight: 0xba, Audio: 0xe1,
+    SamplingFrequency: 0xb5, Channels: 0x9f, Cluster: 0x1f43b675, Timecode: 0xe7, SimpleBlock: 0xa3,
+    Cues: 0x1c53bb6b, CuePoint: 0xbb, CueTime: 0xb3, CueTrackPositions: 0xb7, CueTrack: 0xf7,
+    CueClusterPosition: 0xf1,
+  };
+  const concat = parts => {
+    const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    for (const part of parts) { out.set(part, at); at += part.length; }
+    return out;
+  };
+  function idBytes(id) {
+    const out = [];
+    for (let value = id; value > 0; value = Math.floor(value / 256)) out.unshift(value & 0xff);
+    return Uint8Array.from(out);
+  }
+  /* An EBML size: the shortest vint that holds it (all-ones values are reserved for "unknown"). */
+  function sizeBytes(size, length = 0) {
+    let bytes = length || 1;
+    while (!length && size >= 2 ** (7 * bytes) - 1) bytes++;
+    if (bytes > 8 || size >= 2 ** (7 * bytes) - 1) throw new ExportError('Element too large for the WebM writer.');
+    const out = new Uint8Array(bytes);
+    let value = size;
+    for (let index = bytes - 1; index >= 0; index--) { out[index] = value % 256; value = Math.floor(value / 256); }
+    out[0] |= 0x80 >> (bytes - 1);
+    return out;
+  }
+  const element = (id, body) => concat([idBytes(id), sizeBytes(body.length), body]);
+  function uintBytes(value, length = 0) {
+    if (!Number.isSafeInteger(value) || value < 0) throw new ExportError(`Not an unsigned integer: ${value}`);
+    const out = [];
+    for (let rest = value; rest > 0 || !out.length; rest = Math.floor(rest / 256)) out.unshift(rest % 256);
+    while (out.length < length) out.unshift(0);
+    return Uint8Array.from(out);
+  }
+  const uint = (id, value, length = 0) => element(id, uintBytes(value, length));
+  const text = (id, value) => element(id, new TextEncoder().encode(value));
+  function float64(id, value) {
+    const body = new Uint8Array(8);
+    new DataView(body.buffer).setFloat64(0, value);
+    return element(id, body);
+  }
+
+  /* Write a WebM file. `video` and `audio` chunks are {timestamp (µs), duration (µs), key, data}; the
+   * Matroska timestamps are milliseconds. Clusters start at each video key frame (and at the latest every
+   * 30 s, inside the 16-bit relative block time); Cues index every cluster that starts on a key frame. */
+  function writeWebM({width, height, videoCodec, video, audio, audioCodecPrivate, audioCodecDelayUs = 0,
+    durationUs}) {
+    const ms = us => Math.round(us / 1000);
+    const blocks = [
+      ...video.map((chunk, order) => ({track: 1, time: ms(chunk.timestamp), key: chunk.key, data: chunk.data, order})),
+      ...audio.map((chunk, order) => ({track: 2, time: ms(chunk.timestamp), key: true, data: chunk.data, order})),
+    ].sort((a, b) => a.time - b.time || a.track - b.track || a.order - b.order);
+    const clusters = [];
+    let current = null;
+    for (const block of blocks) {
+      const startsHere = block.track === 1 && block.key;
+      if (!current || startsHere || block.time - current.time > 30000) {
+        current = {time: block.time, cue: startsHere, blocks: []};
+        clusters.push(current);
+      }
+      current.blocks.push(block);
+    }
+    const clusterBytes = clusters.map(cluster => element(ID.Cluster, concat([uint(ID.Timecode, cluster.time),
+      ...cluster.blocks.map(block => {
+        const header = new Uint8Array(4), relative = block.time - cluster.time;
+        header[0] = 0x80 | block.track;
+        header[1] = (relative >> 8) & 0xff; header[2] = relative & 0xff;
+        header[3] = block.key ? 0x80 : 0;
+        return element(ID.SimpleBlock, concat([header, block.data]));
+      })])));
+    const info = element(ID.Info, concat([uint(ID.TimecodeScale, 1000000), float64(ID.Duration, durationUs / 1000),
+      text(ID.MuxingApp, WRITING_APP), text(ID.WritingApp, WRITING_APP)]));
+    const tracks = element(ID.Tracks, concat([
+      element(ID.TrackEntry, concat([uint(ID.TrackNumber, 1), uint(ID.TrackUID, 1), uint(ID.TrackType, 1),
+        uint(ID.FlagLacing, 0), text(ID.CodecID, videoCodec), uint(ID.DefaultDuration, Math.round(1e9 / FPS)),
+        element(ID.Video, concat([uint(ID.PixelWidth, width), uint(ID.PixelHeight, height)]))])),
+      element(ID.TrackEntry, concat([uint(ID.TrackNumber, 2), uint(ID.TrackUID, 2), uint(ID.TrackType, 2),
+        uint(ID.FlagLacing, 0), text(ID.CodecID, 'A_OPUS'), element(ID.CodecPrivate, audioCodecPrivate),
+        uint(ID.CodecDelay, Math.round(audioCodecDelayUs * 1000)), uint(ID.SeekPreRoll, 80000000),
+        element(ID.Audio, concat([float64(ID.SamplingFrequency, SAMPLE_RATE), uint(ID.Channels, CHANNELS)]))])),
+    ]));
+    // The SeekHead has a fixed size (8-byte positions), so every offset is known before it is written.
+    const seekEntry = (id, position) => element(ID.Seek, concat([element(ID.SeekID, idBytes(id)),
+      uint(ID.SeekPosition, position, 8)]));
+    const seekHeadSize = element(ID.SeekHead, concat([seekEntry(ID.Info, 0), seekEntry(ID.Tracks, 0),
+      seekEntry(ID.Cues, 0)])).length;
+    const infoAt = seekHeadSize, tracksAt = infoAt + info.length, clustersAt = tracksAt + tracks.length;
+    const cuePoints = [];
+    let position = clustersAt;
+    clusters.forEach((cluster, index) => {
+      if (cluster.cue) cuePoints.push(element(ID.CuePoint, concat([uint(ID.CueTime, cluster.time),
+        element(ID.CueTrackPositions, concat([uint(ID.CueTrack, 1), uint(ID.CueClusterPosition, position)]))])));
+      position += clusterBytes[index].length;
+    });
+    const cues = element(ID.Cues, concat(cuePoints));
+    const seekHead = element(ID.SeekHead, concat([seekEntry(ID.Info, infoAt), seekEntry(ID.Tracks, tracksAt),
+      seekEntry(ID.Cues, position)]));
+    const header = element(ID.EBML, concat([uint(ID.EBMLVersion, 1), uint(ID.EBMLReadVersion, 1),
+      uint(ID.EBMLMaxIDLength, 4), uint(ID.EBMLMaxSizeLength, 8), text(ID.DocType, 'webm'),
+      uint(ID.DocTypeVersion, 4), uint(ID.DocTypeReadVersion, 2)]));
+    return concat([header, element(ID.Segment, concat([seekHead, info, tracks, ...clusterBytes, cues]))]);
+  }
+
+  /* An OpusHead for stereo 48 kHz when the encoder gives no description (RFC 7845, 5.1). */
+  function opusHead(preSkip = 312) {
+    const head = new Uint8Array(19), view = new DataView(head.buffer);
+    head.set(new TextEncoder().encode('OpusHead'));
+    head[8] = 1; head[9] = CHANNELS;
+    view.setUint16(10, preSkip, true); view.setUint32(12, SAMPLE_RATE, true);
+    return head;
+  }
+  const opusPreSkip = head => (head.length >= 12 ? head[10] | (head[11] << 8) : 312);
+
+  // ---- Browser: what can export here ---------------------------------------------------------
+
+  const MISSING = [
+    ['VideoEncoder', 'video encoding (WebCodecs VideoEncoder)'],
+    ['VideoFrame', 'video frames (WebCodecs VideoFrame)'],
+    ['AudioEncoder', 'sound encoding (WebCodecs AudioEncoder)'],
+    ['AudioData', 'sound data (WebCodecs AudioData)'],
+    ['OfflineAudioContext', 'offline sound rendering (OfflineAudioContext)'],
+  ];
+  const ADVICE = 'Current Chrome, Edge or Firefox can export; the composition keeps playing here.';
+  const videoConfig = (codec, width, height) => ({codec, width, height, framerate: FPS,
+    bitrate: Math.max(400000, Math.round(width * height * FPS * 0.12)), latencyMode: 'quality'});
+  const audioConfig = () => ({codec: 'opus', sampleRate: SAMPLE_RATE, numberOfChannels: CHANNELS, bitrate: 128000});
+
+  /* {ok: true, codec} when this browser can export at width x height, else {ok: false, message}. */
+  async function exportSupport(width, height, scope = root) {
+    const missing = MISSING.filter(([name]) => typeof scope[name] !== 'function').map(([, label]) => label);
+    if (missing.length) return {ok: false, message: `This browser cannot export video: it has no ${missing.join(', no ')}. ${ADVICE}`};
+    let codec = null;
+    for (const candidate of VIDEO_CODECS) {
+      try {
+        const answer = await scope.VideoEncoder.isConfigSupported(videoConfig(candidate.config, width, height));
+        if (answer && answer.supported) { codec = candidate; break; }
+      } catch (_) { /* an unknown codec string is a "no" */ }
+    }
+    if (!codec) return {ok: false, message: `This browser cannot encode VP8 or VP9 video at ${width} × ${height}. ` +
+      'Choose a smaller size, or use current Chrome, Edge or Firefox.'};
+    let opus = false;
+    try { opus = Boolean((await scope.AudioEncoder.isConfigSupported(audioConfig())).supported); } catch (_) { opus = false; }
+    if (!opus) return {ok: false, message: `This browser cannot encode Opus sound. ${ADVICE}`};
+    return {ok: true, codec};
+  }
+
+  // ---- Browser: the render ---------------------------------------------------------------------
+
+  const aborted = signal => {
+    if (signal && signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
+  };
+
+  /* A seekable video for one source; draws are made only after its seek has completed. */
+  function videoSource(blob) {
+    const media = document.createElement('video');
+    media.muted = true; media.playsInline = true; media.preload = 'auto';
+    const url = URL.createObjectURL(blob);
+    let time = null;
+    const ready = new Promise((resolve, reject) => {
+      media.addEventListener('loadeddata', resolve, {once: true});
+      media.addEventListener('error', () => reject(new ExportError('A loop could not be read for the export.')), {once: true});
+    });
+    media.src = url;
+    return {
+      get width() { return media.videoWidth; }, get height() { return media.videoHeight; },
+      async prepare() { await ready; },
+      async at(seconds) {
+        await ready;
+        const target = Math.max(0, Math.min(seconds, media.duration - 1e-3));
+        if (time === target) return media;
+        /* 'seeked' can fire before the new frame reaches drawImage; the video frame callback fires when it
+         * has. A seek that lands on the frame already shown presents nothing new, so that wait is bounded. */
+        const presented = typeof media.requestVideoFrameCallback === 'function' ? new Promise(resolve => {
+          const timer = setTimeout(resolve, 1000);
+          media.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(); });
+        }) : Promise.resolve();
+        await new Promise((resolve, reject) => {
+          const done = () => { media.removeEventListener('error', fail); resolve(); };
+          const fail = () => { media.removeEventListener('seeked', done); reject(new ExportError('A loop could not be seeked for the export.')); };
+          media.addEventListener('seeked', done, {once: true});
+          media.addEventListener('error', fail, {once: true});
+          media.currentTime = target;
+        });
+        await presented;
+        time = target;
+        return media;
+      },
+      dispose() { media.removeAttribute('src'); media.load(); URL.revokeObjectURL(url); },
+    };
+  }
+
+  /* A built-in drawing as a source: draw(context, size, phase, period) at the source time. */
+  function drawingSource(draw, period, size = 512) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    return {width: size, height: size, async prepare() {},
+      async at(seconds) {
+        draw(context, size, (((seconds / period) % 1) + 1) % 1, period);
+        return canvas;
+      },
+      dispose() {}};
+  }
+
+  async function decodeSound(context, blob) {
+    try { return await context.decodeAudioData(await blob.arrayBuffer()); }
+    catch (_) { return null; }  // a loop without a decodable sound track is silent
+  }
+
+  /* A summing ladder into `sink`: every add() returns a fresh node to connect one branch into. Each node
+   * of the ladder has at most two inputs. Web Audio sums a node's inputs in an order that can change
+   * from run to run, and floating-point addition of three or more values depends on that order; with
+   * two it does not, so the mix is the same to the last bit on every render. */
+  function ladder(context, sink) {
+    let open = sink;
+    return () => {
+      const rung = context.createGain();
+      rung.connect(open);
+      open = rung;
+      return rung;
+    };
+  }
+
+  /* Render the mixed sound of `plan` for request.seconds. A loop's first segment usually starts part way
+   * through its cycle, where a voice that began earlier may still be sounding; so the render begins
+   * `preroll` seconds early (the longest voice any source declares), each first segment's voice schedules
+   * the events of that lead-in too, and the lead-in is cut off. Returns {length, getChannelData(c)}. */
+  async function renderSound(plan, request, sources, mix, signal) {
+    const preroll = Math.max(0, ...[...sources.values()].map(source => (source.voice && source.preroll) || 0));
+    const lead = Math.ceil(preroll * SAMPLE_RATE), length = Math.round(request.seconds * SAMPLE_RATE);
+    const shift = lead / SAMPLE_RATE;
+    const context = new OfflineAudioContext({numberOfChannels: CHANNELS, length: lead + length, sampleRate: SAMPLE_RATE});
+    const bus = root.SimvltaneaLiveAudio ? root.SimvltaneaLiveAudio.createMasterBus(context, {enabled: true, volume: mix.volume}) :
+      {input: context.destination};
+    const layout = plan.layout_keyframes[0].layouts[request.orientation];
+    const cellOf = new Map(layout.cells.map(cell => [cell.loop, cell]));
+    const buffers = new Map();
+    for (const [id, source] of sources) {
+      aborted(signal);
+      if (source.blob) buffers.set(id, await decodeSound(context, source.blob));
+    }
+    const panels = ladder(context, bus.input);
+    plan.tracks.forEach((track, index) => {
+      if (!(mix.gains[index] > 0)) return;
+      const gain = context.createGain(), pan = context.createStereoPanner();
+      gain.gain.value = mix.gains[index];
+      // Ducking (browser.mix.js duckingTrack): gain points at mix.automationHz from the piece's start,
+      // joined by straight ramps, scaled by the panel's level. Scheduled once, so every render is the same.
+      const points = mix.automation && mix.automation[index];
+      if (points && points.length && mix.automationHz > 0) {
+        gain.gain.setValueAtTime(mix.gains[index] * points[0], shift);
+        for (let k = 1; k < points.length; k++) {
+          gain.gain.linearRampToValueAtTime(mix.gains[index] * points[k], shift + k / mix.automationHz);
+        }
+      }
+      pan.pan.value = panFor(cellOf.get(track.id), request.orientation);
+      gain.connect(pan); pan.connect(panels());
+      const branch = ladder(context, gain);
+      for (const segment of trackSegments(plan, track)) {
+        const source = sources.get(segment.source), buffer = buffers.get(segment.source);
+        const shifted = {...segment, start: segment.start + shift, end: segment.end + shift,
+          lead: segment.start === 0 ? shift : 0};
+        if (source.voice) source.voice(context, branch, shifted);
+        else if (buffer && segment.offset < buffer.duration) {
+          const node = context.createBufferSource();
+          node.buffer = buffer; node.playbackRate.value = segment.rate;
+          node.connect(branch());
+          const span = (segment.end - segment.start) * segment.rate;
+          node.start(shifted.start, segment.offset, Math.min(span, buffer.duration - segment.offset));
+        }
+      }
+    });
+    const rendered = await context.startRendering();
+    return {length, getChannelData: channel => rendered.getChannelData(channel).subarray(lead, lead + length)};
+  }
+
+  async function encodeSound(buffer, signal) {
+    const chunks = [];
+    let description = null, failure = null;
+    const encoder = new AudioEncoder({
+      output: (chunk, metadata) => {
+        const given = metadata && metadata.decoderConfig && metadata.decoderConfig.description;
+        if (given && !description) description = given instanceof ArrayBuffer ? new Uint8Array(given.slice(0)) :
+          new Uint8Array(given.buffer.slice(given.byteOffset, given.byteOffset + given.byteLength));
+        const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
+        chunks.push({timestamp: chunk.timestamp, duration: chunk.duration, key: true, data});
+      },
+      error: error => { failure = error; },
+    });
+    encoder.configure(audioConfig());
+    const step = SAMPLE_RATE;  // one second of sound per AudioData
+    for (let start = 0; start < buffer.length; start += step) {
+      aborted(signal);
+      const frames = Math.min(step, buffer.length - start), data = new Float32Array(frames * CHANNELS);
+      for (let channel = 0; channel < CHANNELS; channel++)
+        data.set(buffer.getChannelData(channel).subarray(start, start + frames), channel * frames);
+      const audio = new AudioData({format: 'f32-planar', sampleRate: SAMPLE_RATE, numberOfFrames: frames,
+        numberOfChannels: CHANNELS, timestamp: Math.round(start * 1e6 / SAMPLE_RATE), data});
+      encoder.encode(audio); audio.close();
+    }
+    await encoder.flush(); encoder.close();
+    if (failure) throw new ExportError(`The sound could not be encoded (${failure.message || failure}).`);
+    const head = description && description.length >= 19 ? description : opusHead();
+    return {chunks, head, delayUs: Math.round(opusPreSkip(head) * 1e6 / SAMPLE_RATE)};
+  }
+
+  /* Render `plan` at request.width x request.height for request.seconds. `sources` maps each plan
+   * source id to {blob} (a video loop) or {draw, period, voice, preroll} (a built-in drawing, its voice
+   * and the longest time one of its voice events sounds).
+   * `mix` is {gains: one level per panel (0 for a muted panel), volume}, and, when the panels listen to each
+   * other, {automation: one array of gain factors per panel, automationHz: their rate}. onProgress receives
+   * {phase, done, total}.
+   * Resolves {blob, name}; rejects ExportError (or an AbortError when `signal` aborts). */
+  async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null}) {
+    const support = await exportSupport(request.width, request.height);
+    if (!support.ok) throw new ExportError(support.message);
+    const total = request.frames;
+    onProgress({phase: 'sound', done: 0, total});
+    const sound = await renderSound(plan, request, sources, mix, signal);
+    aborted(signal);
+    const encodedSound = await encodeSound(sound, signal);
+    const layout = plan.layout_keyframes[0].layouts[request.orientation];
+    const live = root.SimvltaneaLive && root.SimvltaneaLive.rasterLayout;
+    const cells = presentedCells(layout, request.width, request.height, live ? live(layout, request.width, request.height, 1) : null);
+    const readers = new Map();
+    for (const [id, source] of sources) readers.set(id, source.blob ? videoSource(source.blob) : drawingSource(source.draw, source.period));
+    const video = [];
+    let failure = null;
+    const encoder = new VideoEncoder({
+      output: chunk => {
+        const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
+        video.push({timestamp: chunk.timestamp, duration: chunk.duration, key: chunk.type === 'key', data});
+      },
+      error: error => { failure = error; },
+    });
+    try {
+      for (const reader of readers.values()) await reader.prepare();
+      encoder.configure(videoConfig(support.codec.config, request.width, request.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = request.width; canvas.height = request.height;
+      const g = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      for (let frame = 0; frame < total; frame++) {
+        aborted(signal);
+        if (failure) throw failure;
+        const shown = sampleFrame(plan, frame);
+        const pictures = await Promise.all(shown.map(item => readers.get(item.source).at(item.time)));
+        g.fillStyle = '#000'; g.fillRect(0, 0, request.width, request.height);
+        const byTrack = new Map(shown.map((item, index) => [item.track, {item, picture: pictures[index]}]));
+        for (const {cell, box, radii} of cells) {
+          const {item, picture} = byTrack.get(cell.loop), reader = readers.get(item.source);
+          if (!(reader.width > 0 && reader.height > 0) || box.w <= 0 || box.h <= 0) continue;
+          const place = placement(cell, box, layout, request.orientation, reader.width, reader.height, item.slice);
+          // Only the slice window shows, and only inside the cell (cover: the cell; contain: letterboxed),
+          // with the cell's rounded corners where the layout's presentation gives it some.
+          const clip = intersect(box, place.window);
+          if (!clip) continue;
+          g.save();
+          g.beginPath();
+          if (radii.some(radius => radius > 0) && typeof g.roundRect === 'function') {
+            g.roundRect(box.x, box.y, box.w, box.h, radii); g.clip(); g.beginPath();
+          }
+          g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();
+          g.drawImage(picture, place.draw.x, place.draw.y, place.draw.w, place.draw.h);
+          g.restore();
+        }
+        const picture = new VideoFrame(canvas, {timestamp: Math.round(frame * 1e6 / FPS), duration: Math.round(1e6 / FPS)});
+        encoder.encode(picture, {keyFrame: frame % (KEYFRAME_SECONDS * FPS) === 0});
+        picture.close();
+        while (encoder.encodeQueueSize > 4) await new Promise(resolve => setTimeout(resolve, 0));
+        onProgress({phase: 'picture', done: frame + 1, total});
+      }
+      await encoder.flush();
+      if (failure) throw failure;
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      throw error instanceof ExportError ? error : new ExportError(`The export stopped: ${error && error.message || error}.`);
+    } finally {
+      if (encoder.state !== 'closed') encoder.close();
+      for (const reader of readers.values()) reader.dispose();
+    }
+    onProgress({phase: 'file', done: total, total});
+    const bytes = writeWebM({width: request.width, height: request.height, videoCodec: support.codec.matroska, video,
+      audio: encodedSound.chunks, audioCodecPrivate: encodedSound.head, audioCodecDelayUs: encodedSound.delayUs,
+      durationUs: request.seconds * 1e6});
+    return {blob: new Blob([bytes], {type: 'video/webm'}), name: exportFileName(seed, request.width, request.height, request.seconds)};
+  }
+
+  const api = {FPS, SAMPLE_RATE, MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS, MIN_SIDE, MAX_SIDE, SIZES, ExportError,
+    sizeFor, sizeChoices, exportRequest, exportOffsets, spanAt, sampleFrame, trackSegments, cellBoxes, presentedCells, placement, intersect, panFor,
+    exportFileName, writeWebM, opusHead, exportSupport, ladder, renderSound, renderExport};
+  root.SimvltaneaExport = api;
+  if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof globalThis === 'object' ? globalThis : this);

@@ -141,6 +141,22 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #fx-curve{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
 font:inherit;padding:7px;width:100%;min-height:44px;margin-top:4px}
 #fx-reset{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#export-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
+border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
+box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#export-settings::backdrop{background:rgba(0,0,0,.35)}
+#export-settings header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#export-settings h2{font-size:18px;margin:0}#export-settings p{font-size:13px;color:var(--dim);margin:4px 0 12px}
+.export-field{display:grid;gap:4px;margin:10px 0}
+.export-field input,.export-field select{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
+font:inherit;padding:7px;width:100%;min-height:40px}
+#export-progress{width:100%;height:8px;accent-color:#fff}
+#export-status{min-height:1.4em;color:var(--fg)!important}
+.export-actions{display:flex;gap:8px}
+.export-actions button{width:auto;padding:0 16px;border:1px solid var(--edge)}
+#export-start{background:rgba(255,255,255,.17);color:#fff}
+#export-save{display:block;margin-top:10px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.17);
+color:#fff;text-decoration:none;text-align:center;overflow-wrap:anywhere}
 #first-screen{position:fixed;z-index:3;left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top));
 width:min(24rem,calc(100vw - 28px));max-height:calc(100vh - 120px);overflow:auto;display:flex;flex-direction:column;gap:10px}
 #welcome{position:relative;padding:16px 18px 14px;border-radius:18px;
@@ -160,7 +176,7 @@ border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.08)}
 @media (max-width:900px){#first-screen{left:50%;transform:translateX(-50%);top:calc(76px + env(safe-area-inset-top))}}
 @media (max-height:760px) and (max-width:900px),(max-height:620px){.noticed #welcome-keys{display:none}}
 @media (max-height:800px){.noticed #welcome-touch{display:none!important}}
-@media (max-height:700px) and (max-width:600px){.noticed #welcome-note{display:none}}
+@media (max-height:900px) and (max-width:600px){.noticed #welcome-note{display:none}}
 @media (max-height:520px){#first-screen{left:calc(14px + env(safe-area-inset-left));transform:none;top:calc(76px + env(safe-area-inset-top));
 width:min(48rem,calc(100vw - 28px));max-height:calc(100vh - 160px);flex-direction:row;align-items:flex-start}
 #first-screen>*{flex:1 1 0;min-width:0}#welcome{padding:12px 14px}#welcome-keys,#welcome-note,#welcome-touch{display:none!important}
@@ -185,6 +201,18 @@ border:1px solid var(--edge);border-radius:8px;font:inherit;padding:7px}
 #cmp-saved li{display:flex;align-items:center;gap:4px}
 #cmp-saved .cmp-open{flex:1;width:auto;justify-content:flex-start;padding:0 12px;border-radius:10px;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#library{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
+border-radius:18px;padding:18px;width:min(92vw,34rem);max-height:82vh;overflow:auto;
+box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#library::backdrop{background:rgba(0,0,0,.35)}
+#library header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#library h2{font-size:18px;margin:0}
+#library p{font-size:13px;color:var(--dim);margin:4px 0 10px}
+#lib-clips{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
+#lib-clips li{min-width:0;font-size:12px;color:var(--dim)}
+#lib-clips img,#lib-clips .lib-blank{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:6px;background:#222}
+#lib-clips li[data-playing=true] img,#lib-clips li[data-playing=true] .lib-blank{outline:2px solid #fff;outline-offset:1px}
+#lib-clips .lib-name{display:block;margin-top:4px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cmp-start{list-style:none;margin:0;padding:0}
 .cmp-start-open{display:block;min-height:44px;padding:8px 12px;border-radius:10px;color:var(--fg);text-decoration:none}
 .cmp-start-name{display:block;font-weight:600}
@@ -194,6 +222,9 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
 .dragging #drop{display:flex}
 @media (max-width:480px){#bar{padding:4px;gap:0}.sep{margin:0 2px}
+#corner{gap:0;padding:4px;right:calc(8px + env(safe-area-inset-right));max-width:calc(100vw - 16px);
+overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}#corner::-webkit-scrollbar{display:none}
+.lab-link{padding:10px 4px;font-size:11px}
 #families button[aria-checked=false]{display:none}
 #sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
 #safety{margin:0;padding:12px 14px;border-radius:14px;background:rgba(16,16,18,.88);
@@ -254,7 +285,10 @@ ICONS = {
     'add': _icon('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3"/>'
                  '<path d="M9.5 9.5v5M7 12h5"/>'),
     'fullscreen': _icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+    'export': _icon('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19.5h14"/>'),
     'drop': _icon('<path d="M12 5v14M5 12h14"/>'),
+    'library': _icon('<path d="M3.5 7a1 1 0 0 1 1-1h4.3l2 2h8.7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/>'
+                     '<path d="M10.5 11.5v4.5l3.8-2.25z"/>'),
     'compositions': _icon('<path d="M6.5 3.5h11a.5.5 0 0 1 .5.5v16.5l-6-4-6 4V4a.5.5 0 0 1 .5-.5z"/>'),
 }
 
@@ -333,8 +367,12 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 <button id="filter-tune" type="button" aria-label="Filter settings" aria-haspopup="dialog"
 aria-controls="filter-settings" aria-expanded="false" title="Filter settings" aria-keyshortcuts="T">☷</button>
 <button id="loop-mode" type="button" aria-label="Play forward loops" title="Boomerang loops" aria-keyshortcuts="B" hidden>↔</button>
+<button id="library-open" type="button" aria-label="Your library" aria-haspopup="dialog"
+aria-controls="library" aria-expanded="false" title="Play a folder of your own clips" aria-keyshortcuts="O">''' + ICONS['library'] + '''</button>
 <button id="compositions-open" type="button" aria-label="Compositions" aria-haspopup="dialog"
 aria-controls="compositions" aria-expanded="false" title="Save, open or share" aria-keyshortcuts="S">''' + ICONS['compositions'] + '''</button>
+<button id="export" type="button" aria-label="Export video" aria-haspopup="dialog" aria-controls="export-settings"
+aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['export'] + '''</button>
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
@@ -362,7 +400,27 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 <div class="filter-control"><label for="fx-blur">Blur</label><output id="fx-blur-value" for="fx-blur">2 px</output>
 <input id="fx-blur" type="range" min="0" max="2" step="0.1" value="2"></div>
 </fieldset>
+<fieldset><legend>Panels together</legend>
+<div class="filter-control"><label for="mix-listen">Listen to each other</label><output id="mix-listen-value" for="mix-listen">Off</output>
+<input id="mix-listen" type="range" min="0" max="100" step="5" value="0" aria-describedby="mix-listen-about"></div>
+<p id="mix-listen-about">A panel yields when another peaks. Off by default; saved with the composition.</p>
+</fieldset>
 <button id="fx-reset" type="button">Reset filters</button>
+</dialog>
+<dialog id="export-settings" aria-labelledby="export-title">
+<header><h2 id="export-title">Export video</h2><button id="export-close" type="button" aria-label="Close export">×</button></header>
+<p>Renders the panels on screen, with their sound, into one WebM file on this device. Nothing is uploaded.</p>
+<div class="export-field"><label for="export-seconds">Length in seconds</label>
+<input id="export-seconds" type="number" min="1" max="300" step="1" value="30" inputmode="numeric"></div>
+<div class="export-field"><label for="export-shape">Shape</label>
+<select id="export-shape"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div>
+<div class="export-field"><label for="export-size">Size</label><select id="export-size"></select></div>
+<p id="export-seed"></p>
+<progress id="export-progress" max="1" value="0" aria-label="Export progress" hidden></progress>
+<p id="export-status" role="status" aria-live="polite"></p>
+<div class="export-actions"><button id="export-start" type="button">Export</button>
+<button id="export-cancel" type="button" hidden>Cancel</button></div>
+<a id="export-save" href="#" download hidden></a>
 </dialog>
 <dialog id="compositions" aria-labelledby="compositions-title">
 <header><h2 id="compositions-title">Compositions</h2><button id="cmp-close" type="button" aria-label="Close compositions">×</button></header>
@@ -385,6 +443,21 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 <h3 id="cmp-saved-title">Saved in this browser</h3>
 <ul id="cmp-saved" aria-labelledby="cmp-saved-title"></ul>
 <p id="cmp-empty">Nothing saved yet.</p>
+</dialog>
+<dialog id="library" aria-labelledby="library-title">
+<header><h2 id="library-title">Your library</h2><button id="lib-close" type="button" aria-label="Close your library">×</button></header>
+<p>Play a folder of your own clips. They are read here, in this browser, and never uploaded.</p>
+<div class="cmp-row"><button id="lib-folder" class="cmp-wide" type="button">Choose folder</button>
+<button id="lib-files" class="cmp-wide" type="button">Choose files</button></div>
+<input id="lib-folder-input" class="visually-hidden" type="file" multiple webkitdirectory tabindex="-1" aria-hidden="true">
+<input id="lib-files-input" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
+accept="video/*,.mov,.mp4,.m4v,.webm,.mkv">
+<div id="lib-remembered" hidden><p id="lib-remembered-text"></p>
+<div class="cmp-row"><button id="lib-reopen" class="cmp-wide" type="button">Reopen</button>
+<button id="lib-forget" class="cmp-wide" type="button">Forget</button></div></div>
+<p id="lib-memory"></p>
+<p id="lib-status" role="status" aria-live="polite"></p>
+<ul id="lib-clips" aria-label="Clips in your library"></ul>
 </dialog>
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.
@@ -429,10 +502,11 @@ def studio_files() -> dict[str, bytes]:
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
-                                ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.safety.js',
-                                 'browser.touch.js', 'browser.live.js')),
+                                ('browser.audio.js', 'browser.mix.js', 'browser.presence.js', 'browser.ecosystem.js',
+                                 'browser.safety.js', 'browser.touch.js', 'browser.live.js')),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
-        'studio.js': (HERE / 'browser.studio.js').read_bytes(),
+        # The export engine (globalThis.SimvltaneaExport) runs first, so the studio controller finds it.
+        'studio.js': (HERE / 'browser.export.js').read_bytes() + b'\n' + (HERE / 'browser.studio.js').read_bytes(),
         'layouts.json': layouts.encode(),
         'starting-points.json': starting_points_gallery(),
         **lab_files(),

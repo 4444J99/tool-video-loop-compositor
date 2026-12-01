@@ -104,7 +104,30 @@
     return bus;
   }
 
-  const api = {buildSoftClipCurve, createMasterBus, normalizeGains};
+  /* Loudness matching from a library clip's measured fields (lufs_integrated, peak_dbfs).
+   * Each clip is turned toward LOUDNESS_TARGET_LUFS, so no clip plays far louder than another:
+   * a cut of up to LOUDNESS_MAX_CUT_DB, a boost of up to LOUDNESS_MAX_BOOST_DB, and never a boost
+   * that lifts the clip's measured sample peak above LOUDNESS_PEAK_CEILING_DBFS. A clip without
+   * a measurement (own files, generated loops, unmeasured or silent clips) stays at unity.
+   * The result is a pure function of the two fields, rounded to six decimals. */
+  const LOUDNESS_TARGET_LUFS = -20, LOUDNESS_MAX_BOOST_DB = 12, LOUDNESS_MAX_CUT_DB = 24;
+  const LOUDNESS_PEAK_CEILING_DBFS = -1;
+  function loudnessDb(asset) {
+    if (!asset || typeof asset !== 'object' || asset.has_audio !== true) return 0;
+    const lufs = asset.lufs_integrated, peak = asset.peak_dbfs;
+    if (typeof lufs !== 'number' || !Number.isFinite(lufs)) return 0;
+    let db = Math.max(-LOUDNESS_MAX_CUT_DB, Math.min(LOUDNESS_MAX_BOOST_DB, LOUDNESS_TARGET_LUFS - lufs));
+    if (db > 0 && typeof peak === 'number' && Number.isFinite(peak)) {
+      db = Math.min(db, Math.max(0, LOUDNESS_PEAK_CEILING_DBFS - peak));
+    }
+    return db;
+  }
+  function loudnessGain(asset) {
+    return Math.round(Math.pow(10, loudnessDb(asset) / 20) * 1e6) / 1e6;
+  }
+
+  const api = {buildSoftClipCurve, createMasterBus, normalizeGains, loudnessDb, loudnessGain,
+    LOUDNESS_TARGET_LUFS, LOUDNESS_MAX_BOOST_DB, LOUDNESS_MAX_CUT_DB, LOUDNESS_PEAK_CEILING_DBFS};
   root.SimvltaneaLiveAudio = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

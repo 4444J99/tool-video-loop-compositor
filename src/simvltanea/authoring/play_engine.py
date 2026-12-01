@@ -446,6 +446,10 @@ def schedule_play(pool: list[dict[str, Any]], n: int, config: Mapping[str, Any] 
     eligible, excluded = eligible_pool(pool, cfg["exclusion"], extra_excluded_shas)
     unmatched, unmatched_near = unmatched_exclude_ids(cfg["exclusion"]["exclude_ids"], [*known, *extra_known_ids])
     records = {str(r["id"]): r for r in eligible}
+    if len(records) < n:
+        # Every mode refuses a library that is too small the same way, before the order is built, so an empty
+        # library or one of untagged clips is not blamed on order.axis. Reasons are counts only, never ids.
+        raise PlayError(_too_few_refusal(n, len(records), excluded))
     shape = cfg["path"]["shape"]
     if shape in CURSOR_SHAPES or shape == "round":
         seq, dropped = build_order(eligible, cfg["order"], seed)
@@ -496,6 +500,20 @@ def schedule_play(pool: list[dict[str, Any]], n: int, config: Mapping[str, Any] 
               "config_sha256": config_digest(cfg), "seed": seed}
     return {"state": state, "schedule": schedule, "model": model, "adjacency": adjacency, "order": seq,
             "excluded": excluded, "config": cfg, "report": report}
+
+
+def _too_few_refusal(n: int, have: int, excluded: Mapping[str, str]) -> str:
+    """The refusal for a library with fewer eligible clips than loops, naming exclusion reasons as counts only."""
+    message = f"need {n} eligible distinct clips, have {have}; no filler is created"
+    if excluded:
+        reasons: dict[str, int] = {}
+        for reason in excluded.values():
+            reasons[reason] = reasons.get(reason, 0) + 1
+        listed = ", ".join(f"{reason} {count}" for reason, count in sorted(reasons.items()))
+        message += f" ({len(excluded)} excluded: {listed})"
+        if "untagged" in reasons:
+            message += "; a clip with no safety verdict is never shown: tag it first (tools.media.tag_clips)"
+    return message
 
 
 def _span_refusal(schedule: Schedule, state: dict[str, Any], loops: int) -> str:

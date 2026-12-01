@@ -2,7 +2,8 @@
 """Keep the tables in docs/architecture/PLAY_MODES.md and GRAVITY.md equal to the code.
 
 PLAY_MODES.md: the parameter reference, the preset table and the render-segment table are generated from
-``describe_parameters()``, ``PRESET_TABLE`` and ``render_segment_bound`` / ``render_segment_estimate``.
+``describe_parameters()``, ``PRESET_TABLE`` and ``render_segment_bound`` / ``render_segment_estimate``; the worked
+examples (every mode traced step by step on the fixture clips) come from ``tools.media.play_examples``.
 GRAVITY.md: the affinity formula, the component weights, the constants (prior, quantum, bit scale), the relation
 formula with its odds, the settings table and the gravity presets are generated from ``gravity_affinity``,
 ``play_rng``, ``describe_parameters()`` and ``PRESETS``. Each block sits between
@@ -42,6 +43,7 @@ from simvltanea.authoring import (
 )
 from simvltanea.authoring import gravity_affinity as ga
 from simvltanea.authoring import play_clock, play_config, play_presets, play_rng
+from tools.media import play_examples
 
 DOC = REPO_ROOT / "docs" / "architecture" / "PLAY_MODES.md"
 GRAVITY_DOC = REPO_ROOT / "docs" / "architecture" / "GRAVITY.md"
@@ -311,7 +313,8 @@ def clock_free_block() -> str:
 
 
 BLOCKS = {"parameters": parameters_block, "presets": presets_block, "inert": inert_block,
-          "segments": segments_block, "clocking-sync": clock_sync_block, "clocking-free": clock_free_block}
+          "segments": segments_block, "clocking-sync": clock_sync_block, "clocking-free": clock_free_block,
+          "worked-examples": play_examples.examples_block}
 
 
 # ----------------------------------------------------------------------------------------- GRAVITY.md blocks

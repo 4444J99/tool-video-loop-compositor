@@ -57,6 +57,8 @@ THEME_COLOR = '#0a0a0b'
 HEAD_TAGS = (
     f'<link rel="manifest" href="{MANIFEST_FILE}">'
     f'<link rel="apple-touch-icon" href="{APPLE_ICON}">'
+    # A named icon: the browser then never asks for a /favicon.ico the site does not have.
+    '<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">'
     '<meta name="mobile-web-app-capable" content="yes">'
     '<meta name="apple-mobile-web-app-capable" content="yes">'
     f'<meta name="apple-mobile-web-app-title" content="{SHORT_NAME}">'

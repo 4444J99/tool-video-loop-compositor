@@ -47,7 +47,8 @@ class StudioAuditTests(unittest.TestCase):
         self.assertEqual(self.report['schema'], 'simvltanea.studio-accessibility/1')
         self.assertEqual(sorted(self.report['states']), sorted([
             'first visit 1280x720', 'first visit 390x844', 'field 1280x720', 'field 390x844',
-            'dialog #about', 'dialog #filter-settings', 'dialog #compositions', 'dialog #export-settings']))
+            'dialog #about', 'dialog #filter-settings', 'dialog #library', 'dialog #compositions',
+            'dialog #export-settings']))
         for name, record in self.report['states'].items():
             self.assertGreater(record['named'], 0, name)
             self.assertGreater(record['contrast_checked'], 0, name)
@@ -85,7 +86,7 @@ class StudioAuditTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = audit.main([])
         self.assertEqual(code, 0, out.getvalue())
-        self.assertIn('studio accessibility: passed (8 states, 0 violations)', out.getvalue())
+        self.assertIn('studio accessibility: passed (9 states, 0 violations)', out.getvalue())
 
 
 class AuditFindsFaultsTests(unittest.TestCase):

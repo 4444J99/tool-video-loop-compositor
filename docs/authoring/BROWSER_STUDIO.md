@@ -131,8 +131,8 @@ that shows a toast is spoken once, by the toast; the others are spoken by a
 status that is not seen. Clips the field swaps on its own are not announced,
 so the field can evolve without a running commentary.
 
-Nothing traps focus. The dialogs (keys, filter settings, compositions and
-export) take focus when they open from the keyboard and return it to the
+Nothing traps focus. The dialogs (keys, filter settings, your library,
+compositions and export) take focus when they open from the keyboard and return it to the
 button that opened them when Esc closes them. Text keeps at least 4.5:1
 contrast and icons 3:1, measured over a white and a black picture wherever
 the picture shows through the controls.

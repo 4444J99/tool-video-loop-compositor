@@ -21,9 +21,9 @@ DevTools protocol) and the page's computed styles, and fails on:
 * **announcements**: each live change a visitor makes (play or pause, shuffle, more or fewer panels, layout,
   hold, filters, next clip in a panel, a panel tapped for a new clip, mute a panel, sound, calm mode) must
   put text into a polite live region; nothing may be ``aria-live=assertive`` or ``role=alert``;
-* **traps**: Tab cycles back to where it began; each dialog (keys, filter settings, compositions, export)
-  opens from the keyboard with focus inside it, keeps its stops named and visible, and closes on Esc with
-  focus back on the control that opened it.
+* **traps**: Tab cycles back to where it began; each dialog (keys, filter settings, your library,
+  compositions, export) opens from the keyboard with focus inside it, keeps its stops named and visible, and
+  closes on Esc with focus back on the control that opened it.
 
 States audited: the first visit (welcome card and flashing notice) and the field after the card is dismissed,
 each at 1280×720 and at a 390×844 phone, and each dialog at 1280×720. The first-visit column may lead the
@@ -65,8 +65,8 @@ READY = ('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot && window.c
 # A name a person can say: at least one letter or digit (a bare "×" or "☷" is not a name).
 SAYABLE = re.compile(r'[^\W_]', re.UNICODE)
 NAMED_CONTAINERS = {'dialog', 'alertdialog', 'toolbar', 'group', 'radiogroup', 'region', 'progressbar'}
-DIALOGS = (('#help', '#about'), ('#filter-tune', '#filter-settings'), ('#compositions-open', '#compositions'),
-           ('#export', '#export-settings'))
+DIALOGS = (('#help', '#about'), ('#filter-tune', '#filter-settings'), ('#library-open', '#library'),
+           ('#compositions-open', '#compositions'), ('#export', '#export-settings'))
 # Each live change a visitor makes, as the key that makes it (the help overlay lists these keys).
 ANNOUNCED_KEYS = (('play or pause', 'Space'), ('shuffle', 'r'), ('more panels', 'ArrowRight'),
                   ('fewer panels', 'ArrowLeft'), ('layout', 'l'), ('hold changes', 'h'), ('filters', 'e'),

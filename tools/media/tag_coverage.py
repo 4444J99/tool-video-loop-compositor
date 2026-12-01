@@ -26,15 +26,16 @@ The exclusion rules take the same ``--no-exclude-...`` options as ``build_public
 
 With ``--library DIR`` (or ``--manifest FILE``) the public manifest is checked too: every clip it
 lists must carry at least one keyword, mood, shot or palette value. A clip without tags FAILS the
-run (exit 1) and is listed by its public 12-hex id.
+run (exit 1) and is listed by its public 12-hex id. An entry without a valid public id cannot be
+checked, so it fails the run too; it is counted, never echoed.
 
 Only ids are reported: album UUIDs of the untagged clips and public ids of untagged manifest clips.
 No file path, file name, caption, tag, GPS or EXIF value is read into the report or printed.
 ``--counts-only`` leaves the ids out too. The report is private: keep it beside the root, not in Git.
 
 Run:   python3 -m tools.media.tag_coverage --root /path/to/live-photos [--library /path/to/public-demo]
-Exit:  0 every clip accounted for and the manifest fully tagged, 1 the manifest lists an untagged clip,
-       2 bad arguments or an unreadable manifest, 5 a local file error (type only, no path).
+Exit:  0 every clip accounted for and the manifest fully tagged, 1 the manifest lists an untagged clip
+       or an entry without a valid id, 2 bad arguments or an unreadable manifest, 5 a local file error (type only, no path).
 """
 from __future__ import annotations
 
@@ -244,9 +245,14 @@ def main(argv: list[str] | None = None) -> int:
         report.pop("untagged_ids")
         report.get("public_manifest", {}).pop("untagged_ids", None)
     print(json.dumps(report, indent=1, sort_keys=True))
-    untagged_public = report.get("public_manifest", {}).get("untagged", 0)
-    if untagged_public:
-        print(f"FAILED: the public manifest lists {untagged_public} clip(s) without tags.", file=sys.stderr)
+    public = report.get("public_manifest", {})
+    problems = []
+    if public.get("untagged"):
+        problems.append(f"{public['untagged']} clip(s) without tags")
+    if public.get("malformed"):
+        problems.append(f"{public['malformed']} entr(y/ies) without a valid id, whose tags cannot be checked")
+    if problems:
+        print(f"FAILED: the public manifest lists {' and '.join(problems)}.", file=sys.stderr)
         return EXIT_UNTAGGED_IN_MANIFEST
     return 0
 

@@ -66,12 +66,14 @@ builder, so the `tagged` count matches what the builder would select.
 
 With `--library DIR` or `--manifest FILE`, every clip in the public manifest
 must carry at least one keyword, mood, shot or palette value. A clip without
-tags fails the run with exit code 1 and is listed by its public id.
+tags fails the run with exit code 1 and is listed by its public id. An entry
+without a valid public id cannot be checked, so it fails the run too; it is
+counted under `malformed`, never echoed.
 
 The report holds counts and ids only: no path, file name, caption, tag, GPS or
 EXIF value. `--counts-only` leaves the ids out too. It is private output: keep
-it beside the root, not in Git. Exit codes: 0 complete, 1 an untagged clip in
-the manifest, 2 an unreadable manifest, 5 a local file error.
+it beside the root, not in Git. Exit codes: 0 complete, 1 an untagged or
+malformed clip in the manifest, 2 an unreadable manifest, 5 a local file error.
 
 ## Audio
 

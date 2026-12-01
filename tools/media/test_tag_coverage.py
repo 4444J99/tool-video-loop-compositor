@@ -232,6 +232,18 @@ class ManifestCheckTests(unittest.TestCase):
         self.assertEqual(code, cov.EXIT_UNTAGGED_IN_MANIFEST)
         self.assertNotIn("untagged_ids", out)
 
+    def test_an_entry_without_a_valid_id_fails_without_echoing_it(self):
+        library = manifest(self.folder, (1, TAGS))
+        document = json.loads((library / "manifest.json").read_text())
+        document["clips"] += [{"id": "broken-id", "tags": {}}, "not an object"]
+        (library / "manifest.json").write_text(json.dumps(document))
+        code, out, err = self.r.run("--library", str(library))
+        self.assertEqual(code, cov.EXIT_UNTAGGED_IN_MANIFEST)
+        self.assertEqual(json.loads(out)["public_manifest"],
+                         {"clips": 1, "tagged": 1, "untagged": 0, "untagged_ids": [], "malformed": 2})
+        self.assertIn("without a valid id", err)
+        self.assertNotIn("broken-id", out + err)
+
     def test_an_unreadable_manifest_is_a_bad_input(self):
         (self.folder / "bad.json").write_text(json.dumps({"schema": "other", "clips": []}))
         code, out, err = self.r.run("--manifest", str(self.folder / "bad.json"))

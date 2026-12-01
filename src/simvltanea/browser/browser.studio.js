@@ -800,11 +800,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * deliberately not the live constants: a later Studio with a new roll version, piece length or filter
    * default must not change what an existing file plays. */
   const COMPOSITION_V1_DEFAULTS = Object.freeze({name: '', roll: 2, mix: null, builtin: false, seconds: 120,
-    loop: 'boomerang', evolve: true, filters: true, volume: 70, muted_panels: Object.freeze([]),
+    loop: 'boomerang', evolve: true, filters: true, volume: 70, muted_panels: Object.freeze([]), interaction: 0,
     filter_settings: Object.freeze({attackSeconds: 1.2, curve: 'linear', tail: .12, gainDepth: 1, lowpassDepth: 1,
       brightnessDepth: 1, saturationDepth: 1, blurPx: 2})});
   // The version 1 limits, fixed likewise: the longest piece and each filter setting's range.
-  const COMPOSITION_V1_LIMITS = Object.freeze({seconds: 600, filter_settings: Object.freeze({attackSeconds: [.1, 5],
+  const COMPOSITION_V1_LIMITS = Object.freeze({seconds: 600, interaction: 100, filter_settings: Object.freeze({attackSeconds: [.1, 5],
     tail: [.05, .5], gainDepth: [0, 1], lowpassDepth: [0, 1], brightnessDepth: [0, 1], saturationDepth: [0, 1], blurPx: [0, 2]})});
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
@@ -927,7 +927,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const V1 = COMPOSITION_V1_DEFAULTS;
     const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
       builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
-      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: []};
+      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction};
     const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
@@ -995,7 +995,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       record.muted_panels = panels.slice();
     }
     if (has('interaction')) {
-      if (mixApi().normalizeInteraction(input.interaction) === null) fail('the interaction must be a whole number from 0 to 100');
+      if (!Number.isInteger(input.interaction) || input.interaction < 0 || input.interaction > COMPOSITION_V1_LIMITS.interaction) {
+        fail(`the interaction must be a whole number from 0 to ${COMPOSITION_V1_LIMITS.interaction}`);
+      }
       record.interaction = input.interaction;
     }
     return record;
@@ -1006,7 +1008,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The canonical file bytes: fixed key order, two-space indentation and a final newline.
   function compositionFile(input) {
     const record = normalizeComposition(input);
-    const keys = COMPOSITION_KEYS.filter(key => key !== 'interaction' || record.interaction !== mixApi().INTERACTION_DEFAULT);
+    const keys = COMPOSITION_KEYS.filter(key => key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction);
     return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {

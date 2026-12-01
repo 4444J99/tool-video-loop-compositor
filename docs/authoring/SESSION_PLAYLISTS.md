@@ -35,7 +35,10 @@ are refused with `--open-session`. `--force`, `--verify-media` and
 session: the session file is its record.
 
 On a library that holds every clip of the session, the reopened state is byte
-for byte the state of the original run.
+for byte the state of the original run. That includes the loops' clocks: the
+configuration's `clocking` section (see
+[Clocking](../architecture/PLAY_MODES.md#clocking-tempo-relationships-between-loops))
+and the seed give every loop the rate and offset it had in the run.
 
 ### When the library lacks clips
 
@@ -76,7 +79,7 @@ bytes.
 | `schema` | `simvltanea.play-session/1` |
 | `mode` | The saved mode the run started from, or `null` when the run replayed a `--config` file |
 | `seed` | The seed, equal to `config.seed` |
-| `config`, `config_sha256` | The fully resolved play configuration (see [play modes](../architecture/PLAY_MODES.md)) and its digest |
+| `config`, `config_sha256` | The fully resolved play configuration (see [play modes](../architecture/PLAY_MODES.md)) and its digest; a `clocking` section left at its starting values is not part of the digest, so files written before that section existed still verify |
 | `n`, `duration_seconds`, `fps` | Loop count, length and frame rate |
 | `layout_preset` | The strips preset name or path, or `null` for the authored layouts |
 | `loops` | Loop ids in panel order |

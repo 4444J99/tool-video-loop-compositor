@@ -1005,6 +1005,63 @@ All of these are tested on synthetic pools.
   seeded draw, so output stays reproducible); holds and beats have a floor of 0.25 s.
 - A base state that carries events or loop trims is refused, never silently stripped.
 
+## Seeds and repeatability
+
+Every play mode chooses its clips from one seed. The same library, mode and seed always produce
+the same state, byte for byte. There is no unseeded path: when no seed is given, the mode's own
+`seed` is used, and the starting value is `0`.
+
+### Giving a seed
+
+| Where | Example | Notes |
+| --- | --- | --- |
+| Command line | `--seed 7` | Highest precedence: overrides the mode, `--config` and `--set`. |
+| A single value | `--set seed=night-walk` | The same as `--seed`. |
+| Configuration or presets file | `{"seed": 7}` at the top level of the config | A preset can carry its own seed. |
+| A replayed record | `--config play-state.play.json` | The record holds the seed it was made with. |
+| Python | `schedule_play(pool, n, config, seconds, fps, seed=7)` | `seed=None` keeps `config["seed"]`. |
+
+A seed is an integer within plus or minus 2**53 - 1, or a string of at most 200 characters. Text
+follows one rule everywhere (see "Guarantees"): `7` is the integer 7, while `007` and `night-walk`
+are strings. The command prints the seed it used (`config: sha256=... seed=7`), and the
+`.play.json` record keeps it, so any run can be repeated later.
+
+### What the seed decides, and what it does not
+
+The seed decides every random draw: hold lengths, the clip a `random`, `playlist` or `follow`
+loop picks, the scored choice in the relation modes, the shuffle when `order.axis` is `none`, the
+places of clips that `order.missing = random` inserts, and the sample taken when the free clips
+outnumber `limits.max_candidates`.
+
+The result depends only on the eligible clips (their ids and tags), the resolved configuration,
+the seed, the loop count, the duration and the fps. It does **not** depend on:
+
+- the order in which the library lists its clips;
+- clips the exclusion rules remove: adding untagged or flagged clips to a library leaves every
+  mode's state byte-identical (`test_adding_untagged_clips_to_a_library_changes_nothing_in_any_mode`);
+- `PYTHONHASHSEED`, the machine or the process.
+
+Changing the seed changes the state of every mode. It changes which clips play in every mode except
+`round_clips`, which draws nothing at random, so the seed only changes the stored `seed` field and
+the reroll encoding.
+
+### Libraries at the edges
+
+Each case below is tested for every built-in preset in `test_play_mode_edges.py`:
+
+| Library | What every mode does |
+| --- | --- |
+| Empty | Refused: `need 2 eligible distinct clips, have 0; no filler is created` (with the loop count you asked for), at every N and with strips layouts (`test_every_mode_refuses_an_empty_library_with_the_same_message`). |
+| Every clip excluded | Refused with the same message, followed by the reasons as counts only, for example `(12 excluded: safety 12)`. No clip id appears in the message (`test_a_library_whose_every_clip_is_excluded_is_refused_with_counted_reasons`). |
+| One clip | Refused: `have 1`. One clip is never shown on two loops, and a single loop is not a play state (N = 1 is refused even on strips) (`test_every_mode_refuses_a_single_clip_and_never_shows_it_twice`). |
+| As many clips as loops | Plays, with every clip on screen the whole time, except the two rounds. They refuse it explicitly: `round_clips` needs more clips than loops for its delayed canon, and `round_tags` needs a shot value shared by more clips than loops (`test_a_library_of_exactly_n_clips_plays_both_clips_in_every_mode_that_can`). |
+| Only untagged clips | Refused by default (`untagged N` in the reasons), because a clip with no safety verdict is never shown. Tag the clips first (`tools.media.tag_clips`) (`test_a_library_of_only_untagged_clips_is_refused_by_default_in_every_mode`). |
+| Untagged clips, admitted | With `exclusion.require_safety_clear = false` and `untagged_policy = allow`, untagged clips play on their measured features alone and stay repeatable under the seed. `round_tags` refuses, because it has no shot tags to follow (`test_untagged_clips_play_repeatably_under_a_seed_when_admitted`). |
+| Very large (12,000 clips) | Byte-identical for the same seed whatever the listing order, with no clip duplicated, and the seed still changes the picks (`test_every_mode_repeats_byte_for_byte_on_a_very_large_library_listed_in_any_order`). |
+
+The refusal for a library that is too small comes before anything else is built, so an ordered mode
+does not blame `order.axis` when the real problem is that no clip is eligible.
+
 ## Privacy rules
 
 - The pool is filtered before anything else is built. A clip is excluded when:

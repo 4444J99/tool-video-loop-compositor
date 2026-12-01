@@ -456,6 +456,14 @@ export class Scheduler {
     this.nextSwap = null; this.syncNext = null;
   }
 
+  // Makes panel k due now, so the next tick moves it to the next clip its path picks (performance swap).
+  swap(k, now) {
+    const pn = this.panels[k];
+    if (!pn) return false;
+    pn.stopped = false; pn.forced = true; pn.due = now - 1e-9;
+    return true;
+  }
+
   onScreen() { return this.panels.map((p) => p.clip); }
 
   _holdSeconds() {

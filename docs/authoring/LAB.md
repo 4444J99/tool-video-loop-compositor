@@ -101,6 +101,7 @@ tool needs FFmpeg and ffprobe and is incremental:
 | tap, click or Enter on a panel | reveal the original (Esc, a tap or the x closes it) |
 | Space | pause or resume everything (switches and buttons keep Space for themselves) |
 | H | hide or show every bit of chrome (on touch a faint _Show_ chip returns it) |
+| P | performance mode: full screen, no chrome, keyboard and MIDI control (see [Performance mode](#performance-mode)) |
 | knob: drag, wheel, arrows | Shift is fine (drag, wheel) or x10 (arrows); PageUp/PageDown step 10 %; Home/End go to min/max |
 | knob: double-click or Enter | type an exact value (Enter commits, Esc cancels) |
 | MOD (floats) | assign an LFO: sine, triangle, random walk or square, with rate (Hz) and depth (fraction of the half range); the teal arc shows the live value |
@@ -296,6 +297,59 @@ parameter's range, skipping locked controls, SOURCE, the limiter and the speech
 policy) and resets all. Presets change ORDER, PATH, RELATION and TIMING only;
 _scenes_ also set layout, zoom and framing. Nothing here touches the speech policy.
 
+## Performance mode
+
+Performance mode is for showing the work. Press **P** (or open the lab with
+`?perform=1` added to the address) and the lab goes full screen with nothing on
+screen but the panels: no settings, no panel buttons, no meters, no toasts, no
+cursor. Pointer clicks do nothing on stage (a click only asks for full screen
+when the browser refused it without a gesture). **Esc** or **P** leaves, and so
+does leaving full screen with the browser's own Escape.
+
+Every action is on the keyboard and, where the browser offers Web MIDI, on a MIDI
+controller. One table in `app/perform.js` holds both; the printable one-page key
+map, [`app/keymap.html`](../../src/simvltanea/lab/app/keymap.html), is generated from it by
+`node src/simvltanea/lab/scripts/gen_keymap.mjs` and the unit suite fails when
+the committed page is stale.
+
+| Keys | Action | MIDI (default) |
+| --- | --- | --- |
+| 1 to 9, 0 | choose panel 1 to 10 | notes 36 to 45 |
+| [ ] or arrows | previous or next panel | notes 46, 47 |
+| M | mute or unmute the chosen panel | note 48 |
+| N | swap the chosen panel to the next clip its play mode picks | note 49 |
+| , . | previous or next play mode (the plain presets, in order) | notes 50, 51 |
+| − and = (or +) | chosen panel one clock ratio slower or faster | notes 52, 53 |
+| C | every panel back to 1:1 | note 54 |
+| (knob) | chosen panel's clock ratio, slowest to fastest | CC 1 |
+| Space or F | freeze or release picture and sound | note 55 |
+| B | blackout: black picture and silent master, or back | note 56 |
+| L | MIDI learn | none |
+
+The chosen panel starts at panel 1 and is outlined for a moment when an action
+touches it; that outline is the only mark performance mode draws.
+
+**Clock ratios.** Each panel has its own clock ratio on the ladder 1:4, 1:3, 1:2,
+2:3, 3:4, **1:1**, 4:3, 3:2, 2:1, 3:1, 4:1. A panel plays at TIMING > Speed times
+its ratio (inside the browser's 1/16 to 16). Ratios belong to the performance,
+not the patch: they are not saved or shared, and a panel that is removed and
+added again starts at 1:1.
+
+**Freeze** is the lab's pause. **Blackout** covers the stage in black and takes
+the master gain to zero; leaving performance mode always ends a blackout.
+**Play mode** applies the preset exactly as the PRESET selector does (the
+selector follows), so changing mode never touches AUDIO.
+
+**MIDI.** Notes act on note-on. A control change bound to a trigger fires each
+time it rises through 64, so a button that sends 127 and then 0 fires once; bound
+to the clock knob it sets the ratio from its position. Bindings listen on every
+channel. To map a control, press **L**, then the key of the action, then press
+or move the control; **L** or **Esc** cancels. Moving a knob or fader while
+learning − or = learns the clock knob. Learned bindings replace whatever that
+control did, are kept in this browser (`localStorage` key `lab.perform.midi`)
+and never leave it. Without Web MIDI (Safari, or a refused permission) the
+keyboard still does everything.
+
 ## Debug API
 
 `window.__lab` exposes `params()` (stored values), `effective()` (what the engine
@@ -304,7 +358,11 @@ uses this frame, with LFOs and bypass applied), `set(id, value)`, `config()`,
 gain, norm, pan, muted, solo and Web Audio node values), `seed()`, `axis()`,
 `zoomInfo()`, `framing()` (per panel: clip, appearance index, mode, derived and
 applied window, colour source and neighbour mismatch), `reveal()`, `paused()`,
-`pool()`, `store` and `player`.
+`pool()`, `store` and `player`. For performance mode it adds `ratios()` and
+`rates()` (each panel's clock ratio and its video's playback rate), `blackout()`,
+`master()` (the master gain last set) and `perform`: `state()`, `run(id, value)`,
+`key(name)` and `midi(bytes)`, which feeds raw MIDI bytes through the same path a
+controller uses.
 
 ## Tests
 
@@ -313,7 +371,7 @@ The Python suite runs both lab suites (`python3 -m unittest discover -s tests` a
 
 | Module | What it runs | Needs |
 | --- | --- | --- |
-| `simvltanea.lab.test_lab_unit` | `node --test` over `tests/unit/*.test.mjs`, and the config reference check below | Node.js; skips with that reason without `node` |
+| `simvltanea.lab.test_lab_unit` | `node --test` over `tests/unit/*.test.mjs`, the config reference check below and the key map check (`scripts/gen_keymap.mjs --check`) | Node.js; skips with that reason without `node` |
 | `simvltanea.lab.test_lab_e2e` | the Playwright suite `tests/e2e/e2e_*.py` in headless Chrome, serving the repository root on a random loopback port | Node.js (skips without it), Chrome or Chromium (`PORTVS_BROWSER_EXECUTABLE`), Python Playwright, pytest and FFmpeg |
 | `simvltanea.lab.test_lab_privacy` | the dataset and personal-path gate | Git |
 

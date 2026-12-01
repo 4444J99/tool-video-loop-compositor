@@ -147,3 +147,14 @@ body.ui-hidden .rack, body.ui-hidden .fab, body.ui-hidden #start, body.ui-hidden
 }
 .reduced-motion *, .reduced-motion *::before, .reduced-motion *::after { transition-duration: 0s !important; animation: none !important; }
 .switch .lockbtn { position: static; margin-left: auto; }
+
+/* ---- performance mode (P): the panels and nothing else ---- */
+body.performing .rack, body.performing .fab, body.performing .restore, body.performing #start, body.performing #toast,
+body.performing .ptools, body.performing .vu, body.performing #message { display: none !important; }
+body.performing, body.performing * { cursor: none !important; }
+body.performing .panel:focus-visible { box-shadow: none; }
+body.performing .panel.perform-chosen { box-shadow: inset 0 0 0 2px rgba(255,255,255,.55); }
+#perform-black { position: fixed; inset: 0; z-index: 90; background: #000; }
+#perform-learn { position: fixed; left: 50%; top: 24px; transform: translateX(-50%); z-index: 95; background: rgba(0,0,0,.85); color: #fff;
+  padding: 10px 16px; border-radius: 8px; border: 1px solid var(--acc); max-width: 90vw; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

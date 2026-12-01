@@ -1,6 +1,7 @@
 """Public API for the authoring feature."""
 from . import (composition, composition_model, artifact001_layouts, gravity_affinity, gravity_scheduler,
-               play_config, play_encode, play_engine, play_order, play_paths, play_pool, play_presets, play_rng, play_session)
+               play_clock, play_config, play_encode, play_engine, play_order, play_paths, play_pool, play_presets, play_rng,
+               play_session)
 from .composition import (
     CUE_ENGINE_VERSION,
     ENGINE_VERSION,
@@ -60,6 +61,7 @@ from .gravity_scheduler import (
 )
 from .play_config import (PlayError, apply_set, config_digest, config_to_json, describe_parameters,
                           validate_config)
+from .play_clock import apply_clocking, clock_display, cycle_positions
 from .play_encode import base_state_for, render_segment_bound, render_segment_estimate
 from .play_engine import schedule_play
 from .play_order import parse_captured_at
@@ -74,6 +76,7 @@ __all__ = [
     'artifact001_layouts',
     'gravity_affinity',
     'gravity_scheduler',
+    'play_clock',
     'play_config',
     'play_encode',
     'play_engine',
@@ -153,4 +156,7 @@ __all__ = [
     'base_state_for',
     'render_segment_bound',
     'render_segment_estimate',
+    'apply_clocking',
+    'clock_display',
+    'cycle_positions',
 ]

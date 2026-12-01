@@ -26,7 +26,8 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual({f"relation.weights.{c}" for c in ALL_COMPONENTS}, {p for p in described if ".weights." in p})
         for p in pc.describe_parameters():
             self.assertTrue(p["description"].strip(), p["path"])
-            self.assertIn(p["type"], {"number", "integer", "boolean", "enum", "id_list", "flag_list", "pin_list", "seed"})
+            self.assertIn(p["type"], {"number", "integer", "boolean", "enum", "id_list", "flag_list", "pin_list", "seed",
+                                      "rational", "rational_list"})
 
     def test_defaults_in_metadata_equal_the_validated_defaults(self):
         defaults = pc.validate_config({})
@@ -398,7 +399,7 @@ class OverrideTests(unittest.TestCase):
 class PresetTableTests(unittest.TestCase):
     OWNER = {"random", "chronological", "reverse_chronological", "oldest_meets_newest", "newest_meets_oldest",
              "round_clips", "round_tags", "opposites", "city_vs_nature", "near_vs_far", "drift", "sticky",
-             "magnetic", "calm_to_intense", "dark_to_light", "rainbow"}
+             "magnetic", "calm_to_intense", "dark_to_light", "rainbow", "polyrhythm", "phasing"}
 
     def test_the_required_presets_exist_and_each_is_complete_and_valid(self):
         self.assertEqual(set(pp.PRESETS), self.OWNER)

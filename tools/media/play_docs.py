@@ -27,6 +27,7 @@ import argparse
 import math
 import re
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 from tools.paths import REPO_ROOT
@@ -41,12 +42,12 @@ from simvltanea.authoring import (
     render_segment_estimate,
 )
 from simvltanea.authoring import gravity_affinity as ga
-from simvltanea.authoring import play_config, play_presets, play_rng
+from simvltanea.authoring import play_clock, play_config, play_presets, play_rng
 from tools.media import play_examples
 
 DOC = REPO_ROOT / "docs" / "architecture" / "PLAY_MODES.md"
 GRAVITY_DOC = REPO_ROOT / "docs" / "architecture" / "GRAVITY.md"
-SECTIONS = ("order", "path", "relation", "timing", "exclusion", "encoding", "limits")
+SECTIONS = ("order", "path", "relation", "timing", "exclusion", "encoding", "clocking", "limits")
 LIMIT = composition.MAX_SEGMENTS
 TYPICAL_CLIP_SECONDS = 2.4      # mean clip length of the synthetic pool the estimate was checked against
 TYPICAL_HOLD_SECONDS = 8.0      # mean of the default holds (4 to 12 s)
@@ -124,6 +125,17 @@ INERT_ROWS = (
      ("timing.cooldown",),
      "A playlist plays its order as it comes: a clip is never skipped because it is cooling down. (The cursor "
      "shapes do skip it, and a `round` with `voice` = `clips` ignores it in every base, first row.)"),
+    ("clocking_off", "`clocking.mode` = `off` (the default), every shape",
+     ("clocking.master_rate", "clocking.cycle_seconds", "clocking.ratios", "clocking.phases", "clocking.drift",
+      "clocking.drift_max"),
+     "Off leaves every loop on its layout's clock, so nothing else in the section is read."),
+    ("clocking_phase_zero", "`clocking.mode` = `free` or `sync` with every `clocking.phases` value 0",
+     ("clocking.cycle_seconds",),
+     "A phase is a fraction of the cycle, so with every phase 0 each loop starts at the start of its clock whatever "
+     "the cycle length. The cycle still sets the clock display and the realignment interval."),
+    ("drift_max_unused", "`clocking.drift` given as values rather than `seeded`, and every `sync`",
+     ("clocking.drift_max",),
+     "Only a seeded drift is drawn between the bounds; `sync` refuses any drift but 0."),
 )
 
 SYNCHRONIZED_NOTE = (
@@ -159,6 +171,12 @@ def _range(p: dict) -> str:
         return "list of [loop, clip] pairs"
     if kind == "seed":
         return "integer or string"
+    if kind == "rational":
+        return f"rational {p['min']} to {p['max']}"
+    if kind == "rational_list":
+        upper = f"up to (not including) {p['item_max']}" if p.get("item_max_open") else f"to {p['item_max']}"
+        words = "".join(f", or `{word}`" for word in p.get("keywords", []))
+        return f"list of rationals {p['item_min']} {upper}{words}"
     raise ValueError(f"no documentation form for parameter type {kind!r}")
 
 
@@ -241,9 +259,62 @@ def segments_block() -> str:
     return "\n".join(rows)
 
 
+# The worked clocking examples: three loops of the authored layout with their 3 s placeholder clips (base_state_for),
+# clocked by these settings and shown by the same display the clock_display command prints.
+CLOCK_SYNC_EXAMPLE = {"mode": "sync", "cycle_seconds": "4", "ratios": ["1", "3/2", "2"], "phases": ["0", "1/4", "1/2"]}
+CLOCK_SYNC_TIMES = ("0", "5/2", "8")
+CLOCK_FREE_EXAMPLE = {"mode": "free", "ratios": ["1"], "phases": ["0"], "drift": "seeded", "drift_max": "1/100"}
+CLOCK_FREE_TIMES = ("0", "60", "600")
+CLOCK_EXAMPLE_SEED = 7
+CLOCK_EXAMPLE_SECONDS = 600
+CLOCK_EXAMPLE_WIDTH = 16
+
+
+def clock_example(overlay: dict) -> tuple[dict, dict]:
+    """(state, clocking) of the worked example: ``base_state_for(3)`` clocked by ``overlay``, 600 s long."""
+    clocking = play_config.validate_config({"clocking": overlay})["clocking"]
+    state = play_clock.apply_clocking(base_state_for(3), clocking, CLOCK_EXAMPLE_SEED)
+    state["frames"] = CLOCK_EXAMPLE_SECONDS * FPS
+    composition.validate_state(state)
+    return state, clocking
+
+
+def _clock_rows(state: dict, clocking: dict, drift: bool) -> list[str]:
+    master = Fraction(clocking["cycle_seconds"])
+    clocks = play_clock.resolve_clocks(clocking, [loop["id"] for loop in state["loops"]], CLOCK_EXAMPLE_SEED)
+    head = "| Loop | Ratio | Phase |" + (" Drift |" if drift else "") + " Rate | Offset (local seconds) | One cycle lasts |"
+    rows = [head, "|" + " --- |" * head.count(" | ") + " --- |"]
+    for c in clocks:
+        cycle = master / (c["ratio"] * (1 + c["drift"]))
+        rows.append(f"| `{c['loop']}` | {c['ratio']} | {c['phase']} |" + (f" {c['drift']} |" if drift else "")
+                    + f" {c['rate']} | {c['offset']} | {play_clock.decimal(cycle)} s |")
+    return rows
+
+
+def _clock_displays(state: dict, clocking: dict, times: tuple[str, ...]) -> list[str]:
+    shown = [play_clock.clock_display(state, int(Fraction(t) * FPS), clocking, CLOCK_EXAMPLE_WIDTH) for t in times]
+    return ["```text", "\n\n".join(shown), "```"]
+
+
+def clock_sync_block() -> str:
+    state, clocking = clock_example(CLOCK_SYNC_EXAMPLE)
+    settings = ", ".join(f"`clocking.{k}` = `{v if isinstance(v, str) else ', '.join(v)}`"
+                         for k, v in CLOCK_SYNC_EXAMPLE.items())
+    return "\n".join([f"Settings: {settings}.", "", *_clock_rows(state, clocking, False), "",
+                      *_clock_displays(state, clocking, CLOCK_SYNC_TIMES)])
+
+
+def clock_free_block() -> str:
+    state, clocking = clock_example(CLOCK_FREE_EXAMPLE)
+    settings = ", ".join(f"`clocking.{k}` = `{v if isinstance(v, str) else ', '.join(v)}`"
+                         for k, v in CLOCK_FREE_EXAMPLE.items())
+    return "\n".join([f"Settings: {settings}, seed {CLOCK_EXAMPLE_SEED}.", "", *_clock_rows(state, clocking, True), "",
+                      *_clock_displays(state, clocking, CLOCK_FREE_TIMES)])
+
+
 BLOCKS = {"parameters": parameters_block, "presets": presets_block, "inert": inert_block,
-          "worked-examples": play_examples.examples_block,
-          "segments": segments_block}
+          "segments": segments_block, "clocking-sync": clock_sync_block, "clocking-free": clock_free_block,
+          "worked-examples": play_examples.examples_block}
 
 
 # ----------------------------------------------------------------------------------------- GRAVITY.md blocks

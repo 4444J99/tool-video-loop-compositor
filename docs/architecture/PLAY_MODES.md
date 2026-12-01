@@ -9,10 +9,11 @@ page describes everything else.
 
 Every mode produces the same kind of result: a composition state that uses only the existing
 event vocabulary (`reroll` and `swap`) and the existing `ENGINE_VERSION`; the opt-in `encoding.events = cue` adds one
-`cue` event and engine 1.2.0 (see [The cue event](#the-cue-event)). A mode only chooses
-which clip each independent loop shows. It never edits layouts, rates, offsets or orientation
-behaviour, so the invariant in [CANON](CANON.md) holds: N independent loops, presentation-only
-orientation changes, no filler and no implicit duplication.
+`cue` event and engine 1.2.0 (see [The cue event](#the-cue-event)). A mode chooses
+which clip each independent loop shows. It never edits layouts or orientation behaviour, and it leaves each
+loop's rate and offset as the layout set them unless the opt-in `clocking` section sets them (see
+[Clocking](#clocking-tempo-relationships-between-loops)), so the invariant in [CANON](CANON.md) holds: N
+independent loops, presentation-only orientation changes, no filler and no implicit duplication.
 
 | Piece | Location |
 | --- | --- |
@@ -22,6 +23,8 @@ orientation changes, no filler and no implicit duplication.
 | Order, paths and the round voice | `play_order.py`, `play_paths.py` beside it |
 | Scheduler | `play_engine.py` (integer softmax draws in `play_rng.py`) |
 | Encoding into a state, render-segment count and bound | `play_encode.py` |
+| Clocking: rates, phases, drift, cycle positions and their display | `play_clock.py` |
+| Clock display command | `tools/media/clock_display.py` |
 | Affinity between two clips | `gravity_affinity.py` |
 | Earlier gravity entry point (a thin wrapper) | `gravity_scheduler.py` |
 | Command | `tools/media/play_state.py` |
@@ -271,6 +274,9 @@ so a warning would fire on every configuration.
 | `sequential`, `pingpong` and `diverge`, also as the base of a round | `path.on_meet` | Only `converge` has a meeting point. |
 | `sequential` and `pingpong`, also as the base of a round | `path.groups`, `path.first_end` | Only `converge` and `diverge` split the loops between the two ends. |
 | `playlist` at any `path.window`, window 0 or above | `timing.cooldown` | A playlist plays its order as it comes: a clip is never skipped because it is cooling down. (The cursor shapes do skip it, and a `round` with `voice` = `clips` ignores it in every base, first row.) |
+| `clocking.mode` = `off` (the default), every shape | `clocking.master_rate`, `clocking.cycle_seconds`, `clocking.ratios`, `clocking.phases`, `clocking.drift`, `clocking.drift_max` | Off leaves every loop on its layout's clock, so nothing else in the section is read. |
+| `clocking.mode` = `free` or `sync` with every `clocking.phases` value 0 | `clocking.cycle_seconds` | A phase is a fraction of the cycle, so with every phase 0 each loop starts at the start of its clock whatever the cycle length. The cycle still sets the clock display and the realignment interval. |
+| `clocking.drift` given as values rather than `seeded`, and every `sync` | `clocking.drift_max` | Only a seeded drift is drawn between the bounds; `sync` refuses any drift but 0. |
 
 `timing.synchronized` means two things. In every shape but `round`, all loops change on the same frame and `timing.stagger` is not used. A `round` requires it to be true, but its loops are never simultaneous: loop k plays loop 0's voice `k * delay_beats` beats later (`k * delay_beats * beat_seconds` seconds), every change on the shared beat grid. With the shipped rounds (delay 3 beats of 2 s, hold 4 s) loop 2 therefore changes 2 s off loop 1. For a `round` the flag has no other effect.
 <!-- END GENERATED: inert -->
@@ -363,6 +369,18 @@ The tables in this section are generated from `describe_parameters()` by
 | --- | --- | --- | --- |
 | `encoding.events` | one of `reroll`, `cue` | `reroll` | How a clip change is written into the state. reroll: a run of reroll events searched until the engine's hash lands on the clip (engine 1.0.0, readable by every engine). cue: one cue event that pins the loop to the clip (engine 1.2.0, about one event per change instead of about one per bank clip; a reader that does not know 1.2.0 refuses the state). |
 
+### `clocking`
+
+| Parameter | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `clocking.mode` | one of `off`, `free`, `sync` | `off` | How the loops' clocks relate. off: every loop keeps the clock of its layout (the state is byte-identical to one made without this section). free: each loop runs at master_rate x ratio x (1 + drift), so a nonzero drift lets loops slowly slide against each other. sync: each loop runs at exactly master_rate x ratio, drift must be 0, and the whole field returns to its starting phases at a fixed interval. |
+| `clocking.master_rate` | rational 1/16 to 8 | `1` | Playback rate of the master clock (1 = real time). A loop's rate is master_rate times its ratio, and every rate must stay in the renderer's range: above 0 and at most 8. |
+| `clocking.cycle_seconds` | rational 1/4 to 3600 | `4` | Length of one master cycle, in seconds of wall time. A loop with ratio r completes r cycles per master cycle (r x (1 + drift) in free mode), and a phase is a fraction of the cycle. It moves footage only through the phases, so with every phase 0 it changes the clock display and the realignment interval, not the state. |
+| `clocking.ratios` | list of rationals 1/16 to 8 | `1` | Each loop's rate as a ratio of the master, as rationals such as 3/2. Read in panel order and repeated when shorter than the loop count, so one value sets every loop alike. |
+| `clocking.phases` | list of rationals 0 up to (not including) 1, or `even`, or `seeded` | `0` | Where each loop starts in its cycle, a fraction from 0 up to but not including 1 (read in panel order and repeated like ratios). even: loop k of n starts at k/n. seeded: each loop's phase is drawn from the seed in steps of 1/1000. |
+| `clocking.drift` | list of rationals -1/50 to 1/50, or `seeded` | `0` | free only: a small signed deviation of each loop's rate, -1/50 to 1/50 (read in panel order and repeated like ratios); rate = master_rate x ratio x (1 + drift). seeded: each loop's drift is drawn from the seed between -drift_max and drift_max. sync refuses any drift but 0. |
+| `clocking.drift_max` | rational 1/1000 to 1/50 | `1/200` | Bound of a seeded drift (clocking.drift = seeded): each loop draws its drift from -drift_max to drift_max in steps of drift_max/1000. Not read otherwise. |
+
 ### `limits`
 
 | Parameter | Values | Default | Effect |
@@ -404,6 +422,8 @@ are exactly `sticky`. The table is generated from the preset table.
 | `calm_to_intense` | Ordered by measured motion, calm to intense and back (bounce), gravity-flavoured over a window of 5 clips. |
 | `dark_to_light` | Ordered by luma, dark to light, loops side by side, gravity-flavoured over 5 clips. |
 | `rainbow` | Ordered by hue around the colour wheel, loops side by side, wrapping. |
+| `polyrhythm` | Locked clocks (clocking sync): the loops play at 1, 3/2 and 2 times the master in turn and start evenly spaced through a 4 s cycle, so the whole field comes back to its starting phases every 8 s. The clips are chosen as in sticky. |
+| `phasing` | Drifting clocks (clocking free): every loop plays at the master rate and starts in unison, but each is detuned by a seeded drift of at most 1/100, so the loops slide slowly out of phase with one another. The clips are chosen as in sticky. |
 <!-- END GENERATED: presets -->
 
 ### The owner's examples
@@ -426,11 +446,181 @@ To make your own, write a JSON file shaped `{"name": {"description": "...", "con
 holding only the values that differ from the starting values, and pass it with
 `--presets-file`. A name that matches a built-in preset replaces it for that run.
 
+## Clocking: tempo relationships between loops
+
+Every loop has its own clock, `local = offset + seconds * rate` (`composition.local_time`). What a loop shows at
+that moment is its clip at `local` modulo the clip length, so the rate is how fast its footage plays and the offset
+is where it starts. Without clocking those clocks come from the layout: the authored layouts give loop k a
+slightly faster rate than loop k - 1 (1, 107/100, 57/50, ...) and a later offset, so the loops slide apart with no
+stated relationship. The `clocking` section states the relationship instead, as a small set of settings that
+combine: each loop's rate as a ratio of a master, where in its cycle it starts, an optional slow drift, and whether
+the clocks are locked (`sync`) or free (`free`). It is part of the play configuration, so it is chosen by a preset,
+`--config` or `--set` like every other setting and is saved with the composition.
+
+### The settings
+
+| Setting | What it means |
+| --- | --- |
+| `clocking.mode` | `off` (the default) leaves every loop on its layout's clock and changes nothing. `free` and `sync` set each loop's rate and offset from the settings below. |
+| `clocking.master_rate` | The rate of a loop whose ratio is 1 (1 = real time). |
+| `clocking.cycle_seconds` | The master cycle, in seconds of wall time. A loop's cycle is `cycle_seconds * master_rate` seconds of its own clock. |
+| `clocking.ratios` | Each loop's rate as a ratio of the master: a loop with ratio r completes r cycles per master cycle. |
+| `clocking.phases` | Where each loop starts in its cycle, from 0 up to but not including 1; `even` puts loop k of n at k/n, `seeded` draws each phase from the seed. |
+| `clocking.drift` | `free` only: each loop's small signed rate deviation, at most 1/50 either way; `seeded` draws it from the seed within `clocking.drift_max`. |
+| `clocking.drift_max` | The bound of a seeded drift, from 1/1000 to 1/50 (default 1/200). |
+
+The per-loop lists are read in panel order and repeat when they are shorter than the loop count, so one value sets
+every loop alike and `["1", "3/2"]` alternates over any number of loops. Values are exact rationals written as
+text (`"3/2"`, `"0.25"`) or numbers, with denominators of at most 1000. With `--set` a list is JSON and a keyword is
+bare: `--set 'clocking.ratios=["1","3/2","2"]'`, `--set clocking.phases=even`, `--set clocking.master_rate=3/4`.
+
+```text
+cycle      = cycle_seconds * master_rate                 seconds of a loop's own clock
+rate_k     = master_rate * ratio_k                       sync
+rate_k     = master_rate * ratio_k * (1 + drift_k)       free
+offset_k   = phase_k * cycle
+position_k = phase_k + t * rate_k / cycle                 cycles completed after t seconds of wall time
+```
+
+Loop k is in cycle `floor(position_k)`, at the fraction `position_k - floor(position_k)` of it. A rate must stay
+in the renderer's range, above 0 and at most 8 (`composition.validate_state`): a combination that leaves it is
+refused before anything is built, with a message naming the loop, its rate and the settings that make it.
+
+### Sync and free
+
+`sync` locks the clocks. Every rate is exactly `master_rate * ratio`, so the field is periodic: after a whole number
+of master cycles every loop is back at the phase it started at, all at once. That interval is the smallest
+`t > 0` at which every `t * rate_k / cycle` is a whole number; for ratios 1, 3/2 and 2 over a 4 s cycle it is 8 s
+(two master cycles, because 3/2 needs two). `sync` refuses any drift but 0, since a drifting clock is not locked.
+
+`free` lets each clock run on its own: rate `master_rate * ratio * (1 + drift)`. With drift 0 it is the same
+arithmetic as `sync`; with a small drift the loops slide slowly against one another, like two players at almost
+the same tempo, and the field comes back to its starting phases only after a very long time (about 4.6 days in the
+worked example below). A seeded drift is `drift_max * k / 1000` for a whole k from -1000 to 1000 drawn from the seed, and a seeded
+phase is `k / 1000`, so they are exact and the same seed gives the same clocks. A drifting rate whose exact value
+needs a denominator above one million is rounded to the nearest millionth, half up, so that it stays inside the
+state's rational format; no other value is rounded.
+
+### What clocking changes, and what it does not
+
+- Only the loops' `rate` and `offset` in the state. The clips shown, their order and every change frame are the
+  same as without clocking (the schedule never reads a clock), the events and the engine version are unchanged,
+  and the state is read by `compile_plan`, the browser compiler and the renderer like any other.
+- `clocking.mode` = `off` writes exactly the state it wrote before the section existed, byte for byte, and a
+  configuration whose `clocking` section is all starting values has the configuration digest it had then, so earlier
+  `.play.json` records and session playlists still match their configurations.
+- A faster loop reaches the end of its clip more often (every `clip length / rate` seconds), and each of those is a
+  render segment and a browser span. The counts and the limits in "Guarantees" and "The renderer limit (L8)" are
+  computed on the clocked state, so they stay exact; the segment table there assumes the layout's own rates.
+- The `.play.json` record holds the whole resolved `clocking` section in its `config`, with the seed, so the record
+  replays the same clocks byte for byte (`test_a_clocked_state_regenerated_from_its_record_is_byte_identical`), and a
+  session playlist reopens with them (`test_a_clocked_session_reopens_with_the_same_clocks`). The command prints
+  one line about the clocks when clocking is on.
+
+### Worked example: a polyrhythm in sync
+
+Three loops on a 4 s master cycle at ratios 1, 3/2 and 2, starting at phases 0, 1/4 and 1/2 of their cycles. The
+table and the displays below are generated from the code (`play_clock` on the authored three-loop layout with its
+3 s placeholder clips), so they cannot drift from it.
+
+<!-- BEGIN GENERATED: clocking-sync -->
+Settings: `clocking.mode` = `sync`, `clocking.cycle_seconds` = `4`, `clocking.ratios` = `1, 3/2, 2`, `clocking.phases` = `0, 1/4, 1/2`.
+
+| Loop | Ratio | Phase | Rate | Offset (local seconds) | One cycle lasts |
+| --- | --- | --- | --- | --- | --- |
+| `loop-1` | 1 | 0 | 1 | 0 | 4 s |
+| `loop-2` | 3/2 | 1/4 | 3/2 | 1 | 2.667 s |
+| `loop-3` | 2 | 1/2 | 2 | 2 | 2 s |
+
+```text
+t = 0 s (frame 0 of 14400 at 24 fps); clocking sync: master cycle 4 s, master rate 1, all loops back at their starting phases every 8 s
+loop    rate  ratio  cycle  position in cycle   phase  next cycle in  position in clip         clip wraps in
+loop-1  1     1      0      [................]  0      4 s            [................] 0     3 s
+loop-2  3/2   3/2    0      [####............]  1/4    2 s            [#####...........] 0.33  1.333 s
+loop-3  2     2      0      [########........]  1/2    1 s            [##########......] 0.67  0.5 s
+
+t = 2.5 s (frame 60 of 14400 at 24 fps); clocking sync: master cycle 4 s, master rate 1, all loops back at their starting phases every 8 s
+loop    rate  ratio  cycle  position in cycle   phase  next cycle in  position in clip         clip wraps in
+loop-1  1     1      0      [##########......]  5/8    1.5 s          [#############...] 0.83  0.5 s
+loop-2  3/2   3/2    1      [###.............]  3/16   2.167 s        [#########.......] 0.58  0.833 s
+loop-3  2     2      1      [############....]  3/4    0.5 s          [#####...........] 0.33  1 s
+
+t = 8 s (frame 192 of 14400 at 24 fps); clocking sync: master cycle 4 s, master rate 1, all loops back at their starting phases every 8 s
+loop    rate  ratio  cycle  position in cycle   phase  next cycle in  position in clip         clip wraps in
+loop-1  1     1      2      [................]  0      4 s            [##########......] 0.67  1 s
+loop-2  3/2   3/2    3      [####............]  1/4    2 s            [#####...........] 0.33  1.333 s
+loop-3  2     2      4      [########........]  1/2    1 s            [................] 0     1.5 s
+```
+<!-- END GENERATED: clocking-sync -->
+
+Reading the display at t = 2.5 s: `loop-2` runs at 3/2, so its clock has advanced `2.5 * 3/2 = 3.75` s past its
+offset of 1 s (a quarter of its 4 s cycle) to 4.75 s. That is one whole cycle and 0.75 s into the next, the phase
+3/16, and the next cycle begins after `(4 - 0.75) / (3/2)`, about 2.167 s of wall time. `loop-1` is at 2.5 of its
+4 s, the phase 5/8, and `loop-3`, at rate 2, is at `2 + 2.5 * 2 = 7` s, the phase 3/4 of its second cycle. At
+t = 8 s every loop is back at the phase it started at, as the header's "every 8 s" says. The `polyrhythm` preset is
+this relationship with phases `even` (a third of a cycle apart).
+
+### Worked example: phasing in free
+
+Three loops at the same master rate, starting in unison, each detuned by a seeded drift of at most 1/100 (seed 7).
+After one minute `loop-1`, the slowest, is still finishing its 15th cycle while the other two have begun their
+16th. After ten minutes `loop-1` is 149 and 503/2000 cycles in and `loop-2`, the fastest, 150 and 201/250: they
+have slid more than one and a half cycles apart, about 6 s of footage, without any loop ever jumping. They come
+back into unison only after the interval the header gives. The `phasing` preset is this relationship.
+
+<!-- BEGIN GENERATED: clocking-free -->
+Settings: `clocking.mode` = `free`, `clocking.ratios` = `1`, `clocking.phases` = `0`, `clocking.drift` = `seeded`, `clocking.drift_max` = `1/100`, seed 7.
+
+| Loop | Ratio | Phase | Drift | Rate | Offset (local seconds) | One cycle lasts |
+| --- | --- | --- | --- | --- | --- | --- |
+| `loop-1` | 1 | 0 | -499/100000 | 99501/100000 | 0 | 4.02 s |
+| `loop-2` | 1 | 0 | 67/12500 | 12567/12500 | 0 | 3.979 s |
+| `loop-3` | 1 | 0 | 189/50000 | 50189/50000 | 0 | 3.985 s |
+
+```text
+t = 0 s (frame 0 of 14400 at 24 fps); clocking free: master cycle 4 s, master rate 1, all loops back at their starting phases every 400000 s, about 4.6 days
+loop    rate          ratio         cycle  position in cycle   phase  next cycle in  position in clip      clip wraps in
+loop-1  99501/100000  99501/100000  0      [................]  0      4.02 s         [................] 0  3.015 s
+loop-2  12567/12500   12567/12500   0      [................]  0      3.979 s        [................] 0  2.984 s
+loop-3  50189/50000   50189/50000   0      [................]  0      3.985 s        [................] 0  2.989 s
+
+t = 60 s (frame 1440 of 14400 at 24 fps); clocking free: master cycle 4 s, master rate 1, all loops back at their starting phases every 400000 s, about 4.6 days
+loop    rate          ratio         cycle  position in cycle   phase        next cycle in  position in clip         clip wraps in
+loop-1  99501/100000  99501/100000  14     [##############..]  18503/20000  0.301 s        [##############..] 0.9   0.301 s
+loop-2  12567/12500   12567/12500   15     [#...............]  201/2500     3.659 s        [#...............] 0.11  2.664 s
+loop-3  50189/50000   50189/50000   15     [................]  567/10000    3.759 s        [#...............] 0.08  2.763 s
+
+t = 600 s (frame 14400 of 14400 at 24 fps); clocking free: master cycle 4 s, master rate 1, all loops back at their starting phases every 400000 s, about 4.6 days
+loop    rate          ratio         cycle  position in cycle   phase     next cycle in  position in clip         clip wraps in
+loop-1  99501/100000  99501/100000  149    [####............]  503/2000  3.009 s        [................] 0     3.009 s
+loop-2  12567/12500   12567/12500   150    [############....]  201/250   0.78 s         [#...............] 0.07  2.769 s
+loop-3  50189/50000   50189/50000   150    [#########.......]  567/1000  1.725 s        [############....] 0.76  0.729 s
+```
+<!-- END GENERATED: clocking-free -->
+
+### Showing where each loop is
+
+```bash
+python3 -m tools.media.clock_display /path/to/play-state.json --at 0 --at 2.5 --at 8
+python3 -m tools.media.clock_display /path/to/play-state.json --at 12 --width 40
+python3 -m tools.media.clock_display /path/to/play-state.json --at 5/2 --json
+```
+
+The command reads a state and the `.play.json` record beside it (`--record PATH` names another, `--no-record`
+ignores it). The record must be the one written with that state (its `state_sha256` is checked), and its
+`clocking` section says what a cycle is; without a record, or with clocking off, each loop is shown in its clip
+only. Each `--at` (seconds as `12`, `2.5` or `5/2`, rounded half up to a frame) prints one display: per loop its
+rate, ratio, completed cycles, a bar and the exact fraction of its current cycle and the seconds to its next one,
+then a bar of its place in the clip it shows and the seconds until that clip wraps. `--json` prints the same
+positions as exact rationals. It prints loop ids only, never a clip id or a file name, and the same files and
+options always print the same text. In Python, `play_clock.cycle_positions(state, frame, clocking)` returns the
+positions and `play_clock.clock_display` the text; both read the state as it plays, events included.
+
 ## Worked examples
 
 Each mode below is run once on the fixture clips, with a fixed seed, and every placement is
 shown as the engine made it: the candidates the path offered, the odds the engine gave each
-one, the clip it showed and why. The sixteen presets come first, then the four path shapes
+one, the clip it showed and why. Every preset comes first, then the four path shapes
 that no preset uses (`playlist`, `follow`, `pingpong`, `diverge`), each with the fewest
 settings that select it.
 
@@ -852,6 +1042,48 @@ Order by `hue`, ascending: r0 01 (0.029), r1 04 (0.045), r2 16 (0.078), r3 11 (0
 | 19.04 | 1 | 3 clips, 33% each | **20** (r11) | From r9 to r11; `path.window` = 2, so the next 3 free places are offered, evenly. |
 
 Each loop in turn: loop 1 01 → 17 → 15 → 20; loop 2 04 → 11 → 10 → 17; loop 3 16 → 12.
+
+### Preset `polyrhythm`
+
+Locked clocks (clocking sync): the loops play at 1, 3/2 and 2 times the master in turn and start evenly spaced through a 4 s cycle, so the whole field comes back to its starting phases every 8 s. The clips are chosen as in sticky.
+
+Reproduce: `python3 -m tools.media.play_examples --mode polyrhythm`. The same configuration on your own clips: `python3 -m tools.media.play_state --root ROOT --mode polyrhythm --n 3 --duration 20 --seed 7`.
+
+| t (s) | Loop | Candidates and odds | Shown | Why |
+| --- | --- | --- | --- | --- |
+| 0 | 3 | 19 clips, 5% each | **14** | First loop placed (the placement order is seeded): nothing is on screen to relate to, so a uniform draw over the free clips. |
+| 0 | 1 | 01 23%, 09 18%, 13 18%, 02 15%, 11 5%, 13 others 21% together | **15** | Draw over the free clips (1 on screen left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 0 | 2 | 01 24%, 09 17%, 02 16%, 13 13%, 18 7%, 12 others 23% together | **13** | Draw over the free clips (2 on screen left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 6.21 | 2 | 01 26%, 09 25%, 02 18%, 18 8%, 11 4%, 11 others 19% together | **02** | Draw over the free clips (3 on screen left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 10.67 | 1 | 01 47%, 09 25%, 18 8%, 05 4%, 11 3%, 10 others 14% together | **09** | Draw over the free clips (3 on screen and 1 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 11.17 | 3 | 01 58%, 18 16%, 11 5%, 16 4%, 07 3%, 9 others 15% together | **01** | Draw over the free clips (3 on screen and 2 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 12.04 | 2 | 18 30%, 11 11%, 16 10%, 07 8%, 10 8%, 8 others 33% together | **05** | Draw over the free clips (3 on screen and 3 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 14.83 | 1 | 18 20%, 10 13%, 07 11%, 16 10%, 11 9%, 7 others 37% together | **18** | Draw over the free clips (3 on screen and 4 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 16.29 | 2 | 16 21%, 07 17%, 17 14%, 11 14%, 04 10%, 6 others 24% together | **04** | Draw over the free clips (3 on screen and 5 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 19.04 | 1 | 16 29%, 17 22%, 07 21%, 11 12%, 10 7%, 5 others 10% together | **11** | Draw over the free clips (3 on screen and 6 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+
+Each loop in turn: loop 1 15 → 09 → 18 → 11; loop 2 13 → 02 → 05 → 04; loop 3 14 → 01.
+
+### Preset `phasing`
+
+Drifting clocks (clocking free): every loop plays at the master rate and starts in unison, but each is detuned by a seeded drift of at most 1/100, so the loops slide slowly out of phase with one another. The clips are chosen as in sticky.
+
+Reproduce: `python3 -m tools.media.play_examples --mode phasing`. The same configuration on your own clips: `python3 -m tools.media.play_state --root ROOT --mode phasing --n 3 --duration 20 --seed 7`.
+
+| t (s) | Loop | Candidates and odds | Shown | Why |
+| --- | --- | --- | --- | --- |
+| 0 | 3 | 19 clips, 5% each | **14** | First loop placed (the placement order is seeded): nothing is on screen to relate to, so a uniform draw over the free clips. |
+| 0 | 1 | 01 23%, 09 18%, 13 18%, 02 15%, 11 5%, 13 others 21% together | **15** | Draw over the free clips (1 on screen left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 0 | 2 | 01 24%, 09 17%, 02 16%, 13 13%, 18 7%, 12 others 23% together | **13** | Draw over the free clips (2 on screen left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 6.21 | 2 | 01 26%, 09 25%, 02 18%, 18 8%, 11 4%, 11 others 19% together | **02** | Draw over the free clips (3 on screen left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 10.67 | 1 | 01 47%, 09 25%, 18 8%, 05 4%, 11 3%, 10 others 14% together | **09** | Draw over the free clips (3 on screen and 1 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 11.17 | 3 | 01 58%, 18 16%, 11 5%, 16 4%, 07 3%, 9 others 15% together | **01** | Draw over the free clips (3 on screen and 2 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 12.04 | 2 | 18 30%, 11 11%, 16 10%, 07 8%, 10 8%, 8 others 33% together | **05** | Draw over the free clips (3 on screen and 3 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 14.83 | 1 | 18 20%, 10 13%, 07 11%, 16 10%, 11 9%, 7 others 37% together | **18** | Draw over the free clips (3 on screen and 4 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 16.29 | 2 | 16 21%, 07 17%, 17 14%, 11 14%, 04 10%, 6 others 24% together | **04** | Draw over the free clips (3 on screen and 5 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+| 19.04 | 1 | 16 29%, 17 22%, 07 21%, 11 12%, 10 7%, 5 others 10% together | **11** | Draw over the free clips (3 on screen and 6 cooling down left out), attracted to the clips on screen (`relation.strength` = 2.5). |
+
+Each loop in turn: loop 1 15 → 09 → 18 → 11; loop 2 13 → 02 → 05 → 04; loop 3 14 → 01.
 
 ### Shape `playlist` (no preset uses it)
 
@@ -1347,7 +1579,11 @@ the Live Photos export and the lab are in [LAB](../authoring/LAB.md#decisions) a
 - The measurements use synthetic pools; real tags may separate less cleanly.
 - The scout's JavaScript port matched Python on Node only (V8); it is not in this repository
   and no browser parity is claimed.
-- A custom `base_state` must have no events or trims. The render-segment table assumes the
-  default authored layouts and their loop rates.
+- A custom `base_state` must have no events or trims, and with clocking on its loops' rates and offsets are
+  replaced by the clocked ones. The render-segment table assumes the default authored layouts and their loop
+  rates, that is clocking off; a clocked state's segments are counted on the state itself.
+- Clocking sets constant clocks. Nothing changes a loop's rate during a run (the state has no such event), so a
+  tempo change over time, an accelerando, cannot be expressed; drift is a constant detuning, not a wander.
+- The clock display is a text display (and JSON). The browser Studio does not show it.
 - Swaps are not available for ordered shapes and rounds, and pins are not available for
   rounds; the configuration is refused.

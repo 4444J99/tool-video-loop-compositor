@@ -87,6 +87,18 @@ PRESET_TABLE: dict[str, dict[str, Any]] = {
         "description": "Ordered by hue around the colour wheel, loops side by side, wrapping.",
         "config": {"order": {"axis": "hue"}, "relation": _NEUTRAL, "timing": _PLAIN,
                    "path": {"shape": "sequential", "spread": "together", "window": 2}}},
+    "polyrhythm": {
+        "description": "Locked clocks (clocking sync): the loops play at 1, 3/2 and 2 times the master in turn and "
+                       "start evenly spaced through a 4 s cycle, so the whole field comes back to its starting phases "
+                       "every 8 s. The clips are chosen as in sticky.",
+        "config": {"clocking": {"mode": "sync", "cycle_seconds": "4", "ratios": ["1", "3/2", "2"],
+                                "phases": "even"}}},
+    "phasing": {
+        "description": "Drifting clocks (clocking free): every loop plays at the master rate and starts in unison, "
+                       "but each is detuned by a seeded drift of at most 1/100, so the loops slide slowly out of "
+                       "phase with one another. The clips are chosen as in sticky.",
+        "config": {"clocking": {"mode": "free", "ratios": ["1"], "phases": ["0"], "drift": "seeded",
+                                "drift_max": "1/100"}}},
 }
 
 

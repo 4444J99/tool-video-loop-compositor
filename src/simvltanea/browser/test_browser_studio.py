@@ -901,6 +901,174 @@ class StudioBrowserTests(unittest.TestCase):
         self.playing(page)
         self.assertEqual(self.allowed(page), [])
 
+    def test_keyboard_reaches_every_control_with_a_help_overlay(self):
+        page = self.open('?seed=5')
+        initial = self.snapshot(page)
+        self.playing(page, initial['panels'])
+        while self.snapshot(page)['panels'] < 3:
+            count = self.snapshot(page)['panels']
+            page.keyboard.press('+')
+            page.wait_for_function('n => SimvltaneaStudio.snapshot().panels > n', arg=count)
+            self.settled(page)
+        self.unlock(page)
+        # Mouse visitors see no keyboard marks: the click above chose nothing and marked nothing.
+        self.assertFalse(self.snapshot(page)['keyboard'])
+        self.assertEqual(page.locator('.loop[data-chosen]').count(), 0)
+
+        # The help overlay lists every key and closes with Escape, returning focus to its button.
+        page.keyboard.press('?')
+        self.assertTrue(page.is_visible('#about'))
+        keys = page.evaluate("""() => [...document.querySelectorAll('#key-list dt')].map((term, index) =>
+          [term.textContent, document.querySelectorAll('#key-list dd')[index].textContent])""")
+        listed = dict(keys)
+        for key in ('Space', 'R', 'L', 'B', 'H', 'E', 'T', '1–9, 0', '[ ]', 'N or .', 'P or ,', 'X', 'M', 'F', '?', 'Esc'):
+            self.assertIn(key, listed, keys)
+        self.assertIn('More or fewer panels', listed.values())
+        self.assertEqual(self.snapshot(page)['sound'], 'on')
+        page.keyboard.press('Escape')
+        self.assertTrue(page.is_hidden('#about'))
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'help')
+        # Opened from a focused control, it hands focus back to that control.
+        page.focus('#shuffle')
+        page.keyboard.press('?')
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'about')
+        page.keyboard.press('Escape')
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'shuffle')
+        page.keyboard.press('?')
+        self.assertTrue(page.is_visible('#about'))
+        page.keyboard.press('?')
+        self.assertTrue(page.is_hidden('#about'))
+
+        # A number chooses a panel and marks it visibly; [ and ] move between panels.
+        page.evaluate('document.activeElement.blur()')
+        page.keyboard.press('2')
+        snap = self.snapshot(page)
+        self.assertEqual((snap['chosenPanel'], snap['keyboard']), (1, True))
+        self.assertEqual(page.locator('#stage .loop[data-loop-id="loop-2"][data-chosen="true"]').count(), 1)
+        self.assertNotEqual(page.evaluate("""() => getComputedStyle(document.querySelector(
+          '#stage .loop[data-chosen="true"]'), '::after').boxShadow"""), 'none')
+        page.keyboard.press(']')
+        self.assertEqual(self.snapshot(page)['chosenPanel'], 2 % self.snapshot(page)['panels'])
+        page.keyboard.press('[')
+        self.assertEqual(self.snapshot(page)['chosenPanel'], 1)
+        panels = self.snapshot(page)['panels']
+        if panels < 10:  # a panel that does not exist is refused
+            page.keyboard.press('9' if panels < 9 else '0')
+            self.assertEqual(self.snapshot(page)['chosenPanel'], 1)
+
+        # N and P step the chosen panel's clips forward and back; the other panels never change.
+        before = self.settled(page)['selection']
+        page.keyboard.press('n')
+        page.wait_for_function('b => SimvltaneaStudio.snapshot().selection.join() !== b.join()', arg=before)
+        stepped = self.settled(page)['selection']
+        self.assertNotEqual(stepped[1], before[1])
+        self.assertEqual(stepped[:1] + stepped[2:], before[:1] + before[2:])
+        self.assertEqual(len(set(stepped)), len(stepped))
+        page.keyboard.press('p')
+        page.wait_for_function('b => SimvltaneaStudio.snapshot().selection.join() === b.join()', arg=before)
+        page.keyboard.press('.')
+        page.wait_for_function('b => SimvltaneaStudio.snapshot().selection.join() === b.join()', arg=stepped)
+        page.keyboard.press(',')
+        page.wait_for_function('b => SimvltaneaStudio.snapshot().selection.join() === b.join()', arg=before)
+        page.keyboard.press('p')
+        page.wait_for_function("() => /no earlier clip/.test(SimvltaneaStudio.snapshot().toast)")
+        self.assertEqual(self.snapshot(page)['selection'], before)
+        self.settled(page)
+        self.playing(page)
+
+        # X mutes only the chosen panel, which says so on screen, and unmutes it again.
+        page.keyboard.press('x')
+        page.wait_for_function("""() => { const loops = compositionRuntime.snapshot().loops;
+          return loops.find(l => l.id === 'loop-2').muted && loops.filter(l => l.id !== 'loop-2').every(l => !l.muted) &&
+            document.querySelector('#stage .loop[data-loop-id="loop-2"] video[data-deck=active]').muted &&
+            [...document.querySelectorAll('#stage .loop:not([data-loop-id="loop-2"]) video[data-deck=active]')]
+              .every(v => v.muted === false) &&
+            compositionRuntime.nodes.get('loop-2').audio.gain.gain.value < 0.001; }""", timeout=15000)
+        self.assertEqual(self.snapshot(page)['mutedPanels'], [1])
+        self.assertEqual(self.snapshot(page)['sound'], 'on')
+        self.assertEqual(page.locator('#stage .loop[data-loop-id="loop-2"][data-muted="true"]').count(), 1)
+        page.keyboard.press('x')
+        page.wait_for_function("""() => !compositionRuntime.snapshot().loops.find(l => l.id === 'loop-2').muted &&
+          !document.querySelector('#stage .loop[data-loop-id="loop-2"] video[data-deck=active]').muted""")
+        self.assertEqual(self.snapshot(page)['mutedPanels'], [])
+
+        # Play modes: layout family, hold, filters and filter settings each have a key.
+        family = self.snapshot(page)['family']
+        page.keyboard.press('l')
+        page.wait_for_function('f => SimvltaneaStudio.snapshot().family !== f', arg=family)
+        evolving = self.snapshot(page)['evolving']
+        page.keyboard.press('h')
+        self.assertEqual(self.snapshot(page)['evolving'], not evolving)
+        self.assertEqual(page.get_attribute('#activity', 'aria-pressed'), str(evolving).lower())
+        page.keyboard.press('h')
+        if page.is_enabled('#effects'):
+            filters = self.snapshot(page)['filters']
+            page.keyboard.press('e')
+            self.assertEqual(self.snapshot(page)['filters'], not filters)
+            page.keyboard.press('e')
+            page.keyboard.press('t')
+            self.assertTrue(page.evaluate("document.querySelector('#filter-settings').open"))
+            page.keyboard.press('Escape')
+            self.assertFalse(page.evaluate("document.querySelector('#filter-settings').open"))
+        # + and - change the panel count like the arrows and the buttons.
+        self.settled(page)
+        count = self.snapshot(page)['panels']
+        page.keyboard.press('-' if count > min(self.snapshot(page)['counts']) else '+')
+        page.wait_for_function('n => SimvltaneaStudio.snapshot().panels !== n', arg=count)
+        self.settled(page)
+        if page.evaluate('document.fullscreenEnabled'):
+            page.keyboard.press('f')
+            page.wait_for_function('() => Boolean(document.fullscreenElement)')
+            page.keyboard.press('f')
+            page.wait_for_function('() => !document.fullscreenElement')
+        # B presses the loop-direction button, which only a library with boomerang variants shows.
+        self.assertTrue(page.is_hidden('#loop-mode'))
+        page.keyboard.press('b')
+        self.assertEqual(self.snapshot(page)['loopMode'], 'boomerang')
+        page.evaluate("document.querySelector('#loop-mode').hidden = false")
+        page.keyboard.press('b')
+        self.assertEqual(self.snapshot(page)['loopMode'], 'forward')
+
+        # The first pointer press removes the keyboard mark again.
+        self.assertEqual(page.locator('.loop[data-chosen="true"]').count(), 1)
+        page.mouse.move(5, 5)
+        page.wait_for_function("() => !document.querySelector('#studio').classList.contains('idle')")
+        page.click('#panel-count')
+        self.assertFalse(self.snapshot(page)['keyboard'])
+        self.assertEqual(page.locator('.loop[data-chosen]').count(), 0)
+
+    def test_tab_reaches_every_visible_control_with_a_visible_focus_ring(self):
+        page = self.open('?seed=5')
+        self.playing(page)
+        page.evaluate('document.activeElement.blur()')
+        reached, styles = [], {}
+        for _ in range(40):
+            page.keyboard.press('Tab')
+            focused = page.evaluate("""() => { const el = document.activeElement, style = getComputedStyle(el);
+              return {id: el.id || el.className || el.dataset.family, outline: style.outlineStyle,
+                      visible: el.matches(':focus-visible')}; }""")
+            if focused['id'] in reached:
+                break
+            reached.append(focused['id'])
+            styles[focused['id']] = focused
+        controls = page.evaluate("""() => [...document.querySelectorAll('#bar button, #bar input, #corner button, #corner a')]
+          .filter(el => !el.hidden && el.offsetParent && !el.disabled && el.tabIndex >= 0)
+          .map(el => el.id || el.className || el.dataset.family)""")
+        self.assertGreaterEqual(len(controls), 10)
+        for control in controls:
+            self.assertIn(control, reached, (controls, reached))
+            self.assertTrue(styles[control]['visible'], styles[control])
+            self.assertEqual(styles[control]['outline'], 'solid', styles[control])
+        # The layout radio group is one tab stop; its arrows move between layouts, not the panel count.
+        radio = page.locator('#families button[aria-checked="true"]')
+        self.assertEqual(radio.count(), 1)
+        family = self.snapshot(page)['family']
+        radio.focus()
+        page.keyboard.press('ArrowRight')
+        page.wait_for_function('f => SimvltaneaStudio.snapshot().family !== f', arg=family)
+        self.assertEqual(page.evaluate('document.activeElement.getAttribute("aria-checked")'), 'true')
+        self.assertIn(self.snapshot(page)['panels'], self.snapshot(page)['counts'])
+
     def test_recording_completion_preserves_pending_keyboard_edits_and_share_link(self):
         # Delay only delivery of real MediaRecorder stop events. The controls,
         # compiler, recorded bytes, and playback all use the real implementation.

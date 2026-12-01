@@ -34,16 +34,35 @@ pixels (44 on wider screens).
 | --- | --- | --- |
 | Play / pause | Space | Pauses or resumes every loop together |
 | Shuffle | R | Rolls a new composition with a short crossfade |
-| Fewer / more panels | ← → (also ↓ ↑) | Removes the last loop, or adds an unused one |
-| Strips / authored | none | Switches family; the nearest count it offers is kept |
+| Fewer / more panels | ← → (also ↓ ↑, − +) | Removes the last loop, or adds an unused one |
+| Strips / authored | L | Switches family; the nearest count it offers is kept. Inside the layout group, arrows move between families |
 | Speaker | M | Three states: tap for sound, sound on, muted by you |
 | Volume | none | Master level; appears when the speaker is hovered or focused |
 | Add yours | none | Opens the file picker for your own videos |
-| ƒx Filters | none | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
-| ☷ Filter settings | Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
+| ∞ Hold changes | H | Holds the current loops, or lets the field evolve again |
+| ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
+| ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
+| ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
-| ? | Esc closes | Three short lines: what this is, privacy, the keys |
-| A panel | none | Swaps that panel's loop for one not on screen |
+| ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
+| A panel | N or . | Swaps that panel's loop for one not on screen |
+
+### Panel keys
+
+The panel keys act on one chosen panel. **1** to **9** choose panels one to
+nine, **0** chooses the tenth, and **[** and **]** step to the previous or next
+panel, so all twelve are reachable. A tapped panel also becomes the chosen one.
+
+| Key | Effect |
+| --- | --- |
+| N or . | Next clip in the chosen panel: one it showed before and you stepped back from, else an unused clip |
+| P or , | Previous clip in the chosen panel; a clip now on screen elsewhere is skipped, never duplicated |
+| X | Mutes or unmutes only the chosen panel; a small "muted" label marks it |
+
+The chosen panel is outlined only after a panel key has been used, and the
+outline disappears at the next pointer press, so mouse and touch visitors see
+no change. Per-panel mutes stay with their panel through clip changes and are
+dropped when that panel is removed.
 
 Messages appear as one short toast that dismisses itself, for example
 "Authored: 7 panels." or a file refusal. Nothing stays on screen as text.

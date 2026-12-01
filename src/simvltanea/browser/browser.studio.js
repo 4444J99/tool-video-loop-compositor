@@ -905,10 +905,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
 
+  // Closing returns focus to whatever had it before the overlay opened (the ? button when it was clicked).
+  let aboutOpener = null;
   function setAbout(open) {
+    const inside = ui.about.contains(document.activeElement);
+    if (open && ui.about.hidden) aboutOpener = document.activeElement !== document.body ? document.activeElement : null;
     ui.about.hidden = !open;
     ui.help.setAttribute('aria-expanded', String(open));
-    if (open) ui.about.focus(); else if (ui.about.contains(document.activeElement)) ui.help.focus();
+    if (open) ui.about.focus();
+    else if (inside) {
+      const back = aboutOpener && aboutOpener.isConnected && !aboutOpener.closest('[hidden]') ? aboutOpener : ui.help;
+      back.focus();
+    }
+    if (!open) aboutOpener = null;
     wake();
   }
   ui.help.addEventListener('click', () => setAbout(ui.about.hidden));
@@ -1616,7 +1625,44 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const others = selection.loops.filter((_, at) => at !== index);
     const [fresh] = moreLoops(others, 1, selection.family, [selection.loops[index]]);
     if (fresh === undefined) { toast('Every available clip is already on screen.'); return; }
+    rememberPanelClip(index, selection.loops[index]);
     selection = replaceSelectionItem(selection, index, fresh);
+    edited();
+  }
+
+  /* Per-panel clip history: each slot remembers the clips it showed, so the keyboard can step a panel
+   * back and forward. A clip that is now on screen elsewhere or failed to load is skipped (no duplication). */
+  const panelHistory = new Map();
+  let panelHistoryPool = null;
+  function historyFor(index) {
+    const current = pool();
+    if (panelHistoryPool !== current || panelHistoryPool.length !== current.length) {
+      panelHistory.clear(); panelHistoryPool = current;
+    }
+    if (!panelHistory.has(index)) panelHistory.set(index, {back: [], forward: []});
+    return panelHistory.get(index);
+  }
+  function rememberPanelClip(index, clip) {
+    if (!Number.isInteger(clip)) return;
+    const entry = historyFor(index);
+    if (entry.back[entry.back.length - 1] !== clip) entry.back.push(clip);
+    if (entry.back.length > 32) entry.back.shift();
+    entry.forward.length = 0;
+  }
+  const showable = (clip, index) => Number.isInteger(clip) && clip < pool().length &&
+    !(usingLibrary() && library.broken.has(clip)) && !selection.loops.some((other, at) => at !== index && other === clip);
+  function stepPanelClip(index, direction) {
+    if (!selection || index < 0 || index >= selection.loops.length) return;
+    const entry = historyFor(index), current = selection.loops[index];
+    const stack = direction < 0 ? entry.back : entry.forward;
+    while (stack.length && (!showable(stack[stack.length - 1], index) || stack[stack.length - 1] === current)) stack.pop();
+    if (!stack.length) {
+      if (direction > 0) { rerollPanel(index); return; }
+      toast(`Panel ${index + 1} has no earlier clip.`); return;
+    }
+    const clip = stack.pop();
+    (direction < 0 ? entry.forward : entry.back).push(current);
+    selection = replaceSelectionItem(selection, index, clip);
     edited();
   }
 
@@ -1656,6 +1702,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       }));
       if (!previewClock) previewClock = {start: performance.now(), audio: null};
       if (recordMode === 'canvas') fallbackAudio();
+      renderPanelMarks();
     }
     ui.preview.classList.add('on');
   }
@@ -1675,7 +1722,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const box = canvas.parentElement, pan = context.createStereoPanner(), gain = context.createGain();
       pan.pan.value = landscape ? 2 * (box.offsetLeft + box.offsetWidth / 2) / ui.preview.clientWidth - 1 : 0;
-      gain.gain.value = fraction(loopGain(selection.loops.length));
+      gain.gain.value = mutedPanels.has(index) ? 0 : fraction(loopGain(selection.loops.length));
       pan.connect(gain); gain.connect(mix.input);
       return {period: item.quantized.seconds, events: VOICES[item.name], input: pan, until: 0, index};
     });
@@ -2103,6 +2150,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   function ecologyTick(time, dt) {
+    renderPanelMarks();
     if (!live.ready || !selection) return;
     const published = usingLibrary(), automaticSources = published || own.length > 0;
     residents.length = 0; currentLogicalIds.clear();
@@ -2170,6 +2218,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           ecosystem.settle(request, false, time); ecologicalRequest = null; return;
         }
         const next = replaceSelectionItem(previous, index, fresh);
+        rememberPanelClip(index, previous.loops[index]);
         selection = next; renderControls();
         launch({atLoopBoundary: true}).then(ok => {
           ecosystem.settle(request, ok, live.clock.simTime);
@@ -2335,6 +2384,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
       event.key === 'Shift' || event.key === 'Escape')) return;
     if (event.type === 'keydown' && (event.key === 'm' || event.key === 'M')) return;  // M itself turns sound on
+    if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X')) return;  // help and panel mute stay silent
     unlock();
     if (event.type === 'pointerdown' && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
@@ -2356,10 +2406,114 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return event.clientX >= rect.left && event.clientX < rect.right && event.clientY >= rect.top && event.clientY < rect.bottom;
     });
     const index = box ? Number(String(box.dataset.loopId || '').replace('loop-', '')) - 1 : -1;
-    if (index >= 0) rerollPanel(index);
+    // The tapped panel becomes the one the panel keys act on.
+    if (index >= 0) { chosenPanel = index; rerollPanel(index); }
   }, true);
 
   const INTERACTIVE = 'button,input,select,textarea,a[href],[role="radio"],[role="slider"]';
+
+  // ---- Keyboard: every control has a key; the panel keys act on one chosen panel ----
+
+  /* The chosen panel is marked only once the keyboard has been used for a panel key, and the mark
+   * disappears at the next pointer press, so nothing changes for mouse and touch visitors. */
+  const mutedPanels = new Set();
+  let chosenPanel = 0;
+  function panelBoxes() { return ui.frame.querySelectorAll('.loop[data-loop-id]'); }
+  function renderPanelMarks() {
+    const count = selection ? selection.loops.length : 0;
+    for (const slot of [...mutedPanels]) if (slot >= count && count) mutedPanels.delete(slot);
+    if (chosenPanel >= count) chosenPanel = Math.max(0, count - 1);
+    for (const node of live.slots.values()) live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
+    const keyboard = studio.dataset.keyboard === 'true';
+    for (const box of panelBoxes()) {
+      const slot = Number(String(box.dataset.loopId).replace('loop-', '')) - 1;
+      const chosen = keyboard && slot === chosenPanel ? 'true' : null, muted = mutedPanels.has(slot) ? 'true' : null;
+      if ((box.dataset.chosen || null) !== chosen) { if (chosen) box.dataset.chosen = chosen; else delete box.dataset.chosen; }
+      if ((box.dataset.muted || null) !== muted) { if (muted) box.dataset.muted = muted; else delete box.dataset.muted; }
+    }
+  }
+  function choosePanel(index) {
+    if (!selection) return false;
+    const count = selection.loops.length;
+    if (index < 0 || index >= count) { toast(`There ${count === 1 ? 'is' : 'are'} ${plural(count, 'panel')}.`); return false; }
+    chosenPanel = index; studio.dataset.keyboard = 'true';
+    renderPanelMarks();
+    toast(`Panel ${index + 1} of ${count}${mutedPanels.has(index) ? ', muted' : ''}.`);
+    return true;
+  }
+  function movePanel(step) {
+    if (!selection) return;
+    const count = selection.loops.length;
+    choosePanel(studio.dataset.keyboard === 'true' ? (chosenPanel + step + count) % count : chosenPanel);
+  }
+  function toggleMutePanel(index = chosenPanel) {
+    if (!selection || index < 0 || index >= selection.loops.length) return;
+    studio.dataset.keyboard = 'true';
+    if (mutedPanels.has(index)) mutedPanels.delete(index); else mutedPanels.add(index);
+    renderPanelMarks();
+    if (recordMode === 'canvas') fallbackAudio();
+    toast(`Panel ${index + 1} ${mutedPanels.has(index) ? 'muted' : 'unmuted'}.`);
+  }
+  function panelClip(direction) {
+    if (!selection) return;
+    studio.dataset.keyboard = 'true'; renderPanelMarks();
+    stepPanelClip(chosenPanel, direction);
+  }
+  function cycleFamily() {
+    if (!selection) return;
+    const names = Object.keys(layout.families);
+    if (names.length < 2) return;
+    const next = names[(names.indexOf(selection.family) + 1) % names.length];
+    setFamily(next);
+    toast(`Layout: ${familyLabel(next, layout.own && layout.own.name)}.`);
+  }
+  // A key that stands for a button presses that button, so both paths share one behaviour.
+  const press = button => () => { if (!button.hidden && !button.disabled) button.click(); };
+  window.addEventListener('pointerdown', () => {
+    if (studio.dataset.keyboard) { delete studio.dataset.keyboard; renderPanelMarks(); }
+  }, true);
+
+  // The help overlay lists these, in this order; each entry is [keys shown, what they do, keys handled, action].
+  const KEYS = [
+    ['Space', 'Play or pause'],
+    ['R', 'Shuffle', ['r'], () => roll()],
+    ['↑ ↓ ← → or + −', 'More or fewer panels'],
+    ['L', 'Next layout (strips, authored)', ['l'], cycleFamily],
+    ['B', 'Boomerang or forward loops, when offered', ['b'], press(ui.loopMode)],
+    ['H', 'Hold changes or let it evolve', ['h'], press(ui.activity)],
+    ['E', 'Filters on or off', ['e'], press(ui.effects)],
+    ['T', 'Filter settings', ['t'], press(ui.filterTune)],
+    ['1–9, 0', 'Choose panel 1 to 10', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+      key => choosePanel(key === '0' ? 9 : Number(key) - 1)],
+    ['[ ]', 'Previous or next panel', ['[', ']'], key => movePanel(key === '[' ? -1 : 1)],
+    ['N or .', 'Next clip in the chosen panel', ['n', '.'], () => panelClip(1)],
+    ['P or ,', 'Previous clip in the chosen panel', ['p', ','], () => panelClip(-1)],
+    ['X', 'Mute or unmute the chosen panel', ['x'], () => toggleMutePanel()],
+    ['M', 'All sound on or off', ['m'], toggleSound],
+    ['F', 'Full screen', ['f'], toggleFullscreen],
+    ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden)],
+    ['Esc', 'Close this list'],
+  ];
+  const keyActions = {
+    ArrowRight: () => selection && setCount(selection.loops.length + 1),
+    ArrowUp: () => selection && setCount(selection.loops.length + 1),
+    ArrowLeft: () => selection && setCount(selection.loops.length - 1),
+    ArrowDown: () => selection && setCount(selection.loops.length - 1),
+    '+': () => selection && setCount(selection.loops.length + 1),
+    '=': () => selection && setCount(selection.loops.length + 1),
+    '-': () => selection && setCount(selection.loops.length - 1),
+  };
+  for (const [, , keys, action] of KEYS) for (const key of keys || []) keyActions[key] = () => action(key);
+  const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']']);
+  const keyList = $('#key-list');
+  if (keyList) {
+    keyList.replaceChildren(...KEYS.flatMap(([keys, label]) => {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = keys; detail.textContent = label;
+      return [term, detail];
+    }));
+  }
+
   document.addEventListener('keydown', event => {
     if (ui.filterDialog.open) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
@@ -2372,15 +2526,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (!event.repeat) togglePlay();
       return;
     }
-    if (event.repeat && key !== 'ArrowLeft' && key !== 'ArrowRight') return;
-    const actions = {r: () => roll(), f: toggleFullscreen, m: toggleSound,
-      ArrowRight: () => selection && setCount(selection.loops.length + 1),
-      ArrowUp: () => selection && setCount(selection.loops.length + 1),
-      ArrowLeft: () => selection && setCount(selection.loops.length - 1),
-      ArrowDown: () => selection && setCount(selection.loops.length - 1)};
-    if (!actions[key] || (key.startsWith('Arrow') && event.target.closest && event.target.closest('input'))) return;
+    if (event.repeat && !REPEATABLE.has(key)) return;
+    if (!keyActions[key] || (key.startsWith('Arrow') && event.target.closest && event.target.closest('input'))) return;
+    // Arrow keys inside the layout radio group move between its radios instead.
+    if (key.startsWith('Arrow') && ui.families.contains(event.target)) return;
     event.preventDefault();
-    actions[key]();
+    keyActions[key]();
   }, true);
 
   // ---- Status --------------------------------------------------------------------
@@ -2470,6 +2621,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         next: library.next, requested: library.requested, queue: fetchQueue.state()} : null,
       builtinsReady: builtins.filter(item => item.sha256).length,
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
+      chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
+      keyboard: studio.dataset.keyboard === 'true',
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
       ecosystem: ecosystem.snapshot(), refusals: lastRefusals.slice(), toast: ui.toast.textContent,
       toastShown: ui.toast.classList.contains('on'), phase: studio.dataset.phase || 'preview',

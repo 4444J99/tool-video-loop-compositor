@@ -112,7 +112,16 @@ pointer-events:none;transition:opacity 200ms var(--ease),transform 200ms var(--e
 #about{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,22rem);margin:0;
 padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.72);border:1px solid var(--edge);
 -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:0 20px 60px rgba(0,0,0,.5)}
-#about p{margin:0 0 8px}#about p:last-child{margin:0;color:var(--dim);font-size:13px}
+#about{max-height:calc(100vh - 32px);overflow:auto}
+#about p{margin:0 0 8px}#about p:last-of-type{color:var(--dim);font-size:13px}
+#about h2{font-size:14px;margin:12px 0 6px}
+#key-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
+#key-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+#key-list dd{margin:0;color:var(--dim)}
+.loop[data-chosen=true]::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px rgba(0,0,0,.6)}
+.loop[data-muted=true]::before{content:"muted";position:absolute;left:8px;top:8px;z-index:1;pointer-events:none;
+padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:12px}
 #about:focus-visible{outline-offset:-2px}
 #filter-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
@@ -191,13 +200,13 @@ INDEX_HTML = '''<!doctype html>
 </div>
 <button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
 <div id="bar" role="toolbar" aria-label="Controls">
-<button id="play" type="button" aria-label="Pause" data-state="playing">''' + ICONS['play'] + '''</button>
+<button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
 <button id="shuffle" type="button" aria-label="Shuffle" aria-keyshortcuts="R">''' + ICONS['shuffle'] + '''</button>
 <span class="sep" aria-hidden="true"></span>
 <div role="group" aria-label="Panels">
-<button id="fewer" type="button" aria-label="Fewer panels">''' + ICONS['fewer'] + '''</button>
+<button id="fewer" type="button" aria-label="Fewer panels" aria-keyshortcuts="ArrowLeft ArrowDown -">''' + ICONS['fewer'] + '''</button>
 <output id="panel-count" aria-live="polite"></output>
-<button id="more" type="button" aria-label="More panels">''' + ICONS['more'] + '''</button>
+<button id="more" type="button" aria-label="More panels" aria-keyshortcuts="ArrowRight ArrowUp +">''' + ICONS['more'] + '''</button>
 </div>
 <span class="sep" aria-hidden="true"></span>
 <div id="families" role="radiogroup" aria-label="Layout"></div>
@@ -212,13 +221,13 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 </div>
 <div id="corner" role="toolbar" aria-label="Page">
 <a class="lab-link" href="./#compose" target="_top" aria-label="Open Composition Workspace">Compose</a>
-<button id="activity" type="button" aria-label="Hold changes" aria-pressed="false" title="Hold changes">∞</button>
-<button id="effects" type="button" aria-label="Filters" aria-pressed="true" title="Filters on">ƒx</button>
+<button id="activity" type="button" aria-label="Hold changes" aria-pressed="false" title="Hold changes" aria-keyshortcuts="H">∞</button>
+<button id="effects" type="button" aria-label="Filters" aria-pressed="true" title="Filters on" aria-keyshortcuts="E">ƒx</button>
 <button id="filter-tune" type="button" aria-label="Filter settings" aria-haspopup="dialog"
-aria-controls="filter-settings" aria-expanded="false" title="Filter settings">☷</button>
-<button id="loop-mode" type="button" aria-label="Play forward loops" title="Boomerang loops" hidden>↔</button>
+aria-controls="filter-settings" aria-expanded="false" title="Filter settings" aria-keyshortcuts="T">☷</button>
+<button id="loop-mode" type="button" aria-label="Play forward loops" title="Boomerang loops" aria-keyshortcuts="B" hidden>↔</button>
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
-<button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about">?</button>
+<button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
 <dialog id="filter-settings" aria-labelledby="filter-title">
 <header><h2 id="filter-title">Clip filters</h2><button id="fx-close" type="button" aria-label="Close filter settings">×</button></header>
@@ -249,7 +258,9 @@ aria-controls="filter-settings" aria-expanded="false" title="Filter settings">�
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.</p>
 <p>Your videos never leave this device. Nothing is uploaded.</p>
-<p>Space play · R shuffle · M sound · F full screen · ← → panels</p>
+<h2 id="keys-title">Keys</h2>
+<dl id="key-list" aria-labelledby="keys-title"></dl>
+<p>Press ? for these keys at any time; Esc closes.</p>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <p id="runtime-note" hidden></p>

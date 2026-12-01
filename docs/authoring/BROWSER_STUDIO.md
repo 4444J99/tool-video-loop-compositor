@@ -88,6 +88,7 @@ pixels (44 on wider screens).
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file, and opens the [starting points](STARTING_POINTS.md); see [Studio compositions](STUDIO_COMPOSITIONS.md) |
+| ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one WebM file (see [Export a video](#export-a-video)) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
 | Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
@@ -152,6 +153,79 @@ its own register and figure: soft pads, filtered-noise swells, plucks, bells,
 and quiet granular ticks. Each voice is scheduled on its loop's clock, so it
 repeats with the picture. Web Audio produces the voices, which feed the
 runtime's per-loop pan and gain.
+
+## Export a video
+
+The ⤓ button, or V, opens the export dialog. It renders the composition on
+screen, with its mixed sound, into one WebM file on this device. Nothing is
+uploaded and the page keeps playing while it works.
+
+| Setting | Choices |
+| --- | --- |
+| Length | 1 to 300 whole seconds (default 30) |
+| Shape | Landscape or portrait; the dialog opens on the screen's shape |
+| Size | 360p, 720p or 1080p at 16:9 (640 × 360 to 1920 × 1080, or the portrait sizes) |
+
+A progress bar and a line of status follow the render: the sound first, then
+"Frame n of total (p%)", then the file. Cancel stops it. When it finishes, a
+**Save** link offers `simvltanea-<seed>-<width>x<height>-<seconds>s.webm` and
+its size. Closing the dialog does not stop an export; reopening it shows the
+progress again.
+
+The export renders the composition rather than recording the screen:
+
+- The studio compiles a plan for the chosen length with `compiler.js`, from the
+  panels on screen, their layout family and the composition's seed. The seed
+  sets each loop's starting phase (a whole frame within the loop) and the
+  strips' slice windows.
+- **Picture.** For every frame at 24 fps, each panel's video is seeked to the
+  plan's time and drawn into its cell with the cell's fit, focal point, slice
+  window and lateral jitter. Cells are painted in layout order with the same
+  bleed and rounded corners as live playback (`rasterLayout`), so a layout
+  file's presentation carries into the file. Built-in loops are drawn directly from their
+  drawings at that time; the in-page recordings are not used. Frames are
+  encoded as VP8 (VP9 where VP8 is missing) with WebCodecs, with a key frame
+  every two seconds.
+- **Sound.** Each panel's own audio plays for exactly the plan's spans in an
+  `OfflineAudioContext`, at about 1/√N per loop, panned by panel position in
+  landscape and centred in portrait. Built-in loops schedule their generated
+  voices instead. The sound is rendered from a short lead-in before the start
+  and that lead-in is cut, so a voice that began before a loop's starting phase
+  is already sounding in the first second. A panel muted with X stays silent, and each panel keeps its
+  own level (J, K) and its clip's loudness match. The mix passes through the
+  same master bus as live playback, at the volume slider's level. The result is
+  encoded as 48 kHz stereo Opus.
+- **File.** Both streams are written into a WebM file by `browser.export.js`,
+  with cues for seeking and no clock, random identifier or library version.
+
+The same composition and seed give the same file, byte for byte, in the same
+browser: nothing in the chain reads the clock or a random source, and every
+mixing node in the offline sound sums at most two inputs, whose floating-point
+sum does not depend on order. A different browser or version may encode
+different bytes. The clip presence filters (ƒx) and the evolving field are
+live behaviour and are not part of the export: each panel keeps its clip for
+the whole length. Calm mode and the flash guard also act only on live playback
+(see [Viewer safety](VIEWER_SAFETY.md)).
+
+A browser that lacks a piece is told which, in one sentence, and the Export
+button stays disabled: `VideoEncoder`, `VideoFrame`, `AudioEncoder`,
+`AudioData`, `OfflineAudioContext`, a VP8 or VP9 encoder for the chosen size,
+or an Opus encoder. Current Chrome, Edge and Firefox can export. Loops so short
+that the plan would need more than 1,024 spans per panel are refused with a
+request for a shorter length. `SimvltaneaStudio.exportComposition({seconds,
+width, height})` runs the same export from script and resolves to the blob,
+its name and its SHA-256.
+
+`src/simvltanea/browser/test_browser_export.py` checks the pure helpers under
+Node (limits, seeded phases, plan sampling, cell framing with the live bleed
+and corners, panning, voices sounding at the starting phase, the summing ladder
+and the WebM writer's structure). A dropped layout file with rounded, bleeding
+cells also exports. It then exports headless at 160 × 90,
+90 × 160 and 640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus
+at the requested size, length and frame count, with audible sound. The same
+seed must give the same bytes in the same page and after a reload. The dialog
+must show progress and offer the file, Cancel must stop an export, and a
+browser without WebCodecs must be told so.
 
 ## Built-in loops
 
@@ -368,7 +442,8 @@ gesture it presents that same plan as plan v2 `spatial_loops`, with
 `lab.html`, `lab_model.js`, `lab_engine.js`, `lab_ui.js`, `lab_audio.js`,
 `lab_compiler.js`, and `lab_layouts.js`. It
 refuses a directory that holds anything else, and staging twice yields
-identical bytes.
+identical bytes. `studio.js` is `browser.export.js` followed by
+`browser.studio.js`, so the export engine is present before the studio starts.
 
 The **Effects Lab** link opens an editing workspace for spatial panels with
 overlapping visual layers, swept comb and pass filters, and independently evolving sound

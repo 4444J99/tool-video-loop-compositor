@@ -221,10 +221,8 @@ max-width:calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-ri
 bottom:calc(var(--bar,52px) + 14px + env(safe-area-inset-bottom))}
 .idle #corner{transform:translate(-50%,10px)}
 #toast{bottom:calc(var(--dock,120px) + 10px)}
-#first-screen{left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top));
+#first-screen{top:calc(10px + env(safe-area-inset-top));
 max-height:calc(100vh - var(--dock,120px) - 20px - env(safe-area-inset-top))}}
-@media (max-height:520px) and (max-width:600px),(max-height:520px) and (hover:none) and (pointer:coarse){
-#first-screen{left:calc(10px + env(safe-area-inset-left));transform:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()

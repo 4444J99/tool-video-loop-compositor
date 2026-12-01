@@ -490,10 +490,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const order = shuffled(clips.map((_, index) => index).filter(index => !picked.includes(index) &&
       !exclude.includes(index)), random);
     for (let step = 0; step < count && order.length; step++) {
-      const looks = new Set(picked.map(index => clips[index].look).filter(look => look !== null));
-      const moods = new Set(picked.flatMap(index => clips[index].mood));
-      const portraits = picked.filter(index => clips[index].orientation === 'portrait').length;
-      const needs = {portrait: portraits < want, landscape: picked.length - portraits < total - want};
+      // A kept panel can hold a resident from outside this pool (a retained outgoing clip after a library switch,
+      // with no index here): it occupies its panel but says nothing about looks, moods or orientation.
+      const shown = picked.filter(index => Number.isInteger(index) && clips[index]);
+      const looks = new Set(shown.map(index => clips[index].look).filter(look => look !== null));
+      const moods = new Set(shown.flatMap(index => clips[index].mood));
+      const portraits = shown.filter(index => clips[index].orientation === 'portrait').length;
+      const needs = {portrait: portraits < want, landscape: shown.length - portraits < total - want};
       let best = 0, bestScore = -1;
       order.forEach((index, at) => {
         const clip = clips[index];
@@ -2909,7 +2912,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     busy += 1; renderControls();
     try {
-      const probed = [], sources = new Map();
+      const probed = [], sources = new Map(), fresh = new Map();
       let reused = 0, read = 0;
       localProgress = {phase: 'reading', done: 0, total: files.length};
       for (const row of files) {
@@ -2922,7 +2925,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         else {
           facts = file ? await probeLocal(file, type) : null;
           read += 1;
-          if (facts && epoch === memoryEpoch) await writeStored('facts', id, facts);
+          // Kept only once the library is accepted, so a refused choice leaves nothing behind.
+          if (facts) fresh.set(id, facts);
         }
         localProgress.done += 1;
         if (!facts) { probed.push({path: row.path, refusal: 'this browser cannot play it'}); continue; }
@@ -2943,7 +2947,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (token !== localOpening) return false;
       if (!Object.values(familyCounts()).some(counts => counts.length)) { localStatus('The layouts could not be loaded.'); return false; }
       useLocalLibrary(manifest, clips, sources, choice, {skipped, reused, read});
-      if (epoch === memoryEpoch) await rememberChoice(choice, manifest, epoch);
+      if (epoch === memoryEpoch) {
+        for (const [id, facts] of fresh) if (epoch === memoryEpoch) await writeStored('facts', id, facts);
+        if (epoch === memoryEpoch) await rememberChoice(choice, manifest, epoch);
+      }
       return true;
     } finally {
       if (token === localOpening) localProgress.phase = 'idle';

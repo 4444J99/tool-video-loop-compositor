@@ -158,6 +158,19 @@ process.stdout.write(JSON.stringify({good: S.localLibraryClips(good).length, bad
         self.assertEqual(out['bad'], [None] * 9)
         self.assertEqual(out['names'], ['Your clips', 'Your clips', 120])
 
+    def test_a_retained_panel_from_outside_the_library_does_not_break_the_next_choice(self):
+        out = run_node(r'''
+const m = S.localManifest('x', [0, 1, 2, 3, 4].map(i => ({id: String(i).repeat(12), path: `c${i}.mp4`, size: 5,
+  width: i % 2 ? 4 : 3, height: i % 2 ? 3 : 4, duration: 1})));
+const clips = S.localLibraryClips(m);
+const picked = S.chooseClips(clips, 2, 'strips', S.seededRandom(7), [null, 1]);
+const plain = [S.chooseClips(clips, 2, 'strips', S.seededRandom(7), [1]), S.chooseClips(clips, 2, 'strips', S.seededRandom(7), [1])];
+process.stdout.write(JSON.stringify({picked, plain}));''')
+        self.assertEqual(len(out['picked']), 2)
+        self.assertTrue(all(isinstance(index, int) and 0 <= index < 5 and index != 1 for index in out['picked']))
+        self.assertEqual(len(set(out['picked'])), 2)
+        self.assertEqual(out['plain'][0], out['plain'][1])
+
     def test_durations_and_what_each_browser_can_remember_are_said_plainly(self):
         out = run_node(r'''
 process.stdout.write(JSON.stringify({clock: [0, 7.9, 65, 3723, -1, NaN].map(S.formatClock),
@@ -200,6 +213,10 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         (clips / '.DS_Store').write_bytes(b'\0' * 64)
         (clips / '.cache' / 'loop-9.mp4').write_bytes(cls.fixtures['loop-9.mp4'].read_bytes())
         (clips / 'notes.txt').write_text('not a clip\n')
+        # A folder whose only video decodes but is too short to be a loop: the manifest refuses it.
+        (FOLDER / 'Short').mkdir()
+        harness.ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=192x144:rate=30', '-t', '0.1', '-c:v', 'libx264',
+                       '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', str(FOLDER / 'Short' / 'blink.mp4'))
         cls.expected = sorted(path.relative_to(clips).as_posix() for path in cls.videos)
 
     tearDownClass = harness.StudioBrowserTests.__dict__['tearDownClass']
@@ -425,6 +442,16 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         page.wait_for_function("() => /No videos found/.test(SimvltaneaStudio.snapshot().toast)")
         self.assertEqual(self.snapshot(page)['toast'], 'No videos found in “Chosen files”. 1 file is not a video.')
         self.assertEqual(self.snapshot(page)['local']['clips'], 2)
+
+    def test_a_refused_folder_leaves_nothing_in_the_browser(self):
+        page = self.open('?seconds=30', init_script=NO_HANDLES)
+        self.open_library(page)
+        page.set_input_files('#lib-folder-input', str(FOLDER / 'Short'))
+        page.wait_for_function("() => /None of the 1 video/.test(SimvltaneaStudio.snapshot().toast)", timeout=90000)
+        self.assertIn('blink.mp4: it lasts under 0.25 s', self.snapshot(page)['toast'])
+        page.wait_for_function('() => !SimvltaneaStudio.snapshot().busy')
+        self.assertEqual(self.counts(page), [0, 0])
+        self.assertIsNone(self.snapshot(page)['local'])
 
     def test_forget_during_an_import_keeps_nothing_from_it(self):
         page = self.open('?seconds=30', init_script=NO_HANDLES)

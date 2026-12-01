@@ -1558,6 +1558,44 @@ class StudioBrowserTests(unittest.TestCase):
                 page.click('#welcome-close')
                 self.assertFalse(self.snapshot(page)['welcome'])
 
+    def test_phone_bar_keeps_one_row_for_every_panel_count_and_the_first_screen_fits_a_wrapped_bar(self):
+        # The bar's width must not depend on how many digits the panel count has: at 360 px a two-digit
+        # count used to push the bar past its wrap point, so the first screen fitted only by luck (#259).
+        page = self.open(width=360, height=640)
+        bar = "() => { const r = document.querySelector('#bar').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+        while not page.is_disabled('#fewer'):
+            current = self.snapshot(page)['panels']
+            self.tap(page, '#fewer')
+            page.wait_for_function('n => SimvltaneaStudio.snapshot().panels !== n', arg=current)
+        boxes = {self.snapshot(page)['panels']: page.evaluate(bar)}
+        while not page.is_disabled('#more'):
+            current = self.snapshot(page)['panels']
+            self.tap(page, '#more')
+            page.wait_for_function('n => SimvltaneaStudio.snapshot().panels !== n', arg=current)
+            boxes[self.snapshot(page)['panels']] = page.evaluate(bar)
+        self.assertTrue(min(boxes) < 10 <= max(boxes), boxes)
+        self.assertEqual(len({tuple(box) for box in boxes.values()}), 1, boxes)
+        self.assertLessEqual(boxes[max(boxes)][3] - boxes[max(boxes)][1], 60, boxes)
+        # Whatever makes the bar wrap anyway (here a bar forced to two rows), the measured dock still leaves the
+        # welcome card and the flashing notice whole, unscrolled and clear of the controls.
+        page = self.open(query='?welcome=1', width=360, height=640)
+        page.evaluate("document.querySelector('#bar').style.maxWidth = '300px'")
+        page.wait_for_function("() => { const c = document.querySelector('#first-screen'); "
+                               "return document.querySelector('#bar').getBoundingClientRect().height > 80 && "
+                               "c.scrollHeight === c.clientHeight; }")
+        geometry = page.evaluate("""() => {
+          const box = selector => { const r = document.querySelector(selector).getBoundingClientRect();
+            return [r.left, r.top, r.right, r.bottom]; };
+          return {welcome: box('#welcome'), safety: box('#safety'), bar: box('#bar'), corner: box('#corner'),
+            shown: [!document.querySelector('#welcome').hidden, !document.querySelector('#safety').hidden]}; }""")
+        self.assertEqual(geometry['shown'], [True, True], geometry)
+        def apart(a, b):
+            return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+        for card in ('welcome', 'safety'):
+            for other in ('bar', 'corner'):
+                self.assertTrue(apart(geometry[card], geometry[other]), (card, other, geometry))
+                self.assertLessEqual(geometry[card][3], 640, geometry)
+
     def test_chrome_is_small_labelled_and_fits_phones_to_wide_screens(self):
         for width, height in ((360, 740), (390, 844), (1440, 900)):
             with self.subTest(width=width):

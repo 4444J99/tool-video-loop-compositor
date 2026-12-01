@@ -484,6 +484,7 @@ free lets a small drift slide the loops apart. Saved with the composition.</p>
 <p id="export-format"></p>
 <progress id="export-progress" max="1" value="0" aria-label="Export progress" hidden></progress>
 <p id="export-status" role="status" aria-live="polite"></p>
+<p id="export-flashes" aria-live="polite" hidden></p>
 <div class="export-actions"><button id="export-start" type="button">Export</button>
 <button id="export-cancel" type="button" hidden>Cancel</button></div>
 <a id="export-save" href="#" download hidden></a>

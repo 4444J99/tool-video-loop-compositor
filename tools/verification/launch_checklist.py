@@ -509,13 +509,16 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="viewer-safety",
             title="Viewer safety: flash limits and a calm mode",
-            sources=("#198",),
-            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.",
+            sources=("#198", "#241"),
+            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; "
+                  "an exported video holds the same limit as the screen.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_safety.py::FlashMeterTests",
                 "src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests",
                 "src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests",
             ),
             guides=("docs/authoring/VIEWER_SAFETY.md",),
         ),
@@ -682,7 +685,6 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
     ("#239", "Own-folder compositions: save, name and reopen a composition of your own clips on this device"),
     ("#240", "Boomerang loops for your own clips: build forward-and-back variants on the device"),
-    ("#241", "Export: hold the same flash limit as the screen"),
     ("#242", "Viewer safety: measure and limit saturated red flashes"),
     ("#243", "Browser Studio speed on a large library: measure start-up and clip switching in Chromium"),
     ("#244", "Offline and home screen: install the Studio as a web app that works offline"),

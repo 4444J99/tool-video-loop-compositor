@@ -465,14 +465,16 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Viewer safety: flash limits and a calm mode
 
-- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198)
-- **Ask:** Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.
+- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198), [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241)
+- **Ask:** Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; an exported video holds the same limit as the screen.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/VIEWER_SAFETY.md](authoring/VIEWER_SAFETY.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_safety.py::FlashMeterTests`
   - `src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests`
   - `src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests`
+  - `src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests`
+  - `src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests`
 
 <a id="studio-end-to-end"></a>
 
@@ -626,7 +628,6 @@ These asks have their own open issues; each records its proof when it closes.
 - [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
 - [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239): Own-folder compositions: save, name and reopen a composition of your own clips on this device
 - [#240](https://github.com/4444J99/tool-video-loop-compositor/issues/240): Boomerang loops for your own clips: build forward-and-back variants on the device
-- [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241): Export: hold the same flash limit as the screen
 - [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242): Viewer safety: measure and limit saturated red flashes
 - [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243): Browser Studio speed on a large library: measure start-up and clip switching in Chromium
 - [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244): Offline and home screen: install the Studio as a web app that works offline

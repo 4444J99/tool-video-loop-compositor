@@ -123,6 +123,25 @@ class ChecklistIntegrityTests(unittest.TestCase):
             self.assertEqual(lc.main(["--run", "--only", "nope"]), 2)
         self.assertIn("unknown ask: nope", err.getvalue())
 
+    def test_an_issue_is_either_proven_or_in_flight_never_both(self):
+        self.assertEqual(lc.in_flight_problems(), [])
+        cited = lc.all_asks()[0].sources[0]
+        with mock.patch.object(lc, "IN_FLIGHT", ((cited, "finished"), ("#99999", "open"), ("#99999", "again"))):
+            found = lc.in_flight_problems()
+            self.assertIn(f"in flight: {cited} is cited as the source of a proven ask; remove it from IN_FLIGHT",
+                          found)
+            self.assertIn("in flight: duplicate #99999", found)
+            self.assertFalse(any("#99999 is cited" in p for p in found))
+            self.assertTrue(any(f"{cited} is cited" in p for p in lc.problems()))
+
+    def test_every_merged_ask_since_the_first_checklist_is_proven_not_in_flight(self):
+        cited = {ref for ask in lc.all_asks() for ref in ask.sources}
+        in_flight = {ref for ref, _ in lc.IN_FLIGHT}
+        for ref in ("#180", "#187", "#188", "#190", "#193", "#194", "#196", "#197", "#214", "#218"):
+            with self.subTest(issue=ref):
+                self.assertIn(ref, cited)
+                self.assertNotIn(ref, in_flight)
+
     def test_run_reports_pass_skip_and_fail_from_pytest(self):
         def fake(cmd, **kwargs):
             name = Path(next(a for a in cmd if a.startswith("--junitxml=")).split("=", 1)[1]).stem

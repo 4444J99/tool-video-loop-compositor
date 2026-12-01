@@ -1,0 +1,25 @@
+{
+  "format": "simvltanea.composition/1",
+  "name": "Panels that listen",
+  "seed": 31,
+  "roll": 2,
+  "mix": "s2.6.10",
+  "builtin": false,
+  "seconds": 120,
+  "loop": "boomerang",
+  "evolve": true,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 60,
+  "muted_panels": [],
+  "interaction": 40
+}

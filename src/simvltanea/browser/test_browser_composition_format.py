@@ -62,6 +62,7 @@ REFUSALS = [
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'volume': 101}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'muted_panels': [3, 1]}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'mix': 's1.2', 'muted_panels': [3]}),
+    ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'interaction': 101}),
 ]
 
 
@@ -71,7 +72,7 @@ class WrittenFormatTests(unittest.TestCase):
 
     def test_every_field_and_setting_is_documented_with_the_current_version(self):
         out = node(r'''
-const record = JSON.parse(S.compositionFile({format: S.COMPOSITION_FORMAT, seed: 1}));
+const record = JSON.parse(S.compositionFile({format: S.COMPOSITION_FORMAT, seed: 1, interaction: 1}));
 process.stdout.write(JSON.stringify({version: S.COMPOSITION_VERSION, format: S.COMPOSITION_FORMAT,
   fields: Object.keys(record), settings: Object.keys(record.filter_settings),
   defaults: S.COMPOSITION_V1_DEFAULTS, limits: S.COMPOSITION_V1_LIMITS}));''')
@@ -156,9 +157,10 @@ process.stdout.write(JSON.stringify(data.map(text => {
 })));''', texts)
 
     def test_files_written_by_the_186_studio_open_and_save_to_the_same_bytes(self):
-        paths = sorted(FIXTURES.glob('studio-186-*.simvltanea.json'))
+        paths = sorted(FIXTURES.glob('studio-*.simvltanea.json'))
         self.assertEqual([p.name for p in paths], ['studio-186-authored.simvltanea.json', 'studio-186-full.simvltanea.json',
-                                                   'studio-186-minimal.simvltanea.json', 'studio-186-sparse.simvltanea.json'])
+                                                   'studio-186-minimal.simvltanea.json', 'studio-186-sparse.simvltanea.json',
+                                                   'studio-219-interaction.simvltanea.json'])
         texts = [p.read_text(encoding='utf-8') for p in paths]
         out = self.open_and_resave(texts)
         by_name = dict(zip((p.name for p in paths), zip(texts, out)))
@@ -175,6 +177,11 @@ process.stdout.write(JSON.stringify(data.map(text => {
                          ('Night window', 4242, 2, 's5.3.11', True, 90, 'forward', False, 35, [1, 3]))
         self.assertEqual(full['filter_settings']['attackSeconds'], 2.5)
         self.assertEqual(by_name['studio-186-minimal.simvltanea.json'][1]['record']['roll'], 1)
+        # Files from before #219 have no interaction: they mean 0, and saving again still leaves it out.
+        self.assertEqual(full['interaction'], 0)
+        self.assertNotIn('interaction', json.loads(by_name['studio-186-full.simvltanea.json'][1]['bytes']))
+        listening = by_name['studio-219-interaction.simvltanea.json'][1]['record']
+        self.assertEqual((listening['interaction'], listening['volume'], listening['mix']), (40, 60, 's2.6.10'))
         sparse_text, sparse = by_name['studio-186-sparse.simvltanea.json']
         self.assertNotEqual(sparse['bytes'], sparse_text)
         self.assertEqual((sparse['record']['seed'], sparse['record']['volume'], sparse['record']['roll'],
@@ -208,9 +215,10 @@ process.stdout.write(JSON.stringify({names: listed.map(r => r.name), rewritten: 
         self.assertTrue(out['unchanged'])
         self.assertEqual(out['keys'], ['simvltanea.compositions/1'])
 
-    def test_addresses_every_studio_wrote_read_as_the_186_studio_read_them(self):
-        fixture = json.loads((FIXTURES / 'studio-links.json').read_text(encoding='utf-8'))
-        self.assertGreaterEqual(len(fixture['links']), 8)
+    def test_addresses_every_studio_wrote_read_as_the_studio_that_wrote_them(self):
+        fixture = {'links': [item for name in ('studio-links.json', 'studio-219-links.json') for item in
+                             json.loads((FIXTURES / name).read_text(encoding='utf-8'))['links']]}
+        self.assertGreaterEqual(len(fixture['links']), 10)
         out = node(r'''
 process.stdout.write(JSON.stringify(data.links.map(item => {
   const record = S.compositionFromSearch(item.link), search = S.compositionSearch(record);
@@ -219,10 +227,12 @@ process.stdout.write(JSON.stringify(data.links.map(item => {
     reread: S.compositionFile(S.parseCompositionFile(file)) === file};
 })));''', fixture)
         for item, result in zip(fixture['links'], out):
+            # A field added to version 1 later (interaction, #219) reads at its version 1 default on older links.
+            expected = {'interaction': 0, **item['record']}
             with self.subTest(link=item['link']):
-                self.assertEqual(result['record'], item['record'])
+                self.assertEqual(result['record'], expected)
                 self.assertEqual(result['search'], item['search'])
-                self.assertEqual(result['back'], item['record'])
+                self.assertEqual(result['back'], expected)
                 self.assertTrue(result['reread'])
         # A seed without ?rv is still the version 1 roll, and keeps saying so once saved.
         self.assertEqual(out[0]['record']['roll'], 1)

@@ -523,6 +523,77 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return {seed: seed >>> 0, family, panels, loops, style};
   }
 
+  // ---- When things go wrong: plain notices, loading progress and an early start ----------
+
+  /* What to do about a video this browser cannot play, by its sniffed codec label (null when the
+   * file was not recognised as video at all). */
+  const HEVC_ADVICE = 'HEVC needs a browser with HEVC decoding (for example Safari, or Chrome on a Mac); ' +
+    'an H.264 ("Most Compatible") export plays almost everywhere.';
+  function codecAdvice(label) {
+    if (label === 'HEVC') return HEVC_ADVICE;
+    if (!label) return 'It may be damaged or not a video; an H.264 MP4 plays in every browser.';
+    return 'Convert it to an 8-bit H.264 MP4 (for example with HandBrake, or ffmpeg -c:v libx264 -pix_fmt yuv420p), ' +
+      'which plays in every browser.';
+  }
+
+  /* A library clip that failed, as a plain category: it never arrived ('network'), it arrived but
+   * differs from the manifest ('damaged'), or this browser cannot decode its codec ('codec'). */
+  function clipFailure(error) {
+    if (error && error.kind) return {kind: error.kind, detail: error.detail || null, codec: error.codec || null};
+    if (error && error.name === 'TypeError') return {kind: 'network', detail: 'the network failed', codec: null};
+    return {kind: 'network', detail: String((error && error.message) || error || 'unknown error'), codec: null};
+  }
+
+  // One short notice for library clips that were skipped. `replaced` says whether others took their panels.
+  function clipFailureNotice(failures, replaced = true) {
+    const list = (failures || []).filter(Boolean);
+    if (!list.length) return '';
+    const n = list.length, first = list[0], one = n === 1;
+    const subject = one ? 'A clip' : `${n} clips`, was = one ? 'was' : 'were';
+    const tail = replaced ? (one ? ' Another plays in its place.' : ' Others play in their place.') :
+      ' Fewer panels play.';
+    if (first.kind === 'codec') {
+      const label = first.codec || 'its';
+      const advice = first.codec === 'HEVC' ? ' Safari, or Chrome on a Mac, plays HEVC.' :
+        ' An H.264 copy would play everywhere.';
+      return `${subject} ${was} skipped: this browser cannot play ${label} video.${advice}${tail}`;
+    }
+    if (first.kind === 'damaged') return `${subject} arrived damaged (${first.detail}) and ${was} skipped.${tail}`;
+    return `${subject} could not be loaded (${first.detail}) and ${was} skipped.${tail}`;
+  }
+
+  // The notice when no library clip can play at all, so the built-in loops take over.
+  function libraryFailureNotice(failure) {
+    if (failure && failure.kind === 'codec') {
+      const what = failure.codec ? `${failure.codec} video` : 'video';
+      const advice = failure.codec === 'HEVC' ? ' Safari, or Chrome on a Mac, plays them.' : '';
+      return `This browser cannot play the clip library's ${what}, so the built-in loops play instead.${advice}`;
+    }
+    const why = failure && failure.detail ? ` (${failure.detail})` : '';
+    return `The clip library could not be loaded${why}, so the built-in loops play instead.`;
+  }
+
+  const megabytes = bytes => (Math.max(0, bytes) / 1e6).toFixed(1);
+  /* The loading line for panel clips: how many are ready, and the bytes received when known. */
+  function loadingText({ready, total, received = 0, bytes = 0}) {
+    const clips = `${ready} of ${total} clip${total === 1 ? '' : 's'} ready`;
+    return bytes > 0 ? `Loading: ${clips} · ${megabytes(Math.min(received, bytes))} of ${megabytes(bytes)} MB` :
+      `Loading: ${clips}`;
+  }
+
+  /* On a slow network the first composition starts with the clips that have arrived: the largest
+   * count the requested family offers within them, else strips. The rest join when they arrive. */
+  function earlySelection(requested, readyLoops, families) {
+    if (!requested || !readyLoops.length || readyLoops.length >= requested.loops.length) return null;
+    for (const family of [requested.family, 'strips']) {
+      const fit = (families[family] || []).filter(count => count <= readyLoops.length);
+      if (!fit.length) continue;
+      const count = Math.max(...fit);
+      return {...requested, family, panels: count, loops: readyLoops.slice(0, count), retained: new Map()};
+    }
+    return null;
+  }
+
   // ---- Built-in loops: twelve generative pictures, each with its own voice --------------
 
   const TAU = Math.PI * 2;
@@ -1119,7 +1190,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const LOCAL_SCHEMA = 'simvltanea.local-library/1';
   const LOCAL_MAX_CLIPS = 5000, LOCAL_MAX_BYTES = 1024 * MIB, LOCAL_MAX_SIDE = 8192, LOCAL_MAX_SECONDS = 6 * 3600;
   const LOCAL_NAME_MAX = 120;
-  const LOCAL_SKIP_KEYS = ['hidden', 'other', 'empty', 'large', 'repeated', 'extra'];
+  const LOCAL_SKIP_KEYS = ['hidden', 'other', 'empty', 'large', 'repeated', 'extra', 'deep', 'unread'];
+  // How far a chosen folder is read: folders nested at most LOCAL_WALK_DEPTH deep are taken, and at most
+  // LOCAL_WALK_ENTRIES files are listed. Files past either cap are still counted (by name, never opened),
+  // up to LOCAL_WALK_NAMES names in all; a folder larger than that is said to be read only in part.
+  const LOCAL_WALK_DEPTH = 16, LOCAL_WALK_ENTRIES = LOCAL_MAX_CLIPS * 4, LOCAL_WALK_NAMES = LOCAL_MAX_CLIPS * 40;
+  const LOCAL_WALK_HARD_DEPTH = 64;
   const byCodePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
   // Forward slashes, no leading ./ or /, no empty segments: the same file has one spelling on every system.
@@ -1140,9 +1216,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* The video files among `entries` ({path, size, lastModified, type?}), sorted by path in code-point
    * order (never the locale's), each path once, at most LOCAL_MAX_CLIPS. `skipped` counts what was
    * left out and why. `strip` drops the chosen folder's own name from the front of every path, so a
-   * folder read through an <input> and the same folder read through a directory handle agree. */
-  function localCandidates(entries, {strip = false} = {}) {
+   * folder read through an <input> and the same folder read through a directory handle agree. `cut`
+   * (from localWalk) adds the files a folder walk counted past its caps, and whether it stopped early. */
+  function localCandidates(entries, {strip = false, cut = null} = {}) {
     const skipped = Object.fromEntries(LOCAL_SKIP_KEYS.map(key => [key, 0]));
+    if (cut) {
+      skipped.deep = cut.deep; skipped.unread = cut.unread;
+      if (cut.unfinished) skipped.unfinished = true;
+    }
     const rows = [];
     for (const entry of Array.from(entries || [])) {
       let path = localPath(entry && entry.path);
@@ -1175,7 +1256,86 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     add(skipped.large, `${skipped.large === 1 ? 'file is' : 'files are'} over ${formatMiB(LOCAL_MAX_BYTES)}`);
     add(skipped.repeated, skipped.repeated === 1 ? 'file was listed twice' : 'files were listed twice');
     add(skipped.extra, `${skipped.extra === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_MAX_CLIPS}`);
+    add(skipped.deep, `${skipped.deep === 1 ? 'file is' : 'files are'} in folders nested more than ${LOCAL_WALK_DEPTH} deep`);
+    add(skipped.unread, `${skipped.unread === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_WALK_ENTRIES} in the folder`);
+    if (skipped.unfinished) parts.push(`the folder holds more than ${LOCAL_WALK_NAMES} entries and was read only in part`);
     return parts.length ? `${parts.join('; ')}.` : '';
+  }
+  // How many files were left out, for the one-line summary (the in-part flag is not a file).
+  const localSkippedCount = skipped => LOCAL_SKIP_KEYS.reduce((sum, key) => sum + (skipped[key] || 0), 0);
+
+  /* What a folder walk counts past its caps: files in folders nested too deep (`deep`), files past
+   * the listing cap (`unread`), and whether it stopped before the end (`unfinished`). */
+  function localWalk({depth = LOCAL_WALK_DEPTH, entries = LOCAL_WALK_ENTRIES, names = LOCAL_WALK_NAMES,
+    hardDepth = LOCAL_WALK_HARD_DEPTH} = {}) {
+    return {limits: {depth, entries, names, hardDepth}, seen: 0, deep: 0, unread: 0, unfinished: false};
+  }
+  // One name met by a walk: false once the walk must stop. Hidden names are listed only while files are.
+  function walkName(cut) {
+    cut.seen += 1;
+    if (cut.seen > cut.limits.names) cut.unfinished = true;
+    return !cut.unfinished;
+  }
+  // Where a file at `depth` goes: listed ('take'), or counted past a cap ('deep' or 'unread').
+  function walkPlace(cut, out, depth) {
+    if (depth > cut.limits.depth) return 'deep';
+    return out.length >= cut.limits.entries ? 'unread' : 'take';
+  }
+  const hiddenName = name => name.startsWith('.') || name === '__MACOSX';
+
+  /* The files of a directory handle, recursively, with paths relative to it, in code-point order.
+   * Hidden entries are listed by name only (to be counted and skipped); only video files are opened.
+   * Files past the depth or listing caps are counted in `cut`, never silently dropped. */
+  async function walkDirectory(handle, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    const children = [];
+    for await (const [name, child] of handle.entries()) children.push([name, child]);
+    children.sort(([a], [b]) => byCodePoint(a, b));
+    for (const [name, child] of children) {
+      if (!walkName(cut)) return out;
+      const path = `${prefix}${name}`;
+      if (child.kind === 'directory') {
+        if (!hiddenName(name)) await walkDirectory(child, `${path}/`, out, depth + 1, cut);
+        else if (walkPlace(cut, out, depth) === 'take') out.push({path});
+        continue;
+      }
+      const place = walkPlace(cut, out, depth);
+      if (place !== 'take') { if (!hiddenName(name)) cut[place] += 1; continue; }
+      if (hiddenName(name)) { out.push({path}); continue; }
+      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, extensionOf(name))) { out.push({path, size: 1}); continue; }
+      try {
+        const file = await child.getFile();
+        out.push({path, size: file.size, lastModified: file.lastModified, type: file.type, file});
+      } catch (error) { out.push({path, size: 0}); }
+    }
+    return out;
+  }
+  // The entries of a dropped folder (DataTransfer webkitGetAsEntry, in every current browser), counted
+  // past the caps the same way.
+  async function walkEntry(entry, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (!entry || cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    if (!walkName(cut)) return out;
+    const path = `${prefix}${entry.name}`;
+    // The top entry is the dropped folder itself, at depth 0; its files are at depth 1.
+    const place = walkPlace(cut, out, Math.max(0, depth - 1));
+    if (hiddenName(entry.name)) { if (place === 'take') out.push({path}); return out; }
+    if (entry.isFile) {
+      if (place !== 'take') { cut[place] += 1; return out; }
+      const file = await new Promise(resolve => entry.file(resolve, () => resolve(null)));
+      out.push(file ? {path, size: file.size, lastModified: file.lastModified, type: file.type, file} : {path, size: 0});
+      return out;
+    }
+    const reader = entry.createReader(), children = [];
+    for (;;) {
+      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
+      if (!batch.length) break;
+      children.push(...batch);
+    }
+    children.sort((a, b) => byCodePoint(a.name, b.name));
+    for (const child of children) await walkEntry(child, `${path}/`, out, depth + 1, cut);
+    return out;
   }
 
   /* A clip's id: the first 12 hex digits of SHA-256 over its relative path, size and modification
@@ -1299,6 +1459,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   const api = {
     LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
+    LOCAL_WALK_DEPTH, LOCAL_WALK_ENTRIES, LOCAL_WALK_NAMES, localWalk, walkDirectory, walkEntry, localSkippedCount,
     localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
     COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS, compositionVersion,
     compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
@@ -1312,11 +1473,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ROLL_VERSION, rollCounts, parseRollVersion,
     libraryClips, chooseClips, rollLibrary, LIBRARY_CACHE, createFetchQueue,
     effectSettingsFromSearch, effectSettingsSearch,
+    codecAdvice, clipFailure, clipFailureNotice, libraryFailureNotice, loadingText, earlySelection,
     BUILTINS: BUILTINS.map(item => ({name: item.name, frames: item.frames})),
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SimvltaneaStudio = api;
   if (typeof document === 'undefined' || !document.querySelector('#studio')) return;
+  // support.js has already explained a browser that lacks what the page needs; start nothing behind it.
+  if (root.SimvltaneaSupport && root.SimvltaneaSupport.ok === false) return;
 
   // ---- Page controller -----------------------------------------------------
 
@@ -1335,12 +1499,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
     families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
-    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), exportButton: $('#export'),
+    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), announcer: $('#announcer'), exportButton: $('#export'),
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     library: $('#library-open'), libraryDialog: $('#library'),
     clockingOpen: $('#clocking-open'), clockingDialog: $('#clocking-settings'), cycles: $('#cycles'),
     safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
+    loading: $('#loading'), loadingText: $('#loading-text'), loadingFill: $('#loading-fill'),
+    trouble: $('#trouble'), troubleText: $('#trouble-text'), troubleRetry: $('#trouble-retry'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
@@ -1373,7 +1539,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let filtersEnabled = !calm && new URLSearchParams(search).get('fx') !== '0';
   let filtersBeforeCalm = new URLSearchParams(search).get('fx') !== '0';
   let effectSettings = effectSettingsFromSearch(search);
-  const IDLE_MS = 3000, TOAST_MS = 4200;
+  const IDLE_MS = 3000, TOAST_MS = 4200, ANNOUNCE_MS = 120;
   const fadeMs = () => (calm ? 0 : 220);
   const compiler = () => root.SimvltaneaCompiler;
   const runtime = () => root.compositionRuntime;
@@ -1388,14 +1554,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     })();
   });
 
-  const layout = {bundle: null, families: {}, own: null, loading: true};
+  const layout = {bundle: null, families: {}, own: null, loading: true, failure: null};
   // The loops on offer: the twelve built-ins until the visitor adds their own.
   const builtins = BUILTINS.map((item, index) => ({...item, index, ready: null, quantized: quantizeDuration(item.frames / FPS)}));
   const own = [];
   /* Library mode: library/manifest.json beside the page lists published clips, which replace the
    * built-ins. Only the clips a roll uses are fetched; a small LRU keeps recent ones for rerolls. */
   const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
-    requested: 0, next: null, prefetch: [], probe: null, local: null};
+    requested: 0, next: null, prefetch: [], probe: null, local: null,
+    // Why each skipped clip failed (by id), and the bytes expected and received for each fetch in flight.
+    failures: new Map(), expected: new Map(), received: new Map()};
   const digests = new WeakMap();
   const sound = {unlocked: false, muted: false, volume: parseVolume(new URLSearchParams(search).get('vol')) / 100, mixer: null};
   // The composition's name, carried in ?name so a shared link keeps it.
@@ -1452,9 +1620,73 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let toastTimer = null;
   function toast(text) {
     clearTimeout(toastTimer);
+    // The toast is itself a polite status: a change it reports is not spoken a second time.
+    clearTimeout(announceTimer); announceTimer = null;
+    if (ui.announcer) ui.announcer.textContent = '';
     ui.toast.textContent = text;
     ui.toast.classList.add('on');
     toastTimer = setTimeout(() => ui.toast.classList.remove('on'), TOAST_MS);
+  }
+
+  /* Loading line: while a launch waits for library clips, a small line above the controls counts the
+   * panel clips that are ready and the bytes received. It appears only once a wait outlasts
+   * LOADING_DELAY_MS, so a fast network never sees it. */
+  const LOADING_DELAY_MS = 400, LOADING_TICK_MS = 200;
+  const loading = {items: null, since: 0, timer: null};
+  function loadingState(items) {
+    let received = 0, bytes = 0;
+    for (const item of items) {
+      if (item.sha256) { received += item.size; bytes += item.size; continue; }
+      const expected = library.expected.get(item.name) ?? (item.clip.bytes || 0);
+      bytes += expected;
+      received += Math.min(library.received.get(item.name) || 0, expected);
+    }
+    return {ready: items.filter(item => item.sha256).length, total: items.length, received, bytes};
+  }
+  function renderLoading() {
+    const items = loading.items;
+    const show = Boolean(items) && performance.now() - loading.since >= LOADING_DELAY_MS;
+    if (show) {
+      const state = loadingState(items);
+      ui.loadingText.textContent = loadingText(state);
+      ui.loadingFill.style.width = `${state.bytes ? Math.round(100 * Math.min(state.received, state.bytes) / state.bytes) : 0}%`;
+    }
+    if (ui.loading.hidden === show) ui.loading.hidden = !show;
+    studio.classList.toggle('loading-shown', show);
+  }
+  function startLoading(items) {
+    loading.items = items;
+    loading.since = performance.now();
+    clearInterval(loading.timer);
+    loading.timer = setInterval(renderLoading, LOADING_TICK_MS);
+    renderLoading();
+  }
+  // Stops the line for these items (or for any, without an argument); a newer wait keeps its own.
+  function stopLoading(items = null) {
+    if (items && loading.items !== items) return;
+    loading.items = null;
+    clearInterval(loading.timer); loading.timer = null;
+    renderLoading();
+  }
+
+  /* A failure that leaves nothing to play: one plain explanation with a way to try again. */
+  function showTrouble(text, retry = true) {
+    ui.troubleText.textContent = text;
+    ui.troubleRetry.hidden = !retry;
+    ui.trouble.hidden = false;
+    if (retry) ui.troubleRetry.focus();
+  }
+  ui.troubleRetry.addEventListener('click', () => root.location.reload());
+
+  /* A change the visitor makes that shows no toast (play, pause, shuffle, panels, layout, hold, filters, sound,
+   * loop direction, a panel's clip) is said politely through a visually hidden status. The region is emptied
+   * first, so the same words said twice are heard twice; a toast in the same moment speaks instead. */
+  let announceTimer = null;
+  function announce(text) {
+    if (!ui.announcer) return;
+    clearTimeout(announceTimer);
+    ui.announcer.textContent = '';
+    announceTimer = setTimeout(() => { announceTimer = null; ui.announcer.textContent = text; }, ANNOUNCE_MS);
   }
 
   let idleTimer = null;
@@ -1604,11 +1836,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return true;
   }
   function toggleSound() {
-    if (unlock()) return;
+    if (unlock()) { announce('Sound on.'); return; }
     sound.muted = !sound.muted;
     renderSound();
     applyVolume();
     if (recordMode === 'canvas') fallbackAudio();
+    announce(sound.muted ? 'Sound off.' : 'Sound on.');
   }
   ui.speaker.addEventListener('click', toggleSound);
   ui.volume.addEventListener('input', () => {
@@ -1925,7 +2158,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   /* Compile layout/export metadata, then reconcile residents in place. The live
    * session owns native loops; editing metadata never restarts its global clock. */
-  async function launch({atLoopBoundary = false, shareMix, repair = null} = {}) {
+  // How long the first composition waits for every panel clip before starting with those that arrived.
+  const EARLY_START_MS = 2500;
+  const EARLY = Symbol('early');
+  async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false} = {}) {
     // A playback-only relaunch (resume, an evolve replacement) that lands while an
     // earlier launch still owns the retry budget inherits it; edits clear it.
     if (repair) loopRepair = repair; else repair = loopRepair;
@@ -1933,6 +2169,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (bounded !== selection) { selection = bounded; renderControls(); }
     const token = ++launches, r = runtime(), requested = selection, sourcePool = pool();
     const items = selectedItems(requested, sourcePool);
+    // A roll whose clips are all here needs no loading line; a provisional start keeps the full roll's.
+    // An automatic relaunch during a provisional start (evolve) leaves the full roll's line up.
+    if (itemsReady(items) && !provisional && !(earlyWait && earlyWait.edits === userEdits)) stopLoading();
     const ownsIntent = () => token === launches && selection === requested && pool() === sourcePool;
     let published = false, attempted = false, settledCohort = null;
     const ownsCohort = value => value && r.revision === value.revision && r.plan === value.plan &&
@@ -1989,7 +2228,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         if (!ownsIntent()) return false;
         if (itemsReady(items)) return launch({atLoopBoundary, shareMix, repair});
       } else if (usingLibrary() && items.length) {
-        const ok = await loadClips(items);
+        const pending = loadClips(items);
+        startLoading(items);
+        pending.then(() => stopLoading(items));
+        let ok = !session && items.length > 1 ?
+          await Promise.race([pending, new Promise(resolve => setTimeout(resolve, EARLY_START_MS, EARLY))]) :
+          await pending;
+        if (ok === EARLY) {
+          if (token !== launches) return false;
+          if (pool() !== sourcePool) { finish(); return false; }
+          const early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
+          if (!early) ok = await pending;
+          else return startEarly(requested, early, pending, sourcePool);
+        }
         if (token !== launches) return false;
         // A local import can change pools while this library fetch is pending.
         // Its completed batch owns the next launch, never the partial pool.
@@ -2048,13 +2299,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection = acceptedSelection;
       if (pendingRollVersion) { rollVersion = pendingRollVersion; pendingRollVersion = null; }
       promoteAudioPlan(); refreshVoiceClock();
-      if (shareMix !== undefined || changed || reordered)
+      if (!provisional && (shareMix !== undefined || changed || reordered))
         writeUrl(shareMix || changed || reordered ? formatMix(selection.family, selection.loops) : null);
       session.mix = new URLSearchParams(root.location.search).get('mix');
       published = true;
       renderControls();
       if (r.ready) studio.dataset.phase = 'playing';
-      if (usingLibrary()) prefetchNext();
+      if (usingLibrary() && !provisional) prefetchNext();
       // Remember which retained entries are readiness deferrals (transient), as
       // opposed to a decode or playback failure (not retried): the next edit
       // replaces the former in its own launch. A resident from another source
@@ -2076,6 +2327,28 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       finish();
     }
   }
+  /* Slow network, first composition: play the clips that have arrived now, provisionally (the address
+   * keeps naming the whole roll), and bring in the full roll once the rest arrive. Anything the visitor
+   * does meanwhile (shuffle, panel count, family, their own files) owns the field instead. */
+  let earlyWait = null;
+  async function startEarly(requested, early, pending, sourcePool) {
+    const editsBefore = userEdits, wait = earlyWait = {edits: editsBefore};
+    selection = early;
+    renderControls();
+    await launch({provisional: true});
+    const ok = await pending;
+    if (earlyWait === wait) earlyWait = null;
+    const current = selection;
+    const untouched = current && pool() === sourcePool && usingLibrary() && current.seed === requested.seed &&
+      current.family === early.family && current.loops.length === early.loops.length;
+    if (!untouched || userEdits !== editsBefore) return false;
+    selection = {...requested, retained: new Map()};
+    renderControls();
+    if (ok) return launch();
+    repairSelection();
+    return false;
+  }
+
   // The toggle's own handoff can be deferred when the incoming clip never
   // presented fresh frames in time (a starved page). The studio then describes
   // the exact mixed field, which is correct, but nothing would revisit it.
@@ -2174,7 +2447,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // A shuffle (no seed given) is a fresh draw and therefore a current roll; an explicit seed replays
   // under the version its link named.
+  // Counts the visitor's edits (shuffles, panel and family changes), so a provisional start knows it was overtaken.
+  let userEdits = 0;
   function roll(seed) {
+    userEdits += 1;
     const fresh = seed === undefined, version = fresh ? ROLL_VERSION : rollVersion;
     if (fresh) seed = nextSeed();
     let rolled = rollFor(seed, version);
@@ -2193,6 +2469,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     launch({shareMix: manualPopulation});
   }
   function edited() {
+    userEdits += 1;
     clearTimeout(repairTimer); repairTimer = null; loopRepair = null;
     // The edit's own launch replaces a readiness-deferred panel that keeps its slot.
     dropDeferredRetention();
@@ -2222,6 +2499,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, selection.family)) :
       selection.loops.slice(0, count), retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
     edited();
+    announce(`${plural(count, 'panel')}.`);
   }
 
   function setFamily(family) {
@@ -2229,7 +2507,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const counts = layout.families[family].counts.filter(count => count <= available());
     if (!counts.length) { toast(`${familyLabel(family)} needs ${layout.families[family].counts[0]} loops.`); return; }
     const count = nearestCount(counts, selection.loops.length);
-    if (count !== selection.loops.length) toast(`${familyLabel(family, layout.own && layout.own.name)}: ${count} panels.`);
+    const label = familyLabel(family, layout.own && layout.own.name);
+    if (count !== selection.loops.length) toast(`${label}: ${count} panels.`);
+    else announce(`Layout: ${label}.`);
     selection = {...selection, family, loops: count <= selection.loops.length ? selection.loops.slice(0, count) :
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, family)),
       retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
@@ -2245,6 +2525,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     rememberPanelClip(index, selection.loops[index]);
     selection = replaceSelectionItem(selection, index, fresh);
     edited();
+    announce(`Panel ${index + 1}: new clip.`);
   }
 
   /* Per-panel clip history: each slot remembers the clips it showed, so the keyboard can step a panel
@@ -2281,6 +2562,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     (direction < 0 ? entry.forward : entry.back).push(current);
     selection = replaceSelectionItem(selection, index, clip);
     edited();
+    announce(`Panel ${index + 1}: ${direction < 0 ? 'earlier' : 'next'} clip.`);
   }
 
   // ---- Preview: the built-in pictures drawn live until their recordings are ready ----
@@ -2465,14 +2747,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const type = blobType(name, declared, sniff);
     const described = sniff.codec ? `${type}, ${sniff.codec.label}${sniff.codec.string &&
       sniff.codec.string !== sniff.codec.label ? ` ${sniff.codec.string}` : ''}` : type;
-    const cannot = `This browser cannot play ${name} (${described}).` +
-      (sniff.codec && sniff.codec.label === 'HEVC' ? ' HEVC needs a browser with HEVC decoding (for example ' +
-        'Safari, or Chrome on a Mac); an H.264 ("Most Compatible") export plays almost everywhere.' : '');
+    const cannot = `This browser cannot play ${name} (${described}). ${codecAdvice(sniff.codec ? sniff.codec.label : null)}`;
+    const codec = sniff.codec ? sniff.codec.label : null;
     const {decisive, queries} = playbackQueries(type, sniff);
     const answers = queries.map(query => probe.canPlayType(query));
-    if (decisive ? answers[0] === '' : answers.every(answer => answer === '')) return {refusal: cannot};
+    if (decisive ? answers[0] === '' : answers.every(answer => answer === '')) return {refusal: cannot, codec};
     const facts = publishedFacts || await metadata(file, type);
-    if (!facts) return {refusal: cannot};
+    if (!facts) return {refusal: cannot, codec};
     let quantized = null;
     try { quantized = quantizeDuration(facts.duration, FPS); } catch (_) { /* shorter than one frame */ }
     if (!quantized || quantized.frames < MIN_FRAMES) {
@@ -2594,8 +2875,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (folders.length) {
       // The drop is the newest choice from now: a choice made while these folders are read supersedes it.
       const token = ++localOpening;
-      Promise.all(folders.map(folder => walkEntry(folder))).then(lists => openLocal(lists.flat(),
-        {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders', strip: folders.length === 1}, token));
+      // One walk over all of them, so the caps (and what they leave out) count the whole drop.
+      const cut = localWalk();
+      (async () => {
+        const out = [];
+        for (const folder of folders) await walkEntry(folder, '', out, 0, cut);
+        return openLocal(out, {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders',
+          strip: folders.length === 1}, token, cut);
+      })();
       return;
     }
     addFiles(event.dataTransfer && event.dataTransfer.files);
@@ -2653,27 +2940,57 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const requestUrl = new URL(`library/${asset.file}`, document.baseURI).href;
     const recordAbort = () => live.record('asset-request-aborted', null, {url: requestUrl});
     if (live.proof) controller.signal.addEventListener('abort', recordAbort, {once: true});
+    const failure = (kind, detail, codec = null) => Object.assign(new Error(detail), {kind, detail, codec});
     let buffer;
+    library.expected.set(item.name, asset.bytes);
+    library.received.set(item.name, 0);
     try {
-      const response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'});
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      buffer = await response.arrayBuffer();
+      let response;
+      try { response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'}); } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw failure('network', 'the network failed');
+      }
+      if (!response.ok) throw failure('network', `HTTP ${response.status}`);
+      buffer = await readCounted(response, item.name);
     } finally {
       if (live.proof) controller.signal.removeEventListener('abort', recordAbort);
+      library.expected.delete(item.name);
+      library.received.delete(item.name);
     }
-    if (buffer.byteLength !== asset.bytes) throw new Error('size differs from the manifest');
+    if (buffer.byteLength !== asset.bytes) throw failure('damaged', 'its size differs from the library\'s list');
     const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer));
-    if (!sha256.startsWith(asset.id)) throw new Error('digest differs from the manifest');
+    if (!sha256.startsWith(asset.id)) throw failure('damaged', 'its contents differ from the library\'s list');
     const file = new Blob([buffer], {type: 'video/mp4'});
     if (!library.probe) library.probe = document.createElement('video');
     const checked = await inspect(file, buffer, `${item.name}.mp4`, 'video/mp4', library.probe,
       {width: asset.width, height: asset.height, duration: asset.duration_seconds});
-    if (checked.refusal) throw new Error('not playable');
+    if (checked.refusal) throw failure('codec', 'not playable here', checked.codec);
     if (controller.signal.aborted) return false;
     Object.assign(item, {file, type: checked.type, suffix: 'mp4', size: buffer.byteLength, sha256,
       audioStream: audioStream(buffer), asset, ...checked.facts, quantized: checked.quantized});
     remember(item);
     return true;
+  }
+  /* The response body, read in chunks so the loading line can count bytes as they arrive. */
+  async function readCounted(response, name) {
+    if (!response.body || typeof response.body.getReader !== 'function') return response.arrayBuffer();
+    const reader = response.body.getReader(), chunks = [];
+    let received = 0;
+    for (;;) {
+      let step;
+      try { step = await reader.read(); } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw Object.assign(new Error('the network failed'), {kind: 'network', detail: 'the network failed'});
+      }
+      if (step.done) break;
+      chunks.push(step.value);
+      received += step.value.byteLength;
+      if (library.received.has(name)) library.received.set(name, received);
+    }
+    const bytes = new Uint8Array(received);
+    let at = 0;
+    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+    return bytes.buffer;
   }
   function loadClip(item, priority = 'panel') {
     if (item.sha256) { remember(item); return Promise.resolve(true); }
@@ -2693,8 +3010,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         library.failedAssets.add(asset.id);
         return fetchAsset(item, item.clip, controller);
       }
-    }, priority).catch(() => {
-      if (!controller.signal.aborted) library.broken.add(item.index);
+    }, priority).catch(error => {
+      if (!controller.signal.aborted) {
+        library.broken.add(item.index);
+        library.failures.set(item.name, clipFailure(error));
+      }
       return false;
     }).finally(() => { if (library.inflight.get(item.name) === job) library.inflight.delete(item.name); });
     library.inflight.set(item.name, job);
@@ -2708,23 +3028,30 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   // A clip that failed is left out from now on: its panels get other clips, or the built-ins return.
+  // Either way one short notice says what was skipped and why.
   function repairSelection() {
     if (!selection || !usingLibrary()) return;
     const bad = selection.loops.filter(index => library.broken.has(index));
     if (!bad.length) { launch({fade: false}); return; }
+    const failures = bad.map(index => library.failures.get(library.items[index].name)).filter(Boolean);
     const counts = familyCounts()[selection.family].filter(count => count <= available());
-    if (!counts.length || available() < 1) { fallbackToGenerated(); return; }
+    if (!counts.length || available() < 1) { fallbackToGenerated(failures[0]); return; }
     let kept = selection.loops.map((index, slot) => ({index, retained: selection.retained?.get(slot)}))
       .filter(({index}) => !library.broken.has(index));
     const count = counts.includes(selection.loops.length) ? selection.loops.length : nearestCount(counts, selection.loops.length);
     if (kept.length > count) kept = kept.slice(0, count);
     const loops = kept.map(({index}) => index);
+    const wanted = selection.loops.length;
     selection = {...selection, loops: loops.concat(moreLoops(loops, count - loops.length, selection.family)),
       retained: new Map(kept.flatMap(({retained}, slot) => retained ? [[slot, retained]] : []))};
+    if (failures.length) toast(clipFailureNotice(failures, selection.loops.length >= wanted));
     edited();
   }
 
-  function fallbackToGenerated() {
+  function fallbackToGenerated(failure = null) {
+    stopLoading();
+    // A folder of your own clips says why in Your library; the published library says why here.
+    if (!library.local) toast(libraryFailureNotice(failure));
     for (const job of library.inflight.values()) job.controller.abort();
     library.active = false;
     if (library.local) {
@@ -2878,13 +3205,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer));
       const twin = local.owners.get(sha256);
       if (twin !== undefined && twin !== clip.id) throw new Error('the same video as another clip');
+      // Reserved before the next await: a second clip with these bytes, read at the same time, now
+      // finds this one as its twin instead of also passing the check. The reservation stays even if
+      // this clip proves unplayable, since the same bytes could not play under another name either.
+      local.owners.set(sha256, clip.id);
       if (!library.probe) library.probe = document.createElement('video');
       const checked = await inspect(source.file, buffer, clip.path, source.type, library.probe,
         {width: clip.width, height: clip.height, duration: clip.duration_seconds});
       if (checked.refusal) throw new Error('not playable');
       known = {sha256, type: checked.type, suffix: mediaSuffix(clip.path, checked.sniff), audioStream: audioStream(buffer),
         codec: checked.sniff.codec ? checked.sniff.codec.label : null, facts: checked.facts, quantized: checked.quantized};
-      local.owners.set(sha256, clip.id);
       local.checked.set(clip.id, known);
     }
     if (controller.signal.aborted || library.local !== local) return false;
@@ -2897,45 +3227,6 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Choosing ----
 
-  /* The files of a directory handle, recursively, with paths relative to it. Hidden entries are
-   * listed by name only (to be counted and skipped); only video files are opened. */
-  async function walkDirectory(handle, prefix = '', out = [], depth = 0) {
-    if (depth > 16 || out.length > LOCAL_MAX_CLIPS * 4) return out;
-    const children = [];
-    for await (const [name, child] of handle.entries()) children.push([name, child]);
-    children.sort(([a], [b]) => byCodePoint(a, b));
-    for (const [name, child] of children) {
-      const path = `${prefix}${name}`;
-      if (name.startsWith('.') || name === '__MACOSX') { out.push({path}); continue; }
-      if (child.kind === 'directory') { await walkDirectory(child, `${path}/`, out, depth + 1); continue; }
-      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, extensionOf(name))) { out.push({path, size: 1}); continue; }
-      try {
-        const file = await child.getFile();
-        out.push({path, size: file.size, lastModified: file.lastModified, type: file.type, file});
-      } catch (error) { out.push({path, size: 0}); }
-    }
-    return out;
-  }
-  // The entries of a dropped folder (DataTransfer webkitGetAsEntry, in every current browser).
-  async function walkEntry(entry, prefix = '', out = [], depth = 0) {
-    if (!entry || depth > 16 || out.length > LOCAL_MAX_CLIPS * 4) return out;
-    const path = `${prefix}${entry.name}`;
-    if (entry.name.startsWith('.') || entry.name === '__MACOSX') { out.push({path}); return out; }
-    if (entry.isFile) {
-      const file = await new Promise(resolve => entry.file(resolve, () => resolve(null)));
-      out.push(file ? {path, size: file.size, lastModified: file.lastModified, type: file.type, file} : {path, size: 0});
-      return out;
-    }
-    const reader = entry.createReader(), children = [];
-    for (;;) {
-      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
-      if (!batch.length) break;
-      children.push(...batch);
-    }
-    children.sort((a, b) => byCodePoint(a.name, b.name));
-    for (const child of children) await walkEntry(child, `${path}/`, out, depth + 1);
-    return out;
-  }
   const inputEntries = list => Array.from(list || [], file => ({path: file.webkitRelativePath || file.name,
     size: file.size, lastModified: file.lastModified, type: file.type, file}));
   const folderOf = list => {
@@ -2970,8 +3261,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const token = ++localOpening;
     localStatus(`Reading “${choice.name}”…`);
     let entries;
+    const cut = localWalk();
     try {
-      if (choice.kind === 'folder') entries = await walkDirectory(choice.handle);
+      if (choice.kind === 'folder') entries = await walkDirectory(choice.handle, '', [], 0, cut);
       else {
         entries = [];
         for (const handle of choice.handles) {
@@ -2985,20 +3277,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       }
       return false;
     }
-    return token === localOpening ? openLocal(entries, choice, token) : false;
+    return token === localOpening ? openLocal(entries, choice, token, cut) : false;
   }
 
   /* Lists, names and probes the chosen files, builds the manifest and, when any clip can play,
    * puts it on screen. A later choice supersedes an earlier one still being read; `token` is taken
    * when the choice was made, before any folder traversal. */
-  async function openLocal(entries, choice, token = ++localOpening) {
+  async function openLocal(entries, choice, token = ++localOpening, cut = null) {
     if (token !== localOpening) return false;
     const epoch = memoryEpoch;
     if (!root.isSecureContext || !(root.crypto && crypto.subtle)) {
       localStatus('This page needs HTTPS or localhost to read your clips.'); return false;
     }
     const name = localName(choice.name);
-    const {files, skipped} = localCandidates(entries, {strip: Boolean(choice.strip)});
+    const {files, skipped} = localCandidates(entries, {strip: Boolean(choice.strip), cut});
     const skippedText = localSkippedText(skipped);
     if (!files.length) {
       const message = `No videos found in “${name}”.${skippedText ? ` ${skippedText}` : ''}`;
@@ -3074,7 +3366,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     writeUrl(null);
     renderControls(); renderPreview(); renderLocal();
     launch();
-    const left = manifest.refused.length + Object.values(counts.skipped).reduce((sum, value) => sum + value, 0);
+    const left = manifest.refused.length + localSkippedCount(counts.skipped);
     const message = `${plural(clips.length, 'clip')} from “${manifest.name}”. Nothing was uploaded.` +
       (left ? ` ${plural(left, 'file')} left out; see Your library.` : '');
     toast(message);
@@ -3363,6 +3655,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const query = params.toString();
     history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
     renderActivity();
+    announce(evolving ? 'Changes allowed: the field evolves.' : 'Changes held.');
   });
   ui.effects.addEventListener('click', () => {
     if (!filtersAvailable()) return;
@@ -3371,6 +3664,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('fx', filtersEnabled ? '1' : '0');
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity();
+    announce(filtersEnabled ? 'Filters on.' : 'Filters off.');
   });
   const filterControls = [
     ['attackSeconds', 'fx-attack', 1, ' s'], ['tail', 'fx-tail', 100, '%'],
@@ -3607,6 +3901,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('loop', loopMode);
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity(); launch({shareMix: true, repair: {attempts: LOOP_MODE_REPAIR_ATTEMPTS}});
+    announce(loopMode === 'boomerang' ? 'Boomerang loops.' : 'Forward loops.');
   });
 
   // ---- Controls -------------------------------------------------------------------
@@ -3655,7 +3950,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const next = buttons[(at + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length];
     setFamily(next.dataset.family); next.focus();
   });
-  ui.shuffle.addEventListener('click', () => roll());
+  // A shuffle the visitor asks for says what it rolled; a refused one has already said why in a toast.
+  function shuffle() {
+    const before = selection;
+    roll();
+    if (selection && selection !== before) {
+      announce(`Shuffled: ${plural(selection.loops.length, 'panel')}, ${familyLabel(selection.family, layout.own && layout.own.name)} layout.`);
+    }
+  }
+  ui.shuffle.addEventListener('click', shuffle);
   ui.fewer.addEventListener('click', () => selection && setCount(selection.loops.length - 1));
   ui.more.addEventListener('click', () => selection && setCount(selection.loops.length + 1));
   ui.fullscreen.hidden = !document.fullscreenEnabled;
@@ -3670,6 +3973,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
 
   function togglePlay() {
+    togglePlayState();
+    announce(!paused && !hold ? 'Playing.' : 'Paused.');
+  }
+  function togglePlayState() {
     const r = runtime();
     if (hold) { hold = false; paused = false; studio.classList.remove('held'); unlock(); launch({fade: false}); sync(); return; }
     if (!r || !r.ready) {
@@ -3695,9 +4002,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     dismissWelcome();
   });
 
-  // Every first gesture turns the sound on; the page itself never needs one to play.
+  /* Every first gesture turns the sound on; the page itself never needs one to play. A mouse button or a
+   * key grants the page its user activation as it goes down, a finger or a pen only as it lifts, so a
+   * touch unlocks on pointerup: an AudioContext resumed on a touch pointerdown stays suspended. */
   const firstGesture = event => {
     if (sound.unlocked && (!live.audio.context || live.audio.context.state === 'running')) return;
+    if (event.type === 'pointerdown' && event.pointerType && event.pointerType !== 'mouse') return;
+    if (event.type === 'pointerup' && (!event.pointerType || event.pointerType === 'mouse')) return;
     if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune, ' +
       '#compositions, #compositions-open, #library, #library-open, #clocking-settings, #clocking-open, #cycles')) return;
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
@@ -3706,19 +4017,22 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
       event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O' || event.key === 'g' || event.key === 'G' ||
       event.key === 'd' || event.key === 'D')) return;  // help, panel mute, compositions, your library and clocking stay silent
-    unlock();
-    if (event.type === 'pointerdown' && ui.frame.contains(event.target)) consumeClick = true;
+    if (unlock()) announce('Sound on.');
+    if ((event.type === 'pointerdown' || event.type === 'pointerup') && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
     if (event.type === 'keydown' && event.code === 'Space' && !hold &&
       !(event.target.closest && event.target.closest(INTERACTIVE))) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
-  let consumeClick = false;
+  let consumeClick = false, touchTapTaken = false;
   window.addEventListener('pointerdown', firstGesture, true);
+  window.addEventListener('pointerup', firstGesture, true);
   window.addEventListener('keydown', firstGesture, true);
 
   // A tap on a panel rerolls that panel; the runtime's own stage click (play/pause) never fires.
   ui.frame.addEventListener('click', event => {
     event.stopPropagation();
+    // A finger's swipe, hold or waking tap has already been handled; its trailing click does nothing more.
+    if (touchTapTaken) { touchTapTaken = false; consumeClick = false; return; }
     if (hold) { consumeClick = false; togglePlay(); return; }
     if (consumeClick) { consumeClick = false; return; }
     // The preview layer ignores the pointer, so its panels are found by position.
@@ -3738,7 +4052,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * is compiled for the export's length from the composition and its seed: the seed sets each loop's
    * phase and the strips' slice windows, so the same composition and seed give the same cut. */
   const Export = root.SimvltaneaExport;
-  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', file: null, controller: null, url: null};
+  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', format: '', container: null, file: null, controller: null, url: null};
   async function builtinDigest(item) {
     if (!item.exportSha) item.exportSha = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`simvltanea-builtin:${item.name}`)));
     return item.exportSha;
@@ -3818,7 +4132,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   const exportUi = {dialog: $('#export-settings'), seconds: $('#export-seconds'), shape: $('#export-shape'), size: $('#export-size'),
-    seed: $('#export-seed'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
+    seed: $('#export-seed'), format: $('#export-format'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
     cancel: $('#export-cancel'), save: $('#export-save'), close: $('#export-close')};
   const exportRequestFromDialog = () => ({seconds: Number(exportUi.seconds.value),
     ...Export.sizeFor(exportUi.shape.value, Number(exportUi.size.value))});
@@ -3829,6 +4143,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     exportUi.progress.hidden = !running && exportState.phase !== 'done';
     exportUi.progress.value = exportState.total ? exportState.done / exportState.total : 0;
     exportUi.status.textContent = exportState.message;
+    if (exportUi.format) exportUi.format.textContent = exportState.format;
     exportUi.save.hidden = !exportState.file;
     if (exportState.file) { exportUi.save.href = exportState.url; exportUi.save.download = exportState.file.name;
       exportUi.save.textContent = `Save ${exportState.file.name} (${formatMiB(exportState.file.blob.size)})`; }
@@ -3849,10 +4164,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   async function checkExportSupport() {
     let request;
     try { request = Export.exportRequest(exportRequestFromDialog()); }
-    catch (error) { exportState.message = error.message; exportUi.start.disabled = true; renderExport(); return false; }
+    catch (error) { Object.assign(exportState, {message: error.message, format: '', container: null}); exportUi.start.disabled = true; renderExport(); return false; }
     const support = await Export.exportSupport(request.width, request.height);
     if (exportState.running) return support.ok;
-    exportState.message = support.ok ? '' : support.message;
+    // Which file this browser writes at this size, and why, stays in view next to the Export button.
+    Object.assign(exportState, {message: support.ok ? '' : support.message, format: support.ok ? support.note : '',
+      container: support.ok ? support.container : null});
     renderExport();
     exportUi.start.disabled = !support.ok;
     return support.ok;
@@ -3954,9 +4271,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const count = selection.loops.length;
     choosePanel(studio.dataset.keyboard === 'true' ? (chosenPanel + step + count) % count : chosenPanel);
   }
-  function toggleMutePanel(index = chosenPanel) {
+  function toggleMutePanel(index = chosenPanel, byKey = true) {
     if (!selection || index < 0 || index >= selection.loops.length) return;
-    studio.dataset.keyboard = 'true';
+    if (byKey) studio.dataset.keyboard = 'true';
     if (mutedPanels.has(index)) mutedPanels.delete(index); else mutedPanels.add(index);
     renderPanelMarks();
     writeLevels();
@@ -3994,11 +4311,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     studio.dataset.keyboard = 'true'; renderPanelMarks();
     stepPanelClip(chosenPanel, direction);
   }
-  function cycleFamily() {
+  function cycleFamily(step = 1) {
     if (!selection) return;
     const names = Object.keys(layout.families);
-    if (names.length < 2) return;
-    const next = names[(names.indexOf(selection.family) + 1) % names.length];
+    if (names.length < 2) { toast(`Layout: ${familyLabel(selection.family, layout.own && layout.own.name)} is the only one.`); return; }
+    const next = names[(names.indexOf(selection.family) + step + names.length) % names.length];
     setFamily(next);
     toast(`Layout: ${familyLabel(next, layout.own && layout.own.name)}.`);
   }
@@ -4011,9 +4328,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The help overlay lists these, in this order; each entry is [keys shown, what they do, keys handled, action].
   const KEYS = [
     ['Space', 'Play or pause'],
-    ['R', 'Shuffle', ['r'], () => roll()],
+    ['R', 'Shuffle', ['r'], shuffle],
     ['↑ ↓ ← → or + −', 'More or fewer panels'],
-    ['L', 'Next layout (strips, authored)', ['l'], cycleFamily],
+    ['L', 'Next layout (strips, authored)', ['l'], () => cycleFamily()],
     ['B', 'Boomerang or forward loops, when offered', ['b'], press(ui.loopMode)],
     ['H', 'Hold changes or let it evolve', ['h'], press(ui.activity)],
     ['E', 'Filters on or off', ['e'], press(ui.effects)],
@@ -4077,6 +4394,102 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     event.preventDefault();
     keyActions[key]();
   }, true);
+
+  // ---- Touch: a finger on a panel taps, holds or swipes (browser.touch.js reads the gesture) ----
+
+  /* Only fingers and pens go through the tracker; a mouse keeps its click. A tap still reaches the panel's
+   * click (a new clip), except the tap that wakes faded controls, which only shows them, as a mouse
+   * movement would. A swipe sideways swaps the panel's clip (next, or back to the previous one), a hold
+   * mutes or unmutes the panel and a swipe up or down changes the layout mode. */
+  const touchGestures = root.SimvltaneaTouch;
+  let idleAtTouch = false, lastGesture = null, touchPointer = false;
+  function panelIndexAt(x, y) {
+    const boxes = [...ui.frame.querySelectorAll('#stage .loop[data-loop-id]'), ...ui.preview.children];
+    const box = boxes.find(item => {
+      const rect = item.getBoundingClientRect();
+      return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+    });
+    return box ? Number(String(box.dataset.loopId || '').replace('loop-', '')) - 1 : -1;
+  }
+  function onGesture(gesture) {
+    const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);
+    lastGesture = action;
+    if (action === 'reroll') { if (idleAtTouch) touchTapTaken = true; return; }
+    touchTapTaken = true;
+    if (!selection || action === null) return;
+    if (action === 'next-layout' || action === 'previous-layout') { cycleFamily(action === 'next-layout' ? 1 : -1); return; }
+    if (index < 0 || index >= selection.loops.length) return;
+    chosenPanel = index;
+    if (action === 'mute') { toggleMutePanel(index, false); return; }
+    const direction = action === 'next-clip' ? 1 : -1;
+    renderPanelMarks();
+    stepPanelClip(index, direction);
+    toast(`Panel ${index + 1}: ${direction > 0 ? 'next' : 'previous'} clip.`);
+  }
+  const gestureTracker = touchGestures ? touchGestures.createTracker({onGesture}) : null;
+  const fingered = event => event.pointerType && event.pointerType !== 'mouse';
+  // Window capture runs before the document's wake(), so the idle state is read as it was before the touch.
+  window.addEventListener('pointerdown', event => {
+    touchPointer = fingered(event);
+    if (!touchPointer) return;
+    touchTapTaken = false;
+    idleAtTouch = studio.classList.contains('idle');
+  }, true);
+  if (gestureTracker) {
+    ui.frame.addEventListener('pointerdown', event => {
+      if (fingered(event)) gestureTracker.down(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointermove', event => {
+      if (fingered(event)) gestureTracker.move(event.pointerId, event.clientX, event.clientY);
+    });
+    ui.frame.addEventListener('pointerup', event => {
+      if (fingered(event)) gestureTracker.up(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointercancel', () => gestureTracker.cancel());
+  }
+  // A long press would otherwise open the browser's menu for the video under the finger.
+  ui.frame.addEventListener('contextmenu', event => { if (touchPointer) event.preventDefault(); });
+
+  /* Turning the device: the runtime picks the other authored layout by itself and keeps every loop. Here
+   * a press in progress is dropped (its coordinates no longer mean the same panel), the controls are
+   * shown, and the space the bottom controls take is measured again for the first-screen cards. */
+  function measureDock() {
+    const bar = `${Math.ceil(ui.bar.getBoundingClientRect().height)}px`;
+    if (studio.style.getPropertyValue('--bar') !== bar) studio.style.setProperty('--bar', bar);
+    const tops = [ui.bar, ui.corner].filter(node => node && !node.hidden)
+      .map(node => node.getBoundingClientRect().top).filter(top => top > root.innerHeight / 2);
+    const dock = tops.length ? Math.max(0, Math.ceil(root.innerHeight - Math.min(...tops))) : 0;
+    const value = `${dock}px`;
+    if (studio.style.getPropertyValue('--dock') !== value) studio.style.setProperty('--dock', value);
+  }
+  function turned() {
+    // The press is dropped, and so is the click its lift would bring.
+    if (gestureTracker && gestureTracker.active()) { gestureTracker.cancel(); touchTapTaken = true; }
+    studio.dataset.orientation = orientationNow();
+    measureDock();
+    wake();
+  }
+  studio.dataset.orientation = orientationNow();
+  if (root.ResizeObserver) {
+    const dockWatch = new ResizeObserver(measureDock);
+    dockWatch.observe(ui.bar); dockWatch.observe(ui.corner);
+  }
+  root.addEventListener('resize', measureDock);
+  root.addEventListener('orientationchange', turned);
+  const portraitQuery = root.matchMedia ? matchMedia('(orientation: portrait)') : null;
+  portraitQuery?.addEventListener?.('change', turned);
+  measureDock();
+
+  const gestureList = $('#gesture-list'), welcomeTouch = $('#welcome-touch');
+  for (const list of [gestureList, welcomeTouch]) {
+    if (!list || !touchGestures) continue;
+    const rows = list === welcomeTouch ? touchGestures.GESTURES.slice(0, 4) : touchGestures.GESTURES;
+    list.replaceChildren(...rows.flatMap(([gesture, label]) => {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = gesture; detail.textContent = label;
+      return [term, detail];
+    }));
+  }
 
   // ---- Compositions: save under a name, reopen, share as a link or a small file -----
 
@@ -4293,8 +4706,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Start ----------------------------------------------------------------------
 
-  const layoutsLoaded = fetch('layouts.json').then(response => {
-    if (!response.ok) throw new Error(`layouts.json: HTTP ${response.status}`);
+  const layoutsLoaded = fetch('layouts.json').catch(() => {
+    throw new Error('the network failed');
+  }).then(response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   }).then(bundle => {
     const described = compiler().layoutFamilies(bundle);
@@ -4304,18 +4719,38 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (counts.length) layout.families[name] = {counts, sourceCounts: family.counts, label: familyLabel(name)};
     }
   }).catch(error => {
-    toast(oneLine(`The layouts could not be loaded (${error.message || error}).`));
+    layout.failure = String(error.message || error);
   });
-  // The library is optional and silent: absent, unreadable or invalid, the generated loops play.
-  // ?gen=1 skips it without a request; clips are checked with crypto.subtle, so it needs a secure context.
+  /* The library is optional: absent (404) it is silent and the generated loops play. Present but
+   * unreachable, unreadable or invalid, the generated loops play and one notice says why. ?gen=1 skips
+   * it without a request; clips are checked with crypto.subtle, so it needs a secure context. */
   const forceGenerated = new URLSearchParams(search).get('gen') === '1';
-  const manifestLoaded = forceGenerated || !root.isSecureContext || !(root.crypto && crypto.subtle) ? Promise.resolve(null) :
-    fetch('library/manifest.json', {redirect: 'error'})
-      .then(response => (response.ok ? response.json() : null)).then(libraryClips).catch(() => null);
+  const secure = Boolean(root.isSecureContext && root.crypto && crypto.subtle);
+  let libraryNotice = null;
+  const manifestLoaded = forceGenerated || !secure ? Promise.resolve(null) :
+    fetch('library/manifest.json', {redirect: 'error'}).then(response => {
+      if (response.status === 404) return null;
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), {kind: 'network', detail: `HTTP ${response.status}`});
+      return response.json().catch(() => null).then(data => {
+        const clips = libraryClips(data);
+        if (!clips) throw Object.assign(new Error('invalid'), {kind: 'damaged', detail: 'its list of clips is not valid'});
+        return clips;
+      });
+    }).catch(error => { libraryNotice = libraryFailureNotice(clipFailure(error)); return null; });
 
   const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
     layout.loading = false;
-    if (!Object.keys(layout.families).length) return;
+    if (!Object.keys(layout.families).length) {
+      showTrouble(layout.failure ?
+        `The page could not load its layouts (${layout.failure}), so nothing can play. Check the connection and try again.` :
+        `This device cannot show any of the page's layouts, so nothing can play.`, Boolean(layout.failure));
+      return;
+    }
+    if (libraryNotice) toast(libraryNotice);
+    else if (!secure && !forceGenerated) {
+      toast('This address is not secure, so the clip library and your own videos are off; the built-in loops play. ' +
+        'Open it over HTTPS, or on localhost, for both.');
+    }
     if (clips && Object.values(familyCounts()).some(counts => counts.some(count => count <= clips.length))) useLibrary(clips);
     let seed = parseSeed(search) ?? freshSeed();
     selection = rollFor(seed);
@@ -4413,9 +4848,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       // How strongly the panels listen to each other, and each panel's ducking factor at the last tick.
       interaction, ducking: lastDucking.slice(),
       clocking: clockingSnapshot(),
-      keyboard: studio.dataset.keyboard === 'true',
+      keyboard: studio.dataset.keyboard === 'true', gesture: lastGesture, orientation: studio.dataset.orientation || null,
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
-        message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,
+        message: exportState.message, format: exportState.format, container: exportState.container,
+        file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size, container: exportState.file.container,
           sha256: exportState.file.sha256} : null},
       welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),

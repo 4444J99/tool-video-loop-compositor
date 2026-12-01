@@ -133,6 +133,7 @@ the list the Studio shows.
 | X | Mute or unmute the chosen panel |
 | J K | Chosen panel quieter or louder |
 | M | All sound on or off |
+| O | Your library: play a folder of your own clips |
 | S | Save, open or share this composition |
 | V | Export this composition as a video with sound |
 | F | Full screen |

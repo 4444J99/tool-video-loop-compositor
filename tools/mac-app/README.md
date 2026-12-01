@@ -50,6 +50,66 @@ swift run --build-system native simv-tests          # the Swift suite
 
 `--build-system native` is needed on this toolchain; the default build system fails to start.
 
+## Release, signing and notarisation
+
+`tools/mac-app/release_app.sh` builds the app in release configuration, stamps
+`CFBundleShortVersionString` and `CFBundleVersion` from `[project] version` in `pyproject.toml`
+(the single version source), and packages it.
+
+Without a signing identity it ad-hoc signs, as `build_app.sh` does, and writes
+`var/site/mac-app/Simvltanea-<version>-unsigned.zip`. That zip runs on the Mac that built it;
+Gatekeeper refuses it anywhere else.
+
+### What the owner needs
+
+- An Apple Developer Program membership.
+- A **Developer ID Application** certificate with its private key in the login keychain.
+  `security find-identity -v -p codesigning` lists it as `Developer ID Application: <name> (<team>)`.
+- A `notarytool` keychain profile, made once with an app-specific password:
+  `xcrun notarytool store-credentials <profile-name> --apple-id <apple-id> --team-id <team>`.
+
+None of these is stored in the repository. The script reads them from the environment only and
+prints `"$SIMV_DEVELOPER_ID"` and `"$SIMV_NOTARY_PROFILE"` in place of their values.
+
+### The one command
+
+```bash
+SIMV_DEVELOPER_ID="Developer ID Application: <name> (<team>)" \
+SIMV_NOTARY_PROFILE=<profile-name> \
+  tools/mac-app/release_app.sh
+```
+
+It signs with the hardened runtime and `app_entitlements.plist`, submits the zip with
+`xcrun notarytool submit --wait`, staples the ticket, verifies with `xcrun stapler validate`,
+`spctl --assess --type execute` and `codesign --verify --deep --strict`, and writes
+`var/site/mac-app/Simvltanea-<version>.zip`. Any failing step stops the script. Setting only one
+of the two variables, or an identity that is not a Developer ID Application one, is refused with
+one line before anything is built. `SIMV_DRY_RUN=1` prints every command without running it, on
+any system; `tests/test_macos_release.py` checks both sequences that way.
+
+The entitlements are only what the app uses:
+
+| Entitlement | Why |
+| --- | --- |
+| `com.apple.security.personal-information.photos-library` | The hardened runtime blocks PhotoKit without it; import reads Photos |
+| `com.apple.security.network.server` | The loopback server (`NWListener`) the Studio is served from |
+| `com.apple.security.network.client` | The web view loads the Studio and its clips from that server |
+
+The app is not sandboxed, so the two network keys are declarations; they become the needed ones if
+the App Sandbox is turned on. Photos access asks with `NSPhotoLibraryUsageDescription` in
+`app_info.plist`.
+
+### Check the result
+
+```bash
+unzip -q var/site/mac-app/Simvltanea-<version>.zip -d /tmp/simv-check
+spctl --assess --type execute --verbose=2 /tmp/simv-check/Simvltanea.app   # "source=Notarized Developer ID"
+codesign --display --verbose=2 /tmp/simv-check/Simvltanea.app              # "flags=0x10000(runtime)"
+xcrun stapler validate /tmp/simv-check/Simvltanea.app                      # "The validate action worked!"
+```
+
+Then copy the zip to another Mac, open the app, and confirm Gatekeeper opens it without a warning.
+
 ## Not done yet
 
 - Playback was checked in Chromium, not in WebKit. A hidden Browser pane showed one of four
@@ -66,7 +126,8 @@ swift run --build-system native simv-tests          # the Swift suite
   with real Photos access.
 - Per-clip tags (shot from orientation, a favourite keyword) and a boomerang variant are made at
   import (#165) and covered by `simv-tests`, but neither has been seen in a running app window.
-- No Developer ID signing or notarisation.
+- Developer ID signing and notarisation are one command (above), but need the owner's Apple
+  account and have not been run.
 
 ## Privacy
 

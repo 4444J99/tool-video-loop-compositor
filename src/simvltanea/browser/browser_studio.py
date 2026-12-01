@@ -11,7 +11,7 @@ builds. Files never leave the device. ``stage_studio(output)`` writes the flat, 
 
     index.html  shell.js  watch.html  iterations.html
     engineered-iterations.json  iterations.json
-    runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
+    support.js  runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
     workspace.html  lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
     lab_compiler.js  lab_layouts.js
 
@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 STUDIO_TITLE = 'SIMVLTANEA studio: loops on their own clocks'
 # The one line a first-time visitor reads: README.md's own description, verbatim (a test holds them equal).
 WELCOME_LINE = 'Reusable software for independently clocked simultaneous audiovisual compositions.'
-STUDIO_FILES = ('shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
+STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES)
 
@@ -79,7 +79,6 @@ max-width:calc(100vw - 12px)}
 button{font:inherit;color:var(--fg);background:transparent;border:0;border-radius:999px;width:44px;height:44px;flex:none;
 padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;position:relative;
 transition:background-color 160ms var(--ease),color 160ms var(--ease),opacity 160ms var(--ease)}
-button:hover{background:rgba(255,255,255,.1);color:#fff}
 button:active{background:rgba(255,255,255,.16)}
 button:disabled{opacity:.3;cursor:default;background:transparent}
 button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -91,14 +90,13 @@ button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6
 #families button[aria-checked=true]{background:rgba(255,255,255,.17);color:#fff}
 #families button[aria-checked=false]{color:var(--dim)}
 #effects[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
-.lab-link{color:var(--fg);text-decoration:none;font-size:12px;padding:10px 12px;border-radius:999px;white-space:nowrap}
-.lab-link:hover{background:rgba(255,255,255,.1);color:#fff}
+.lab-link{color:var(--fg);text-decoration:none;font-size:12px;padding:0 12px;min-height:44px;display:inline-flex;align-items:center;
+border-radius:999px;white-space:nowrap}
 #sound{display:flex;align-items:center}
 #volume,#panel-volume{width:0;opacity:0;margin:0;height:44px;accent-color:#fff;cursor:pointer;
 transition:width 200ms var(--ease),opacity 200ms var(--ease),margin 200ms var(--ease)}
 #panel-volume{accent-color:#bbb}
-#sound:hover #volume,#sound:focus-within #volume,#sound:hover #panel-volume,#sound:focus-within #panel-volume
-{width:84px;opacity:1;margin:0 8px 0 2px}
+#sound:focus-within #volume,#sound:focus-within #panel-volume{width:84px;opacity:1;margin:0 8px 0 2px}
 [data-sound=on] .s-off,[data-sound=on] .s-lock,[data-sound=off] .s-on,[data-sound=off] .s-lock,
 [data-sound=locked] .s-on,[data-sound=locked] .s-off{display:none}
 [data-sound=locked] #speaker::after{content:"";position:absolute;inset:6px;border-radius:999px;
@@ -116,7 +114,7 @@ max-width:min(92vw,32rem);padding:10px 16px;border-radius:14px;background:var(--
 pointer-events:none;transition:opacity 200ms var(--ease),transform 200ms var(--ease)}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #about{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,22rem);margin:0;
-padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.72);border:1px solid var(--edge);
+padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px solid var(--edge);
 -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #about{max-height:calc(100vh - 32px);overflow:auto}
 #about p{margin:0 0 8px}#about p:last-of-type{color:var(--dim);font-size:13px}
@@ -128,7 +126,7 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.72);border:1px so
 box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px rgba(0,0,0,.6)}
 .loop[data-muted=true]::before{content:"muted";position:absolute;left:8px;top:8px;z-index:1;pointer-events:none;
 padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:12px}
-#about:focus-visible{outline-offset:-2px}
+#about:focus-visible,dialog:focus-visible{outline-offset:-2px}
 #filter-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
 box-shadow:0 20px 60px rgba(0,0,0,.5)}
@@ -139,9 +137,9 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #filter-settings legend{font-weight:600;padding:0 6px 0 0}
 .filter-control{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:8px 0}
 .filter-control output{font-variant-numeric:tabular-nums;color:var(--dim)}
-.filter-control input{grid-column:1/-1;width:100%;min-height:32px;margin:0;accent-color:#fff}
+.filter-control input{grid-column:1/-1;width:100%;min-height:44px;margin:0;accent-color:#fff}
 #fx-curve{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
-font:inherit;padding:7px;width:100%;margin-top:4px}
+font:inherit;padding:7px;width:100%;min-height:44px;margin-top:4px}
 #fx-reset{width:auto;padding:0 14px;border:1px solid var(--edge)}
 #clocking-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
@@ -190,16 +188,20 @@ border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.08)}
 .welcome-actions{display:flex;flex-wrap:wrap;gap:8px}
 .welcome-actions button{width:auto;padding:0 16px;border:1px solid rgba(255,255,255,.5);font-weight:500;color:#fff}
 #welcome-play{background:#fff;color:#0a0a0b;border-color:#fff}
-#welcome-play:hover{background:#e6e6e6;color:#0a0a0b}
 #welcome-note{margin:10px 0 0;font-size:13px;color:rgba(255,255,255,.74)}
 #welcome-close{position:absolute;top:6px;right:6px;font-size:22px;line-height:1}
 @media (max-width:900px){#first-screen{left:50%;transform:translateX(-50%);top:calc(76px + env(safe-area-inset-top))}}
 @media (max-height:760px) and (max-width:900px),(max-height:620px){.noticed #welcome-keys{display:none}}
+@media (max-height:800px){.noticed #welcome-touch{display:none!important}}
+@media (max-height:900px) and (max-width:600px){.noticed #welcome-note{display:none}}
 @media (max-height:520px){#first-screen{left:calc(14px + env(safe-area-inset-left));transform:none;top:calc(76px + env(safe-area-inset-top));
 width:min(48rem,calc(100vw - 28px));max-height:calc(100vh - 160px);flex-direction:row;align-items:flex-start}
-#first-screen>*{flex:1 1 0;min-width:0}#welcome{padding:12px 14px}#welcome-keys,#welcome-note{display:none}
-#welcome-line{font-size:14px;margin-bottom:10px}.welcome-actions button{height:40px;padding:0 12px}#safety{font-size:12px}}
-@media (hover:none) and (pointer:coarse){#welcome-keys dd{display:none}}
+#first-screen>*{flex:1 1 0;min-width:0}#welcome{padding:12px 14px}#welcome-keys,#welcome-note,#welcome-touch{display:none!important}
+#welcome-line{font-size:14px;margin-bottom:10px}.welcome-actions button{padding:0 12px}#safety{font-size:12px}}
+#welcome-touch{display:none;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 14px;font-size:14px}
+#welcome-touch dt{color:#fff;font-weight:600}#welcome-touch dd{margin:0;color:var(--fg)}
+#gesture-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
+#gesture-list dt{font-weight:600}#gesture-list dd{margin:0;color:var(--dim)}
 #compositions{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,26rem);max-height:82vh;overflow:auto;
 box-shadow:0 20px 60px rgba(0,0,0,.5)}
@@ -209,7 +211,7 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #compositions p{font-size:13px;color:var(--dim);margin:4px 0 10px}
 #compositions label{display:block;font-weight:600;margin:10px 0 4px}
 .cmp-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.cmp-row input{flex:1 1 10rem;min-width:0;min-height:40px;background:#222;color:var(--fg);
+.cmp-row input{flex:1 1 10rem;min-width:0;min-height:44px;background:#222;color:var(--fg);
 border:1px solid var(--edge);border-radius:8px;font:inherit;padding:7px}
 .cmp-wide{width:auto;padding:0 14px;border:1px solid var(--edge)}
 #cmp-saved{list-style:none;margin:0;padding:0}
@@ -229,20 +231,18 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #lib-clips li[data-playing=true] img,#lib-clips li[data-playing=true] .lib-blank{outline:2px solid #fff;outline-offset:1px}
 #lib-clips .lib-name{display:block;margin-top:4px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cmp-start{list-style:none;margin:0;padding:0}
-.cmp-start-open{display:block;padding:8px 12px;border-radius:10px;color:var(--fg);text-decoration:none}
-.cmp-start-open:hover{background:rgba(255,255,255,.1);color:#fff}
+.cmp-start-open{display:block;min-height:44px;padding:8px 12px;border-radius:10px;color:var(--fg);text-decoration:none}
 .cmp-start-name{display:block;font-weight:600}
 .cmp-start-about{display:block;font-size:13px;color:var(--dim)}
 #drop{position:fixed;inset:12px;border:1.5px dashed rgba(255,255,255,.6);border-radius:22px;display:none;
 align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-events:none}
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
 .dragging #drop{display:flex}
-@media (max-width:480px){button{width:40px;height:40px}#bar{padding:4px;gap:0}.sep{margin:0 2px}
+@media (max-width:480px){#bar{padding:4px;gap:0}.sep{margin:0 2px}
 #corner{gap:0;padding:4px;right:calc(8px + env(safe-area-inset-right));max-width:calc(100vw - 16px);
 overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}#corner::-webkit-scrollbar{display:none}
 .lab-link{padding:10px 4px;font-size:11px}
 #families button[aria-checked=false]{display:none}
-#sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
 #sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
 #safety{margin:0;padding:12px 14px;border-radius:14px;background:rgba(16,16,18,.88);
 border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);font-size:13px}
@@ -251,6 +251,41 @@ border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:
 .safety-row button,#about-calm{width:auto;padding:0 14px;border:1px solid var(--edge)}
 #calm[aria-pressed=true],#about-calm[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
 .calm [data-sound=locked] #speaker::after,.calm #speaker::after{animation:none}
+#loading{position:fixed;z-index:2;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);
+max-width:min(92vw,26rem);padding:8px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--edge);
+-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);font-size:13px;font-variant-numeric:tabular-nums;
+text-align:center;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#loading-bar{display:block;height:3px;margin-top:6px;border-radius:999px;background:rgba(255,255,255,.18);overflow:hidden}
+#loading-fill{display:block;height:100%;width:0;background:#fff}
+.loading-shown #toast{bottom:calc(136px + env(safe-area-inset-bottom))}
+#trouble{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
+padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.94);border:1px solid var(--edge);
+box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:15px}
+#trouble h2{font-size:16px;margin:0 0 8px;color:#fff}#trouble p{margin:0 0 12px}
+#trouble button{width:auto;padding:0 16px;border:1px solid rgba(255,255,255,.5);color:#fff}
+#noscript{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
+padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.94);border:1px solid var(--edge)}
+[data-unsupported=true] #bar,[data-unsupported=true] #corner,[data-unsupported=true] #first-screen{display:none}
+@media (hover:hover){button:hover{background:rgba(255,255,255,.1);color:#fff}
+.lab-link:hover,.cmp-start-open:hover{background:rgba(255,255,255,.1);color:#fff}#welcome-play:hover{background:#e6e6e6;color:#0a0a0b}
+#sound:hover #volume,#sound:hover #panel-volume{width:84px;opacity:1;margin:0 8px 0 2px}}
+#frame{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button,a,input,select{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#about,#first-screen,#filter-settings,#compositions{overscroll-behavior:contain}
+@supports (height:100dvh){#about{max-height:calc(100dvh - 32px)}#filter-settings,#compositions{max-height:82dvh}}
+@media (hover:none) and (pointer:coarse){#welcome-keys{display:none}#welcome-touch{display:grid}
+#volume,#panel-volume{width:84px;opacity:1;margin:0 6px 0 2px}}
+@media (max-width:600px),(hover:none) and (pointer:coarse){
+#bar,#corner{flex-wrap:wrap;justify-content:center;border-radius:24px;gap:0;padding:4px;
+max-width:calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+#bar .sep{display:none}.lab-link{padding:0 6px}
+#bar{bottom:calc(8px + env(safe-area-inset-bottom))}
+#corner{top:auto;right:auto;left:50%;transform:translateX(-50%);width:max-content;
+bottom:calc(var(--bar,52px) + 14px + env(safe-area-inset-bottom))}
+.idle #corner{transform:translate(-50%,10px)}
+#toast{bottom:calc(var(--dock,120px) + 10px)}
+#first-screen{top:calc(10px + env(safe-area-inset-top));
+max-height:calc(100vh - var(--dock,120px) - 20px - env(safe-area-inset-top))}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -318,6 +353,7 @@ INDEX_HTML = '''<!doctype html>
 <dt>Sound on or off</dt><dd><kbd>M</kbd></dd>
 <dt>Every key</dt><dd><kbd>?</kbd></dd>
 </dl>
+<dl id="welcome-touch" aria-label="Touch"></dl>
 <div class="welcome-actions">
 <button id="welcome-play" type="button">Play with sound</button>
 <button id="welcome-own" type="button" aria-describedby="welcome-note">Use your own videos</button>
@@ -332,29 +368,6 @@ flashes a second. Calm mode makes no automatic changes, crossfades slowly and al
 <div class="safety-row"><button id="calm" type="button" aria-pressed="false" aria-keyshortcuts="C">Calm mode</button>
 <button id="safety-ok" type="button">OK</button></div>
 </aside>
-</div>
-<button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
-<div id="bar" role="toolbar" aria-label="Controls">
-<button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
-<button id="shuffle" type="button" aria-label="Shuffle" aria-keyshortcuts="R">''' + ICONS['shuffle'] + '''</button>
-<span class="sep" aria-hidden="true"></span>
-<div role="group" aria-label="Panels">
-<button id="fewer" type="button" aria-label="Fewer panels" aria-keyshortcuts="ArrowLeft ArrowDown -">''' + ICONS['fewer'] + '''</button>
-<output id="panel-count" aria-live="polite"></output>
-<button id="more" type="button" aria-label="More panels" aria-keyshortcuts="ArrowRight ArrowUp +">''' + ICONS['more'] + '''</button>
-</div>
-<span class="sep" aria-hidden="true"></span>
-<div id="families" role="radiogroup" aria-label="Layout"></div>
-<span class="sep" aria-hidden="true"></span>
-<div id="sound">
-<button id="speaker" type="button" aria-label="Tap for sound" aria-keyshortcuts="M">''' + ICONS['speaker'] + '''</button>
-<input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume">
-<input id="panel-volume" type="range" min="0" max="100" step="10" value="100" aria-label="Panel 1 volume"
-title="Panel 1 volume" aria-keyshortcuts="J K">
-</div>
-<button id="add" type="button" aria-label="Add your own videos">''' + ICONS['add'] + '''</button>
-<input id="files" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
-accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 </div>
 <div id="corner" role="toolbar" aria-label="Page">
 <a class="lab-link" href="./#compose" target="_top" aria-label="Open Composition Workspace">Compose</a>
@@ -373,6 +386,29 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['export'] + '''</button>
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
+</div>
+<button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
+<div id="bar" role="toolbar" aria-label="Controls">
+<button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
+<button id="shuffle" type="button" aria-label="Shuffle" aria-keyshortcuts="R">''' + ICONS['shuffle'] + '''</button>
+<span class="sep" aria-hidden="true"></span>
+<div role="group" aria-label="Panels">
+<button id="fewer" type="button" aria-label="Fewer panels" aria-keyshortcuts="ArrowLeft ArrowDown -">''' + ICONS['fewer'] + '''</button>
+<output id="panel-count" aria-live="off"></output>
+<button id="more" type="button" aria-label="More panels" aria-keyshortcuts="ArrowRight ArrowUp +">''' + ICONS['more'] + '''</button>
+</div>
+<span class="sep" aria-hidden="true"></span>
+<div id="families" role="radiogroup" aria-label="Layout"></div>
+<span class="sep" aria-hidden="true"></span>
+<div id="sound">
+<button id="speaker" type="button" aria-label="Tap for sound" aria-keyshortcuts="M">''' + ICONS['speaker'] + '''</button>
+<input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume">
+<input id="panel-volume" type="range" min="0" max="100" step="10" value="100" aria-label="Panel 1 volume"
+title="Panel 1 volume" aria-keyshortcuts="J K">
+</div>
+<button id="add" type="button" aria-label="Add your own videos">''' + ICONS['add'] + '''</button>
+<input id="files" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
+accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 </div>
 <dialog id="filter-settings" aria-labelledby="filter-title">
 <header><h2 id="filter-title">Clip filters</h2><button id="fx-close" type="button" aria-label="Close filter settings">×</button></header>
@@ -437,13 +473,14 @@ free lets a small drift slide the loops apart. Saved with the composition.</p>
 </section>
 <dialog id="export-settings" aria-labelledby="export-title">
 <header><h2 id="export-title">Export video</h2><button id="export-close" type="button" aria-label="Close export">×</button></header>
-<p>Renders the panels on screen, with their sound, into one WebM file on this device. Nothing is uploaded.</p>
+<p>Renders the panels on screen, with their sound, into one video file on this device: MP4 where this browser can write it, else WebM. Nothing is uploaded.</p>
 <div class="export-field"><label for="export-seconds">Length in seconds</label>
 <input id="export-seconds" type="number" min="1" max="300" step="1" value="30" inputmode="numeric"></div>
 <div class="export-field"><label for="export-shape">Shape</label>
 <select id="export-shape"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div>
 <div class="export-field"><label for="export-size">Size</label><select id="export-size"></select></div>
 <p id="export-seed"></p>
+<p id="export-format"></p>
 <progress id="export-progress" max="1" value="0" aria-label="Export progress" hidden></progress>
 <p id="export-status" role="status" aria-live="polite"></p>
 <div class="export-actions"><button id="export-start" type="button">Export</button>
@@ -492,14 +529,26 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.mkv">
 Flashing is held under three flashes a second; calm mode (C) makes no automatic changes and allows at most one.
 <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
 <p>Your videos never leave this device. Nothing is uploaded.</p>
+<h2 id="touch-title">Touch</h2>
+<dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
 <p>Press ? for these keys at any time; Esc closes.</p>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="loading" role="status" aria-live="polite" hidden><span id="loading-text"></span>
+<span id="loading-bar" aria-hidden="true"><span id="loading-fill"></span></span></div>
+<section id="trouble" role="status" aria-live="polite" aria-labelledby="trouble-title" hidden>
+<h2 id="trouble-title">The studio cannot start</h2>
+<p id="trouble-text"></p>
+<button id="trouble-retry" type="button" hidden>Try again</button>
+</section>
+<noscript><p id="noscript">The studio needs JavaScript. Turn it on for this page, or open it in a current Chrome, Edge, Firefox or Safari.</p></noscript>
+<div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
 <p id="runtime-note" hidden></p>
 <div id="drop" aria-hidden="true">''' + ICONS['drop'] + '''</div>
 </main>
+<script src="support.js" defer></script>
 <script src="compiler.js" defer></script>
 <script src="runtime.js" defer></script>
 <script src="studio.js" defer></script>
@@ -529,7 +578,8 @@ def studio_files() -> dict[str, bytes]:
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
                                 ('browser.audio.js', 'browser.mix.js', 'browser.clocking.js', 'browser.presence.js', 'browser.ecosystem.js',
-                                 'browser.safety.js', 'browser.live.js')),
+                                 'browser.safety.js', 'browser.touch.js', 'browser.live.js')),
+        'support.js': (HERE / 'browser.support.js').read_bytes(),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
         # The export engine (globalThis.SimvltaneaExport) runs first, so the studio controller finds it.
         'studio.js': (HERE / 'browser.export.js').read_bytes() + b'\n' + (HERE / 'browser.studio.js').read_bytes(),

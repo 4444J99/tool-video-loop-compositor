@@ -39,6 +39,7 @@ pixels (44 on wider screens).
 | Speaker | M | Three states: tap for sound, sound on, muted by you |
 | Volume | none | Master level; appears when the speaker is hovered or focused |
 | Add yours | none | Opens the file picker for your own videos |
+| Your library | O; Esc closes | Plays a folder or files of your own clips, read in this browser; see [Your own library](#your-own-library) |
 | ∞ Hold changes | H | Holds the current loops, or lets the field evolve again |
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
@@ -206,6 +207,64 @@ optional `library/` from its own origin. Built-in loops, library clips, and your
 own videos play from local `blob:` URLs. The page uses no analytics, fonts,
 CDNs, or other network requests. Its one typeface is the system UI stack.
 
+## Your own library
+
+**Your library** (the folder icon in the top corner, or O) plays a folder of
+your own clips with nothing installed and nothing uploaded. Choose a folder,
+choose files, or drop a folder anywhere on the page. Subfolders are included.
+The clips then replace the built-in loops or the public library and play
+exactly as library clips do.
+
+When you choose, the page:
+
+1. Lists the video files (`.mp4`, `.m4v`, `.mov`, `.qt`, `.webm`, `.mkv`),
+   sorted by their path inside the folder. Hidden files and folders, such as
+   `.DS_Store`, `._clip.mov` and `__MACOSX`, are skipped. Empty files, files
+   over 1024 MiB, and files beyond the first 5,000 are left out, and the
+   dialog says how many and why.
+2. Names each clip by the first 12 hex digits of a SHA-256 over its relative
+   path, size and modification time. Naming reads none of the media, so the
+   same file has the same name on every visit.
+3. Loads each clip once into a muted video, without reading the whole file.
+   This records its picture size and duration and draws a small thumbnail
+   from early in the clip. A clip this browser cannot decode is refused by
+   name.
+4. Builds the library's manifest (`simvltanea.local-library/1`). Durations are
+   floored to whole frames at 24 fps. A clip shorter than a quarter of a
+   second or longer than six hours is refused. The same files give the same
+   manifest bytes, whatever order the browser lists them in.
+
+The dialog lists every clip with its thumbnail, path and duration. The clips
+on screen are outlined.
+
+A clip is read in full only when a panel first needs it. It is then hashed
+once and checked like a dropped video: container, codec and a decoded frame. A
+clip with the same bytes as another one already playing is left out, and its
+panel gets a different clip. Shuffle, the panel keys, the panel count, the
+layouts, hold and evolve, the filters and their settings, sound and the
+per-panel mutes all work as with the public library. Loop direction (↔) needs
+prepared boomerang variants, which only a published library has, so your own
+clips play forward and the button stays hidden.
+
+The clips stay on this device, so a composition of them cannot be saved or
+shared, and the address carries no `&mix=`.
+
+### Remembering the choice
+
+What the page can remember depends on the browser:
+
+| Browser | What is remembered | Next visit |
+| --- | --- | --- |
+| Chrome, Edge | The folder or files themselves, plus each clip's thumbnail and duration | The library reopens by itself when the browser still allows reading it (for example after **Allow on every visit**). Otherwise **Reopen** asks once |
+| Safari, Firefox | Which folder was chosen and how many clips it held, plus each clip's thumbnail and duration | These browsers do not let a page reopen a folder. The dialog says so: choose the same folder again, and it opens without probing the clips again |
+| A private window, or site data blocked | Nothing | The dialog says the folder must be chosen again |
+
+An address that names a composition (`?seed=`, `&mix=`, `?gen=1`) keeps that
+composition. A remembered library is then only offered, never opened by
+itself. **Forget** deletes the remembered choice and every remembered
+thumbnail and duration. Everything is kept in this site's IndexedDB
+(`simvltanea-local-library`) and is never sent anywhere.
+
 ## Your own videos
 
 Drop video files anywhere on the page, or use the add-yours icon. They replace
@@ -288,6 +347,11 @@ subpath in headless Chrome. It proves the following:
 - a panel tap rerolls only that panel;
 - the picker and a drop replace the loops;
 - refusals (ProRes, over the cap, a duplicate) show a toast;
+- a chosen folder becomes your library, with thumbnails and durations, and
+  plays with every play-mode control
+  (`test_browser_studio_own_library.py`, which also covers remembering with and
+  without folder handles, a dropped folder, chosen files, and the reading and
+  manifest helpers under Node);
 - reduced motion starts paused;
 - the control bar fits from 360 pixels to 1440;
 - nothing is requested beyond the staged files and the library manifest.

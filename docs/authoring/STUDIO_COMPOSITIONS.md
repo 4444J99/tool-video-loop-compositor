@@ -26,8 +26,8 @@ Saved compositions live in this browser's storage only. In a private window, or
 when site data is blocked, they are kept for the current visit. The dialog then
 says so, and the link and the file still carry the whole composition.
 
-Your own videos and layout files never leave the device, so a composition made
-from them cannot be saved or shared. The dialog says so and turns off Save, Copy
+Your own videos, your library and layout files never leave the device, so a
+composition made from them cannot be saved or shared. The dialog says so and turns off Save, Copy
 link and Download file. Compositions use the built-in loops or the deployed
 public library.
 

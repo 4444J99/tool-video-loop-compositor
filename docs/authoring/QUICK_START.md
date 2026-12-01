@@ -102,6 +102,10 @@ each in its own panel and on its own clock. Click once to turn the sound on.
 Your videos never leave the computer. The page reads them in the browser and
 uploads nothing. Press Ctrl+C in the terminal to stop the server.
 
+The public Studio needs none of these steps. Its folder icon, **Your library**,
+plays a whole folder of your clips with thumbnails and durations, read only in
+the browser. See [Your own library](BROWSER_STUDIO.md#your-own-library).
+
 To point the Studio at a whole library, with clips fetched only as panels need
 them, see [Your own library](OWN_LIBRARY.md).
 

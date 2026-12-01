@@ -110,11 +110,18 @@ def tool_fingerprint() -> str:
     return f"pipeline {PIPELINE_VERSION}; {version[0] if version else 'ffmpeg unknown'}"
 
 
-def load_cache(path: Path, settings: dict) -> dict:
+def root_key(source: Path) -> str:
+    """Which folder the stat records describe, without writing its path into the cache."""
+    return hashlib.sha256(str(source.resolve()).encode("utf-8")).hexdigest()
+
+
+def load_cache(path: Path, settings: dict, root: str) -> dict:
     """The previous run's cache, or an empty one when absent, unreadable or made with other settings.
 
-    Stat records (size, time, hash) stay valid under new settings; produced results do not."""
-    empty = {"schema": CACHE_SCHEMA, "settings": settings, "files": {}, "sources": {}}
+    Stat records (size, time, hash) belong to one source folder and are dropped for another, since a
+    different file there can share a name, size and time. They stay valid under new settings; produced
+    results (keyed by content) stay valid for any folder but not under new settings."""
+    empty = {"schema": CACHE_SCHEMA, "settings": settings, "root": root, "files": {}, "sources": {}}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -123,7 +130,8 @@ def load_cache(path: Path, settings: dict) -> dict:
         return empty
     files = data.get("files") if isinstance(data.get("files"), dict) else {}
     sources = data.get("sources") if isinstance(data.get("sources"), dict) else {}
-    return {**empty, "files": files, "sources": sources if data.get("settings") == settings else {}}
+    return {**empty, "files": files if data.get("root") == root else {},
+            "sources": sources if data.get("settings") == settings else {}}
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -236,21 +244,33 @@ def check_paths(source: Path, out: Path, cache_path: Path) -> None:
         raise UsageError("--out must be a directory")
     if out.is_dir():
         names = {entry.name for entry in out.iterdir()}
-        if names and "manifest.json" not in names:
-            raise UsageError("--out is not empty and holds no manifest.json: not a library this command wrote")
         foreign = sorted(names - {"manifest.json", "clips", THUMBS})
         if foreign:
             raise UsageError(f"--out holds {len(foreign)} entries other than manifest.json, clips/ and {THUMBS}/")
+        for name, suffix in (("clips", ".mp4"), (THUMBS, ".jpg")):
+            folder = out / name
+            if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+                raise UsageError(f"--out {name}/ must be a real directory, not a link or a file")
+            # Without a manifest (an interrupted or emptied build) only builder-named files may be there.
+            if "manifest.json" not in names and folder.is_dir() and any(
+                    not builder_named(entry, suffix) for entry in folder.iterdir()):
+                raise UsageError(f"--out holds no manifest.json and {name}/ holds files this command did not write")
     if cache_path.resolve().parent == resolved_out or resolved_out in cache_path.resolve().parents:
         raise UsageError("--cache must lie outside --out (the library holds only what the Studio reads)")
 
 
+def builder_named(entry: Path, suffix: str) -> bool:
+    """A plain file named ``<12 lowercase hex><suffix>``, as this command names its outputs."""
+    stem = entry.name[:-len(suffix)] if entry.name.endswith(suffix) else ""
+    return (len(stem) == demo.ID_LENGTH and all(c in "0123456789abcdef" for c in stem)
+            and entry.is_file() and not entry.is_symlink())
+
+
 def prune(folder: Path, keep: set[str], suffix: str) -> int:
-    """Remove builder-named files (``<12 hex><suffix>``) in ``folder`` that the manifest no longer lists."""
+    """Remove builder-named files in ``folder`` that the manifest no longer lists."""
     removed = 0
     for entry in sorted(folder.iterdir()):
-        stem = entry.name[:-len(suffix)] if entry.name.endswith(suffix) else ""
-        if entry.name not in keep and len(stem) == demo.ID_LENGTH and all(c in "0123456789abcdef" for c in stem):
+        if entry.name not in keep and builder_named(entry, suffix):
             entry.unlink()
             removed += 1
     return removed
@@ -264,7 +284,7 @@ def build(source: Path, out: Path, *, cache_path: Path | None = None, recursive:
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         raise UsageError("ffmpeg and ffprobe are required; run `independent-loop-compositor doctor`")
     settings = {"audio": audio, "tools": tool_fingerprint()}
-    cache = load_cache(cache_path, settings)
+    cache = load_cache(cache_path, settings, root_key(source))
     files = scan(source, recursive, skip=(out,))
     counts = {"scanned": len(files), "hashed": 0, "encoded": 0, "reused": 0, "duplicates": 0, "failed": 0,
               "removed": 0, "failed_by_reason": {}}
@@ -326,6 +346,9 @@ def build(source: Path, out: Path, *, cache_path: Path | None = None, recursive:
     manifest = out / "manifest.json"
     if not clips:
         manifest.unlink(missing_ok=True)
+        for name in ("clips", THUMBS):  # now empty: leave an empty output the next run accepts
+            if not any((out / name).iterdir()):
+                (out / name).rmdir()
         report["note"] = "no playable clips: no manifest written"
         return 0, report
     write_atomic(manifest, dump({"schema": SCHEMA, "clips": clips}))

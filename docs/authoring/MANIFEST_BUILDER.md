@@ -70,6 +70,10 @@ A second run processes only new or changed clips:
 - A clip whose source is gone, or whose content changed, leaves the manifest, and
   its proxy and thumbnail are deleted.
 
+File records (size, time and hash) belong to one source folder. Pointing the same
+cache at another folder hashes that folder's files again, but content it has
+already seen is still not encoded again.
+
 A cache made with another `--audio` setting, FFmpeg build or recipe version keeps
 its file hashes but encodes again. Deleting the cache is safe, because the next
 run hashes and encodes everything once more.
@@ -94,8 +98,10 @@ may produce other proxy bytes and so other ids.
 The extensions read are `.mov`, `.mp4`, `.m4v`, `.mkv`, `.webm`, `.avi`, `.3gp`,
 `.mpg` and `.mpeg`, in any letter case. `--out` may sit inside the source folder,
 because the scan skips it. It must not be the source folder or contain it. An
-existing `--out` must be empty or a library this command wrote. Any other entry is
-refused, so a wrong path is never written into.
+existing `--out` must be empty or a library this command wrote. Any other entry,
+a linked `clips/` or `thumbs/`, or a file this command did not name is refused, so
+a wrong path is never written into. A build that ends with no playable clips
+leaves an empty `--out`, which the next run accepts.
 
 The report is JSON on standard output. It holds counts (`scanned`, `hashed`,
 `encoded`, `reused`, `duplicates`, `failed`, `removed`, `in_manifest`),

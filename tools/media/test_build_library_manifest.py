@@ -234,6 +234,57 @@ class BuildLibraryManifestTests(unittest.TestCase):
         self.assertEqual((foreign / 'keep.txt').read_text(encoding='utf-8'), 'mine')
         self.assertFalse(self.out.exists())
 
+    def test_stat_records_do_not_carry_over_to_another_folder(self):
+        first = self.add('sound.mp4', 'clip.mp4')
+        self.build()
+        other = self.temp / 'other-folder'
+        other.mkdir()
+        twin = Path(shutil.copy(self.clips / 'tall.mov', other / 'clip.mp4'))
+        # Same name, size and time as the first folder's file, different content.
+        with open(twin, 'r+b') as handle:
+            handle.truncate(first.stat().st_size)
+        stamp = first.stat()
+        os.utime(twin, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(builder.main([str(other), '--out', str(self.out)]), 0)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual((report['hashed'], report['reused']), (1, 0))
+        self.assertNotEqual(report['encoded'] + report['failed'], 0)
+
+    def test_linked_asset_folders_are_refused_before_anything_is_deleted(self):
+        self.add('sound.mp4')
+        self.build()
+        outside = self.temp / 'outside'
+        outside.mkdir()
+        victim = outside / '0123456789ab.mp4'
+        victim.write_bytes(b'keep me')
+        shutil.rmtree(self.out / 'clips')
+        (self.out / 'clips').symlink_to(outside, target_is_directory=True)
+        (self.source / 'sound.mp4').unlink()
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(builder.main([str(self.source), '--out', str(self.out)]), 2)
+        self.assertIn('real directory', stderr.getvalue())
+        self.assertEqual(victim.read_bytes(), b'keep me')
+
+    def test_an_emptied_library_can_be_built_again(self):
+        self.add('sound.mp4')
+        self.build()
+        (self.source / 'sound.mp4').unlink()
+        report = self.build()
+        self.assertEqual((report['in_manifest'], report['removed']), (0, 2))
+        self.assertEqual(list(self.out.iterdir()), [])
+        self.add('tall.mov')
+        report = self.build()
+        self.assertEqual((report['encoded'], report['in_manifest']), (1, 1))
+        (self.out / 'manifest.json').unlink()  # an interrupted build: only builder-named files remain
+        self.assertEqual(self.build()['in_manifest'], 1)
+        (self.out / 'manifest.json').unlink()
+        (self.out / 'clips' / 'mine.mp4').write_bytes(b'not ours')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(builder.main([str(self.source), '--out', str(self.out)]), 2)
+
     def test_output_inside_the_source_folder_is_not_scanned(self):
         self.add('sound.mp4')
         inside = self.source / 'library'

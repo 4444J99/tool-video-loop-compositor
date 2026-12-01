@@ -155,7 +155,8 @@ def coverage(root: pathlib.Path, options=None) -> dict:
     for key in sorted(sources):
         if key in tags:
             reasons = demo.exclusion_reasons(demo.load_record(tags[key]), options)
-            if not reasons and demo.original_path(root, exported.get(key, tags[key].stem)) is None:
+            # the builder looks the original up by the tag record's own spelling; so must this report
+            if not reasons and demo.original_path(root, tags[key].stem) is None:
                 reasons = ["missing_original"]
             if reasons:
                 screened[reasons[0]] += 1

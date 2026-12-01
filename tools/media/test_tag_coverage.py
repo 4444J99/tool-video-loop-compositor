@@ -15,7 +15,7 @@ PRIVATE_MARKERS = ("originals", ".mov", ".done", "GPS", "latitude", "IMG_", "cap
 
 
 def uid(n: int) -> str:
-    return f"{n:08X}-0000-4000-8000-000000000000"
+    return f"{n:08X}-0000-4000-8000-00000000ABCD"  # hex letters, so upper and lower case differ
 
 
 def pid(n: int) -> str:
@@ -165,14 +165,19 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(report["screened_out_by_rule"], counts["excluded_by_reason"])
 
     def test_uuid_case_differences_do_not_double_count(self):
-        self.r.in_album(1)
-        folder = self.r.root / "originals" / uid(1).lower()
-        folder.mkdir()
-        (folder / ".done").write_text("{}")
-        (folder / f"{uid(1).lower()}.mov").write_bytes(b"stub")
-        self.r.tag(1)
+        self.r.in_album(1, 2)
+        for n in (1, 2):
+            folder = self.r.root / "originals" / uid(n).lower()
+            folder.mkdir()
+            (folder / ".done").write_text("{}")
+            (folder / f"{uid(n).lower()}.mov").write_bytes(b"stub")
+        self.r.tag(1)  # upper-case tag record beside a lower-case export folder
+        (self.r.root / "analysis" / "tags" / f"{uid(2).lower()}.json").write_text(json.dumps(record()))
         report = cov.coverage(self.r.root)
-        self.assertEqual((report["source_clips"], report["tagged"]), (1, 1))
+        self.assertEqual(report["source_clips"], 2)
+        _selected, counts = demo.select(self.r.root, demo.build_parser().parse_args(["--root", "x", "--out", "y"]))
+        self.assertEqual(report["tagged"], counts["selected"])
+        self.assertEqual(report["screened_out_by_rule"], counts["excluded_by_reason"])
 
     def test_output_holds_ids_and_counts_only(self):
         self.album_of_every_kind()

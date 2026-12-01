@@ -1830,7 +1830,8 @@ function applySlice(node) {
       this.master?.dispose?.(); this.audio.context?.close().catch(() => {});
     }
   }
-  const api = {Session, MasterSimClock, FrameProgress, PageCadence, foregroundLimit};
+  // rasterLayout is shared with the studio's video export, so an exported cell has the live bleed and corners.
+  const api = {Session, MasterSimClock, FrameProgress, PageCadence, foregroundLimit, rasterLayout};
   root.SimvltaneaLive = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

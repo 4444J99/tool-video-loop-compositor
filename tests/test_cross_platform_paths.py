@@ -27,6 +27,7 @@ import sys
 import tempfile
 import types
 import unittest
+from simvltanea import subprocess_retry as retry
 from pathlib import Path, PureWindowsPath
 from unittest import mock
 
@@ -86,7 +87,7 @@ def child_environment(**extra: str) -> dict[str, str]:
 
 def run_module(module: str, *arguments: str, cwd: Path | None = None, timeout: int = 300,
                **extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-m", module, *arguments], cwd=cwd or ROOT, env=child_environment(**extra),
+    return retry.run([sys.executable, "-m", module, *arguments], cwd=cwd or ROOT, env=child_environment(**extra),
                           capture_output=True, text=True, encoding="utf-8", timeout=timeout)
 
 
@@ -101,7 +102,7 @@ def make_clip(path: Path, seconds: float = 1.0, hue: int = 0, audio: bool = True
     path.parent.mkdir(parents=True, exist_ok=True)
     sound = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"] if audio else []
     codec = ["-c:a", "aac", "-shortest"] if audio else ["-an"]
-    subprocess.run([tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i",
+    retry.run([tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i",
                     f"testsrc2=size=160x120:rate=24,hue=h={hue}", *sound, "-t", str(seconds),
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", *codec,
                     "-map_metadata", "-1", str(path)], check=True, capture_output=True, timeout=120)
@@ -255,7 +256,7 @@ class CommandPathTests(WorkspaceTestCase):
                     for index in range(2)]
         output = folder / "joined.mp4"
         concat_segments(segments, output, folder / "concat.ffconcat")
-        frames = subprocess.run([tool("ffprobe"), "-v", "error", "-count_frames", "-select_streams", "v:0",
+        frames = retry.run([tool("ffprobe"), "-v", "error", "-count_frames", "-select_streams", "v:0",
                                  "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(output)],
                                 check=True, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(int(frames.stdout.strip()), 48)
@@ -321,7 +322,7 @@ class CommandPathTests(WorkspaceTestCase):
         )
         for root in spellings(self.workspace / "live photos"):
             with self.subTest(spelling=root):
-                done = subprocess.run([sys.executable, "-c", script, root], cwd=ROOT, env=child_environment(),
+                done = retry.run([sys.executable, "-c", script, root], cwd=ROOT, env=child_environment(),
                                       capture_output=True, text=True, encoding="utf-8", timeout=60)
                 self.assertNotEqual(done.returncode, 0)
                 self.assertNotIn("Traceback", done.stderr)

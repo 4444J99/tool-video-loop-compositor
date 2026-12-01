@@ -115,6 +115,35 @@ Messages appear as one short toast that dismisses itself, for example
 "Authored: 7 panels." or a file refusal. Apart from the first-visit card,
 nothing stays on screen as text.
 
+## Keyboard and screen readers
+
+Every control has an accessible name and, where it toggles, a state: the
+layout radios are checked or not, hold, filters and calm mode are pressed or
+not, and the buttons that open a dialog say whether it is open. Tab follows
+the screen: the first-visit card, then the page toolbar at the top, then the
+control bar below, each toolbar left to right. Every stop shows a white focus
+ring, and the faded controls come back when one of them takes focus.
+
+Each change a visitor makes is announced politely, without interrupting: play
+or pause, shuffle, the panel count, the layout, hold, filters, sound, loop
+direction, calm mode, and a panel's new clip after a tap or N and P. A change
+that shows a toast is spoken once, by the toast; the others are spoken by a
+status that is not seen. Clips the field swaps on its own are not announced,
+so the field can evolve without a running commentary.
+
+Nothing traps focus. The dialogs (keys, filter settings, compositions and
+export) take focus when they open from the keyboard and return it to the
+button that opened them when Esc closes them. Text keeps at least 4.5:1
+contrast and icons 3:1, measured over a white and a black picture wherever
+the picture shows through the controls.
+
+`python3 -m tools.verification.verify_studio_accessibility` checks all of this
+in headless Chromium, reading the browser's own accessibility tree, at
+1280 × 720 and on a 390 × 844 phone. It is part of the test suite
+(`tools/verification/test_verify_studio_accessibility.py`), which also feeds
+it pages with one fault each so every check is shown to fail when it should.
+`--json` prints the report; the same Studio gives the same bytes.
+
 ## URL parameters
 
 | Parameter | Effect |

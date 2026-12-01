@@ -29,6 +29,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [A page where anyone drops their own loops and watches them play](#studio-page) | Proven by tests |
 | [Compile a composition in the browser, without Python](#client-compiler) | Proven by tests |
 | [Keyboard control and a help overlay](#keyboard) | Proven by tests |
+| [Keyboard and screen-reader use, checked in the gate](#accessibility) | Proven by tests |
 | [Continuous playback, boomerang loops and evolving sound](#continuous-playback) | Proven by tests; a check remains that only the owner can make |
 | [Choose which clips play: gravity and play modes](#play-modes) | Proven by tests |
 | [Save and reopen what was played](#session-playlists) | Proven by tests |
@@ -222,6 +223,20 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::test_keyboard_reaches_every_control_with_a_help_overlay`
+
+<a id="accessibility"></a>
+
+### Keyboard and screen-reader use, checked in the gate
+
+- **Asked in:** [#220](https://github.com/4444J99/tool-video-loop-compositor/issues/220)
+- **Ask:** Every Studio control has an accessible name and state, focus follows the layout and is visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps focus, checked automatically in headless Chromium.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Proof:**
+  - `tools/verification/test_verify_studio_accessibility.py::StudioAuditTests`
+  - `tools/verification/test_verify_studio_accessibility.py::AuditFindsFaultsTests`
+- **Run it:**
+  - `python3 -m tools.verification.verify_studio_accessibility`
 
 <a id="continuous-playback"></a>
 

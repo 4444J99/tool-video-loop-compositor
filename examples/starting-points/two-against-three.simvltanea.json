@@ -1,0 +1,24 @@
+{
+  "format": "simvltanea.composition/1",
+  "name": "Two loops, two against three",
+  "seed": 2,
+  "roll": 2,
+  "mix": "s148.70",
+  "builtin": false,
+  "seconds": 117,
+  "loop": "boomerang",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 70,
+  "muted_panels": []
+}

@@ -1,5 +1,6 @@
 """Public API for the browser feature."""
 from . import browser_runtime, browser_studio, layout_bundle
+from .browser_starting_points import STARTING_POINTS, composition_record
 from .browser_iterations import ARCHIVED_ITERATIONS, ENGINEERED_ITERATIONS
 from .browser_runtime import (
     HERE,
@@ -30,6 +31,8 @@ __all__ = [
     'build_preview',
     'stage_studio',
     'STUDIO_FILES',
+    'STARTING_POINTS',
+    'composition_record',
     'StudioStagingError',
     'authored_layout_bundle',
     'authored_layouts',

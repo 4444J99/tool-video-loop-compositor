@@ -1020,9 +1020,38 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     };
   }
 
+  /* The starting points (simvltanea.starting-points/1, staged as starting-points.json) that resolve
+   * against the library on this page: each one's panels must name, by pool number, exactly the public
+   * clips it records, so a changed library hides a point instead of playing other clips. Every point
+   * must also be a valid composition of the library (not the built-in loops). Malformed input gives []. */
+  const STARTING_POINTS_FORMAT = 'simvltanea.starting-points/1';
+  const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  function startingPoints(data, clips) {
+    if (!data || typeof data !== 'object' || data.format !== STARTING_POINTS_FORMAT || !Array.isArray(data.points) ||
+        !Array.isArray(clips)) return [];
+    const text = value => typeof value === 'string' && value.length > 0 && value.length <= 300 && value.trim() === value &&
+      !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value);
+    const out = [], slugs = new Set();
+    for (const point of data.points) {
+      if (!point || typeof point !== 'object' || typeof point.slug !== 'string' || !SLUG_PATTERN.test(point.slug) ||
+          slugs.has(point.slug) || !text(point.relationship) || !text(point.description) || !Array.isArray(point.clips)) continue;
+      let record;
+      try { record = normalizeComposition(point.composition); } catch (error) { continue; }
+      if (!record.name || !record.mix || record.builtin) continue;
+      const loops = record.mix.slice(1).split('.').map(Number);
+      if (loops.length !== point.clips.length ||
+          loops.some((index, at) => !clips[index] || clips[index].id !== point.clips[at])) continue;
+      slugs.add(point.slug);
+      out.push({slug: point.slug, name: record.name, relationship: point.relationship,
+        description: point.description, record});
+    }
+    return out;
+  }
+
   const api = {
     COMPOSITION_FORMAT, compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
     compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
+    STARTING_POINTS_FORMAT, startingPoints,
     repairDelayMs, sameIntent,
     FPS, DEFAULT_SECONDS, DEFAULT_PANELS, MAX_TOTAL_BYTES, MIN_FRAMES, MAX_SPANS_PER_TRACK, OWN_FAMILY,
     quantizeDuration, admitSize, countVerdict, spanVerdict, nearestCount, familyLabel, oneLine, sniffContainer,
@@ -2976,9 +3005,48 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   const cmp = {name: $('#cmp-name'), save: $('#cmp-save'), link: $('#cmp-link'), copy: $('#cmp-copy'),
     download: $('#cmp-download'), openFile: $('#cmp-open-file'), file: $('#cmp-file'), status: $('#cmp-status'),
-    saved: $('#cmp-saved'), empty: $('#cmp-empty'), unavailable: $('#cmp-unavailable'), close: $('#cmp-close')};
+    saved: $('#cmp-saved'), empty: $('#cmp-empty'), unavailable: $('#cmp-unavailable'), close: $('#cmp-close'),
+    start: $('#cmp-start'), startNote: $('#cmp-start-note')};
   function compositionStatus(text) { cmp.status.textContent = text; }
+  /* Starting points: ten saved compositions of the public library, fetched the first time the dialog
+   * opens. Each opens with one click, exactly as a shared link does; its link is the address itself. */
+  let startingState = 'idle', startingData = null;
+  function loadStartingPoints() {
+    if (startingState !== 'idle') return Promise.resolve();
+    startingState = 'loading';
+    return fetch('starting-points.json', {redirect: 'error'})
+      .then(response => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then(data => { startingData = data; startingState = 'ready'; },
+        () => { startingState = 'failed'; });
+  }
+  function renderStartingPoints() {
+    const points = startingState === 'ready' && usingLibrary() ? startingPoints(startingData, library.clips) : [];
+    const note = startingState === 'idle' || startingState === 'loading' ? 'Loading the starting points…' :
+      startingState === 'failed' ? 'The starting points could not be loaded.' :
+      !usingLibrary() ? 'The starting points play the public library, which is not playing on this page.' :
+      points.length ? '' : 'No starting point matches the library on this page.';
+    cmp.startNote.textContent = note;
+    cmp.startNote.hidden = !note;
+    cmp.start.replaceChildren(...points.map(point => {
+      const item = document.createElement('li'), open = document.createElement('a');
+      const name = document.createElement('span'), about = document.createElement('span');
+      open.className = 'cmp-start-open'; open.dataset.slug = point.slug;
+      open.href = compositionLink(point.record); open.target = '_top';
+      name.className = 'cmp-start-name'; name.textContent = point.name;
+      about.className = 'cmp-start-about'; about.textContent = `${point.relationship}. ${point.description}`;
+      open.append(name, about);
+      open.addEventListener('click', event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openComposition(point.record);
+      });
+      item.append(open);
+      return item;
+    }));
+  }
+
   function renderCompositions() {
+    renderStartingPoints();
     const refusal = unshareable();
     cmp.unavailable.hidden = !(own.length || (selection && selection.family === OWN_FAMILY));
     for (const control of [cmp.save, cmp.copy, cmp.download]) control.disabled = Boolean(refusal);
@@ -3055,6 +3123,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     setAbout(false);
     cmp.name.value = compositionTitle; compositionStatus('');
     renderCompositions();
+    loadStartingPoints().then(() => { if (ui.compositionDialog.open) renderStartingPoints(); });
     ui.compositionDialog.showModal();
     ui.compositions.setAttribute('aria-expanded', 'true'); wake();
   });
@@ -3191,6 +3260,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       keyboard: studio.dataset.keyboard === 'true',
       welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
+      startingPoints: [...cmp.start.querySelectorAll('a')].map(link => link.dataset.slug), startingState,
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
       calm, safety: guard ? guard.state() : null, safetyNotice: Boolean(ui.safety && !ui.safety.hidden),
       ecosystem: ecosystem.snapshot(), refusals: lastRefusals.slice(), toast: ui.toast.textContent,

@@ -1,0 +1,24 @@
+{
+  "format": "simvltanea.composition/1",
+  "name": "Three loops with no mood, colour or shot size in common",
+  "seed": 8,
+  "roll": 2,
+  "mix": "s24.80.384",
+  "builtin": false,
+  "seconds": 120,
+  "loop": "boomerang",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 70,
+  "muted_panels": []
+}

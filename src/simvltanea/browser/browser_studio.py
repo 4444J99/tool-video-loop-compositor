@@ -489,7 +489,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="loading" role="status" aria-live="polite" hidden><span id="loading-text"></span>
 <span id="loading-bar" aria-hidden="true"><span id="loading-fill"></span></span></div>
-<section id="trouble" role="alert" aria-labelledby="trouble-title" hidden>
+<section id="trouble" role="status" aria-live="polite" aria-labelledby="trouble-title" hidden>
 <h2 id="trouble-title">The studio cannot start</h2>
 <p id="trouble-text"></p>
 <button id="trouble-retry" type="button" hidden>Try again</button>

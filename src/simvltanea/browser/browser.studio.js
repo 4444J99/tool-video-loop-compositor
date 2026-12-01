@@ -1598,7 +1598,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     let received = 0, bytes = 0;
     for (const item of items) {
       if (item.sha256) { received += item.size; bytes += item.size; continue; }
-      const expected = library.expected.get(item.name) ?? item.clip.bytes;
+      const expected = library.expected.get(item.name) ?? (item.clip.bytes || 0);
       bytes += expected;
       received += Math.min(library.received.get(item.name) || 0, expected);
     }
@@ -3010,7 +3010,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   function fallbackToGenerated(failure = null) {
     stopLoading();
-    toast(libraryFailureNotice(failure));
+    // A folder of your own clips says why in Your library; the published library says why here.
+    if (!library.local) toast(libraryFailureNotice(failure));
     for (const job of library.inflight.values()) job.controller.abort();
     library.active = false;
     if (library.local) {

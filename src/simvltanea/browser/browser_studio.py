@@ -137,6 +137,22 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #fx-curve{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
 font:inherit;padding:7px;width:100%;margin-top:4px}
 #fx-reset{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#export-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
+border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
+box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#export-settings::backdrop{background:rgba(0,0,0,.35)}
+#export-settings header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#export-settings h2{font-size:18px;margin:0}#export-settings p{font-size:13px;color:var(--dim);margin:4px 0 12px}
+.export-field{display:grid;gap:4px;margin:10px 0}
+.export-field input,.export-field select{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
+font:inherit;padding:7px;width:100%;min-height:40px}
+#export-progress{width:100%;height:8px;accent-color:#fff}
+#export-status{min-height:1.4em;color:var(--fg)!important}
+.export-actions{display:flex;gap:8px}
+.export-actions button{width:auto;padding:0 16px;border:1px solid var(--edge)}
+#export-start{background:rgba(255,255,255,.17);color:#fff}
+#export-save{display:block;margin-top:10px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.17);
+color:#fff;text-decoration:none;text-align:center;overflow-wrap:anywhere}
 #drop{position:fixed;inset:12px;border:1.5px dashed rgba(255,255,255,.6);border-radius:22px;display:none;
 align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-events:none}
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
@@ -175,6 +191,7 @@ ICONS = {
     'add': _icon('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3"/>'
                  '<path d="M9.5 9.5v5M7 12h5"/>'),
     'fullscreen': _icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+    'export': _icon('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19.5h14"/>'),
     'drop': _icon('<path d="M12 5v14M5 12h14"/>'),
 }
 
@@ -226,6 +243,8 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 <button id="filter-tune" type="button" aria-label="Filter settings" aria-haspopup="dialog"
 aria-controls="filter-settings" aria-expanded="false" title="Filter settings" aria-keyshortcuts="T">☷</button>
 <button id="loop-mode" type="button" aria-label="Play forward loops" title="Boomerang loops" aria-keyshortcuts="B" hidden>↔</button>
+<button id="export" type="button" aria-label="Export video" aria-haspopup="dialog" aria-controls="export-settings"
+aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['export'] + '''</button>
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
@@ -254,6 +273,21 @@ aria-controls="filter-settings" aria-expanded="false" title="Filter settings" ar
 <input id="fx-blur" type="range" min="0" max="2" step="0.1" value="2"></div>
 </fieldset>
 <button id="fx-reset" type="button">Reset filters</button>
+</dialog>
+<dialog id="export-settings" aria-labelledby="export-title">
+<header><h2 id="export-title">Export video</h2><button id="export-close" type="button" aria-label="Close export">×</button></header>
+<p>Renders the panels on screen, with their sound, into one WebM file on this device. Nothing is uploaded.</p>
+<div class="export-field"><label for="export-seconds">Length in seconds</label>
+<input id="export-seconds" type="number" min="1" max="300" step="1" value="30" inputmode="numeric"></div>
+<div class="export-field"><label for="export-shape">Shape</label>
+<select id="export-shape"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div>
+<div class="export-field"><label for="export-size">Size</label><select id="export-size"></select></div>
+<p id="export-seed"></p>
+<progress id="export-progress" max="1" value="0" aria-label="Export progress" hidden></progress>
+<p id="export-status" role="status" aria-live="polite"></p>
+<div class="export-actions"><button id="export-start" type="button">Export</button>
+<button id="export-cancel" type="button" hidden>Cancel</button></div>
+<a id="export-save" href="#" download hidden></a>
 </dialog>
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.</p>
@@ -296,7 +330,8 @@ def studio_files() -> dict[str, bytes]:
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
                                 ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.live.js')),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
-        'studio.js': (HERE / 'browser.studio.js').read_bytes(),
+        # The export engine (globalThis.SimvltaneaExport) runs first, so the studio controller finds it.
+        'studio.js': (HERE / 'browser.export.js').read_bytes() + b'\n' + (HERE / 'browser.studio.js').read_bytes(),
         'layouts.json': layouts.encode(),
         **lab_files(),
     }

@@ -805,7 +805,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
     families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), add: $('#add'), files: $('#files'),
-    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'),
+    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), exportButton: $('#export'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
@@ -900,7 +900,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     idleTimer = setTimeout(() => {
       const active = document.activeElement;
       const focused = active && active !== document.body && (ui.bar.contains(active) || ui.corner.contains(active));
-      if (!focused && ui.about.hidden && !ui.filterDialog.open && !hold) studio.classList.add('idle');
+      const exporting = document.querySelector('#export-settings')?.open;
+      if (!focused && ui.about.hidden && !ui.filterDialog.open && !exporting && !hold) studio.classList.add('idle');
     }, IDLE_MS);
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
@@ -1044,7 +1045,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'pad') {
       const length = period * 1.3, low = filter('lowpass', event.cutoff);
       low.connect(env);
-      for (const note of event.notes) for (const cents of [-5, 5]) osc(cents < 0 ? 'triangle' : 'sine', hz(note), cents).connect(low);
+      // Each oscillator joins through its own node of a ladder, so no node sums more than two inputs: the
+      // export renders voices offline, where only two-input sums are the same to the last bit every time.
+      let open = low;
+      for (const note of event.notes) for (const cents of [-5, 5]) {
+        const rung = context.createGain(); rung.connect(open); open = rung;
+        osc(cents < 0 ? 'triangle' : 'sine', hz(note), cents).connect(rung);
+      }
       param.linearRampToValueAtTime(event.level, when + length * 0.35);
       param.setValueAtTime(event.level, when + length * 0.6);
       param.linearRampToValueAtTime(0, when + length);
@@ -1077,7 +1084,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       end = when + event.decay + 0.05;
     }
     for (const node of stop) { node.start(when); node.stop(end); }
-    stop[stop.length - 1].onended = () => env.disconnect();
+    // An offline render (the export) runs ahead of this thread, so a disconnect there would land at an arbitrary
+    // point of the render; its graph is discarded whole when the render ends.
+    if (!(root.OfflineAudioContext && context instanceof root.OfflineAudioContext)) stop[stop.length - 1].onended = () => env.disconnect();
   }
 
   /* The built-in loops' voices, aligned to each loop's own clock: a loop at rate 1 from offset 0
@@ -2415,6 +2424,156 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (index >= 0) { chosenPanel = index; rerollPanel(index); }
   }, true);
 
+  // ---- Export: the composition on screen, as one video file with its sound --------------------
+
+  /* Built-in loops export as their drawings and generated voices (never the in-page recordings, which
+   * differ from load to load); a library clip or your own video exports from its admitted bytes. The plan
+   * is compiled for the export's length from the composition and its seed: the seed sets each loop's
+   * phase and the strips' slice windows, so the same composition and seed give the same cut. */
+  const Export = root.SimvltaneaExport;
+  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', file: null, controller: null, url: null};
+  async function builtinDigest(item) {
+    if (!item.exportSha) item.exportSha = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`simvltanea-builtin:${item.name}`)));
+    return item.exportSha;
+  }
+  function builtinVoice(item) {
+    const period = item.quantized.seconds, events = VOICES[item.name] || [];
+    return (context, out, segment) => {
+      const from = segment.offset, until = from + (segment.end - segment.start) * segment.rate;
+      for (let cycle = Math.floor(from / period); cycle * period < until; cycle++) {
+        for (const event of events) {
+          const at = (cycle + event.at) * period;
+          if (at >= from && at < until) sing(context, out(), event, segment.start + (at - from) / segment.rate, period);
+        }
+      }
+    };
+  }
+  async function exportComposition({seconds, width, height, onProgress = () => {}, signal = null} = {}) {
+    const request = Export.exportRequest({seconds, width, height});
+    // The composition as it is now: an evolving field may move on while the export renders.
+    const sel = selection;
+    if (!sel) throw new Export.ExportError('There is no composition to export yet.');
+    const items = selectedItems(sel);
+    if (!items.length || items.some(item => !builtins.includes(item) && !(item.file && item.sha256)))
+      throw new Export.ExportError('Wait until every panel is playing, then export.');
+    const C = compiler(), seed = sel.seed >>> 0;
+    const digests = await Promise.all(items.map(item => (builtins.includes(item) ? builtinDigest(item) : item.sha256)));
+    const sourcesIn = items.map((item, index) => ({id: `source-${index + 1}`,
+      path: `media/${digests[index]}.${builtins.includes(item) ? 'webm' : item.suffix}`, sha256: digests[index], kind: 'video',
+      duration: item.quantized.duration}));
+    const ids = items.map((_, index) => `loop-${index + 1}`);
+    const entry = arrangement(sel);
+    const named = new Set(entry.layouts.portrait.cells.map(cell => cell.loop));
+    const layouts = named.size === ids.length && ids.every(id => named.has(id)) ? entry.layouts : C.bindLayouts(entry.layouts, ids);
+    const offsets = Export.exportOffsets(seed, items.map(item => item.quantized.frames));
+    const input = {sources: sourcesIn, frames: request.frames, fps: FPS, seed, layouts,
+      loops: sourcesIn.map((source, index) => ({id: ids[index], source: source.id, offset: offsets[index]}))};
+    if (entry.slice) input.slice = entry.slice;
+    let plan;
+    try { plan = C.compile(input); }
+    catch (error) {
+      throw new Export.ExportError(/span resource guard/.test(error.message || '') ?
+        `These loops are too short to export ${seconds} seconds at once; choose a shorter length.` :
+        oneLine(`This composition could not be prepared for export (${error.message || error}).`));
+    }
+    const sources = new Map(items.map((item, index) => [`source-${index + 1}`, builtins.includes(item) ?
+      {draw: VISUALS[item.name], period: item.quantized.seconds, voice: builtinVoice(item)} : {blob: item.file}]));
+    const mix = {gain: fraction(loopGain(items.length)), volume: sound.volume,
+      muted: new Set([...mutedPanels].filter(index => index < items.length))};
+    const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal});
+    const sha256 = hex(await crypto.subtle.digest('SHA-256', await result.blob.arrayBuffer()));
+    return {...result, sha256, seed, plan: {state_sha256: plan.state_sha256, frames: plan.frames}};
+  }
+
+  const exportUi = {dialog: $('#export-settings'), seconds: $('#export-seconds'), shape: $('#export-shape'), size: $('#export-size'),
+    seed: $('#export-seed'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
+    cancel: $('#export-cancel'), save: $('#export-save'), close: $('#export-close')};
+  const exportRequestFromDialog = () => ({seconds: Number(exportUi.seconds.value),
+    ...Export.sizeFor(exportUi.shape.value, Number(exportUi.size.value))});
+  function renderExport() {
+    const running = exportState.running;
+    for (const control of [exportUi.seconds, exportUi.shape, exportUi.size, exportUi.start]) control.disabled = running;
+    exportUi.cancel.hidden = !running;
+    exportUi.progress.hidden = !running && exportState.phase !== 'done';
+    exportUi.progress.value = exportState.total ? exportState.done / exportState.total : 0;
+    exportUi.status.textContent = exportState.message;
+    exportUi.save.hidden = !exportState.file;
+    if (exportState.file) { exportUi.save.href = exportState.url; exportUi.save.download = exportState.file.name;
+      exportUi.save.textContent = `Save ${exportState.file.name} (${formatMiB(exportState.file.blob.size)})`; }
+    exportUi.seed.textContent = selection ? `Seed ${selection.seed >>> 0}: the same composition and seed give the same file.` : '';
+  }
+  function renderSizes() {
+    const shape = exportUi.shape.value, chosen = exportUi.size.value || '720';
+    exportUi.size.replaceChildren(...Export.sizeChoices(shape).map(choice => {
+      const option = document.createElement('option'); option.value = String(choice.short); option.textContent = choice.label;
+      return option;
+    }));
+    exportUi.size.value = chosen;
+  }
+  function clearExportFile() {
+    if (exportState.url) URL.revokeObjectURL(exportState.url);
+    exportState.url = null; exportState.file = null;
+  }
+  async function checkExportSupport() {
+    let request;
+    try { request = Export.exportRequest(exportRequestFromDialog()); }
+    catch (error) { exportState.message = error.message; exportUi.start.disabled = true; renderExport(); return false; }
+    const support = await Export.exportSupport(request.width, request.height);
+    if (exportState.running) return support.ok;
+    exportState.message = support.ok ? '' : support.message;
+    renderExport();
+    exportUi.start.disabled = !support.ok;
+    return support.ok;
+  }
+  async function startExport() {
+    if (exportState.running) return;
+    clearExportFile();
+    const controller = new AbortController();
+    Object.assign(exportState, {running: true, phase: 'sound', done: 0, total: 0, message: 'Rendering the sound…', controller});
+    renderExport();
+    try {
+      const request = exportRequestFromDialog();
+      const result = await exportComposition({...request, signal: controller.signal, onProgress: ({phase, done, total}) => {
+        Object.assign(exportState, {phase, done, total, message: phase === 'sound' ? 'Rendering the sound…' :
+          phase === 'file' ? 'Writing the file…' : `Frame ${done} of ${total} (${Math.floor(100 * done / total)}%)`});
+        renderExport();
+      }});
+      exportState.file = result; exportState.url = URL.createObjectURL(result.blob);
+      Object.assign(exportState, {phase: 'done', message: `Done: ${request.seconds} seconds at ${request.width} × ${request.height}.`});
+    } catch (error) {
+      const cancelled = error && error.name === 'AbortError';
+      Object.assign(exportState, {phase: cancelled ? 'cancelled' : 'failed', done: 0,
+        message: cancelled ? 'Export cancelled.' : oneLine(error && error.message || String(error))});
+      if (!cancelled) toast(exportState.message);
+    } finally {
+      exportState.running = false; exportState.controller = null;
+      renderExport();
+      if (exportState.file) exportUi.save.focus();
+    }
+  }
+  function openExport() {
+    if (!exportUi.dialog || exportUi.dialog.open) return;
+    setAbout(false);
+    if (!exportState.running && !exportState.file) exportUi.shape.value = orientationNow();
+    renderSizes(); renderExport();
+    exportUi.dialog.showModal();
+    ui.exportButton.setAttribute('aria-expanded', 'true'); wake();
+    if (!exportState.running) checkExportSupport();
+  }
+  if (exportUi.dialog) {
+    ui.exportButton.addEventListener('click', openExport);
+    exportUi.close.addEventListener('click', () => exportUi.dialog.close());
+    exportUi.shape.addEventListener('change', () => { renderSizes(); checkExportSupport(); });
+    exportUi.size.addEventListener('change', checkExportSupport);
+    exportUi.seconds.addEventListener('input', checkExportSupport);
+    exportUi.start.addEventListener('click', startExport);
+    exportUi.cancel.addEventListener('click', () => exportState.controller && exportState.controller.abort());
+    // The export keeps running behind a closed dialog; reopening shows its progress.
+    exportUi.dialog.addEventListener('close', () => {
+      ui.exportButton.setAttribute('aria-expanded', 'false'); ui.exportButton.focus(); wake();
+    });
+  }
+
   const INTERACTIVE = 'button,input,select,textarea,a[href],[role="radio"],[role="slider"]';
 
   // ---- Keyboard: every control has a key; the panel keys act on one chosen panel ----
@@ -2495,6 +2654,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['P or ,', 'Previous clip in the chosen panel', ['p', ','], () => panelClip(-1)],
     ['X', 'Mute or unmute the chosen panel', ['x'], () => toggleMutePanel()],
     ['M', 'All sound on or off', ['m'], toggleSound],
+    ['V', 'Export this composition as a video with sound', ['v'], press(ui.exportButton)],
     ['F', 'Full screen', ['f'], toggleFullscreen],
     ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden, true)],
     ['Esc', 'Close this list'],
@@ -2520,7 +2680,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   document.addEventListener('keydown', event => {
-    if (ui.filterDialog.open) return;
+    if (ui.filterDialog.open || (exportUi.dialog && exportUi.dialog.open)) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const inControl = event.target.closest && event.target.closest(INTERACTIVE);
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -2614,6 +2774,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   if (reduced) studio.classList.add('held');
 
   root.SimvltaneaStudio = Object.assign({}, api, {
+    exportComposition,
     snapshot: () => ({
       busy: busy > 0, frames, loading: layout.loading, seed: selection ? selection.seed : null,
       family: selection ? selection.family : null, panels: selection ? selection.loops.length : null,
@@ -2628,6 +2789,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
       keyboard: studio.dataset.keyboard === 'true',
+      export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
+        message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,
+          sha256: exportState.file.sha256} : null},
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
       ecosystem: ecosystem.snapshot(), refusals: lastRefusals.slice(), toast: ui.toast.textContent,
       toastShown: ui.toast.classList.contains('on'), phase: studio.dataset.phase || 'preview',

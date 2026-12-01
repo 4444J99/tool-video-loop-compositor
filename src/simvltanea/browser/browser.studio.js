@@ -905,22 +905,27 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
 
-  // Closing returns focus to whatever had it before the overlay opened (the ? button when it was clicked).
-  let aboutOpener = null;
-  function setAbout(open) {
+  /* Opened from the keyboard, closing returns focus to whatever had it before (the ? button when that was
+   * pressed). Opened by a pointer, focus is released as before, so the controls still fade for mouse users. */
+  let aboutOpener = null, aboutByKey = false;
+  function setAbout(open, byKey = false) {
     const inside = ui.about.contains(document.activeElement);
-    if (open && ui.about.hidden) aboutOpener = document.activeElement !== document.body ? document.activeElement : null;
+    if (open && ui.about.hidden) {
+      aboutByKey = byKey;
+      aboutOpener = document.activeElement !== document.body ? document.activeElement : null;
+    }
     ui.about.hidden = !open;
     ui.help.setAttribute('aria-expanded', String(open));
     if (open) ui.about.focus();
-    else if (inside) {
+    else if (inside && aboutByKey) {
       const back = aboutOpener && aboutOpener.isConnected && !aboutOpener.closest('[hidden]') ? aboutOpener : ui.help;
       back.focus();
     }
     if (!open) aboutOpener = null;
     wake();
   }
-  ui.help.addEventListener('click', () => setAbout(ui.about.hidden));
+  // A click with no pointer (detail 0) is Enter or Space on the focused button.
+  ui.help.addEventListener('click', event => setAbout(ui.about.hidden, event.detail === 0));
   ui.about.addEventListener('click', () => setAbout(false));
 
   // ---- Sound: gated until the first gesture, then each loop's own audio -----------
@@ -2491,7 +2496,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['X', 'Mute or unmute the chosen panel', ['x'], () => toggleMutePanel()],
     ['M', 'All sound on or off', ['m'], toggleSound],
     ['F', 'Full screen', ['f'], toggleFullscreen],
-    ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden)],
+    ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden, true)],
     ['Esc', 'Close this list'],
   ];
   const keyActions = {

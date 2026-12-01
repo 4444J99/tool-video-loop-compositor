@@ -110,6 +110,12 @@ are `originals/<id>/<id><ext>`, relative to the state file, so write the state b
 `originals/` (`--out <root>/play-state.json`) to render or preview it (commands below, under
 "What can read a play state").
 
+### Saving and reopening a session
+
+`--save-session <file>` also writes a session playlist: the mode, seed, settings and every clip shown,
+in order, by id only. `--open-session <file>` reopens it on the library under `--root`, skipping and
+naming any clip that library lacks. See [Session playlists](../authoring/SESSION_PLAYLISTS.md).
+
 ### What can read a play state
 
 What works today: Python's `compile_plan` (`simvltanea.browser`) accepts a play state, and the offline renderer

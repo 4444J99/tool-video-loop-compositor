@@ -31,6 +31,12 @@ an excluded id, which can only hide more), and a linked ``analysis/``, ``analysi
 Source paths in the state are ``originals/<id>/<id><ext>``, relative to the state file, so write
 the state beside ``originals/`` (``--out <root>/play-state.json``) to render it offline.
 
+Sessions: ``--save-session <name>.session.json`` also writes a session playlist (``simvltanea.play-session/1``):
+the mode, seed, resolved settings and every clip shown, in order, by id only (no media, paths, digests or tags).
+``--open-session <file>`` reopens one on the library under ``--root``: the same clips at the same moments, a
+byte-identical state when the library holds them all. Clips the library lacks (or now excludes) are skipped and
+named; see docs/authoring/SESSION_PLAYLISTS.md.
+
 Run:  python3 -m tools.media.play_state --root /path/to/live-photos --mode chronological --n 5 --duration 120
 """
 
@@ -52,6 +58,7 @@ from tools.paths import WORK_DIR
 
 from simvltanea.authoring import (
     DEFAULT_PRESET,
+    MAX_SESSION_BYTES,
     PlayError,
     apply_set,
     composition,
@@ -63,7 +70,11 @@ from simvltanea.authoring import (
     load_presets_file,
     merged_table,
     parse_captured_at,
+    parse_session,
+    reopen_session,
     schedule_play,
+    session_from_schedule,
+    session_to_json,
     validate_config,
 )
 from simvltanea.authoring import play_config, play_pool
@@ -418,7 +429,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list-modes", action="store_true", help="name every mode (built in and from --presets-file)")
     parser.add_argument("--describe", action="store_true", help="print every parameter with range, default and effect")
     parser.add_argument("--json", action="store_true", help="with --describe or --list-modes: machine-readable output")
-    parser.add_argument("--mode", default=DEFAULT_PRESET, help=f"saved mode to start from (default {DEFAULT_PRESET})")
+    parser.add_argument("--mode", default=None, help=f"saved mode to start from (default {DEFAULT_PRESET})")
     parser.add_argument("--presets-file", help="JSON file of your own modes (add or override by name)")
     parser.add_argument("--config", help="JSON file laid over the mode (partial is fine), or a <name>.play.json record "
                         "written by an earlier run: its config, n, duration and fps replay that run")
@@ -442,6 +453,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "(reads every file; by default the receipt is trusted)")
     parser.add_argument("--exclude-id", dest="exclude_ids", action="append", type=opaque_id, default=[], metavar="ID",
                         help="add to exclusion.exclude_ids")
+    parser.add_argument("--save-session", default=None, metavar="PATH",
+                        help="also write the session playlist (mode, seed, settings and the clips shown, in order, by id) "
+                             "to this .json file; same rules as --out")
+    parser.add_argument("--open-session", default=None, metavar="PATH",
+                        help="reopen a saved session playlist on --root instead of scheduling a new run; clips the "
+                             "library lacks are skipped and named. Takes no mode, config or run flags")
     return parser
 
 
@@ -494,7 +511,7 @@ def layout_preset_arg(value: str | None) -> Any:
 
 def config_from_args(args: argparse.Namespace, table: dict[str, Any]) -> dict[str, Any]:
     """mode -> --config -> --set -> shortcut flags -> --seed, validated as a whole."""
-    base = get_preset(args.mode, table)
+    base = get_preset(args.mode or DEFAULT_PRESET, table)
     raw: dict[str, Any] = {}
     if args.config:
         try:
@@ -541,8 +558,89 @@ def sidecar_for(out: Path) -> Path:
     return out.with_name(out.stem + ".play.json")
 
 
+SESSION_EXCLUSIVE = (("mode", "--mode"), ("presets_file", "--presets-file"), ("config", "--config"),
+                     ("sets", "--set"), ("seed", "--seed"), ("n", "--n"), ("layout_preset", "--layout-preset"),
+                     ("duration", "--duration"), ("fps", "--fps"), ("anchors", "--anchor"), ("pins", "--pin"),
+                     ("exclude_ids", "--exclude-id"))
+
+
+def read_session(path: str) -> dict[str, Any]:
+    file = Path(path).expanduser()
+    if file.is_symlink() or not file.is_file() or file.stat().st_size > MAX_SESSION_BYTES:
+        raise SystemExit("--open-session must be a regular JSON file under 16 MiB.")
+    return parse_session(file.read_text(encoding="utf-8"))
+
+
+def _shown(ids: list[str], limit: int = 50) -> str:
+    return ", ".join(ids[:limit]) + (f" and {len(ids) - limit} more" if len(ids) > limit else "")
+
+
+def open_session(args: argparse.Namespace) -> int:
+    """Reopen a session playlist on ``--root``: write the state (and, with ``--save-session``, what really plays)."""
+    given = [flag for name, flag in SESSION_EXCLUSIVE if getattr(args, name)]
+    if given:
+        raise SystemExit(f"--open-session replays the session's own mode, seed and settings; drop {', '.join(given)}.")
+    if not args.root:
+        raise SystemExit("--root is required with --open-session.")
+    try:
+        root, out = play_guard.resolve_root(args.root), play_guard.resolve_out(args.out)
+        targets = [out] + ([play_guard.resolve_out(args.save_session)] if args.save_session else [])
+        play_guard.check_analysis_dirs(root)
+        if len({str(t) for t in targets}) != len(targets):
+            raise SystemExit("--save-session must name another file than --out.")
+        for target in targets:
+            if (target.exists() or target.is_symlink()) and not args.force:
+                raise SystemExit("output already exists; pass --force to replace it.")
+        session = read_session(args.open_session)
+        cfg = session["config"]
+        unusable: list[dict[str, Any]] = []
+        pool, skipped = load_pool(root, args.verify_media, unusable)
+        shas, _receipted = excluded_receipts(root, cfg["exclusion"]["exclude_ids"])
+        shas |= unusable_digests(root, unusable, cfg["exclusion"])
+        reopened = reopen_session(session, pool, extra_excluded_shas=shas,
+                                  layout_preset=layout_preset_arg(session["layout_preset"]))
+        replayed = None
+        if args.save_session:
+            replayed = session_from_schedule(reopened.schedule, cfg, mode=session["mode"],
+                                             duration_seconds=session["duration_seconds"],
+                                             layout_preset=session["layout_preset"])
+    except (PlayError, composition.StateError) as exc:
+        raise SystemExit(f"play: {exc}") from None
+    state = reopened.state
+    text = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    digest = hashlib.sha256(composition.canonical_json(state).encode("utf-8")).hexdigest()
+    out = play_guard.resolve_out(out)
+    play_guard.write_private_file(out, text.encode("utf-8"), args.force)
+    print(f"pool: {len(pool)} usable records, {sum(skipped.values())} skipped {dict(sorted(skipped.items()))}")
+    total = len(session["clips"])
+    playable = total - len(reopened.missing) - len(reopened.excluded)
+    print(f"session: mode={session['mode']} seed={json.dumps(session['seed'])} n={session['n']} "
+          f"{playable} of {total} clips playable")
+    if reopened.missing:
+        print(f"skipped {len(reopened.missing)} clip(s) this library does not hold: {_shown(reopened.missing)}",
+              file=sys.stderr)
+    if reopened.excluded:
+        print(f"skipped {len(reopened.excluded)} clip(s) the session's exclusion rules now hide: "
+              f"{_shown(reopened.excluded)}", file=sys.stderr)
+    if reopened.dropped_shows or reopened.collisions or reopened.restarted_loops:
+        print(f"replay: {reopened.dropped_shows} change(s) to a skipped clip dropped (the loop holds its clip), "
+              f"{reopened.collisions} dropped so no clip plays on two loops at once, "
+              f"{len(reopened.restarted_loops)} loop(s) start on another session clip", file=sys.stderr)
+    print(f"state: n={session['n']} frames={state['frames']} fps={state['fps']} sources={len(state['sources'])} "
+          f"events={len(state['events'])} sha256={digest}")
+    print(f"wrote {out}")
+    if replayed is not None:
+        saved = play_guard.resolve_out(args.save_session)
+        play_guard.write_private_file(saved, session_to_json(replayed).encode("utf-8"), args.force)
+        print(f"wrote {saved}")
+    print(PRIVACY_NOTICE)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.open_session:
+        return open_session(args)
     try:
         table = resolve_table(args)
         if args.list_modes:
@@ -560,7 +658,10 @@ def main(argv: list[str] | None = None) -> int:
         root, out = play_guard.resolve_root(args.root), play_guard.resolve_out(args.out)
         play_guard.check_analysis_dirs(root)
         side = sidecar_for(out)
-        for target in (out, side):
+        session_out = play_guard.resolve_out(args.save_session) if args.save_session else None
+        if session_out is not None and str(session_out) in (str(out), str(side)):
+            raise SystemExit("--save-session must name another file than the state and its .play.json.")
+        for target in (out, side, *([session_out] if session_out else [])):
             if target.exists() or target.is_symlink():
                 if not args.force:
                     raise SystemExit("output already exists; pass --force to replace it.")
@@ -599,6 +700,11 @@ def main(argv: list[str] | None = None) -> int:
     play_guard.write_private_file(out, text.encode("utf-8"), args.force)
     side = play_guard.resolve_out(side)                                      # and again right before the second write
     play_guard.write_private_file(side, config_to_json(sidecar).encode("utf-8"), args.force)
+    if session_out is not None:
+        session = session_from_schedule(result["schedule"], cfg, mode=args.mode or (None if args.config else DEFAULT_PRESET),
+                                        duration_seconds=args.duration, layout_preset=args.layout_preset)
+        session_out = play_guard.resolve_out(session_out)
+        play_guard.write_private_file(session_out, session_to_json(session).encode("utf-8"), args.force)
     print(f"pool: {len(pool)} usable records, {report['eligible']} eligible, "
           f"{sum(report['excluded_counts'].values())} excluded {report['excluded_counts']}, "
           f"{sum(skipped.values())} skipped {dict(sorted(skipped.items()))}")
@@ -631,6 +737,8 @@ def main(argv: list[str] | None = None) -> int:
               f"allows {report['render_segment_limit']}, so it can still be rendered.", file=sys.stderr)
     print(f"wrote {out}")
     print(f"wrote {side}")
+    if session_out is not None:
+        print(f"wrote {session_out}")
     print(PRIVACY_NOTICE)
     return 0
 

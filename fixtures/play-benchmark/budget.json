@@ -96,6 +96,24 @@
         "total_ms": 67.862
       }
     },
+    "phasing": {
+      "peak_kib": 79808,
+      "time_units": {
+        "first_frame_ms": 47.68,
+        "startup_ms": 34.816,
+        "switch_median_ms": 1.985,
+        "total_ms": 77.733
+      }
+    },
+    "polyrhythm": {
+      "peak_kib": 79808,
+      "time_units": {
+        "first_frame_ms": 47.889,
+        "startup_ms": 31.842,
+        "switch_median_ms": 1.628,
+        "total_ms": 67.685
+      }
+    },
     "rainbow": {
       "peak_kib": 45568,
       "time_units": {

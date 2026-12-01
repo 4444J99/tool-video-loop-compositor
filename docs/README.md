@@ -15,6 +15,7 @@
 - [Session playlists](authoring/SESSION_PLAYLISTS.md): save what a play run showed as a plain file and reopen it on a library, skipping and naming missing clips
 - [Layout presets](authoring/LAYOUT_PRESETS.md): full-bleed strips for 1 to 12 loops, zoom tied to the count, and authored pairs for 2 to 7
 - [Browser studio](authoring/BROWSER_STUDIO.md): play your own 2 to 7 loops at once in a static, client-only page, and export what plays as one video with sound
+- [When things go wrong](authoring/BROWSER_STUDIO.md#when-things-go-wrong): missing clips, slow networks, unsupported video and browsers, each said plainly and recovered from
 - [Continuous Studio playback](authoring/STUDIO_PLAYBACK.md): the persistent native-video session, how many panels play at once, and clip presence filters
 - [Studio loading proof](authoring/STUDIO_LOADING_PROOF.md): the 7 November 2026 benchmark of deferred decoded-frame startup on synthetic media
 - [Adjustable clip filters](authoring/CLIP_FILTER_VERIFICATION.md): implementation and verification receipts for the clip filters, with their integration status

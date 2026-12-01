@@ -363,8 +363,10 @@ A deployment can put a public clip library beside the page:
 `library/manifest.json` (schema `simvltanea.public-demo/1`, written by
 `tools/media/build_public_demo.py`, see `PUBLIC_DEMO.md`) and
 `library/clips/<id>.mp4`. On load the page requests the manifest once. When it
-validates, its clips replace the built-in loops. When it is absent, unreadable,
-or invalid, the built-in loops play as before. `?gen=1` forces the built-in
+validates, its clips replace the built-in loops. When it is absent (HTTP 404),
+the built-in loops play as before and nothing is said. When it is unreachable,
+unreadable, or invalid, the built-in loops play and one notice says why; see
+[When things go wrong](#when-things-go-wrong). `?gen=1` forces the built-in
 loops without the request.
 
 The manifest validates only if every one of these holds:
@@ -385,7 +387,8 @@ clip then goes through the same checks as a dropped file:
 3. Its codec, a decoded frame, and its whole-frame duration are checked as
    for your own videos.
 
-A clip that fails is left out and its panel gets another. At most about 24
+A clip that fails is left out and its panel gets another, with one short
+notice. At most about 24
 checked clips stay in memory, so rerolls are quick. While the page is idle,
 it fetches the next shuffle's clips, unless the browser asks to save data. A
 reroll cancels fetches it no longer needs.
@@ -430,6 +433,39 @@ everything before it writes, and it refuses each of these:
 - a file in `clips/` that the manifest does not name;
 - a listed clip that is missing, or whose size or digest differs;
 - any other file in the library, including hidden files and symlinks.
+
+## When things go wrong
+
+Every failure a visitor can meet is said plainly and the page recovers. No
+panel is left black without a word.
+
+| What goes wrong | What the visitor sees |
+| --- | --- |
+| A library clip will not load (HTTP error, network failure) | It is skipped and another clip plays in its panel. A notice says so: "A clip could not be loaded (HTTP 404) and was skipped. Another plays in its place." |
+| A library clip arrives damaged (size or digest differs from the manifest) | The same, with "arrived damaged" and the reason |
+| This browser cannot play a library clip's codec | The clip is skipped. The notice names the codec and the fix, for example Safari or Chrome on a Mac for HEVC. When no library clip can play, the built-in loops play and the notice says why |
+| No clip can replace a skipped one | The composition plays with fewer panels and the notice says so |
+| A slow network | After 0.4 s of waiting, a line above the controls counts the panel clips that are ready and the megabytes received. After 2.5 s, the first composition starts with the clips that have arrived (the largest count its family offers, else strips), and the rest join when they arrive. The address keeps naming the whole roll. A shuffle or edit meanwhile wins |
+| The library is unreachable or its manifest is invalid | The built-in loops play, with one notice giving the reason. A library that is absent (404) stays silent |
+| One of your own videos uses a codec this browser cannot play | It is refused by name. The refusal names the codec and the fix: HEVC needs Safari or Chrome on a Mac, and anything else converts to an 8-bit H.264 MP4 (HandBrake, or `ffmpeg -c:v libx264 -pix_fmt yuv420p`) |
+| An insecure address (plain HTTP, not localhost) | The built-in loops play. One notice says the library and your own videos need HTTPS or localhost |
+| The layouts cannot load | Nothing can play, so a panel explains why and offers **Try again**, which reloads the page |
+| A browser without what the page needs | One plain explanation names what is missing and suggests a current Chrome, Edge, Firefox or Safari. Nothing starts behind it. JavaScript turned off shows the same kind of message |
+
+The browser check is `support.js`. It is written in plain ES5 and loads
+before every other script, so even a browser too old to read the rest of
+the page runs it. It needs a current JavaScript engine (`structuredClone`),
+`fetch` with `AbortController`, video playback, and `ResizeObserver` with
+`MutationObserver`. Sound, recording, and a secure context are optional. The
+page explains them where they matter.
+
+`src/simvltanea/browser/test_browser_studio_failures.py` simulates each
+failure against the staged Studio and its synthetic library in headless
+Chromium. It holds back clip requests to make a slow network, answers 404 or
+damaged bytes for a clip, refuses H.264 in `canPlayType`, fails or corrupts
+the manifest and the layouts, removes `structuredClone`, and marks the
+context insecure. It also checks the notices, the loading line, the early
+start, and the feature check as pure functions in Node.
 
 ## Privacy
 
@@ -553,8 +589,8 @@ gesture it presents that same plan as plan v2 `spatial_loops`, with
 
 ## Run it locally
 
-`stage_studio(output)` writes twelve flat files with relative URLs:
-`index.html`, `runtime.js`, `compiler.js`, `studio.js`, `layouts.json`,
+`stage_studio(output)` writes flat files with relative URLs, among them
+`index.html`, `support.js`, `runtime.js`, `compiler.js`, `studio.js`, `layouts.json`,
 `lab.html`, `lab_model.js`, `lab_engine.js`, `lab_ui.js`, `lab_audio.js`,
 `lab_compiler.js`, and `lab_layouts.js`. It
 refuses a directory that holds anything else, and staging twice yields
@@ -582,7 +618,8 @@ subpath in headless Chrome. It proves the following:
 - the first click turns sound on and M mutes;
 - a panel tap rerolls only that panel;
 - the picker and a drop replace the loops;
-- refusals (ProRes, over the cap, a duplicate) show a toast;
+- refusals (ProRes, over the cap, a duplicate) show a toast, and a codec
+  refusal says how to convert the file;
 - a chosen folder becomes your library, with thumbnails and durations, and
   plays with every play-mode control
   (`test_browser_studio_own_library.py`, which also covers remembering with and

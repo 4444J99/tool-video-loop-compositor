@@ -1055,17 +1055,31 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
     families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
     fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'),
+    welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
+    safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
   let loopMode = new URLSearchParams(search).get('loop') === 'forward' ? 'forward' : 'boomerang';
   let evolving = new URLSearchParams(search).get('evolve') !== '0';
   let manualPopulation = new URLSearchParams(search).has('mix');
-  const reduced = Boolean(root.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  let filtersEnabled = !reduced && new URLSearchParams(search).get('fx') !== '0';
+  /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
+   * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
+   * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
+   * visitor's own choice in this browser, override the system setting. */
+  const reducedQuery = root.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const CALM_KEY = 'simvltanea.calm', SAFETY_NOTICE_KEY = 'simvltanea.safety-notice';
+  const storedChoice = key => { try { return root.localStorage ? localStorage.getItem(key) : null; } catch (error) { return null; } };
+  const storeChoice = (key, value) => { try { if (root.localStorage) localStorage.setItem(key, value); } catch (error) { /* private mode */ } };
+  const calmParam = new URLSearchParams(search).get('calm');
+  const calmChoice = () => (calmParam === '1' || calmParam === '0' ? calmParam : storedChoice(CALM_KEY));
+  let calm = calmChoice() === '1' || (calmChoice() !== '0' && Boolean(reducedQuery?.matches));
+  let filtersEnabled = !calm && new URLSearchParams(search).get('fx') !== '0';
+  let filtersBeforeCalm = new URLSearchParams(search).get('fx') !== '0';
   let effectSettings = effectSettingsFromSearch(search);
-  const FADE_MS = reduced ? 0 : 220, IDLE_MS = 3000, TOAST_MS = 4200;
+  const IDLE_MS = 3000, TOAST_MS = 4200;
+  const fadeMs = () => (calm ? 0 : 220);
   const compiler = () => root.SimvltaneaCompiler;
   const runtime = () => root.compositionRuntime;
   const hex = buffer => Array.from(new Uint8Array(buffer), value => value.toString(16).padStart(2, '0')).join('');
@@ -1091,7 +1105,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const sound = {unlocked: false, muted: false, volume: parseVolume(new URLSearchParams(search).get('vol')) / 100, mixer: null};
   // The composition's name, carried in ?name so a shared link keeps it.
   let compositionTitle = compositionName(new URLSearchParams(search).get('name') || '');
-  let selection = null, session = null, exportFailure = null, waiting = [], launches = 0, hold = reduced, paused = false;
+  let selection = null, session = null, exportFailure = null, waiting = [], launches = 0, hold = calm, paused = false;
   let lastRefusals = [], busy = 0, recordMode = 'pending', builtinRecording = null, previewClock = null;
   const liveVoices = new Map();
   let liveVoiceClock = null;
@@ -1105,9 +1119,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const residentModels = new WeakMap(), residents = [];
   let ecologicalRequest = null, lastSpaceTime = -1;
   let previousLogicalIds = new Set(), currentLogicalIds = new Set();
+  // Viewer safety: measures the composed picture, holds flashing under the threshold, softens cuts.
+  const guard = root.SimvltaneaSafety ? new root.SimvltaneaSafety.StageGuard(ui.frame,
+    {layers: [stage, ui.preview], calm, onChange: () => renderSafety()}) : null;
   const live = root.compositionRuntime = new root.SimvltaneaLive.Session(stage, {
-    crossfadeSec: reduced ? 0 : 1.2,
-    effects: filtersEnabled, reducedMotion: reduced, effectSettings,
+    crossfadeSec: 1.2, cutSeconds: requested => (guard ? guard.cutSeconds(requested) : requested),
+    effects: filtersEnabled, reducedMotion: calm, effectSettings,
     onAudioNode: attachLiveVoice,
     onDeckAudio: attachDeckVoice,
     onDeckUnload: detachLiveVoice,
@@ -1117,7 +1134,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   live.clock.subscribe(ecologyTick);
 
   const usingLibrary = () => library.active && !own.length;
-  const filtersAvailable = () => !reduced && (recordMode !== 'canvas' || own.length > 0 || library.active);
+  const filtersAvailable = () => !calm && (recordMode !== 'canvas' || own.length > 0 || library.active);
   const pool = () => (own.length ? own : library.active ? library.items : builtins);
   // How many loops a roll may use: the library's clips minus any that failed to load.
   const available = () => (usingLibrary() ? library.items.length - library.broken.size : pool().length);
@@ -1152,7 +1169,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     idleTimer = setTimeout(() => {
       const active = document.activeElement;
       const focused = active && active !== document.body && (ui.bar.contains(active) || ui.corner.contains(active));
-      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !hold) studio.classList.add('idle');
+      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !hold && ui.welcome.hidden) studio.classList.add('idle');
     }, IDLE_MS);
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
@@ -1179,6 +1196,43 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // A click with no pointer (detail 0) is Enter or Space on the focused button.
   ui.help.addEventListener('click', event => setAbout(ui.about.hidden, event.detail === 0));
   ui.about.addEventListener('click', () => setAbout(false));
+
+  /* First visit: one line saying what this is, the controls that matter, and a way to the visitor's own
+   * videos. It sits over the already-playing field and keeps the controls from fading until the visitor
+   * acts: its buttons, Esc, a press anywhere else, a control key or adding files dismiss it, and a
+   * dismissal is remembered on this device (?welcome=1 shows it again). Storage that is unavailable
+   * only means the card shows on every visit. */
+  const WELCOME_KEY = 'simvltanea.welcome';
+  const welcomeSeen = () => { try { return root.localStorage.getItem(WELCOME_KEY) === 'seen'; } catch (error) { return false; } };
+  ui.welcome.hidden = welcomeSeen() && new URLSearchParams(search).get('welcome') !== '1';
+  // .welcoming hides the central play button the card would cover; .noticed means the flashing notice shares
+  // the first-screen column, so short screens drop the card's key list to keep both clear of the control bar.
+  function renderFirstScreen() {
+    studio.classList.toggle('welcoming', !ui.welcome.hidden);
+    studio.classList.toggle('noticed', Boolean(ui.safety && !ui.safety.hidden));
+  }
+  renderFirstScreen();
+  function dismissWelcome(focusTarget = ui.play) {
+    if (ui.welcome.hidden) return;
+    const inside = ui.welcome.contains(document.activeElement);
+    ui.welcome.hidden = true;
+    renderFirstScreen();
+    try { root.localStorage.setItem(WELCOME_KEY, 'seen'); } catch (error) { /* remembered for this page only */ }
+    if (inside) focusTarget.focus();
+    wake();
+  }
+  ui.welcomeClose.addEventListener('click', () => dismissWelcome());
+  ui.welcomeOwn.addEventListener('click', () => { dismissWelcome(ui.add); ui.files.click(); });
+  // Registered before the first-gesture handler, which may stop a first Space from reaching later listeners.
+  window.addEventListener('pointerdown', event => {
+    if (!ui.welcome.contains(event.target)) dismissWelcome();
+  }, true);
+  const WELCOME_KEEPS = new Set(['Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Escape', '?']);
+  window.addEventListener('keydown', event => {
+    if (ui.welcome.hidden || WELCOME_KEEPS.has(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target.closest && event.target.closest('#welcome, #about, #filter-settings')) return;
+    dismissWelcome();
+  }, true);
 
   // ---- Sound: gated until the first gesture, then each loop's own audio -----------
 
@@ -1937,7 +1991,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (!showing) {
       if (ui.preview.childElementCount) {
         ui.preview.classList.remove('on');
-        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, FADE_MS + 60);
+        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, fadeMs() + 60);
       }
       previewClock = null;
       return;
@@ -2006,7 +2060,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     for (const job of drawing) {
       VISUALS[job.name](job.context, job.canvas.width, phase((now - job.start) / 1000, job.period), job.period);
     }
-    const still = hold || paused || reduced;
+    const still = hold || paused || calm;
     for (const canvas of ui.preview.querySelectorAll('canvas')) {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const elapsed = still ? 0 : (now - (previewClock ? previewClock.start : 0)) / 1000;
@@ -2167,6 +2221,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let admissions = Promise.resolve();
   async function addFiles(list) {
     const files = Array.from(list || []);
+    if (files.length) dismissWelcome(ui.add);
     const layouts = files.filter(file => /\.json$/i.test(file.name || '') || file.type === 'application/json');
     const videos = files.filter(file => !layouts.includes(file));
     for (const file of layouts) {
@@ -2442,8 +2497,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const eligible = automaticSources && pool().some((item, index) => !selection.loops.includes(index) &&
       (!published || !library.broken.has(index)) && succession.eligible(item.clip?.id || item.sha256, time));
     const out = ecosystem.step(time, dt, residents, {
-      enabled: evolving && !hold && !reduced && automaticSources, manualCount: manualPopulation,
-      effects: filtersEnabled, effectSettings,
+      enabled: evolving && !hold && !calm && automaticSources, manualCount: manualPopulation,
+      effects: filtersEnabled && !calm, effectSettings,
       // Admission grows the local pool before its final selection is ready.
       canReplace: eligible && !ecologicalRequest && !pendingSelection && busy === 0,
       canRest: !ecologicalRequest && busy === 0,
@@ -2461,7 +2516,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       live.setTargetGain(node.id, out.gains[i]);
       live.setPresence(node.id, out.presence[i], spectralPriority);
     }
-    if (selection.family === 'strips' && !reduced && time - lastSpaceTime >= .05 &&
+    if (selection.family === 'strips' && !calm && time - lastSpaceTime >= .05 &&
         residents.length === selection.loops.length && !live.draining) {
       live.applyTerritory?.(out.space.subarray(0, residents.length));
       lastSpaceTime = time;
@@ -2497,7 +2552,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.effects.setAttribute('aria-pressed', String(filtersEnabled && filtersAvailable()));
     ui.effects.disabled = !filtersAvailable();
     ui.filterTune.disabled = !filtersAvailable();
-    ui.effects.title = reduced ? 'Filters paused for reduced motion' : !filtersAvailable() ?
+    ui.effects.title = calm ? 'Filters paused in calm mode' : !filtersAvailable() ?
       'Filters unavailable for this preview' : filtersEnabled ? 'Filters on' : 'Filters off';
     ui.activity.setAttribute('aria-label', evolving ? 'Hold changes' : 'Let it evolve');
     ui.activity.setAttribute('aria-pressed', String(!evolving));
@@ -2646,6 +2701,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
   ui.play.addEventListener('click', togglePlay);
   ui.start.addEventListener('click', togglePlay);
+  // The welcome's main button: whatever state the field is in, it ends up playing with sound.
+  ui.welcomePlay.addEventListener('click', () => {
+    if (hold || paused) togglePlay();
+    unlock();
+    if (sound.muted) { sound.muted = false; renderSound(); applyVolume(); }
+    dismissWelcome();
+  });
 
   // Every first gesture turns the sound on; the page itself never needs one to play.
   const firstGesture = event => {
@@ -2804,6 +2866,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['M', 'All sound on or off', ['m'], toggleSound],
     ['S', 'Save, open or share this composition', ['s'], press(ui.compositions)],
     ['F', 'Full screen', ['f'], toggleFullscreen],
+    ['C', 'Calm mode on or off', ['c'], () => setCalm(!calm)],
     ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden, true)],
     ['Esc', 'Close this list'],
   ];
@@ -2833,6 +2896,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const inControl = event.target.closest && event.target.closest(INTERACTIVE);
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     if (key === 'Escape' && !ui.about.hidden) { setAbout(false); return; }
+    if (key === 'Escape' && !ui.welcome.hidden) { dismissWelcome(); return; }
     if (event.code === 'Space') {
       if (inControl) return;
       event.preventDefault();
@@ -2881,7 +2945,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const count = selection.loops.length;
     return normalizeComposition({...base, name: compositionTitle,
       seed: base.seed ?? selection.seed, roll: base.seed === null ? rollVersion : base.roll,
-      evolve: evolving, filters: reduced ? base.filters : filtersEnabled, loop: loopMode,
+      evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
       muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1)});
   }
@@ -3068,9 +3132,46 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     else { builtinRecording = recordBuiltins(); launch(); }
   });
 
+  // ---- Viewer safety: the flashing warning, calm mode and the guard's state -------------------
+
+  function renderSafety() {
+    for (const button of [ui.calm, ui.aboutCalm]) if (button) button.setAttribute('aria-pressed', String(calm));
+    studio.classList.toggle('calm', calm);
+    const state = guard ? guard.state() : null;
+    studio.dataset.safety = !state ? 'off' : !state.measurable ? 'unmeasured' : state.contrast < 1 ? 'limiting' : 'clear';
+  }
+  function setCalm(on, store = true) {
+    on = Boolean(on);
+    if (store) storeChoice(CALM_KEY, on ? '1' : '0');
+    if (on === calm) { renderSafety(); return; }
+    calm = on;
+    if (calm) { filtersBeforeCalm = filtersEnabled; filtersEnabled = false; } else filtersEnabled = filtersBeforeCalm;
+    live.options.reducedMotion = calm;
+    live.setEffects(filtersEnabled);
+    guard?.setCalm(calm);
+    renderActivity(); renderSafety();
+    toast(calm ? 'Calm mode on: no automatic changes, slow crossfades, at most one flash a second.'
+      : 'Calm mode off. Flashing is still held under three a second.');
+  }
+  ui.calm?.addEventListener('click', () => setCalm(!calm));
+  ui.aboutCalm?.addEventListener('click', event => { event.stopPropagation(); setCalm(!calm); });
+  ui.safetyOk?.addEventListener('click', () => {
+    storeChoice(SAFETY_NOTICE_KEY, 'seen');
+    const inside = ui.safety.contains(document.activeElement);
+    ui.safety.hidden = true;
+    renderFirstScreen();
+    if (inside) ui.help.focus();
+  });
+  if (ui.safety) ui.safety.hidden = storedChoice(SAFETY_NOTICE_KEY) === 'seen';
+  renderFirstScreen();
+  // With no choice made here, calm mode follows the system setting as it changes.
+  reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });
+  renderSafety();
+  guard?.start();
+
   renderSound();
   wake();
-  if (reduced) studio.classList.add('held');
+  if (hold) studio.classList.add('held');
 
   root.SimvltaneaStudio = Object.assign({}, api, {
     snapshot: () => ({
@@ -3088,8 +3189,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       keyboard: studio.dataset.keyboard === 'true',
+      welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
+      calm, safety: guard ? guard.state() : null, safetyNotice: Boolean(ui.safety && !ui.safety.hidden),
       ecosystem: ecosystem.snapshot(), refusals: lastRefusals.slice(), toast: ui.toast.textContent,
       toastShown: ui.toast.classList.contains('on'), phase: studio.dataset.phase || 'preview',
       layoutFile: layout.own ? {name: layout.own.name, kind: layout.own.info.kind, layout: layout.own.info.name} : null,

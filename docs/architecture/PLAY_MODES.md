@@ -32,6 +32,7 @@ independent loops, presentation-only orientation changes, no filler and no impli
 | Output and root guard | `tools/media/play_guard.py` |
 | Keeps the generated tables below equal to the code | `tools/media/play_docs.py` |
 | Worked examples (a traced run of every mode on the fixture clips) | `tools/media/play_examples.py` |
+| Speed benchmark and budget on a large synthetic library ([PLAY_PERFORMANCE](PLAY_PERFORMANCE.md)) | `tools/media/play_benchmark.py` |
 
 ## Quick start
 
@@ -1390,6 +1391,9 @@ does not blame `order.axis` when the real problem is that no clip is eligible.
   Someone who can change files under `originals/` can also edit the tag records.
 
 ## Cost and limits
+
+Start-up, time to first frame, clip-switch time and memory for every mode on a 30,000-clip synthetic
+library, and the budget test that keeps them from regressing, are in [PLAY_PERFORMANCE](PLAY_PERFORMANCE.md).
 
 Scheduling cost is dominated by affinity scoring: at each change, every candidate (at most
 `limits.max_candidates`) is scored against the clips on the other loops. The affinity model

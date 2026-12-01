@@ -19,14 +19,57 @@ Each load rolls one composition:
 Every panel plays a real, distinct loop. The compiler's rule holds: nothing is
 padded, repeated, or duplicated to fill a count.
 
-With `prefers-reduced-motion: reduce`, the page shows the first frame of the
-composition, paused, behind a single large play button.
+With `prefers-reduced-motion: reduce`, the page starts in calm mode: it shows
+the first frame of the composition, paused, behind a single large play button,
+and makes no automatic changes once playing.
+
+The first screen carries a plain warning that fast loops can flash, with the
+calm mode switch beside it. Flashing is measured and held under three flashes a
+second; see [Viewer safety](VIEWER_SAFETY.md).
+
+With the public library deployed, a first load without `?seed=` or `&mix=`
+looks for the nearest reproducible roll of four strips, so the library is
+already playing in four panels.
+
+## First visit
+
+Over the playing field, a small card says what this is in one sentence, the
+README's own description: "Reusable software for independently clocked
+simultaneous audiovisual compositions." A test holds the card's sentence and
+the README's first sentence equal. Below it are the four controls that matter,
+with their keys: shuffle (R), fewer or more panels (← →), sound (M) and every
+key (?). Two buttons follow:
+
+- **Play with sound** turns the sound on and ensures the field plays. With
+  reduced motion it starts the held field; while the card is up, it replaces
+  the central play button, which the card would otherwise cover.
+- **Use your own videos** opens the file picker. A note says the files never
+  leave the device.
+
+The card is the first tab stop. While it is up, the controls do not fade. Its
+buttons,
+its close button, Esc, a press anywhere else, a control key or adding files
+dismiss it. Tab, Shift and ? leave it up. Focus moves to the play button,
+or to **Add yours** after the picker, when it was inside the card. The
+dismissal is stored on this device as `simvltanea.welcome` in `localStorage`.
+`?welcome=1` shows the card again. Where storage is blocked, the card shows on
+every visit and still dismisses.
+
+The card shares one top-left column with the flashing notice, which sits
+below it. On narrow screens the column sits below the top controls. When both
+show on a short narrow screen, the card drops its key list. On short landscape
+screens the two sit side by side and the card also drops its privacy note,
+which the **?** overlay keeps. Neither overlaps the control bar or the top
+controls, and the page never scrolls. Its text
+keeps at least 4.5:1 contrast over a white or a black picture. The control
+bar's icons keep at least 3:1. The card has no motion, so reduced motion
+changes nothing about it.
 
 ## Controls
 
 A small floating bar sits at the bottom of the screen, with full screen and
 **?** in the top corner. Both fade after about three seconds without pointer
-movement, and come back on movement, a touch, or keyboard focus. Every icon has
+movement, never while the first-visit card is up, and come back on movement, a touch, or keyboard focus. Every icon has
 an accessible name and a visible focus ring, and every target is at least 40
 pixels (44 on wider screens).
 
@@ -45,6 +88,7 @@ pixels (44 on wider screens).
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file; see [Studio compositions](STUDIO_COMPOSITIONS.md) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
+| Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
 | A panel | N or . | Swaps that panel's loop for one not on screen |
 
@@ -66,7 +110,8 @@ no change. Per-panel mutes stay with their panel through clip changes and are
 dropped when that panel is removed.
 
 Messages appear as one short toast that dismisses itself, for example
-"Authored: 7 panels." or a file refusal. Nothing stays on screen as text.
+"Authored: 7 panels." or a file refusal. Apart from the first-visit card,
+nothing stays on screen as text.
 
 ## URL parameters
 
@@ -304,3 +349,29 @@ assembled by `stage_library_site`. They prove the following:
 - the clips' own audio plays after the first click;
 - an invalid manifest falls back to the built-in loops;
 - `?gen=1` forces the built-in loops.
+
+### End-to-end journey
+
+`tests/test_studio_e2e.py` proves the launched site as a visitor meets it. It
+builds the Pages tree the way the deploy does: synthetic FFmpeg clips with a
+tone, verified boomerang variants from `tools.media.build_boomerangs`, the staged
+Studio, and `stage_library_site`. A second build from nothing must give the
+same bytes. It serves that tree locally and drives `watch.html` in headless
+Chromium through one journey:
+
+- the manifest is fetched once and four library panels play before any gesture;
+- the first click turns sound on and every panel decodes audio;
+- M mutes and unmutes all sound, X mutes and unmutes one chosen panel;
+- every play mode switches and back: play and pause (every clock stops and
+  resumes together), hold, presence filters, loop direction, layout family
+  and shuffle;
+- the clocking relationships change: each panel keeps its own period, the loop
+  direction changes every period and so the ratios between them, and swapping
+  one panel's clip leaves the other panels' clocks running unrestarted;
+- the address saves the session, and a fresh browser that opens it gets the
+  same family, panels, clips and play modes.
+
+Any console error, page error, failed request, HTTP error or request outside
+the staged site fails it. The build and the journey together must finish within
+`BUDGET_SECONDS` (240 s; about 15 s on a four-core Linux container), so it runs
+in the ordinary `python3 -m unittest discover -s tests` gate.

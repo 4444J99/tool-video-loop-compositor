@@ -64,7 +64,8 @@ swift run --build-system native simv-tests          # the Swift suite
 - The import picker (album, days, favourites, clip count) is built and its planning is covered
   by `simv-tests`, but the sheet and the album list have not been seen in a running window
   with real Photos access.
-- Variants (boomerang seams) and per-clip tags are not produced natively; clips play forward.
+- Per-clip tags (shot from orientation, a favourite keyword) and a boomerang variant are made at
+  import (#165) and covered by `simv-tests`, but neither has been seen in a running app window.
 - No Developer ID signing or notarisation.
 
 ## Privacy

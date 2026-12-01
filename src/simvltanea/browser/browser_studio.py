@@ -11,7 +11,7 @@ builds. Files never leave the device. ``stage_studio(output)`` writes the flat, 
 
     index.html  shell.js  watch.html  iterations.html
     engineered-iterations.json  iterations.json
-    runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
+    support.js  runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
     workspace.html  lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
     lab_compiler.js  lab_layouts.js
 
@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 STUDIO_TITLE = 'SIMVLTANEA studio: loops on their own clocks'
 # The one line a first-time visitor reads: README.md's own description, verbatim (a test holds them equal).
 WELCOME_LINE = 'Reusable software for independently clocked simultaneous audiovisual compositions.'
-STUDIO_FILES = ('shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
+STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES)
 
@@ -203,6 +203,21 @@ border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:
 .safety-row button,#about-calm{width:auto;padding:0 14px;border:1px solid var(--edge)}
 #calm[aria-pressed=true],#about-calm[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
 .calm [data-sound=locked] #speaker::after,.calm #speaker::after{animation:none}
+#loading{position:fixed;z-index:2;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);
+max-width:min(92vw,26rem);padding:8px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--edge);
+-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);font-size:13px;font-variant-numeric:tabular-nums;
+text-align:center;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#loading-bar{display:block;height:3px;margin-top:6px;border-radius:999px;background:rgba(255,255,255,.18);overflow:hidden}
+#loading-fill{display:block;height:100%;width:0;background:#fff}
+.loading-shown #toast{bottom:calc(136px + env(safe-area-inset-bottom))}
+#trouble{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
+padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.94);border:1px solid var(--edge);
+box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:15px}
+#trouble h2{font-size:16px;margin:0 0 8px;color:#fff}#trouble p{margin:0 0 12px}
+#trouble button{width:auto;padding:0 16px;border:1px solid rgba(255,255,255,.5);color:#fff}
+#noscript{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
+padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.94);border:1px solid var(--edge)}
+[data-unsupported=true] #bar,[data-unsupported=true] #corner,[data-unsupported=true] #first-screen{display:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -375,9 +390,18 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <p>Press ? for these keys at any time; Esc closes.</p>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="loading" role="status" aria-live="polite" hidden><span id="loading-text"></span>
+<span id="loading-bar" aria-hidden="true"><span id="loading-fill"></span></span></div>
+<section id="trouble" role="alert" aria-labelledby="trouble-title" hidden>
+<h2 id="trouble-title">The studio cannot start</h2>
+<p id="trouble-text"></p>
+<button id="trouble-retry" type="button" hidden>Try again</button>
+</section>
+<noscript><p id="noscript">The studio needs JavaScript. Turn it on for this page, or open it in a current Chrome, Edge, Firefox or Safari.</p></noscript>
 <p id="runtime-note" hidden></p>
 <div id="drop" aria-hidden="true">''' + ICONS['drop'] + '''</div>
 </main>
+<script src="support.js" defer></script>
 <script src="compiler.js" defer></script>
 <script src="runtime.js" defer></script>
 <script src="studio.js" defer></script>
@@ -408,6 +432,7 @@ def studio_files() -> dict[str, bytes]:
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
                                 ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.safety.js',
                                  'browser.live.js')),
+        'support.js': (HERE / 'browser.support.js').read_bytes(),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
         'studio.js': (HERE / 'browser.studio.js').read_bytes(),
         'layouts.json': layouts.encode(),

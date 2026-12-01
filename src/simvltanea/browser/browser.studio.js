@@ -514,6 +514,77 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return {seed: seed >>> 0, family, panels, loops, style};
   }
 
+  // ---- When things go wrong: plain notices, loading progress and an early start ----------
+
+  /* What to do about a video this browser cannot play, by its sniffed codec label (null when the
+   * file was not recognised as video at all). */
+  const HEVC_ADVICE = 'HEVC needs a browser with HEVC decoding (for example Safari, or Chrome on a Mac); ' +
+    'an H.264 ("Most Compatible") export plays almost everywhere.';
+  function codecAdvice(label) {
+    if (label === 'HEVC') return HEVC_ADVICE;
+    if (!label) return 'It may be damaged or not a video; an H.264 MP4 plays in every browser.';
+    return 'Convert it to an 8-bit H.264 MP4 (for example with HandBrake, or ffmpeg -c:v libx264 -pix_fmt yuv420p), ' +
+      'which plays in every browser.';
+  }
+
+  /* A library clip that failed, as a plain category: it never arrived ('network'), it arrived but
+   * differs from the manifest ('damaged'), or this browser cannot decode its codec ('codec'). */
+  function clipFailure(error) {
+    if (error && error.kind) return {kind: error.kind, detail: error.detail || null, codec: error.codec || null};
+    if (error && error.name === 'TypeError') return {kind: 'network', detail: 'the network failed', codec: null};
+    return {kind: 'network', detail: String((error && error.message) || error || 'unknown error'), codec: null};
+  }
+
+  // One short notice for library clips that were skipped. `replaced` says whether others took their panels.
+  function clipFailureNotice(failures, replaced = true) {
+    const list = (failures || []).filter(Boolean);
+    if (!list.length) return '';
+    const n = list.length, first = list[0], one = n === 1;
+    const subject = one ? 'A clip' : `${n} clips`, was = one ? 'was' : 'were';
+    const tail = replaced ? (one ? ' Another plays in its place.' : ' Others play in their place.') :
+      ' Fewer panels play.';
+    if (first.kind === 'codec') {
+      const label = first.codec || 'its';
+      const advice = first.codec === 'HEVC' ? ' Safari, or Chrome on a Mac, plays HEVC.' :
+        ' An H.264 copy would play everywhere.';
+      return `${subject} ${was} skipped: this browser cannot play ${label} video.${advice}${tail}`;
+    }
+    if (first.kind === 'damaged') return `${subject} arrived damaged (${first.detail}) and ${was} skipped.${tail}`;
+    return `${subject} could not be loaded (${first.detail}) and ${was} skipped.${tail}`;
+  }
+
+  // The notice when no library clip can play at all, so the built-in loops take over.
+  function libraryFailureNotice(failure) {
+    if (failure && failure.kind === 'codec') {
+      const what = failure.codec ? `${failure.codec} video` : 'video';
+      const advice = failure.codec === 'HEVC' ? ' Safari, or Chrome on a Mac, plays them.' : '';
+      return `This browser cannot play the clip library's ${what}, so the built-in loops play instead.${advice}`;
+    }
+    const why = failure && failure.detail ? ` (${failure.detail})` : '';
+    return `The clip library could not be loaded${why}, so the built-in loops play instead.`;
+  }
+
+  const megabytes = bytes => (Math.max(0, bytes) / 1e6).toFixed(1);
+  /* The loading line for panel clips: how many are ready, and the bytes received when known. */
+  function loadingText({ready, total, received = 0, bytes = 0}) {
+    const clips = `${ready} of ${total} clip${total === 1 ? '' : 's'} ready`;
+    return bytes > 0 ? `Loading: ${clips} · ${megabytes(Math.min(received, bytes))} of ${megabytes(bytes)} MB` :
+      `Loading: ${clips}`;
+  }
+
+  /* On a slow network the first composition starts with the clips that have arrived: the largest
+   * count the requested family offers within them, else strips. The rest join when they arrive. */
+  function earlySelection(requested, readyLoops, families) {
+    if (!requested || !readyLoops.length || readyLoops.length >= requested.loops.length) return null;
+    for (const family of [requested.family, 'strips']) {
+      const fit = (families[family] || []).filter(count => count <= readyLoops.length);
+      if (!fit.length) continue;
+      const count = Math.max(...fit);
+      return {...requested, family, panels: count, loops: readyLoops.slice(0, count), retained: new Map()};
+    }
+    return null;
+  }
+
   // ---- Built-in loops: twelve generative pictures, each with its own voice --------------
 
   const TAU = Math.PI * 2;
@@ -1060,11 +1131,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ROLL_VERSION, rollCounts, parseRollVersion,
     libraryClips, chooseClips, rollLibrary, LIBRARY_CACHE, createFetchQueue,
     effectSettingsFromSearch, effectSettingsSearch,
+    codecAdvice, clipFailure, clipFailureNotice, libraryFailureNotice, loadingText, earlySelection,
     BUILTINS: BUILTINS.map(item => ({name: item.name, frames: item.frames})),
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SimvltaneaStudio = api;
   if (typeof document === 'undefined' || !document.querySelector('#studio')) return;
+  // support.js has already explained a browser that lacks what the page needs; start nothing behind it.
+  if (root.SimvltaneaSupport && root.SimvltaneaSupport.ok === false) return;
 
   // ---- Page controller -----------------------------------------------------
 
@@ -1087,6 +1161,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
+    loading: $('#loading'), loadingText: $('#loading-text'), loadingFill: $('#loading-fill'),
+    trouble: $('#trouble'), troubleText: $('#trouble-text'), troubleRetry: $('#trouble-retry'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
@@ -1122,14 +1198,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     })();
   });
 
-  const layout = {bundle: null, families: {}, own: null, loading: true};
+  const layout = {bundle: null, families: {}, own: null, loading: true, failure: null};
   // The loops on offer: the twelve built-ins until the visitor adds their own.
   const builtins = BUILTINS.map((item, index) => ({...item, index, ready: null, quantized: quantizeDuration(item.frames / FPS)}));
   const own = [];
   /* Library mode: library/manifest.json beside the page lists published clips, which replace the
    * built-ins. Only the clips a roll uses are fetched; a small LRU keeps recent ones for rerolls. */
   const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
-    requested: 0, next: null, prefetch: [], probe: null};
+    requested: 0, next: null, prefetch: [], probe: null,
+    // Why each skipped clip failed (by id), and the bytes expected and received for each fetch in flight.
+    failures: new Map(), expected: new Map(), received: new Map()};
   const digests = new WeakMap();
   const sound = {unlocked: false, muted: false, volume: parseVolume(new URLSearchParams(search).get('vol')) / 100, mixer: null};
   // The composition's name, carried in ?name so a shared link keeps it.
@@ -1190,6 +1268,56 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.toast.classList.add('on');
     toastTimer = setTimeout(() => ui.toast.classList.remove('on'), TOAST_MS);
   }
+
+  /* Loading line: while a launch waits for library clips, a small line above the controls counts the
+   * panel clips that are ready and the bytes received. It appears only once a wait outlasts
+   * LOADING_DELAY_MS, so a fast network never sees it. */
+  const LOADING_DELAY_MS = 400, LOADING_TICK_MS = 200;
+  const loading = {items: null, since: 0, timer: null};
+  function loadingState(items) {
+    let received = 0, bytes = 0;
+    for (const item of items) {
+      if (item.sha256) { received += item.size; bytes += item.size; continue; }
+      const expected = library.expected.get(item.name) ?? item.clip.bytes;
+      bytes += expected;
+      received += Math.min(library.received.get(item.name) || 0, expected);
+    }
+    return {ready: items.filter(item => item.sha256).length, total: items.length, received, bytes};
+  }
+  function renderLoading() {
+    const items = loading.items;
+    const show = Boolean(items) && performance.now() - loading.since >= LOADING_DELAY_MS;
+    if (show) {
+      const state = loadingState(items);
+      ui.loadingText.textContent = loadingText(state);
+      ui.loadingFill.style.width = `${state.bytes ? Math.round(100 * Math.min(state.received, state.bytes) / state.bytes) : 0}%`;
+    }
+    if (ui.loading.hidden === show) ui.loading.hidden = !show;
+    studio.classList.toggle('loading-shown', show);
+  }
+  function startLoading(items) {
+    loading.items = items;
+    loading.since = performance.now();
+    clearInterval(loading.timer);
+    loading.timer = setInterval(renderLoading, LOADING_TICK_MS);
+    renderLoading();
+  }
+  // Stops the line for these items (or for any, without an argument); a newer wait keeps its own.
+  function stopLoading(items = null) {
+    if (items && loading.items !== items) return;
+    loading.items = null;
+    clearInterval(loading.timer); loading.timer = null;
+    renderLoading();
+  }
+
+  /* A failure that leaves nothing to play: one plain explanation with a way to try again. */
+  function showTrouble(text, retry = true) {
+    ui.troubleText.textContent = text;
+    ui.troubleRetry.hidden = !retry;
+    ui.trouble.hidden = false;
+    if (retry) ui.troubleRetry.focus();
+  }
+  ui.troubleRetry.addEventListener('click', () => root.location.reload());
 
   let idleTimer = null;
   function wake() {
@@ -1649,7 +1777,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   /* Compile layout/export metadata, then reconcile residents in place. The live
    * session owns native loops; editing metadata never restarts its global clock. */
-  async function launch({atLoopBoundary = false, shareMix, repair = null} = {}) {
+  // How long the first composition waits for every panel clip before starting with those that arrived.
+  const EARLY_START_MS = 2500;
+  const EARLY = Symbol('early');
+  async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false} = {}) {
     // A playback-only relaunch (resume, an evolve replacement) that lands while an
     // earlier launch still owns the retry budget inherits it; edits clear it.
     if (repair) loopRepair = repair; else repair = loopRepair;
@@ -1657,6 +1788,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (bounded !== selection) { selection = bounded; renderControls(); }
     const token = ++launches, r = runtime(), requested = selection, sourcePool = pool();
     const items = selectedItems(requested, sourcePool);
+    // A roll whose clips are all here needs no loading line; a provisional start keeps the full roll's.
+    // An automatic relaunch during a provisional start (evolve) leaves the full roll's line up.
+    if (itemsReady(items) && !provisional && !(earlyWait && earlyWait.edits === userEdits)) stopLoading();
     const ownsIntent = () => token === launches && selection === requested && pool() === sourcePool;
     let published = false, attempted = false, settledCohort = null;
     const ownsCohort = value => value && r.revision === value.revision && r.plan === value.plan &&
@@ -1713,7 +1847,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         if (!ownsIntent()) return false;
         if (itemsReady(items)) return launch({atLoopBoundary, shareMix, repair});
       } else if (usingLibrary() && items.length) {
-        const ok = await loadClips(items);
+        const pending = loadClips(items);
+        startLoading(items);
+        pending.then(() => stopLoading(items));
+        let ok = !session && items.length > 1 ?
+          await Promise.race([pending, new Promise(resolve => setTimeout(resolve, EARLY_START_MS, EARLY))]) :
+          await pending;
+        if (ok === EARLY) {
+          if (token !== launches) return false;
+          if (pool() !== sourcePool) { finish(); return false; }
+          const early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
+          if (!early) ok = await pending;
+          else return startEarly(requested, early, pending, sourcePool);
+        }
         if (token !== launches) return false;
         // A local import can change pools while this library fetch is pending.
         // Its completed batch owns the next launch, never the partial pool.
@@ -1772,13 +1918,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection = acceptedSelection;
       if (pendingRollVersion) { rollVersion = pendingRollVersion; pendingRollVersion = null; }
       promoteAudioPlan(); refreshVoiceClock();
-      if (shareMix !== undefined || changed || reordered)
+      if (!provisional && (shareMix !== undefined || changed || reordered))
         writeUrl(shareMix || changed || reordered ? formatMix(selection.family, selection.loops) : null);
       session.mix = new URLSearchParams(root.location.search).get('mix');
       published = true;
       renderControls();
       if (r.ready) studio.dataset.phase = 'playing';
-      if (usingLibrary()) prefetchNext();
+      if (usingLibrary() && !provisional) prefetchNext();
       // Remember which retained entries are readiness deferrals (transient), as
       // opposed to a decode or playback failure (not retried): the next edit
       // replaces the former in its own launch. A resident from another source
@@ -1800,6 +1946,28 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       finish();
     }
   }
+  /* Slow network, first composition: play the clips that have arrived now, provisionally (the address
+   * keeps naming the whole roll), and bring in the full roll once the rest arrive. Anything the visitor
+   * does meanwhile (shuffle, panel count, family, their own files) owns the field instead. */
+  let earlyWait = null;
+  async function startEarly(requested, early, pending, sourcePool) {
+    const editsBefore = userEdits, wait = earlyWait = {edits: editsBefore};
+    selection = early;
+    renderControls();
+    await launch({provisional: true});
+    const ok = await pending;
+    if (earlyWait === wait) earlyWait = null;
+    const current = selection;
+    const untouched = current && pool() === sourcePool && usingLibrary() && current.seed === requested.seed &&
+      current.family === early.family && current.loops.length === early.loops.length;
+    if (!untouched || userEdits !== editsBefore) return false;
+    selection = {...requested, retained: new Map()};
+    renderControls();
+    if (ok) return launch();
+    repairSelection();
+    return false;
+  }
+
   // The toggle's own handoff can be deferred when the incoming clip never
   // presented fresh frames in time (a starved page). The studio then describes
   // the exact mixed field, which is correct, but nothing would revisit it.
@@ -1898,7 +2066,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // A shuffle (no seed given) is a fresh draw and therefore a current roll; an explicit seed replays
   // under the version its link named.
+  // Counts the visitor's edits (shuffles, panel and family changes), so a provisional start knows it was overtaken.
+  let userEdits = 0;
   function roll(seed) {
+    userEdits += 1;
     const fresh = seed === undefined, version = fresh ? ROLL_VERSION : rollVersion;
     if (fresh) seed = nextSeed();
     let rolled = rollFor(seed, version);
@@ -1917,6 +2088,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     launch({shareMix: manualPopulation});
   }
   function edited() {
+    userEdits += 1;
     clearTimeout(repairTimer); repairTimer = null; loopRepair = null;
     // The edit's own launch replaces a readiness-deferred panel that keeps its slot.
     dropDeferredRetention();
@@ -2187,14 +2359,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const type = blobType(name, declared, sniff);
     const described = sniff.codec ? `${type}, ${sniff.codec.label}${sniff.codec.string &&
       sniff.codec.string !== sniff.codec.label ? ` ${sniff.codec.string}` : ''}` : type;
-    const cannot = `This browser cannot play ${name} (${described}).` +
-      (sniff.codec && sniff.codec.label === 'HEVC' ? ' HEVC needs a browser with HEVC decoding (for example ' +
-        'Safari, or Chrome on a Mac); an H.264 ("Most Compatible") export plays almost everywhere.' : '');
+    const cannot = `This browser cannot play ${name} (${described}). ${codecAdvice(sniff.codec ? sniff.codec.label : null)}`;
+    const codec = sniff.codec ? sniff.codec.label : null;
     const {decisive, queries} = playbackQueries(type, sniff);
     const answers = queries.map(query => probe.canPlayType(query));
-    if (decisive ? answers[0] === '' : answers.every(answer => answer === '')) return {refusal: cannot};
+    if (decisive ? answers[0] === '' : answers.every(answer => answer === '')) return {refusal: cannot, codec};
     const facts = publishedFacts || await metadata(file, type);
-    if (!facts) return {refusal: cannot};
+    if (!facts) return {refusal: cannot, codec};
     let quantized = null;
     try { quantized = quantizeDuration(facts.duration, FPS); } catch (_) { /* shorter than one frame */ }
     if (!quantized || quantized.frames < MIN_FRAMES) {
@@ -2363,27 +2534,57 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const requestUrl = new URL(`library/${asset.file}`, document.baseURI).href;
     const recordAbort = () => live.record('asset-request-aborted', null, {url: requestUrl});
     if (live.proof) controller.signal.addEventListener('abort', recordAbort, {once: true});
+    const failure = (kind, detail, codec = null) => Object.assign(new Error(detail), {kind, detail, codec});
     let buffer;
+    library.expected.set(item.name, asset.bytes);
+    library.received.set(item.name, 0);
     try {
-      const response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'});
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      buffer = await response.arrayBuffer();
+      let response;
+      try { response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'}); } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw failure('network', 'the network failed');
+      }
+      if (!response.ok) throw failure('network', `HTTP ${response.status}`);
+      buffer = await readCounted(response, item.name);
     } finally {
       if (live.proof) controller.signal.removeEventListener('abort', recordAbort);
+      library.expected.delete(item.name);
+      library.received.delete(item.name);
     }
-    if (buffer.byteLength !== asset.bytes) throw new Error('size differs from the manifest');
+    if (buffer.byteLength !== asset.bytes) throw failure('damaged', 'its size differs from the library\'s list');
     const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer));
-    if (!sha256.startsWith(asset.id)) throw new Error('digest differs from the manifest');
+    if (!sha256.startsWith(asset.id)) throw failure('damaged', 'its contents differ from the library\'s list');
     const file = new Blob([buffer], {type: 'video/mp4'});
     if (!library.probe) library.probe = document.createElement('video');
     const checked = await inspect(file, buffer, `${item.name}.mp4`, 'video/mp4', library.probe,
       {width: asset.width, height: asset.height, duration: asset.duration_seconds});
-    if (checked.refusal) throw new Error('not playable');
+    if (checked.refusal) throw failure('codec', 'not playable here', checked.codec);
     if (controller.signal.aborted) return false;
     Object.assign(item, {file, type: checked.type, suffix: 'mp4', size: buffer.byteLength, sha256,
       audioStream: audioStream(buffer), asset, ...checked.facts, quantized: checked.quantized});
     remember(item);
     return true;
+  }
+  /* The response body, read in chunks so the loading line can count bytes as they arrive. */
+  async function readCounted(response, name) {
+    if (!response.body || typeof response.body.getReader !== 'function') return response.arrayBuffer();
+    const reader = response.body.getReader(), chunks = [];
+    let received = 0;
+    for (;;) {
+      let step;
+      try { step = await reader.read(); } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw Object.assign(new Error('the network failed'), {kind: 'network', detail: 'the network failed'});
+      }
+      if (step.done) break;
+      chunks.push(step.value);
+      received += step.value.byteLength;
+      if (library.received.has(name)) library.received.set(name, received);
+    }
+    const bytes = new Uint8Array(received);
+    let at = 0;
+    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+    return bytes.buffer;
   }
   function loadClip(item, priority = 'panel') {
     if (item.sha256) { remember(item); return Promise.resolve(true); }
@@ -2403,8 +2604,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         library.failedAssets.add(asset.id);
         return fetchAsset(item, item.clip, controller);
       }
-    }, priority).catch(() => {
-      if (!controller.signal.aborted) library.broken.add(item.index);
+    }, priority).catch(error => {
+      if (!controller.signal.aborted) {
+        library.broken.add(item.index);
+        library.failures.set(item.name, clipFailure(error));
+      }
       return false;
     }).finally(() => { if (library.inflight.get(item.name) === job) library.inflight.delete(item.name); });
     library.inflight.set(item.name, job);
@@ -2418,23 +2622,29 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   // A clip that failed is left out from now on: its panels get other clips, or the built-ins return.
+  // Either way one short notice says what was skipped and why.
   function repairSelection() {
     if (!selection || !usingLibrary()) return;
     const bad = selection.loops.filter(index => library.broken.has(index));
     if (!bad.length) { launch({fade: false}); return; }
+    const failures = bad.map(index => library.failures.get(library.items[index].name)).filter(Boolean);
     const counts = familyCounts()[selection.family].filter(count => count <= available());
-    if (!counts.length || available() < 1) { fallbackToGenerated(); return; }
+    if (!counts.length || available() < 1) { fallbackToGenerated(failures[0]); return; }
     let kept = selection.loops.map((index, slot) => ({index, retained: selection.retained?.get(slot)}))
       .filter(({index}) => !library.broken.has(index));
     const count = counts.includes(selection.loops.length) ? selection.loops.length : nearestCount(counts, selection.loops.length);
     if (kept.length > count) kept = kept.slice(0, count);
     const loops = kept.map(({index}) => index);
+    const wanted = selection.loops.length;
     selection = {...selection, loops: loops.concat(moreLoops(loops, count - loops.length, selection.family)),
       retained: new Map(kept.flatMap(({retained}, slot) => retained ? [[slot, retained]] : []))};
+    if (failures.length) toast(clipFailureNotice(failures, selection.loops.length >= wanted));
     edited();
   }
 
-  function fallbackToGenerated() {
+  function fallbackToGenerated(failure = null) {
+    stopLoading();
+    toast(libraryFailureNotice(failure));
     for (const job of library.inflight.values()) job.controller.abort();
     library.active = false;
     library.prefetch = [];
@@ -3154,8 +3364,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Start ----------------------------------------------------------------------
 
-  const layoutsLoaded = fetch('layouts.json').then(response => {
-    if (!response.ok) throw new Error(`layouts.json: HTTP ${response.status}`);
+  const layoutsLoaded = fetch('layouts.json').catch(() => {
+    throw new Error('the network failed');
+  }).then(response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   }).then(bundle => {
     const described = compiler().layoutFamilies(bundle);
@@ -3165,18 +3377,38 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (counts.length) layout.families[name] = {counts, sourceCounts: family.counts, label: familyLabel(name)};
     }
   }).catch(error => {
-    toast(oneLine(`The layouts could not be loaded (${error.message || error}).`));
+    layout.failure = String(error.message || error);
   });
-  // The library is optional and silent: absent, unreadable or invalid, the generated loops play.
-  // ?gen=1 skips it without a request; clips are checked with crypto.subtle, so it needs a secure context.
+  /* The library is optional: absent (404) it is silent and the generated loops play. Present but
+   * unreachable, unreadable or invalid, the generated loops play and one notice says why. ?gen=1 skips
+   * it without a request; clips are checked with crypto.subtle, so it needs a secure context. */
   const forceGenerated = new URLSearchParams(search).get('gen') === '1';
-  const manifestLoaded = forceGenerated || !root.isSecureContext || !(root.crypto && crypto.subtle) ? Promise.resolve(null) :
-    fetch('library/manifest.json', {redirect: 'error'})
-      .then(response => (response.ok ? response.json() : null)).then(libraryClips).catch(() => null);
+  const secure = Boolean(root.isSecureContext && root.crypto && crypto.subtle);
+  let libraryNotice = null;
+  const manifestLoaded = forceGenerated || !secure ? Promise.resolve(null) :
+    fetch('library/manifest.json', {redirect: 'error'}).then(response => {
+      if (response.status === 404) return null;
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), {kind: 'network', detail: `HTTP ${response.status}`});
+      return response.json().catch(() => null).then(data => {
+        const clips = libraryClips(data);
+        if (!clips) throw Object.assign(new Error('invalid'), {kind: 'damaged', detail: 'its list of clips is not valid'});
+        return clips;
+      });
+    }).catch(error => { libraryNotice = libraryFailureNotice(clipFailure(error)); return null; });
 
   Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
     layout.loading = false;
-    if (!Object.keys(layout.families).length) return;
+    if (!Object.keys(layout.families).length) {
+      showTrouble(layout.failure ?
+        `The page could not load its layouts (${layout.failure}), so nothing can play. Check the connection and try again.` :
+        `This device cannot show any of the page's layouts, so nothing can play.`, Boolean(layout.failure));
+      return;
+    }
+    if (libraryNotice) toast(libraryNotice);
+    else if (!secure && !forceGenerated) {
+      toast('This address is not secure, so the clip library and your own videos are off; the built-in loops play. ' +
+        'Open it over HTTPS, or on localhost, for both.');
+    }
     if (clips && Object.values(familyCounts()).some(counts => counts.some(count => count <= clips.length))) useLibrary(clips);
     let seed = parseSeed(search) ?? freshSeed();
     selection = rollFor(seed);

@@ -258,7 +258,7 @@ class StageStudioTests(unittest.TestCase):
         output = self.temp / 'nested' / 'studio'
         stage_studio(output)
         self.assertEqual(sorted(path.name for path in output.iterdir()), sorted(STUDIO_FILES))
-        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
+        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
                                            'lab_compiler.js', 'lab_layouts.js'})
@@ -273,8 +273,11 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual((output / 'watch.html').read_text(), INDEX_HTML)
         self.assertIn('<html lang="en">', html)
         self.assertIn('<title>SIMVLTANEA studio: loops on their own clocks</title>', html)
-        for name in ('compiler.js', 'studio.js', 'runtime.js'):
+        for name in ('support.js', 'compiler.js', 'studio.js', 'runtime.js'):
             self.assertIn(f'<script src="{name}" defer></script>', html)
+        # The ES5 feature check runs before any script it guards.
+        self.assertLess(html.index('support.js'), html.index('compiler.js'))
+        self.assertEqual((output / 'support.js').read_bytes(), (HERE / 'browser.support.js').read_bytes())
         # Studio creates its live session from the already loaded runtime module.
         self.assertLess(html.index('compiler.js'), html.index('runtime.js'))
         self.assertLess(html.index('runtime.js'), html.index('studio.js'))
@@ -1321,8 +1324,10 @@ class StudioBrowserTests(unittest.TestCase):
         refusals = [
             'huge.mov was not added: the chosen videos would total 513 MiB, over the 512 MiB limit for this page '
             '(the browser holds about twice that in memory).',
-            'This browser cannot play prores.mov (video/quicktime, ProRes 422 apcn).',
-            'This browser cannot play garbage.mp4 (video/mp4).']
+            'This browser cannot play prores.mov (video/quicktime, ProRes 422 apcn). Convert it to an 8-bit H.264 MP4 '
+            '(for example with HandBrake, or ffmpeg -c:v libx264 -pix_fmt yuv420p), which plays in every browser.',
+            'This browser cannot play garbage.mp4 (video/mp4). It may be damaged or not a video; an H.264 MP4 plays '
+            'in every browser.']
         self.assertEqual(snapshot['refusals'], refusals)
         self.assertEqual([loop['name'] for loop in snapshot['loops']], ['loop-1.mp4'])
         self.assertEqual(page.inner_text('#toast'), refusals[0] + ' (+2 more not added)')

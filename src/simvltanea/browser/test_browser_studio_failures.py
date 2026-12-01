@@ -328,7 +328,7 @@ class StudioFailureBrowserTests(unittest.TestCase):
         self.assertEqual(page.inner_text('#trouble-text'), 'The page could not load its layouts (HTTP 404), so '
                                                            'nothing can play. Check the connection and try again.')
         self.assertTrue(page.locator('#trouble-retry').is_visible())
-        self.assertEqual(page.locator('#trouble').get_attribute('role'), 'alert')
+        self.assertEqual(page.locator('#trouble').get_attribute('aria-live'), 'polite')
         page.unroute('**/layouts.json')
         page.click('#trouble-retry')
         page.wait_for_function('() => window.SimvltaneaStudio?.snapshot && SimvltaneaStudio.snapshot().seed !== null')

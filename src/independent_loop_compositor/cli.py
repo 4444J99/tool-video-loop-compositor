@@ -25,14 +25,17 @@ COMMANDS = {
     "render": "render a composition state (or exported clips) to MP4 with FFmpeg",
     "doctor": "check Python, FFmpeg, encoders and the workspace",
     "proxy": "make small, browser-playable H.264 proxies of phone clips",
+    "composition": "check composition files as the Studio opens them (composition check FILE...)",
 }
+WIDTH = max(map(len, COMMANDS)) + 2
 EPILOG = (
     "commands:\n"
-    + "\n".join(f"  {name:<8}{summary}" for name, summary in COMMANDS.items())
+    + "\n".join(f"  {name:<{WIDTH}}{summary}" for name, summary in COMMANDS.items())
     + f"\n\nUse `{PROGRAM} COMMAND --help` for the options of one command.\n\n"
     "example:\n"
     f"  {PROGRAM} doctor\n"
     f"  {PROGRAM} render --state composition.json --orientation landscape\n"
+    f"  {PROGRAM} composition check night-window.simvltanea.json\n"
 )
 
 
@@ -107,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         run = browser_runtime.main
     elif args.command == "proxy":
         from .proxy import main as run
+    elif args.command == "composition":
+        from .composition import main as run
     else:
         from simvltanea.rendering import render_triptych
         run = render_triptych.main

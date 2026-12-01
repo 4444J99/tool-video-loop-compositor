@@ -381,13 +381,19 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Save, name, reopen and share a composition by link
 
-- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186)
-- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link.
+- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186), [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245)
+- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link. A composition file can be checked without the Studio, by a second reader held to the Studio's.
 - **Status:** Proven by tests
-- **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md)
+- **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests`
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests`
+  - `src/simvltanea/browser/test_browser_composition_parity.py::ReaderParityTests`
+  - `src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests`
+  - `src/simvltanea/authoring/test_composition_file.py::StartingPointTests`
+  - `tests/test_composition_check.py`
+- **Run it:**
+  - `independent-loop-compositor composition check examples/starting-points/*.simvltanea.json`
 
 <a id="composition-format"></a>
 
@@ -631,4 +637,3 @@ These asks have their own open issues; each records its proof when it closes.
 - [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242): Viewer safety: measure and limit saturated red flashes
 - [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243): Browser Studio speed on a large library: measure start-up and clip switching in Chromium
 - [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244): Offline and home screen: install the Studio as a web app that works offline
-- [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245): Composition files in Python: a reader held to parity with the Studio's, and a check command

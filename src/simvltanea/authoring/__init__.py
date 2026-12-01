@@ -1,5 +1,5 @@
 """Public API for the authoring feature."""
-from . import (composition, composition_model, artifact001_layouts, gravity_affinity, gravity_scheduler,
+from . import (composition, composition_file, composition_model, artifact001_layouts, gravity_affinity, gravity_scheduler,
                play_clock, play_config, play_encode, play_engine, play_order, play_paths, play_pool, play_presets, play_rng,
                play_session)
 from .composition import (
@@ -18,6 +18,15 @@ from .composition import (
     from_authoring_model,
     sha256_file,
     render_from_args,
+)
+from .composition_file import (
+    COMPOSITION_FORMAT,
+    CompositionFileError,
+    composition_file as composition_file_text,
+    normalize_composition,
+    parse_composition_file,
+    read_composition_bytes,
+    stringify as json_stringify,
 )
 from .composition_model import (
     Composition,
@@ -72,7 +81,15 @@ from .play_presets import (DEFAULT_PRESET, PRESETS, PRESET_TABLE, descriptions, 
 
 __all__ = [
     'composition',
+    'composition_file',
     'composition_model',
+    'COMPOSITION_FORMAT',
+    'CompositionFileError',
+    'composition_file_text',
+    'normalize_composition',
+    'parse_composition_file',
+    'read_composition_bytes',
+    'json_stringify',
     'artifact001_layouts',
     'gravity_affinity',
     'gravity_scheduler',

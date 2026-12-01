@@ -1,0 +1,248 @@
+"""verify_live_site mirrors what Pages serves and refuses capture metadata anywhere in it (#154)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import struct
+import tempfile
+import threading
+import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from simvltanea import subprocess_retry as retry
+from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS
+from tools.verification import verify_live_site as live
+
+FFMPEG = unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg prerequisite')
+ROOT = 'https://loop-compositor-studio.pages.dev/'
+OLD_DEPLOYMENT = 'https://3d678bfa.loop-compositor-studio.pages.dev/'
+
+
+def jpeg(*segments: bytes) -> bytes:
+    body = b''.join(b'\xff' + marker + struct.pack('>H', len(payload) + 2) + payload for marker, payload in segments)
+    return b'\xff\xd8' + body + b'\xff\xda\x00\x02' + b'\x00' * 16 + b'\xff\xd9'
+
+
+def exif(gps: bool) -> bytes:
+    """A little-endian EXIF block whose IFD0 holds one entry: a GPS IFD pointer, or an orientation."""
+    tag = 0x8825 if gps else 0x0112
+    ifd0 = struct.pack('<H', 1) + struct.pack('<HHII', tag, 4, 1, 26) + struct.pack('<I', 0)
+    return b'Exif\x00\x00' + b'II*\x00' + struct.pack('<I', 8) + ifd0 + struct.pack('<H', 0)
+
+
+def png(*chunks: tuple[bytes, bytes]) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack('>I', len(data)) + kind + data + b'\x00' * 4
+    header = chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 0, 0, 0, 0))
+    return b'\x89PNG\r\n\x1a\n' + header + b''.join(chunk(k, d) for k, d in chunks) + chunk(b'IEND', b'')
+
+
+class ParserTests(unittest.TestCase):
+    def test_jpeg_with_gps_exif_is_named(self):
+        self.assertEqual(live.jpeg_metadata(jpeg((b'\xe1', exif(gps=True)))), ['EXIF', 'GPS'])
+
+    def test_jpeg_with_exif_but_no_gps_still_counts_as_exif(self):
+        self.assertEqual(live.jpeg_metadata(jpeg((b'\xe1', exif(gps=False)))), ['EXIF'])
+
+    def test_big_endian_gps_pointer_is_found(self):
+        ifd0 = struct.pack('>H', 1) + struct.pack('>HHII', 0x8825, 4, 1, 26) + struct.pack('>I', 0)
+        block = b'Exif\x00\x00MM\x00*' + struct.pack('>I', 8) + ifd0
+        self.assertEqual(live.jpeg_metadata(jpeg((b'\xe1', block))), ['EXIF', 'GPS'])
+
+    def test_xmp_and_iptc_are_named_and_a_plain_jpeg_is_clean(self):
+        self.assertEqual(live.jpeg_metadata(jpeg((b'\xe1', b'http://ns.adobe.com/xap/1.0/\x00<x/>'),
+                                                 (b'\xed', b'Photoshop 3.0\x00'))), ['XMP', 'IPTC'])
+        self.assertEqual(live.jpeg_metadata(jpeg((b'\xe0', b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'))), [])
+        self.assertEqual(live.jpeg_metadata(b'GIF89a'), ['not a JPEG'])
+
+    def test_png_text_and_exif_chunks_are_named(self):
+        self.assertEqual(live.png_metadata(png((b'tEXt', b'Comment\x00hi'), (b'eXIf', b'MM'))), ['tEXt', 'eXIf'])
+        self.assertEqual(live.png_metadata(png()), [])
+
+    def test_only_the_live_host_and_its_deployments_are_followed(self):
+        allowed = live.allowed_host(ROOT)
+        self.assertTrue(allowed('loop-compositor-studio.pages.dev'))
+        self.assertTrue(allowed('3d678bfa.loop-compositor-studio.pages.dev'))
+        self.assertFalse(allowed('evil.loop-compositor-studio.pages.dev'))
+        self.assertFalse(allowed('loop-compositor-studio.pages.dev.example.com'))
+        self.assertFalse(allowed('github.com'))
+
+    def test_mirror_paths_stay_inside_the_mirror(self):
+        mirror = Path('/mirror')
+        self.assertEqual(live.mirror_path(mirror, ROOT), mirror / 'pages' / 'loop-compositor-studio.pages.dev' / 'index.html')
+        with self.assertRaises(live.LiveSiteError):
+            live.mirror_path(mirror, ROOT + '%2e%2e/%2e%2e/escape')
+
+    def test_text_scan_uses_the_public_site_lists(self):
+        self.assertEqual(live.text_problems('const a = 1;'), [])
+        self.assertTrue(live.text_problems('see /Users/someone/Pictures'))
+        self.assertTrue(live.text_problems('{"source_uuid": "x"}'))
+
+
+class FakeSite:
+    def __init__(self):
+        self.files: dict[str, bytes] = {}
+        self.requests: list[str] = []
+
+    def __call__(self, url: str) -> bytes | None:
+        self.requests.append(url)
+        return self.files.get(url)
+
+
+@FFMPEG
+class LiveSiteTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(tempfile.mkdtemp(prefix='live-site-'))
+        self.addCleanup(shutil.rmtree, self.temp, True)
+        self.site = FakeSite()
+        clean = self.clip('clean.mp4', strip=True)
+        self.clips = [self.add_clip(clean)]
+        self.site.files[ROOT] = (b'<!doctype html><script src="shell.js"></script>'
+                                 b'<a href="' + OLD_DEPLOYMENT.encode() + b'lab.html">old lab</a>'
+                                 b'<a href="https://github.com/x">elsewhere</a>')
+        self.site.files[ROOT + 'shell.js'] = b'fetch("library/manifest.json")'
+        self.site.files[OLD_DEPLOYMENT + 'lab.html'] = b'<img src="stills/a.jpg"><img src="stills/b.png">'
+        self.site.files[OLD_DEPLOYMENT + 'stills/a.jpg'] = jpeg((b'\xe0', b'JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00'))
+        self.site.files[OLD_DEPLOYMENT + 'stills/b.png'] = png()
+        self.publish_manifest()
+
+    def clip(self, name: str, *, strip: bool) -> bytes:
+        path = self.temp / name
+        command = ['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=64x48:rate=15:duration=1',
+                   '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p']
+        if strip:
+            command += [*STRIP_METADATA_ARGS, *BITEXACT_ARGS]
+        else:
+            command += ['-metadata', 'location=+40.7128-074.0060/', '-metadata', 'creation_time=2024-05-01T10:00:00Z']
+        retry.run([*command, str(path)], check=True, capture_output=True)
+        return path.read_bytes()
+
+    def add_clip(self, data: bytes) -> dict:
+        clip_id = hashlib.sha256(data).hexdigest()[:12]
+        entry = {'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'width': 64, 'height': 48,
+                 'orientation': 'landscape', 'duration_seconds': 1.0, 'bytes': len(data),
+                 'tags': {'keywords': ['test'], 'mood': ['calm'], 'shot': 'wide', 'palette': ['grey']}}
+        self.site.files[ROOT + 'library/' + entry['file']] = data
+        return entry
+
+    def publish_manifest(self):
+        document = {'schema': 'simvltanea.public-demo/1', 'clips': self.clips}
+        self.site.files[ROOT + 'library/manifest.json'] = json.dumps(document).encode()
+
+    def verify(self):
+        return live.verify_live_site(ROOT, self.temp / 'mirror', jobs=2, get=self.site)
+
+    def test_a_stripped_site_is_clean_and_old_deployments_are_scanned(self):
+        result = self.verify()
+        self.assertEqual(result['problems'], [])
+        self.assertTrue(result['clean'])
+        self.assertEqual(result['library']['files'], 1)
+        self.assertEqual(result['library']['clips'], 1)
+        self.assertEqual(result['pages']['hosts'], ['3d678bfa.loop-compositor-studio.pages.dev',
+                                                    'loop-compositor-studio.pages.dev'])
+        self.assertEqual(result['pages']['media'], 2)
+        self.assertNotIn('https://github.com/x', self.site.requests)
+
+    def test_gps_exif_in_an_old_deployment_still_is_refused(self):
+        self.site.files[OLD_DEPLOYMENT + 'stills/a.jpg'] = jpeg((b'\xe1', exif(gps=True)))
+        result = self.verify()
+        self.assertFalse(result['clean'])
+        self.assertIn(f'{OLD_DEPLOYMENT}stills/a.jpg: GPS', result['problems'])
+
+    def test_a_library_clip_with_location_and_creation_time_is_refused(self):
+        self.clips.append(self.add_clip(self.clip('tagged.mp4', strip=False)))
+        self.publish_manifest()
+        result = self.verify()
+        self.assertFalse(result['clean'])
+        joined = '\n'.join(result['problems'])
+        self.assertIn('stage_library_site gate', joined)
+        self.assertIn('tag creation_time', joined)
+        self.assertIn('tag location', joined)
+
+    def test_a_tagged_video_linked_from_a_page_is_refused(self):
+        self.site.files[OLD_DEPLOYMENT + 'lab.html'] += b'<video src="motion/c.mp4"></video>'
+        self.site.files[OLD_DEPLOYMENT + 'motion/c.mp4'] = self.clip('linked.mp4', strip=False)
+        result = self.verify()
+        self.assertIn(f'{OLD_DEPLOYMENT}motion/c.mp4: tag location', result['problems'])
+
+    def test_the_pages_fallback_page_at_a_media_path_is_not_counted_as_media(self):
+        self.site.files[OLD_DEPLOYMENT + 'lab.html'] += b'<video src="gone.webm"></video>'
+        self.site.files[OLD_DEPLOYMENT + 'gone.webm'] = b'  <!DOCTYPE html><html><body>studio</body></html>'
+        result = self.verify()
+        self.assertTrue(result['clean'], result['problems'])
+        self.assertEqual(result['pages']['media'], 2)
+        self.assertEqual(result['pages']['not_served'], 1)
+
+    def test_a_listed_clip_that_is_not_served_is_a_problem(self):
+        del self.site.files[ROOT + 'library/' + self.clips[0]['file']]
+        result = self.verify()
+        self.assertEqual(result['library']['problems'], [f"{self.clips[0]['file']}: listed in the manifest but not served"])
+        self.assertFalse(result['clean'])
+
+    def test_files_past_the_cap_are_reported_not_silently_dropped(self):
+        result = live.verify_live_site(ROOT, self.temp / 'mirror', jobs=2, max_files=1, get=self.site)
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('left unchecked past --max-files 1' in problem for problem in result['problems']))
+
+    def test_a_rerun_reuses_the_mirror(self):
+        self.verify()
+        self.site.requests.clear()
+        self.assertTrue(self.verify()['clean'])
+        self.assertEqual(self.site.requests, [ROOT + 'library/manifest.json'])
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='live-fetch-'))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        (self.root / 'page.html').write_bytes(b'hello')
+        agents = self.agents = []
+
+        class Handler(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                agents.append(self.headers.get('User-Agent'))
+                super().do_GET()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(self.root)))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f'http://127.0.0.1:{self.server.server_address[1]}/'
+
+    def test_reads_a_file_with_the_build_user_agent_and_missing_is_none(self):
+        self.assertEqual(live.fetch(self.base + 'page.html', attempts=1), b'hello')
+        self.assertIsNone(live.fetch(self.base + 'absent.html', attempts=1))
+        self.assertEqual(self.agents, [live.USER_AGENT, live.USER_AGENT])
+
+    def test_an_unreachable_host_is_an_error_after_retries(self):
+        self.server.shutdown()
+        self.server.server_close()
+        with self.assertRaises(live.LiveSiteError):
+            live.fetch(self.base + 'page.html', attempts=2, timeout=1, pause=0)
+
+    def test_main_writes_a_receipt_and_exits_by_result(self):
+        (self.root / 'index.html').write_bytes(b'<img src="a.jpg">')
+        (self.root / 'a.jpg').write_bytes(jpeg((b'\xe1', exif(gps=True))))
+        receipt = self.root.parent / f'{self.root.name}-receipt.json'
+        self.addCleanup(receipt.unlink, True)
+        mirror = Path(tempfile.mkdtemp(prefix='live-mirror-'))
+        self.addCleanup(shutil.rmtree, mirror, True)
+        code = live.main(['--url', self.base, '--mirror', str(mirror), '--receipt', str(receipt), '--jobs', '1'])
+        self.assertEqual(code, 1)
+        document = json.loads(receipt.read_text())
+        self.assertFalse(document['clean'])
+        self.assertIn(f'{self.base}a.jpg: GPS', document['problems'])
+        self.assertFalse(document['library']['present'])
+        (self.root / 'a.jpg').write_bytes(jpeg())
+        shutil.rmtree(mirror)
+        self.assertEqual(live.main(['--url', self.base, '--mirror', str(mirror), '--jobs', '1']), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

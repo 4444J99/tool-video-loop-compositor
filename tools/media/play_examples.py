@@ -24,13 +24,15 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Iterator
 
-from simvltanea.authoring import play_engine
-from simvltanea.authoring.gravity_affinity import round_half_up_div
-from simvltanea.authoring.play_config import CURSOR_SHAPES, validate_config
-from simvltanea.authoring.play_presets import PRESET_TABLE, PRESETS
-from simvltanea.authoring.play_paths import advance
-from simvltanea.authoring.play_rng import MANTISSA, draw64, sample_indices
-from simvltanea.authoring.test_gravity_pool import make_pool
+from simvltanea.authoring import (gravity_affinity, play_config, play_engine, play_paths, play_pool, play_presets,
+                                  play_rng, test_gravity_pool)
+
+# Imported through the authoring package (feature boundary rule), then named as the engine names them.
+CURSOR_SHAPES, validate_config = play_config.CURSOR_SHAPES, play_config.validate_config
+PRESET_TABLE, PRESETS = play_presets.PRESET_TABLE, play_presets.PRESETS
+MANTISSA, draw64, sample_indices = play_rng.MANTISSA, play_rng.draw64, play_rng.sample_indices
+advance, round_half_up_div = play_paths.advance, gravity_affinity.round_half_up_div
+make_pool, eligible_pool = test_gravity_pool.make_pool, play_pool.eligible_pool
 
 POOL_SIZE = 20      # the first twenty records of the synthetic fixture pool
 LOOPS = 3
@@ -235,7 +237,6 @@ def _loop_number(loop: str) -> int:
 
 def fixture_block() -> str:
     """The fixture clips as a table: the values the example orders and relations read."""
-    from simvltanea.authoring.play_pool import eligible_pool
     pool = fixture()
     _, excluded = eligible_pool(pool, PRESETS["sticky"]["exclusion"])
     lines = ["| Clip | Captured | Luma | Motion | Hue | Shot | Environment | Eligible |",

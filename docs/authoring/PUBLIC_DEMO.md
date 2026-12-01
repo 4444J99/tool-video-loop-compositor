@@ -73,7 +73,8 @@ counted under `malformed`, never echoed.
 The report holds counts and ids only: no path, file name, caption, tag, GPS or
 EXIF value. `--counts-only` leaves the ids out too. It is private output: keep
 it beside the root, not in Git. Exit codes: 0 complete, 1 an untagged or
-malformed clip in the manifest, 2 an unreadable manifest, 5 a local file error.
+malformed clip in the manifest, 2 a refused `--root` or an
+unreadable manifest, 5 a local file error.
 
 ## Audio
 

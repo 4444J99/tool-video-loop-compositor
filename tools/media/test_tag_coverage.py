@@ -197,6 +197,28 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(report["malformed_inputs"], {"album": 2, "export_manifest": 2, "batches": 1})
         self.assertEqual(report["untagged_by_cause"]["not_exported"], 1)
 
+    def test_exports_outside_a_known_empty_album_are_counted(self):
+        self.r.export(1)
+        self.assertEqual(cov.coverage(self.r.root)["inventories"]["not_in_album"], 0)  # no inventory: unknown
+        (self.r.root / "album-ids.json").write_text("[]")
+        self.assertEqual(cov.coverage(self.r.root)["inventories"]["not_in_album"], 1)
+
+    def test_an_undecodable_inventory_is_a_local_file_error_without_a_path(self):
+        (self.r.root / "export-manifest.jsonl").write_bytes(b"\xff\xfe not utf-8\n")
+        code, out, err = self.r.run()
+        self.assertEqual((code, out), (cov.EXIT_IO_ERROR, ""))
+        self.assertIn("local file error", err)
+        self.assertNotIn(str(self.folder), err)
+
+    def test_a_refused_root_is_a_bad_input_not_an_untagged_clip(self):
+        library = self.folder / "Photos Library.photoslibrary" / "private"
+        library.mkdir(parents=True)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cov.main(["--root", str(library)])
+        self.assertEqual((code, out.getvalue()), (cov.EXIT_BAD_INPUT, ""))
+        self.assertIn("Photos library", err.getvalue())
+
     def test_an_empty_root_reports_zero(self):
         report = cov.coverage(self.r.root)
         self.assertEqual((report["source_clips"], report["tagged"], report["untagged"]), (0, 0, 0))

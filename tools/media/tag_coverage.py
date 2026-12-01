@@ -35,7 +35,7 @@ No file path, file name, caption, tag, GPS or EXIF value is read into the report
 
 Run:   python3 -m tools.media.tag_coverage --root /path/to/live-photos [--library /path/to/public-demo]
 Exit:  0 every clip accounted for and the manifest fully tagged, 1 the manifest lists an untagged clip
-       or an entry without a valid id, 2 bad arguments or an unreadable manifest, 5 a local file error (type only, no path).
+       or an entry without a valid id, 2 bad arguments, a refused --root or an unreadable manifest, 5 a local file error (type only, no path).
 """
 from __future__ import annotations
 
@@ -72,14 +72,14 @@ def _json(path: pathlib.Path):
         return None
 
 
-def album_uuids(root: pathlib.Path) -> tuple[set[str], int]:
-    """(UUIDs in the album inventory, malformed entries). An absent inventory is an empty album."""
+def album_uuids(root: pathlib.Path) -> tuple[set[str] | None, int]:
+    """(UUIDs in the album inventory, malformed entries). ``None`` when there is no readable inventory."""
     path = root / "album-ids.json"
     if not path.exists():
-        return set(), 0
+        return None, 0
     data = _json(path)
     if not isinstance(data, list):
-        return set(), 1
+        return None, 1
     uuids = {reconcile_library.uuid_of(item) for item in data
              if isinstance(item, str) and reconcile_library.PHOTOS_ID_RE.fullmatch(item)}
     return uuids, sum(1 for item in data if not (isinstance(item, str)
@@ -142,7 +142,8 @@ def batch_uuids(root: pathlib.Path) -> tuple[set[str], int]:
 def coverage(root: pathlib.Path, options=None) -> dict:
     """Bucket every source clip under ``root``. The result holds counts and album UUIDs only."""
     options = options or argparse.Namespace(**DEFAULT_RULES)
-    album, malformed_album = album_uuids(root)
+    known_album, malformed_album = album_uuids(root)
+    album = known_album or set()
     exported, malformed_export = exported_uuids(root)
     tags = named_files(root / "analysis" / "tags")
     failed = named_files(root / "analysis" / "failed")
@@ -180,7 +181,7 @@ def coverage(root: pathlib.Path, options=None) -> dict:
         "schema": SCHEMA,
         "source_clips": len(sources),
         "inventories": {"album_items": len(album), "exported": len(exported), "tag_records": len(tags),
-                        "not_in_album": len(sources - album) if album else 0},
+                        "not_in_album": len(sources - album) if known_album is not None else 0},
         "tagged": tagged,
         "screened_out": screened_total,
         "untagged": len(untagged_ids),
@@ -227,7 +228,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        root = resolve_private_root(args.root)
+        try:
+            root = resolve_private_root(args.root)
+        except SystemExit as refused:  # a refused root is bad input, not an untagged manifest clip (exit 1)
+            print(f"cannot report coverage: {refused}", file=sys.stderr)
+            return EXIT_BAD_INPUT
         if not root.is_dir():
             print("cannot report coverage: --root is not a directory.", file=sys.stderr)
             return EXIT_BAD_INPUT
@@ -238,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     except InputError as error:
         print(f"cannot report coverage: {error}.", file=sys.stderr)
         return EXIT_BAD_INPUT
-    except OSError as exc:  # the message and filename can hold private paths: type only
+    except (OSError, UnicodeError) as exc:  # the message and filename can hold private paths: type only
         print(f"local file error ({type(exc).__name__}).", file=sys.stderr)
         return EXIT_IO_ERROR
     if args.counts_only:

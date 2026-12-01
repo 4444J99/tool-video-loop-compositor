@@ -557,6 +557,11 @@ function applySlice(node) {
       this.proofRetired = this.proof ? [] : null;
       this.proofRetiredCount = 0; this.proofMaxGapMs = 0; this.proofSuspensionCount = 0;
     }
+    // A cut between clips, lengthened when the viewer-safety guard asks (calm mode, or flashing near).
+    cutSeconds(requested) {
+      const softened = this.options.cutSeconds?.(requested);
+      return Number.isFinite(softened) && softened >= requested ? softened : requested;
+    }
     get origin() { return (this.audio.context?.currentTime ?? 0) - this.clock.simTime; }
     record(type, id = null, detail = {}) {
       this.events.push({type, id, time: this.clock.simTime, wall: performance.now(), ...detail});
@@ -712,7 +717,7 @@ function applySlice(node) {
                   this.nodes.get(request.plan.tracks[index + j + 1].id)?.item?.sha256 !== other.sha256);
                 try {
                   await this.replace(node, item, source.id, controller.signal,
-                    more ? Math.min(.2, this.crossfadeSec) : this.crossfadeSec, request.atLoopBoundary);
+                    this.cutSeconds(more ? Math.min(.2, this.crossfadeSec) : this.crossfadeSec), request.atLoopBoundary);
                 } catch (error) {
                   if (error.name === 'AbortError') throw error;
                   success = false;

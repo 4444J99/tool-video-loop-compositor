@@ -19,8 +19,13 @@ Each load rolls one composition:
 Every panel plays a real, distinct loop. The compiler's rule holds: nothing is
 padded, repeated, or duplicated to fill a count.
 
-With `prefers-reduced-motion: reduce`, the page shows the first frame of the
-composition, paused, behind a single large play button.
+With `prefers-reduced-motion: reduce`, the page starts in calm mode: it shows
+the first frame of the composition, paused, behind a single large play button,
+and makes no automatic changes once playing.
+
+The first screen carries a plain warning that fast loops can flash, with the
+calm mode switch beside it. Flashing is measured and held under three flashes a
+second; see [Viewer safety](VIEWER_SAFETY.md).
 
 ## Controls
 
@@ -45,6 +50,7 @@ pixels (44 on wider screens).
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file; see [Studio compositions](STUDIO_COMPOSITIONS.md) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
+| Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
 | A panel | N or . | Swaps that panel's loop for one not on screen |
 

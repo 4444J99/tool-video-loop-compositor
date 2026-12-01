@@ -163,6 +163,15 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #families button[aria-checked=false]{display:none}
 #sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
 #sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
+#safety{position:fixed;z-index:3;left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top));
+width:min(calc(100vw - 28px),21rem);margin:0;padding:12px 14px;border-radius:14px;background:rgba(16,16,18,.88);
+border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);font-size:13px}
+#safety h2{font-size:14px;margin:0 0 4px}#safety p{margin:0 0 10px}
+.safety-row{display:flex;gap:6px;flex-wrap:wrap}
+.safety-row button,#about-calm{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#calm[aria-pressed=true],#about-calm[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
+.calm [data-sound=locked] #speaker::after,.calm #speaker::after{animation:none}
+@media (max-width:820px){#safety{top:calc(70px + env(safe-area-inset-top));width:auto;right:calc(14px + env(safe-area-inset-right))}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -253,6 +262,13 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
+<aside id="safety" aria-labelledby="safety-title">
+<h2 id="safety-title">Flashing</h2>
+<p>Several fast loops at once can flash. This page measures the picture and softens it to stay under three
+flashes a second. Calm mode makes no automatic changes, crossfades slowly and allows at most one.</p>
+<div class="safety-row"><button id="calm" type="button" aria-pressed="false" aria-keyshortcuts="C">Calm mode</button>
+<button id="safety-ok" type="button">OK</button></div>
+</aside>
 <dialog id="filter-settings" aria-labelledby="filter-title">
 <header><h2 id="filter-title">Clip filters</h2><button id="fx-close" type="button" aria-label="Close filter settings">×</button></header>
 <p>Each clip rises and recedes on its own. Set any effect to zero to bypass it.</p>
@@ -299,6 +315,8 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 </dialog>
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.</p>
+<p>Flashing is measured and held under three flashes a second. Calm mode (C) makes no automatic changes,
+crossfades slowly and allows at most one. <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
 <p>Your videos never leave this device. Nothing is uploaded.</p>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
@@ -336,7 +354,8 @@ def studio_files() -> dict[str, bytes]:
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
-                                ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.live.js')),
+                                ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.safety.js',
+                                 'browser.live.js')),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
         'studio.js': (HERE / 'browser.studio.js').read_bytes(),
         'layouts.json': layouts.encode(),

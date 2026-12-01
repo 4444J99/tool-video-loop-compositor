@@ -96,9 +96,12 @@ class CrossPlatformStudioPlaybackTests(unittest.TestCase):
         cls.addClassCleanup(cls.thread.join)
         cls.addClassCleanup(cls.server.shutdown)
         cls.url = f"http://127.0.0.1:{cls.server.server_port}/{SUBPATH}/watch.html"
+        # Resolve first: with only Playwright's own Chromium installed (as on a fresh Windows runner),
+        # browser_executable() starts its own Playwright session, which cannot nest inside a running one.
+        executable = browser_executable()
         cls.pw = sync_playwright().start()
         cls.addClassCleanup(cls.pw.stop)
-        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=executable, headless=True,
                                     args=["--no-sandbox", "--disable-dev-shm-usage"])
         cls.addClassCleanup(cls.browser.close)
 

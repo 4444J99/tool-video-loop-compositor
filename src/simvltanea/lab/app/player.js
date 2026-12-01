@@ -4,6 +4,7 @@ import { computeLayout, zoomFor, fitVideo, focalPoint, panFor } from './layout.j
 import { lfo } from './params.js';
 import { Framer, framingParams, renderWindow, coverZoom, driftWindowAt, nextHold, windowFromFit, edgeMismatch, colourOf } from './framing.js';
 import { clipGain, speechVerdict } from './speech.js';
+import { RATIO_ONE, panelRate, ratioLabel } from './perform.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const el = (tag, cls, attrs = {}) => {
@@ -27,6 +28,8 @@ export class Player {
     this.autoSeed = (Math.floor(Math.random() * 999998) + 1);
     this.seed = 0; this.levels = [];
     this.reveal = null; this.lastSpeed = 1;
+    // Performance mode: each panel's clock ratio (an index into perform.js RATIOS) and the blackout.
+    this.ratios = []; this.blackout = false;
     this.framer = new Framer(); this.frameSig = ''; this.frameSeed = null; this.framingDirty = true;
     this.mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.mq.addEventListener?.('change', () => this._applyMotionPref());
@@ -134,6 +137,7 @@ export class Player {
 
   _removePanel() {
     const p = this.panels.pop();
+    this.ratios.length = Math.min(this.ratios.length, this.panels.length);
     for (const s of p.slots) { s.token = 0; s.video.pause(); s.video.removeAttribute('src'); try { s.src?.disconnect(); s.gain?.disconnect(); } catch { /* already gone */ } }
     try { p.bus?.disconnect(); p.panner?.disconnect(); p.analyser?.disconnect(); } catch { /* already gone */ }
     p.root.remove();
@@ -172,7 +176,7 @@ export class Player {
     v.classList.remove('on');
     v.poster = rec.still ? this.url(rec.still) : '';
     v.muted = !this.audio.started || this.speechMuted(rec);
-    v.playbackRate = this.eff['timing.speed'];
+    v.playbackRate = this.rate(k);
     v.src = this.url(rec.video);
     const first = panel.active === -1;
     if (first) this._activate(panel, idx, true);
@@ -415,7 +419,7 @@ export class Player {
     const a = this.audio, e = this.eff;
     const now = a.ctx.currentTime;
     const trim = e['audio.auto_trim'] ? 1 / Math.sqrt(Math.max(1, this.panels.length)) : 1;
-    const mg = e['audio.master'] * trim;
+    const mg = this.blackout ? 0 : e['audio.master'] * trim;
     if (a.lastMaster === undefined) {
       a.master.gain.value = mg;
       a.lastMaster = mg;
@@ -497,7 +501,7 @@ export class Player {
     }
     this._layoutPass(wall);
     const speed = eff['timing.speed'];
-    if (Math.abs(speed - this.lastSpeed) > 0.005) { this.lastSpeed = speed; for (const p of this.panels) for (const s of p.slots) s.video.playbackRate = speed; }
+    if (Math.abs(speed - this.lastSpeed) > 0.005) { this.lastSpeed = speed; this._applyRates(); }
     if (this.audio.started) this._audioPass();
     if (this.frameNo % 2 === 0) this._vuPass();
     if (this.frameNo % 6 === 0) {
@@ -541,6 +545,35 @@ export class Player {
     this._emit({ type: 'transport' });
   }
   togglePause() { this.setPaused(!this.paused); }
+
+  // ---- performance controls ----
+  // Panel k's playback rate: the shared speed (as last applied) times its clock ratio.
+  rate(k) { return panelRate(this.lastSpeed, this.ratios[k] ?? RATIO_ONE); }
+  _applyRates() {
+    for (const p of this.panels) { const r = this.rate(p.k); for (const s of p.slots) if (s.video.playbackRate !== r) s.video.playbackRate = r; }
+  }
+  ratio(k) { return this.ratios[k] ?? RATIO_ONE; }
+  setRatio(k, index) {
+    if (!this.panels[k]) return false;
+    this.ratios[k] = index;
+    this._applyRates();
+    this._emit({ type: 'ratio', panel: k, ratio: ratioLabel(index) });
+    return true;
+  }
+  resetRatios() { this.ratios = []; this._applyRates(); this._emit({ type: 'ratio', panel: null, ratio: ratioLabel(RATIO_ONE) }); }
+  // Moves panel k to the next clip its play mode picks, now, even while frozen.
+  swapPanel(k) {
+    if (!this.sched || !this.panels[k] || !this.sched.pool.length) return false;
+    this.sched.swap(k, this.t);
+    for (const c of this.sched.tick(this.t)) this.loadClip(c.panel, c.clip);
+    return true;
+  }
+  // Blackout: the stage goes black (perform_view.js draws the black) and the master falls silent.
+  setBlackout(on) {
+    this.blackout = !!on;
+    if (this.audio.started) this._audioPass();
+    this._emit({ type: 'blackout', on: this.blackout });
+  }
 
   // ---- reveal ----
   dateText(rec) {
@@ -678,6 +711,10 @@ export class Player {
       reduced: () => self.reduced,
       records: () => self.records.length,
       audioStarted: () => self.audio.started,
+      rates: () => self.panels.map((p) => { const s = p.slots[p.active]; return s ? s.video.playbackRate : self.rate(p.k); }),
+      ratios: () => self.panels.map((p) => ratioLabel(self.ratio(p.k))),
+      blackout: () => self.blackout,
+      master: () => (self.audio.master ? self.audio.lastMaster : null),
     };
   }
 }

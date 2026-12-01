@@ -1675,7 +1675,11 @@ function applySlice(node) {
       }
       if (this.fade) {
         const fade = this.fade, progress = Math.min(1, (time - fade.began) / fade.duration);
-        fade.incoming.weight = progress; fade.outgoing.weight = 1 - progress;
+        // Sound crosses with equal power (browser.mix.js equalPowerWeights): the two clips' summed
+        // power stays level through the change instead of dipping at the midpoint.
+        const crossed = Math.max(0, progress);
+        fade.incoming.weight = crossed >= 1 ? 1 : Math.sin(crossed * Math.PI / 2);
+        fade.outgoing.weight = crossed >= 1 ? 0 : Math.cos(crossed * Math.PI / 2);
         // CSS uses source-over, so fading both alpha values would expose the
         // black stage (25% at the midpoint). Keep the outgoing image opaque.
         fade.incoming.media.style.opacity = String(progress); fade.outgoing.media.style.opacity = '1';

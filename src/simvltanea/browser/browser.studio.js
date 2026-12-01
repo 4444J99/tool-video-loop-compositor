@@ -797,7 +797,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-    'filters', 'filter_settings', 'volume', 'muted_panels'];
+    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction'];
+  /* How strongly the panels listen to each other (browser.mix.js): 0, off, by default. The file
+   * leaves the field out at 0, so every record made before it existed keeps its exact bytes and a
+   * composition without interaction still opens in a Studio that predates it. */
+  const mixApi = () => root.SimvltaneaMix ||
+    (typeof module === 'object' && module.exports ? require('./browser.mix.js') : null);
   const MIX_PATTERN = /^([sa])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
 
   // A name is one line of at most 80 characters; control characters and runs of spaces become one space.
@@ -827,7 +832,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function defaultComposition() {
     return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
       seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
-      filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: []};
+      filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: [],
+      interaction: mixApi().INTERACTION_DEFAULT};
   }
   // The filter settings in their fixed key order, normalized into the presence bounds.
   function orderedSettings(settings) {
@@ -853,6 +859,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // The page drops mutes beyond the panel count; a link with hand edits names that count.
     const panels = record.mix ? record.mix.split('.').length : MAX_PANELS;
     record.muted_panels = parseMuted(params.get('mute')).filter(panel => panel <= panels);
+    record.interaction = mixApi().parseInteraction(params.get('listen'));
     return record;
   }
 
@@ -873,6 +880,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     for (const [key, value] of new URLSearchParams(effectSettingsSearch('', record.filter_settings))) params.set(key, value);
     if (record.volume !== DEFAULT_VOLUME) params.set('vol', String(record.volume));
     if (record.muted_panels.length) params.set('mute', record.muted_panels.join('.'));
+    if (record.interaction !== mixApi().INTERACTION_DEFAULT) params.set('listen', String(record.interaction));
     if (record.name) params.set('name', record.name);
     return params.toString();
   }
@@ -955,13 +963,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (record.mix && panels.some(panel => panel > record.mix.split('.').length)) fail('a muted panel is beyond the panel count');
       record.muted_panels = panels.slice();
     }
+    if (has('interaction')) {
+      if (mixApi().normalizeInteraction(input.interaction) === null) fail('the interaction must be a whole number from 0 to 100');
+      record.interaction = input.interaction;
+    }
     return record;
   }
 
   // The canonical file bytes: fixed key order, two-space indentation and a final newline.
   function compositionFile(input) {
     const record = normalizeComposition(input);
-    return `${JSON.stringify(Object.fromEntries(COMPOSITION_KEYS.map(key => [key, record[key]])), null, 2)}\n`;
+    const keys = COMPOSITION_KEYS.filter(key => key !== 'interaction' || record.interaction !== mixApi().INTERACTION_DEFAULT);
+    return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {
     if (typeof text !== 'string') throw new Error('This composition cannot be opened: it is not text.');
@@ -1266,6 +1279,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let loopMode = new URLSearchParams(search).get('loop') === 'forward' ? 'forward' : 'boomerang';
   let evolving = new URLSearchParams(search).get('evolve') !== '0';
   let manualPopulation = new URLSearchParams(search).has('mix');
+  /* Panels that listen to each other (browser.mix.js): 0, the default, leaves every panel on its own;
+   * above 0 a panel yields when another peaks, by up to 12 dB at 100. ?listen carries it on the link. */
+  let interaction = mixApi().parseInteraction(new URLSearchParams(search).get('listen'));
+  const ducker = mixApi().createDucker();
+  let lastDucking = [];
   /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
    * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
    * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
@@ -3197,12 +3215,21 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (residents[i].hasAudio && !residents[i].resting)
         leadingProminence = Math.max(leadingProminence, out.prominence[i]);
     }
+    // Each panel's loudness now, from its clip's envelope; a muted or resting panel takes no part.
+    const Mix = mixApi(), levels = residents.map(model => {
+      const node = live.nodes.get(model.id);
+      return model.resting || mutedPanels.has(model.index) || !node?.media ? null :
+        Mix.levelDb(node.item.asset, node.media.currentTime);
+    });
+    const ducking = ducker.step(residents.map(model => model.index), levels, interaction, dt);
+    lastDucking = new Array(residents.length).fill(1);
+    residents.forEach((model, i) => { if (model.index >= 0 && model.index < lastDucking.length) lastDucking[model.index] = ducking[i]; });
     for (let i = 0; i < residents.length; i++) {
       const node = live.nodes.get(residents[i].id);
       // Solo/tied leaders stay open; quieter rivals yield spectral space.
       const spectralPriority = !residents[i].hasAudio || residents[i].resting ? 0
         : leadingProminence > 0 ? out.prominence[i] / leadingProminence : 1;
-      live.setTargetGain(node.id, out.gains[i]);
+      live.setTargetGain(node.id, out.gains[i] * ducking[i]);
       live.setPresence(node.id, out.presence[i], spectralPriority);
     }
     if (selection.family === 'strips' && !calm && time - lastSpaceTime >= .05 &&
@@ -3291,11 +3318,34 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     $(`#${id}`).addEventListener('input', event => applyFilterSettings({[key]: Number(event.target.value) / scale}));
   }
   $('#fx-curve').addEventListener('change', event => applyFilterSettings({curve: event.target.value}));
+  // How strongly the panels listen to each other: the slider, its readout and ?listen follow one value.
+  function renderInteraction() {
+    const slider = $('#mix-listen'), readout = $('#mix-listen-value');
+    if (!slider || !readout) return;
+    if (document.activeElement !== slider) slider.value = String(interaction);
+    readout.textContent = interaction === mixApi().INTERACTION_DEFAULT ? 'Off' : `${interaction}%`;
+  }
+  function setInteraction(value) {
+    const next = mixApi().normalizeInteraction(value);
+    if (next === null || next === interaction) { renderInteraction(); return; }
+    interaction = next;
+    if (root.history && history.replaceState) {
+      const params = new URLSearchParams(root.location.search);
+      if (interaction === mixApi().INTERACTION_DEFAULT) params.delete('listen'); else params.set('listen', String(interaction));
+      const query = params.toString();
+      history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
+    }
+    renderInteraction();
+  }
+  if ($('#mix-listen')) {
+    $('#mix-listen').addEventListener('input', event => setInteraction(Number(event.target.value)));
+    renderInteraction();
+  }
   $('#fx-reset').addEventListener('click', () => applyFilterSettings(root.SimvltaneaPresence.DEFAULT_SETTINGS));
   $('#fx-close').addEventListener('click', () => ui.filterDialog.close());
   ui.filterTune.addEventListener('click', () => {
     if (!filtersAvailable()) return;
-    setAbout(false); renderFilterSettings(); ui.filterDialog.showModal();
+    setAbout(false); renderFilterSettings(); renderInteraction(); ui.filterDialog.showModal();
     ui.filterTune.setAttribute('aria-expanded', 'true'); wake();
   });
   ui.filterDialog.addEventListener('close', () => {
@@ -3503,6 +3553,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const match = root.SimvltaneaLiveAudio && root.SimvltaneaLiveAudio.loudnessGain;
     const mix = {volume: sound.volume, gains: items.map((item, index) => (mutedPanels.has(index) ? 0 :
       fraction(loopGain(items.length)) * panelLevel(index) * (match && item.asset ? match(item.asset) : 1)))};
+    // Panels that listen to each other yield in the file exactly as computed from their envelopes over
+    // the export's own timeline (its seed sets where each loop starts), so the same composition and
+    // seed give the same ducking.
+    if (interaction !== mixApi().INTERACTION_DEFAULT) {
+      mix.automation = mixApi().duckingTrack(plan.tracks.map((track, index) => ({asset: items[index].asset || null,
+        segments: Export.trackSegments(plan, track), muted: mutedPanels.has(index)})), interaction, request.seconds);
+      mix.automationHz = mixApi().ENVELOPE_HZ;
+    }
     const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal});
     const sha256 = hex(await crypto.subtle.digest('SHA-256', await result.blob.arrayBuffer()));
     return {...result, sha256, seed, plan: {state_sha256: plan.state_sha256, frames: plan.frames}};
@@ -3803,7 +3861,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       seed: base.seed ?? selection.seed, roll: base.seed === null ? rollVersion : base.roll,
       evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
-      muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1)});
+      muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1),
+      interaction});
   }
   // The page that owns the address: the application shell when the Studio is embedded in it.
   function addressOwner() {
@@ -4098,6 +4157,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
+      // How strongly the panels listen to each other, and each panel's ducking factor at the last tick.
+      interaction, ducking: lastDucking.slice(),
       keyboard: studio.dataset.keyboard === 'true',
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
         message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,

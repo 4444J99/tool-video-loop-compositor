@@ -65,10 +65,11 @@ class StudioAuditTests(unittest.TestCase):
         field = self.report['states']['field 1280x720']['tab_order']
         self.assertLess(field.index('#help'), field.index('#play'))
         self.assertEqual(field[field.index('#play'):field.index('#play') + 4], ['#play', '#shuffle', '#fewer', '#more'])
-        for name in ('dialog #filter-settings', 'dialog #compositions', 'dialog #export-settings'):
+        # A modal dialog keeps Tab inside it: none of its stops is a control of the page behind.
+        for name in ('dialog #filter-settings', 'dialog #library', 'dialog #compositions', 'dialog #export-settings'):
             stops = self.report['states'][name]['tab_order']
             self.assertTrue(stops, name)
-            self.assertTrue(all(stop.startswith(('#fx-', '#cmp-', '#export-')) for stop in stops), (name, stops))
+            self.assertFalse(set(stops) & set(first), (name, stops))
 
     def test_the_report_is_the_same_bytes_every_time(self):
         once = audit.audit_studio(parts=('first_visit', 'dialogs'))

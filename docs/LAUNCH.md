@@ -37,6 +37,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Panels that listen to each other: ducking and equal-power crossfades](#panels-listen) | Proven by tests; a check remains that only the owner can make |
 | [Viewer safety: flash limits and a calm mode](#viewer-safety) | Proven by tests |
 | [End-to-end tests against the built Studio](#studio-end-to-end) | Proven by tests |
+| [Install the Studio to a home screen and play offline, never a stale build](#offline-install) | Proven by tests; a check remains that only the owner can make |
 | [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start) | Proven by tests; a check remains that only the owner can make |
 | [Light, colour-correct, browser-playable proxies](#proxies) | Proven by tests |
 | [An installed command with a version, a prerequisite check and one-line errors](#cli-doctor) | Proven by tests |
@@ -330,6 +331,20 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `tests/test_studio_e2e.py::StudioEndToEndTests`
+
+<a id="offline-install"></a>
+
+### Install the Studio to a home screen and play offline, never a stale build
+
+- **Asked in:** [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244)
+- **Ask:** A web app manifest and an offline worker: the Studio opens and plays its built-in loops and any clips already played without a network, and a new deployment replaces the cache.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md), [docs/authoring/STUDIO_DEPLOYMENT.md](authoring/STUDIO_DEPLOYMENT.md)
+- **Proof:**
+  - `tests/test_studio_offline.py::StudioOfflineTests`
+  - `src/simvltanea/browser/test_browser_offline.py::OfflineFilesTests`
+  - `tools/verification/test_build_studio_site.py::BuildStudioSiteTests::test_worker_whose_cache_name_does_not_match_the_build_refuses_publication`
+- **Only the owner:** Add the deployed Studio to an iPhone home screen, open it once online, then in flight mode; the tests drive Chromium, not Safari.
 
 <a id="quick-start"></a>
 

@@ -370,6 +370,21 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/BROWSER_STUDIO.md",),
         ),
         Ask(
+            key="offline-install",
+            title="Install the Studio to a home screen and play offline, never a stale build",
+            sources=("#244",),
+            asked="A web app manifest and an offline worker: the Studio opens and plays its built-in loops "
+                  "and any clips already played without a network, and a new deployment replaces the cache.",
+            status="proven-owner-check",
+            proofs=("tests/test_studio_offline.py::StudioOfflineTests",
+                    "src/simvltanea/browser/test_browser_offline.py::OfflineFilesTests",
+                    "tools/verification/test_build_studio_site.py::BuildStudioSiteTests::"
+                    "test_worker_whose_cache_name_does_not_match_the_build_refuses_publication"),
+            guides=("docs/authoring/BROWSER_STUDIO.md", "docs/authoring/STUDIO_DEPLOYMENT.md"),
+            owner="Add the deployed Studio to an iPhone home screen, open it once online, then in flight mode; "
+                  "the tests drive Chromium, not Safari.",
+        ),
+        Ask(
             key="quick-start",
             title="A new person playing their own clips in ten minutes on Mac or Windows",
             sources=("#181",),

@@ -6,6 +6,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 from simvltanea import subprocess_retry as retry
 import sys
 import tempfile
@@ -204,6 +205,32 @@ class BuildStudioSiteTests(unittest.TestCase):
                 build_studio_site(self.output, library=self.library)
         self.assertTrue(self.output.is_dir())
         self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_built_site_carries_an_offline_worker_bound_to_its_content(self):
+        from simvltanea.browser import check_offline_site
+        from tools.publishing.build_studio_site import build_studio_site
+        (self.library / 'repository.zip').unlink()
+        build_studio_site(self.output, library=self.library)
+        self.assertEqual(check_offline_site(self.output), [])
+        for name in ('manifest.webmanifest', 'sw.js', 'offline.js', 'apple-touch-icon.png',
+                     'icon-192.png', 'icon-512.png'):
+            self.assertTrue((self.output / name).is_file(), name)
+
+    def test_worker_whose_cache_name_does_not_match_the_build_refuses_publication(self):
+        from simvltanea.browser import stage_studio
+        from tools.publishing.build_studio_site import build_studio_site
+        (self.library / 'repository.zip').unlink()
+
+        def stale_worker(output):
+            stage_studio(output)
+            worker = output / 'sw.js'
+            source = worker.read_text(encoding='utf-8')
+            worker.write_text(re.sub(r'simvltanea-studio-[0-9a-f]{16}', 'simvltanea-studio-' + '0' * 16, source),
+                              encoding='utf-8')
+        with patch('tools.publishing.build_studio_site.stage_studio', side_effect=stale_worker):
+            with self.assertRaisesRegex(ValueError, 'offline worker does not match this build'):
+                build_studio_site(self.output, library=self.library)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == '__main__':

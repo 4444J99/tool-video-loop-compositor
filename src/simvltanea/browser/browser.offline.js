@@ -1,0 +1,154 @@
+'use strict';
+/* SIMVLTANEA offline worker (sw.js), staged by simvltanea.browser.browser_offline.
+ *
+ * The Studio's own files are kept under one cache whose name is derived from their
+ * content: BUILD.files maps every file to its SHA-256 and BUILD.cache is a digest of
+ * that list. A file whose fetched bytes differ from its listed digest fails the
+ * install, so a half-deployed build is never cached. On activation every older
+ * Studio cache is deleted.
+ *
+ * Online, Studio files come from the network first, so a new deployment is served
+ * at once; the cache is the fallback only when the network fails. The library
+ * manifest is network first too, with its last good copy kept for offline use.
+ * Library clips are cached only after the page reports that one has played
+ * ('simvltanea:clip-played'), at most BUILD.maxClips clips and BUILD.maxBytes bytes,
+ * least recently used first out. Clips are never prefetched here.
+ */
+const BUILD = __SIMVLTANEA_BUILD__;
+const BASE = new URL('./', self.location.href);
+const CLIP_PATH = /^library\/clips\/[0-9a-f]{12}\.mp4$/;
+const LIBRARY_MANIFEST = 'library/manifest.json';
+const SIZE_HEADER = 'x-simvltanea-bytes';
+
+const urlFor = name => new URL(name, BASE).href;
+const hex = buffer => [...new Uint8Array(buffer)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+
+// Cache writes run one at a time, so the clip budget is never counted twice.
+let queue = Promise.resolve();
+function serial(task) {
+  const run = queue.then(task, task);
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function precache() {
+  const cache = await caches.open(BUILD.cache);
+  await Promise.all(Object.entries(BUILD.files).map(async ([name, digest]) => {
+    const response = await fetch(new Request(urlFor(name), {cache: 'reload', redirect: 'error'}));
+    if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    if (hex(await crypto.subtle.digest('SHA-256', bytes)) !== digest) throw new Error(`${name}: not this build`);
+    const headers = {'content-type': response.headers.get('content-type') || 'application/octet-stream'};
+    await cache.put(urlFor(name), new Response(bytes, {headers}));
+  }));
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil(precache().then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(names => Promise.all(names
+    .filter(name => name.startsWith(BUILD.prefix) && name !== BUILD.cache)
+    .map(name => caches.delete(name)))));
+});
+
+function siteName(url) {
+  if (url.origin !== BASE.origin || !url.pathname.startsWith(BASE.pathname)) return null;
+  const name = url.pathname.slice(BASE.pathname.length);
+  return name === '' ? 'index.html' : name;
+}
+
+async function studioFile(request, name) {
+  try {
+    return await fetch(request);
+  } catch (error) {
+    const kept = await caches.match(urlFor(name), {cacheName: BUILD.cache});
+    if (kept) return kept;
+    throw error;
+  }
+}
+
+async function libraryManifest(request) {
+  const cache = await caches.open(BUILD.libraryCache);
+  try {
+    const response = await fetch(request);
+    if (response.ok) await cache.put(urlFor(LIBRARY_MANIFEST), response.clone());
+    return response;
+  } catch (error) {
+    const kept = await cache.match(urlFor(LIBRARY_MANIFEST));
+    if (kept) return kept;
+    throw error;
+  }
+}
+
+async function clipBytes(cache, key) {
+  const response = await cache.match(key);
+  return response ? Number(response.headers.get(SIZE_HEADER)) || 0 : 0;
+}
+
+// Cache keys keep insertion order and a put moves its key to the end: the first key is the least recently used.
+async function evict(cache) {
+  const keys = await cache.keys();
+  const sizes = await Promise.all(keys.map(key => clipBytes(cache, key)));
+  let total = sizes.reduce((sum, size) => sum + size, 0), count = keys.length;
+  for (let index = 0; index < keys.length && (total > BUILD.maxBytes || count > BUILD.maxClips); index++) {
+    await cache.delete(keys[index]);
+    total -= sizes[index];
+    count -= 1;
+  }
+}
+
+async function touchClip(key) {
+  const cache = await caches.open(BUILD.clipCache);
+  const kept = await cache.match(key);
+  if (kept) await cache.put(key, kept);
+}
+
+async function clip(request, name) {
+  const key = urlFor(name);
+  const kept = await caches.match(key, {cacheName: BUILD.clipCache});
+  if (!kept) return fetch(request);
+  serial(() => touchClip(key)).catch(() => {});
+  return kept;
+}
+
+// A page loaded before this worker was active fetched the manifest past it: keep a copy with the first clip.
+async function keepLibraryManifest() {
+  const cache = await caches.open(BUILD.libraryCache), key = urlFor(LIBRARY_MANIFEST);
+  if (await cache.match(key)) return;
+  const response = await fetch(key, {redirect: 'error'});
+  if (response.ok) await cache.put(key, response);
+}
+
+async function keepPlayedClip(name) {
+  await keepLibraryManifest();
+  const key = urlFor(name), cache = await caches.open(BUILD.clipCache);
+  const kept = await cache.match(key);
+  if (kept) { await cache.put(key, kept); return; }
+  const response = await fetch(key, {redirect: 'error'});
+  if (!response.ok) return;
+  const body = await response.blob();
+  if (!body.size || body.size > BUILD.maxBytes) return;
+  await cache.put(key, new Response(body, {headers: {'content-type': 'video/mp4', [SIZE_HEADER]: String(body.size)}}));
+  await evict(cache);
+}
+
+self.addEventListener('message', event => {
+  const data = event.data;
+  if (!data || data.type !== 'simvltanea:clip-played' || typeof data.url !== 'string') return;
+  let name;
+  try { name = siteName(new URL(data.url)); } catch { return; }
+  if (!name || !CLIP_PATH.test(name)) return;
+  event.waitUntil(serial(() => keepPlayedClip(name)).catch(() => {}));
+});
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const name = siteName(new URL(request.url));
+  if (name === null) return;
+  if (Object.hasOwn(BUILD.files, name)) event.respondWith(studioFile(request, name));
+  else if (name === LIBRARY_MANIFEST) event.respondWith(libraryManifest(request));
+  else if (CLIP_PATH.test(name)) event.respondWith(clip(request, name));
+});

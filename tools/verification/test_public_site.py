@@ -78,6 +78,31 @@ class PrivatePathScanTests(unittest.TestCase):
         self.assertEqual(self.scan("clip.mp4", "/Volumes/Archive/clip"), [])
 
 
+class OfflineStudioTests(unittest.TestCase):
+    """A site carrying the Studio's offline worker is refused when the worker's cache name is not its content's."""
+
+    def test_worker_cache_name_must_match_the_site_content(self):
+        from simvltanea.browser import stage_studio
+        from tools.verification.verify_public_site import validate_offline_studio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            errors: list[str] = []
+            validate_offline_studio(site.parent, errors)
+            self.assertEqual(errors, [], "a site without the worker is not a Studio build")
+            stage_studio(site)
+            validate_offline_studio(site, errors)
+            self.assertEqual(errors, [])
+            (site / "watch.html").write_text("<!doctype html><title>changed</title>", encoding="utf-8")
+            validate_offline_studio(site, errors)
+            self.assertTrue(any("lists a digest for watch.html" in error for error in errors), errors)
+
+    def test_web_manifest_is_scanned_as_public_text(self):
+        from tools.verification.verify_public_site import TEXT_SUFFIXES
+
+        self.assertIn(".webmanifest", TEXT_SUFFIXES)
+
+
 if __name__ == "__main__":
     unittest.main()
 

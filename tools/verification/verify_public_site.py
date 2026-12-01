@@ -14,12 +14,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+from simvltanea.browser import OFFLINE_WORKER_FILE, check_offline_site
 from tools.paths import REPO_ROOT, SITE_DIR
 
 
 SCRIPT_DIR = REPO_ROOT
 DEFAULT_SITE_DIR = SITE_DIR
-TEXT_SUFFIXES = {".css", ".html", ".js", ".json", ".md", ".txt"}
+TEXT_SUFFIXES = {".css", ".html", ".js", ".json", ".md", ".txt", ".webmanifest"}
 FORBIDDEN_TEXT = (
     "/Users/",
     ".photoslibrary",
@@ -3584,6 +3585,13 @@ def validate_public_manifest(site_dir: Path, receipts: dict[str, dict[str, Any]]
         errors.append(f"{manifest_path}: families must match public receipts")
 
 
+def validate_offline_studio(site_dir: Path, errors: list[str]) -> None:
+    """A site carrying the Studio's offline worker must name the cache its own content derives."""
+    if not (site_dir / OFFLINE_WORKER_FILE).exists():
+        return
+    errors.extend(f"{site_dir / OFFLINE_WORKER_FILE}: {problem}" for problem in check_offline_site(site_dir))
+
+
 def validate_size(site_dir: Path, max_site_mb: float, max_edition_mb: float, errors: list[str]) -> tuple[int, dict[str, int]]:
     site_bytes = tree_size(site_dir)
     if mb(site_bytes) > max_site_mb:
@@ -3685,6 +3693,7 @@ def main() -> int:
     validate_release_matrix(site_dir, receipts, errors)
     validate_release_matrix_doc(site_dir, receipts, errors)
     validate_public_manifest(site_dir, receipts, errors)
+    validate_offline_studio(site_dir, errors)
     site_bytes, edition_sizes = validate_size(site_dir, args.max_site_mb, args.max_edition_mb, errors)
 
     if errors:

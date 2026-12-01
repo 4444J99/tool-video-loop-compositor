@@ -12,7 +12,7 @@ Use these Git build settings:
 | Build output directory | `var/site/deploy` |
 
 The command uses Python's standard library and needs no package installation.
-It stages the five Studio files from the checked-out source and downloads only
+It stages the Studio files from the checked-out source and downloads only
 the existing public library's manifest and listed clips. It never publishes the
 repository root, archives, source material, tests, or build scratch files.
 
@@ -40,6 +40,33 @@ allow checking that replacement before updating the pinned defaults.
 Cloudflare's Git integration performs the asset upload within its build system.
 This build does not require a direct-upload token or a client call to the Pages
 asset-preflight API.
+
+## Offline worker and cache headers
+
+Every build carries the Studio's offline worker (`sw.js`), its web app
+manifest and icons (see [Install and offline](BROWSER_STUDIO.md#install-and-offline)).
+`sw.js` lists the SHA-256 of every Studio file and a cache name derived from
+them. Before publishing, the build checks that the staged files match the
+worker exactly and refuses the build otherwise
+(`offline worker does not match this build`), so a deploy cannot ship a worker
+that keeps a stale build. `tools.verification.verify_public_site` runs the same
+check (`check_offline_site`) on any site that carries `sw.js`.
+
+The site's security and cache headers (#227) have not landed, so this build
+writes no `_headers` file. The worker needs one header, and Pages already sends
+it: `sw.js`, `offline.js`, `manifest.webmanifest` and every HTML page must be
+revalidated on each request, never cached for a fixed time. Pages' default for
+every asset, `Cache-Control: public, max-age=0, must-revalidate`, satisfies
+this. When #227 adds headers, keep that value for those files:
+
+```text
+/sw.js
+  Cache-Control: no-cache
+```
+
+A longer `max-age` on `sw.js` would delay the next visit's update check. The
+page also registers the worker with `updateViaCache: 'none'`, so the browser
+bypasses its HTTP cache for the worker script either way.
 
 ## Direct-upload authentication
 

@@ -20,7 +20,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from tools.paths import SITE_DIR
-from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, stage_studio
+from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offline_site, stage_studio
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.iteration_replays import historical_replay_files
 from tools.publishing.stage_library_site import (LibrarySiteError, check_library, manifest_assets,
@@ -65,6 +65,10 @@ def assemble_release(output: Path, library: Path) -> int:
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
+        # The offline worker must name the cache this build's own files derive, or a visit could keep a stale build.
+        problems = check_offline_site(release)
+        if problems:
+            raise LibrarySiteError('offline worker does not match this build: ' + '; '.join(problems))
         if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
             raise LibrarySiteError('output must still be absent or an empty directory')
         release.replace(output)

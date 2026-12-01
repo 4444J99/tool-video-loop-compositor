@@ -397,6 +397,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The same bounds tools/publishing/stage_library_site.py applies before deploying a library.
   const LIBRARY_MAX_CLIPS = 5000, LIBRARY_MAX_BYTES = 64 * MIB, LIBRARY_MAX_SIDE = 4096, LIBRARY_MAX_SECONDS = 600;
   const LIBRARY_CACHE = 24;
+  // The offline worker's cache of library clips that have played here (browser_offline.CLIP_CACHE).
+  const OFFLINE_CLIP_CACHE = 'simvltanea-clips';
 
   const words = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
   /* A clip's look for variety: its palette and shot together (null when neither is known). Only
@@ -2027,6 +2029,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         writeUrl(shareMix || changed || reordered ? formatMix(selection.family, selection.loops) : null);
       session.mix = new URLSearchParams(root.location.search).get('mix');
       published = true;
+      keepPlayedOffline(actualItems);
       renderControls();
       if (r.ready) studio.dataset.phase = 'playing';
       if (usingLibrary()) prefetchNext();
@@ -2674,11 +2677,51 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         return fetchAsset(item, item.clip, controller);
       }
     }, priority).catch(() => {
-      if (!controller.signal.aborted) library.broken.add(item.index);
+      if (!controller.signal.aborted) { library.broken.add(item.index); noteOfflineMiss(); }
       return false;
     }).finally(() => { if (library.inflight.get(item.name) === job) library.inflight.delete(item.name); });
     library.inflight.set(item.name, job);
     return job.promise;
+  }
+
+  /* Offline (sw.js): a library clip is kept on this device only once it has played here. The worker
+   * fetches and stores it after this note, within its own bounded, least-recently-used cache. Clips that
+   * play before the worker is active (a first visit) are noted once it is, at most LIBRARY_CACHE of them. */
+  const offlineNotes = {registration: null, waiting: new Set()};
+  if (root.isSecureContext && root.navigator && navigator.serviceWorker) {
+    navigator.serviceWorker.ready.then(registration => {
+      offlineNotes.registration = registration;
+      for (const url of offlineNotes.waiting) registration.active?.postMessage({type: 'simvltanea:clip-played', url});
+      offlineNotes.waiting.clear();
+    }).catch(() => {});
+  }
+  function keepPlayedOffline(items) {
+    if (!root.isSecureContext || !root.navigator || !navigator.serviceWorker) return;
+    for (const item of items) {
+      if (!item || !item.asset || !item.clip || item.clip.local) continue;
+      const url = new URL(`library/${item.asset.file}`, document.baseURI).href;
+      const worker = offlineNotes.registration && offlineNotes.registration.active;
+      if (worker) worker.postMessage({type: 'simvltanea:clip-played', url});
+      else if (offlineNotes.waiting.size < LIBRARY_CACHE) offlineNotes.waiting.add(url);
+    }
+  }
+  // Offline, a clip not kept on this device fails like a missing clip: it is left out, said once.
+  let offlineMissNoted = false;
+  root.addEventListener('online', () => { offlineMissNoted = false; });
+  function noteOfflineMiss() {
+    if (offlineMissNoted || !root.navigator || navigator.onLine !== false) return;
+    offlineMissNoted = true;
+    toast('Offline: a clip not saved on this device was left out.');
+  }
+  // Offline at start, the library offers only the clips this device has kept; with none, the built-ins play.
+  async function offlineClips(clips) {
+    if (!clips || !root.navigator || navigator.onLine !== false || !root.caches) return clips;
+    const cache = await caches.open(OFFLINE_CLIP_CACHE);
+    const kept = new Set((await cache.keys()).map(request => request.url));
+    const url = asset => new URL(`library/${asset.file}`, document.baseURI).href;
+    const saved = clips.filter(clip => kept.has(url(clip)) ||
+      (clip.variants && clip.variants.boomerang && kept.has(url(clip.variants.boomerang))));
+    return saved.length ? saved : null;
   }
 
   async function loadClips(items) {
@@ -4129,7 +4172,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const forceGenerated = new URLSearchParams(search).get('gen') === '1';
   const manifestLoaded = forceGenerated || !root.isSecureContext || !(root.crypto && crypto.subtle) ? Promise.resolve(null) :
     fetch('library/manifest.json', {redirect: 'error'})
-      .then(response => (response.ok ? response.json() : null)).then(libraryClips).catch(() => null);
+      .then(response => (response.ok ? response.json() : null)).then(libraryClips).then(offlineClips).catch(() => null);
 
   const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
     layout.loading = false;

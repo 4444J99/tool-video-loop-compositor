@@ -34,6 +34,7 @@ from typing import Any, Iterable, Mapping
 
 from .composition import MAX_FRAMES, MAX_SEGMENTS, StateError, validate_state
 from .layout_presets import build_strips
+from .play_clock import apply_clocking
 from .play_config import CLIP_ID, PlayError, check_seed, config_digest, validate_config
 from .play_encode import Schedule, base_state_for, check_base_state, count_plan_spans, encode_state
 from .play_pool import eligible_pool
@@ -264,6 +265,7 @@ def reopen_session(session: Any, pool: list[dict[str, Any]], extra_excluded_shas
     loop_ids = check_base_state(base, n)
     if loop_ids != session["loops"]:
         raise PlayError("the layout's loops differ from the session's loops")
+    base = apply_clocking(base, cfg["clocking"], session["seed"])      # the session's clocks, as the run had them
     schedule, dropped, collisions, restarted = _replay(session, playable)
     state, _stats = encode_state(schedule, records, base, session["seed"], cfg["limits"]["max_events"],
                                  cfg["encoding"]["events"])

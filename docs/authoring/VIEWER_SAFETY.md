@@ -72,6 +72,35 @@ remembered in this browser. A press anywhere else puts it away for this visit
 only, so it never covers a panel. The same switch is in the **?** panel, and **C**
 turns calm mode on or off at any time.
 
+## In exported videos
+
+A shared file is held to the same limit as the screen. The export
+([`browser.export.js`](../../src/simvltanea/browser/browser.export.js)) uses
+the same measurement and limiter, not a copy of them:
+
+1. Every frame it writes is drawn into the same 72 by 54 measuring picture and
+   measured on the same grid, regions and transition rules, at the frame's own
+   time in the file (frame number over 24 frames a second), never the clock,
+   so the same composition and seed give the same file.
+2. The limiter's contrast is written into the frame itself: greyed at five
+   transitions in a second, returning slowly under a ceiling, exactly as on
+   the screen. No region of the file exceeds six transitions in any second.
+3. A cut between clips becomes a crossfade whenever the screen would soften
+   it: the last frame before the cut dissolves into the incoming clip.
+4. With calm mode on, the export uses calm mode's limits: greyed at two
+   transitions, never more than one flash a second, and every cut a two-second
+   crossfade.
+
+After an export the dialog says what the limiter did, for example
+"Flashing check: the picture was greyed 3 times to stay under 3 flashes a
+second." or "Flashing check: nothing flashed past 3 flashes a second; the
+picture is as composed." A composition that does not flash is written exactly
+as it would be without the check. If the export cannot read its own frames,
+it writes nothing and says so in one line; a file is never written unchecked.
+
+The tests are
+[`test_browser_export_safety.py`](../../src/simvltanea/browser/test_browser_export_safety.py).
+
 ## What the tests prove
 
 On synthetic frames in Node, with a separate meter re-measuring every frame as
@@ -97,6 +126,16 @@ remembered; reduced motion turns calm mode on and `?calm=0` turns it off; the
 choice is kept; **C** turns calm mode on and off, bypassing filters and
 lengthening cuts; and a canvas flashing at 10 Hz on the page is greyed within a
 second.
+
+For exports, in headless Chromium on the staged Studio: three synthetic clips
+flashing at 6 Hz are exported, decoded from the file with FFmpeg and measured
+again by the same rule. No region exceeds six transitions in any second (three
+in calm mode), while the same export with the limiter switched off, a switch
+only the tests use, does exceed it, so the proof can fail. A composition that
+does not flash gives the same bytes with and without the limiter; a cut stays
+a cut in standard mode and becomes a crossfade in calm mode; the dialog
+reports what the limiter did; and a page whose frames cannot be read refuses
+to export.
 
 ## Limits
 

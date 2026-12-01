@@ -7,6 +7,9 @@ current record and refuses the same files with the same one-line reasons. The pa
 (``simvltanea/browser/test_browser_composition_parity.py``) feeds one table of files to both readers and
 requires identical records, canonical bytes and refusals.
 
+Version 2 (#238) adds ``clocking``, which the Studio checks in ``browser.clocking.js``
+(``normalizeClocking``, ``resolveClocks``); this module checks it the same way, with exact rationals.
+
 The Studio runs in JavaScript, so this reader reads JSON the way ``JSON.parse`` does (no ``NaN`` or
 ``Infinity``, one kind of number, so ``1.0`` is the whole number 1), measures the 64 KiB limit in
 UTF-16 code units as ``String.length`` does, and writes JSON the way ``JSON.stringify`` does, so the
@@ -26,13 +29,14 @@ from __future__ import annotations
 import json
 import math
 import re
+from fractions import Fraction
 import sys
 import unicodedata
 from json.scanner import py_make_scanner
 from types import MappingProxyType
 from typing import Any, Mapping
 
-COMPOSITION_VERSION = 1
+COMPOSITION_VERSION = 2
 COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/'
 COMPOSITION_FORMAT = f'{COMPOSITION_FORMAT_PREFIX}{COMPOSITION_VERSION}'
 COMPOSITION_FILE_MAX_UNITS = 64 * 1024
@@ -41,9 +45,11 @@ MAX_PANELS = 12
 SEED_MAX = 0xFFFFFFFF
 REFUSAL_PREFIX = 'This composition cannot be opened: '
 
-# Every field of a version 1 file, in canonical order (the order of the field table).
+# Every field of a current (version 2) file, in canonical order (the order of the field table). Version 1
+# has the same fields without `clocking`.
 COMPOSITION_KEYS = ('format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-                    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction')
+                    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking')
+COMPOSITION_V1_KEYS = tuple(key for key in COMPOSITION_KEYS if key != 'clocking')
 # The filter settings, in canonical order (the order of the settings table).
 FILTER_SETTING_KEYS = ('attackSeconds', 'curve', 'tail', 'gainDepth', 'lowpassDepth', 'brightnessDepth',
                        'saturationDepth', 'blurPx')
@@ -63,6 +69,20 @@ COMPOSITION_V1_LIMITS: Mapping[str, Any] = MappingProxyType({
                                          'saturationDepth': (0, 1), 'blurPx': (0, 2)}),
 })
 
+# Clocking (version 2): the settings in canonical order, their defaults and ranges as browser.clocking.js
+# fixes them. A range given three values excludes its upper bound.
+CLOCKING_MODES = ('off', 'free', 'sync')
+CLOCKING_KEYS = ('mode', 'master_rate', 'cycle_seconds', 'ratios', 'phases', 'drift')
+CLOCKING_DEFAULTS: Mapping[str, Any] = MappingProxyType({
+    'mode': 'off', 'master_rate': '1', 'cycle_seconds': '4', 'ratios': ('1',), 'phases': ('0',), 'drift': ('0',)})
+CLOCKING_LIMITS: Mapping[str, tuple] = MappingProxyType({
+    'master_rate': ('1/16', '8'), 'cycle_seconds': ('1/4', '3600'), 'ratios': ('1/16', '8'),
+    'phases': ('0', '1', 'open'), 'drift': ('-1/50', '1/50')})
+CLOCKING_LIST_MAX = 12
+CLOCKING_DENOMINATOR = 1000
+RATE_GRID = 1_000_000
+RATE_LOW, RATE_HIGH = '1/16', '8'
+
 _FORMAT = re.compile(r'simvltanea\.composition/([1-9][0-9]{0,5})')
 _MIX = re.compile(r'([sa])([0-9]{1,4}(?:\.[0-9]{1,4}){0,11})')
 # JavaScript's \s and String.prototype.trim: WhiteSpace and LineTerminator (Unicode Zs, not Python's isspace).
@@ -70,6 +90,7 @@ _JS_SPACE = '\t\n\v\f\r    -     　﻿'
 _CONTROL = re.compile('[\u0000-\u001f\u007f-\u009f  ]')
 _SPACE_RUN = re.compile(f'[{_JS_SPACE}]+')
 _TRIM = re.compile(f'\\A[{_JS_SPACE}]+|[{_JS_SPACE}]+\\Z')
+_RATIONAL = re.compile(r'-?[0-9]{1,12}(?:\.[0-9]{1,12})?(?:/[0-9]{1,12})?')
 _ARRAY_INDEX = re.compile(r'0|[1-9][0-9]*')
 _MAX_SAFE = 2 ** 53
 
@@ -266,6 +287,112 @@ def _muted(value: Any) -> bool:
     return all(1 <= item <= MAX_PANELS for item in value) and all(a < b for a, b in zip(value, value[1:]))
 
 
+# ---- Clocking (version 2) ----------------------------------------------------------------------------
+
+def _fraction_text(value: Fraction) -> str:
+    """``str(Fraction)``, as the Studio writes a rational: ``"3/2"``, ``"2"``, ``"-1/100"``."""
+    return str(value)
+
+
+def _parse_rational(text: str) -> Fraction:
+    """Text matching the rational pattern, read exactly (``"0.25"`` is 1/4); a zero denominator raises."""
+    whole, _, denominator = text.partition('/')
+    if '.' in whole:
+        negative = whole.startswith('-')
+        integer, fraction = whole.lstrip('-').split('.')
+        return Fraction(int(integer + fraction) * (-1 if negative else 1), 10 ** len(fraction))
+    if denominator and int(denominator) == 0:
+        raise ZeroDivisionError('division by zero')
+    return Fraction(int(whole), int(denominator) if denominator else 1)
+
+
+def canonical_rational(value: Any, low: str, high: str, open_high: bool = False) -> str | None:
+    """``canonicalRational``: a JSON number or text (``"3/2"``, ``"0.25"``, ``"-1/100"``) within
+    ``[low, high]`` (``high`` excluded when ``open_high``), denominator at most 1000, as canonical text; else
+    None. A number is read through its JavaScript text, so ``1e-7`` is refused as JavaScript refuses it."""
+    if isinstance(value, bool) or not (isinstance(value, str) or _is_number(value)):
+        return None
+    if _is_number(value) and not _is_finite(value):
+        return None
+    written = value if isinstance(value, str) else _number_text(_number(value))
+    if not _RATIONAL.fullmatch(written) or ('.' in written and '/' in written):
+        return None
+    try:
+        number = _parse_rational(written)
+    except ZeroDivisionError:
+        return None
+    low_value, high_value = Fraction(low), Fraction(high)
+    if (number.denominator > CLOCKING_DENOMINATOR or number < low_value or number > high_value
+            or (open_high and number == high_value)):
+        return None
+    return _fraction_text(number)
+
+
+def _canonical_list(value: Any, key: str) -> list[str] | str | None:
+    low, high, *rest = CLOCKING_LIMITS[key]
+    if key == 'phases' and value == 'even' and isinstance(value, str):
+        return 'even'
+    if not isinstance(value, list) or not 1 <= len(value) <= CLOCKING_LIST_MAX:
+        return None
+    out = [canonical_rational(item, low, high, bool(rest)) for item in value]
+    return None if None in out else out
+
+
+def _grid(value: Fraction, steps: int) -> Fraction:
+    """The value itself when its denominator is at most ``steps``, else rounded half up to ``1/steps``."""
+    if value.denominator <= steps:
+        return value
+    return Fraction(math.floor(Fraction(value.numerator * steps * 2 + value.denominator, value.denominator * 2)), steps)
+
+
+def clock_rates(clocking: Mapping[str, Any], panels: int) -> list[Fraction]:
+    """``resolveClocks``: each panel's rate, in panel order; a refusal naming the first panel whose rate
+    leaves the browser's range of 1/16 to 8."""
+    master = Fraction(clocking['master_rate'])
+    rates = []
+    for k in range(panels):
+        ratios, drift = clocking['ratios'], clocking['drift']
+        ratio = Fraction(ratios[k % len(ratios)])
+        change = Fraction(drift[k % len(drift)]) if clocking['mode'] == 'free' else Fraction(0)
+        rate = _grid(master * ratio * (1 + change), RATE_GRID)
+        if rate < Fraction(RATE_LOW) or rate > Fraction(RATE_HIGH):
+            _fail(f'panel {k + 1} would play at rate {_fraction_text(rate)}, outside {RATE_LOW} to {RATE_HIGH}')
+        rates.append(rate)
+    return rates
+
+
+def normalize_clocking(clocking: Any, panels: int = MAX_PANELS) -> dict | None:
+    """``normalizeClocking``: a composition's clocking as its full canonical record, or None when its mode is
+    off; a refusal otherwise. ``panels`` is the composition's panel count when ``mix`` names it."""
+    if not isinstance(clocking, dict):
+        _fail('the clocking must be a record')
+    unknown = sorted((key for key in clocking if key not in CLOCKING_KEYS), key=_utf16_order)
+    if unknown:
+        _fail('unknown clocking setting ' + ', '.join(_utf16_slice(_string_text(key), 40) for key in unknown))
+    mode = clocking.get('mode', CLOCKING_DEFAULTS['mode'])
+    if not isinstance(mode, str) or mode not in CLOCKING_MODES:
+        _fail('the clocking mode must be off, free or sync')
+    out: dict[str, Any] = {'mode': mode}
+    for key in CLOCKING_KEYS[1:]:
+        default = CLOCKING_DEFAULTS[key]
+        if key not in clocking:
+            out[key] = list(default) if isinstance(default, tuple) else default
+            continue
+        if isinstance(default, tuple):
+            value = _canonical_list(clocking[key], key)
+        else:
+            value = canonical_rational(clocking[key], *CLOCKING_LIMITS[key][:2])
+        if value is None:
+            _fail(f'the clocking setting {key} is out of range')
+        out[key] = value
+    if mode == 'sync' and any(value != '0' for value in out['drift']):
+        _fail('sync clocking cannot drift')
+    if mode == 'off':
+        return None
+    clock_rates(out, panels)
+    return out
+
+
 # ---- Readers ------------------------------------------------------------------------------------------
 
 def composition_version(record: Any) -> int:
@@ -284,9 +411,11 @@ def composition_version(record: Any) -> int:
     return version
 
 
-def _read_v1(record: dict, seed_optional: bool) -> dict:
-    """Version 1 (#186): omitted fields take the version 1 defaults; present ones must be exactly right."""
-    unknown = sorted((key for key in record if key not in COMPOSITION_KEYS), key=_utf16_order)
+def _read_fields(record: dict, keys: tuple[str, ...], seed_optional: bool) -> dict:
+    """The fields versions 1 and 2 share, read the version 1 way: omitted fields take the version 1 defaults,
+    present ones must be exactly right and fields outside ``keys`` are refused. The result is a current
+    record, unclocked."""
+    unknown = sorted((key for key in record if key not in keys), key=_utf16_order)
     if unknown:
         _fail('unknown field ' + ', '.join(_utf16_slice(_string_text(key), 40) for key in unknown))
     defaults = COMPOSITION_V1_DEFAULTS
@@ -294,7 +423,7 @@ def _read_v1(record: dict, seed_optional: bool) -> dict:
            'mix': defaults['mix'], 'builtin': defaults['builtin'], 'seconds': defaults['seconds'],
            'loop': defaults['loop'], 'evolve': defaults['evolve'], 'filters': defaults['filters'],
            'filter_settings': dict(defaults['filter_settings']), 'volume': defaults['volume'], 'muted_panels': [],
-           'interaction': defaults['interaction']}
+           'interaction': defaults['interaction'], 'clocking': None}
     if 'name' in record:
         if not isinstance(record['name'], str):
             _fail('the name must be text')
@@ -372,8 +501,23 @@ def _read_filter_settings_v1(settings: Any) -> dict:
     return {key: out[key] for key in FILTER_SETTING_KEYS}
 
 
-# Each version's reader; a version 2 adds its own and keeps this one, changed only to return its shape.
-_READERS = MappingProxyType({1: _read_v1})
+def _read_v1(record: dict, seed_optional: bool) -> dict:
+    """Version 1 (#186): the first file version. It has no clocking, so it reads as unclocked."""
+    return _read_fields(record, COMPOSITION_V1_KEYS, seed_optional)
+
+
+def _read_v2(record: dict, seed_optional: bool) -> dict:
+    """Version 2 (#238): version 1 and ``clocking``. An omitted clocking, ``null`` or mode off is ``None``.
+    Clocking is checked against the panel count when ``mix`` names it, else every count up to twelve."""
+    out = _read_fields(record, COMPOSITION_KEYS, seed_optional)
+    if record.get('clocking') is not None:
+        out['clocking'] = normalize_clocking(record['clocking'],
+                                             len(out['mix'].split('.')) if out['mix'] else MAX_PANELS)
+    return out
+
+
+# Each version's reader; a later version adds its own and keeps these, changed only to return its shape.
+_READERS = MappingProxyType({1: _read_v1, 2: _read_v2})
 
 
 def normalize_composition(record: Any, *, seed_optional: bool = False) -> dict:
@@ -409,17 +553,20 @@ def read_composition_bytes(data: bytes) -> dict:
 
 
 def composition_file(record: Any) -> str:
-    """The canonical file text: every field in table order (``interaction`` left out at 0), two-space
-    indentation and a final newline. The same record always gives the same text."""
+    """The canonical file text: every field in table order (``interaction`` left out at 0 and ``clocking``
+    when off), two-space indentation and a final newline. The same record always gives the same text."""
     current = normalize_composition(record)
     keys = [key for key in COMPOSITION_KEYS
-            if key != 'interaction' or current['interaction'] != COMPOSITION_V1_DEFAULTS['interaction']]
+            if (key != 'interaction' or current['interaction'] != COMPOSITION_V1_DEFAULTS['interaction'])
+            and (key != 'clocking' or current['clocking'] is not None)]
     return stringify({key: current[key] for key in keys}, 2) + '\n'
 
 
 __all__ = [
     'COMPOSITION_FILE_MAX_UNITS', 'COMPOSITION_FORMAT', 'COMPOSITION_FORMAT_PREFIX', 'COMPOSITION_KEYS',
-    'COMPOSITION_V1_DEFAULTS', 'COMPOSITION_V1_LIMITS', 'COMPOSITION_VERSION', 'CompositionFileError',
-    'FILTER_SETTING_KEYS', 'REFUSAL_PREFIX', 'composition_file', 'composition_name', 'composition_version',
-    'normalize_composition', 'parse_composition_file', 'read_composition_bytes', 'stringify',
+    'COMPOSITION_V1_DEFAULTS', 'COMPOSITION_V1_KEYS', 'COMPOSITION_V1_LIMITS', 'COMPOSITION_VERSION',
+    'CLOCKING_DEFAULTS', 'CLOCKING_KEYS', 'CLOCKING_LIMITS', 'CLOCKING_MODES', 'CompositionFileError',
+    'FILTER_SETTING_KEYS', 'REFUSAL_PREFIX', 'canonical_rational', 'clock_rates', 'composition_file',
+    'composition_name', 'composition_version', 'normalize_clocking', 'normalize_composition',
+    'parse_composition_file', 'read_composition_bytes', 'stringify',
 ]

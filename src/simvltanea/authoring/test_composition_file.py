@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from fractions import Fraction
 from pathlib import Path
 
 from simvltanea.authoring import composition_file as reader
@@ -21,19 +22,26 @@ DOC = ROOT / 'docs' / 'COMPOSITION_FORMAT.md'
 FIXTURES = ROOT / 'fixtures' / 'compositions'
 STARTING_POINTS = ROOT / 'examples' / 'starting-points'
 V1 = 'simvltanea.composition/1'
-TYPES = {'text': str, 'whole number': int, '`true` or `false`': bool, 'object': dict, 'list of whole numbers': list,
+CURRENT = reader.COMPOSITION_FORMAT
+TYPES = {'object or `null`': dict, 'text': str, 'whole number': int, '`true` or `false`': bool, 'object': dict, 'list of whole numbers': list,
          'number': (int, float)}
 
 
-def field_rows(doc: str) -> tuple[list[list[str]], list[list[str]]]:
-    """The rows of the version's field table and of the filter settings table, cell by cell."""
-    fields, settings = doc.split(f'## Fields (version {reader.COMPOSITION_VERSION})')[1].split('`filter_settings`:\n')
-    settings = settings.split('\n## ')[0]
+def table_rows(table: str) -> list[list[str]]:
+    return [[cell.strip() for cell in line.strip().strip('|').split('|')] for line in table.splitlines()
+            if line.startswith('| `')]
 
-    def rows(table: str) -> list[list[str]]:
-        return [[cell.strip() for cell in line.strip().strip('|').split('|')] for line in table.splitlines()
-                if line.startswith('| `')]
-    return rows(fields), rows(settings)
+
+def field_rows(doc: str) -> tuple[list[list[str]], list[list[str]]]:
+    """The rows of the current version's field table and of the filter settings table, cell by cell."""
+    fields, settings = doc.split(f'## Fields (version {reader.COMPOSITION_VERSION})')[1].split('`filter_settings`:\n')
+    settings = settings.split('\n#')[0]
+    return table_rows(fields), table_rows(settings)
+
+
+def clocking_rows(doc: str) -> list[list[str]]:
+    """The rows of the clocking settings table."""
+    return table_rows(doc.split('### `clocking`')[1].split('\n## ')[0])
 
 
 def refuse(test: unittest.TestCase, text_or_record, reason: str, *, record: bool = False):
@@ -61,7 +69,7 @@ class DocumentedFieldTests(unittest.TestCase):
 
     def test_every_documented_field_reads_its_type_and_documented_default(self):
         defaults = reader.COMPOSITION_V1_DEFAULTS
-        sparse = reader.normalize_composition({'format': V1, 'seed': 1})
+        sparse = reader.normalize_composition({'format': CURRENT, 'seed': 1})
         for name, kind, _meaning, _limits, default in (row[:5] for row in self.fields):
             key = name.strip('`')
             with self.subTest(field=key):
@@ -83,9 +91,9 @@ class DocumentedFieldTests(unittest.TestCase):
                     self.assertEqual(json.loads(word) if word in ('""', '[]', 'null', 'true', 'false') else word, value)
                 else:
                     self.assertEqual(int(literal[2]), value)
-                self.assertEqual(json.loads(json.dumps(defaults[key], default=dict)), json.loads(json.dumps(value)))
+                self.assertEqual(json.loads(json.dumps(defaults.get(key), default=dict)), json.loads(json.dumps(value)))
                 # The documented default, written out, reads as the same record.
-                self.assertEqual(reader.normalize_composition({'format': V1, 'seed': 1, key: value}), sparse)
+                self.assertEqual(reader.normalize_composition({'format': CURRENT, 'seed': 1, key: value}), sparse)
 
     def test_every_documented_filter_setting_has_the_documented_limits_and_default(self):
         for name, kind, _meaning, limits, default in (row[:5] for row in self.settings):
@@ -106,6 +114,31 @@ class DocumentedFieldTests(unittest.TestCase):
                     else:
                         refuse(self, record, f'the filter setting {key} is out of range', record=True)
 
+    def test_every_documented_clocking_setting_is_one_the_reader_handles(self):
+        rows = clocking_rows(self.doc)
+        self.assertEqual([row[0].strip('`') for row in rows], list(reader.CLOCKING_KEYS))
+        for name, _kind, _meaning, limits, default in (row[:5] for row in rows):
+            key = name.strip('`')
+            with self.subTest(setting=key):
+                expected = reader.CLOCKING_DEFAULTS[key]
+                written = json.dumps(list(expected)) if isinstance(expected, tuple) else expected
+                self.assertEqual(default, f'`{written}`'.replace('", "', '","'))
+                if key == 'mode':
+                    self.assertEqual(limits, ', '.join(f'`{mode}`' for mode in ('off', 'sync')) + ' or `free`')
+                    continue
+                low, high, *open_high = reader.CLOCKING_LIMITS[key]
+                self.assertTrue(limits.startswith(f'{low} to {high}'), limits)
+                self.assertEqual(bool(open_high), '1 not included' in limits)
+                # Each bound opens; just past it is refused.
+                below, above = Fraction(low) - Fraction(1, 1000), Fraction(high) + Fraction(1, 1000)
+                for value, opens in ((low, True), (high, not open_high), (str(below), False), (str(above), False)):
+                    clocking = {'mode': 'free', key: [value] if isinstance(expected, tuple) else value}
+                    record = {'format': CURRENT, 'seed': 1, 'mix': 's1', 'clocking': clocking}
+                    if opens:
+                        self.assertIsNotNone(reader.normalize_composition(record)['clocking'])
+                    else:
+                        refuse(self, record, f'the clocking setting {key} is out of range', record=True)
+
     def test_the_documented_whole_number_limits_are_the_readers(self):
         limits = {row[0].strip('`'): row[3] for row in self.fields}
         self.assertEqual(limits['seconds'], f"1 to {reader.COMPOSITION_V1_LIMITS['seconds']}")
@@ -122,12 +155,15 @@ class DocumentedFieldTests(unittest.TestCase):
 # One input per refusal the page lists, in the page's order.
 REFUSALS = [
     5, 'x' * 70000, '{', 'null', '{"format": "other/1"}', '{"format": "simvltanea.composition/0"}',
-    '{"format": "simvltanea.composition/2", "seed": 1}',
+    json.dumps({'format': f'simvltanea.composition/{reader.COMPOSITION_VERSION + 1}', 'seed': 1}),
     *(json.dumps({'format': V1, 'seed': 1, **fields}) for fields in (
         {'extra': 1}, {'name': 5}, {'name': 'a\nb'}, {'seed': None}, {'roll': 3}, {'mix': 's1.1'}, {'builtin': 1},
         {'evolve': 'no'}, {'filters': None}, {'seconds': 601}, {'loop': 'back'}, {'filter_settings': []},
         {'filter_settings': {'x': 1}}, {'filter_settings': {'tail': 0.51}}, {'volume': 101},
         {'muted_panels': [3, 1]}, {'mix': 's1.2', 'muted_panels': [3]}, {'interaction': 101})),
+    *(json.dumps({'format': CURRENT, 'seed': 1, 'clocking': clocking}) for clocking in (
+        [], {'mode': 'sync', 'x': 1}, {'mode': 'on'}, {'mode': 'sync', 'ratios': ['9']},
+        {'mode': 'sync', 'drift': ['1/100']}, {'mode': 'sync', 'master_rate': '8', 'ratios': ['1', '2']})),
 ]
 
 
@@ -146,7 +182,8 @@ class RefusalTests(unittest.TestCase):
 
     def test_version_is_read_before_any_field(self):
         self.assertEqual(reader.composition_version({'format': V1, 'anything': 'unread'}), 1)
-        for version in ('2', '10', '999999'):
+        self.assertEqual(reader.composition_version({'format': CURRENT}), reader.COMPOSITION_VERSION)
+        for version in (str(reader.COMPOSITION_VERSION + 1), '10', '999999'):
             refuse(self, {'format': f'simvltanea.composition/{version}', 'x': 1},
                    f'it was made by a newer Studio (simvltanea.composition/{version})', record=True)
         for version in ('0', '01', '1.0', '', '-1', '1234567', '1 '):
@@ -195,9 +232,42 @@ class FileTests(unittest.TestCase):
         self.assertEqual(text, reader.composition_file(sparse))
         self.assertEqual(reader.composition_file(reader.parse_composition_file(text)), text)
         self.assertTrue(text.endswith('}\n'))
-        self.assertEqual(list(json.loads(text)), [key for key in reader.COMPOSITION_KEYS if key != 'interaction'])
+        self.assertEqual(json.loads(text)['format'], CURRENT)
+        self.assertEqual(list(json.loads(text)), [key for key in reader.COMPOSITION_KEYS
+                                                  if key not in ('interaction', 'clocking')])
         listening = reader.composition_file({**sparse, 'interaction': 40})
         self.assertEqual(list(json.loads(listening))[-1], 'interaction')
+        clocked = reader.composition_file({**sparse, 'format': CURRENT, 'mix': 's1.2.3',
+                                           'clocking': {'mode': 'sync', 'ratios': [1.5, '2/1'], 'phases': 'even'}})
+        self.assertEqual(json.loads(clocked)['clocking'], {'mode': 'sync', 'master_rate': '1', 'cycle_seconds': '4',
+                                                           'ratios': ['3/2', '2'], 'phases': 'even', 'drift': ['0']})
+        # Clocking whose mode is off is no clocking, and the file leaves it out.
+        self.assertNotIn('clocking', json.loads(reader.composition_file({**sparse, 'format': CURRENT,
+                                                                         'clocking': {'mode': 'off'}})))
+
+    def test_clocking_rates_are_exact_and_checked_against_the_panel_count(self):
+        # A rate needing a denominator above one million is rounded to the nearest millionth; others stay exact.
+        clocking = {'mode': 'free', 'master_rate': '997/991', 'ratios': ['983/977'], 'drift': ['1/971']}
+        rate = reader.clock_rates(reader.normalize_clocking(clocking, 1), 1)[0]
+        exact = Fraction(997, 991) * Fraction(983, 977) * (1 + Fraction(1, 971))
+        self.assertGreater(exact.denominator, 1_000_000)
+        self.assertEqual(1_000_000 % rate.denominator, 0)
+        self.assertLessEqual(abs(rate - exact), Fraction(1, 2_000_000))
+        small = {'mode': 'free', 'master_rate': '7/3', 'ratios': ['999/1000'], 'drift': ['7/997']}
+        self.assertEqual(reader.clock_rates(reader.normalize_clocking(small, 1), 1)[0],
+                         Fraction(7, 3) * Fraction(999, 1000) * (1 + Fraction(7, 997)))
+        high = {'mode': 'sync', 'ratios': ['1', '1', '9']}
+        refuse(self, {'format': CURRENT, 'seed': 1, 'clocking': high}, 'the clocking setting ratios is out of range',
+               record=True)
+        fast = {'mode': 'sync', 'master_rate': '4', 'ratios': ['1', '1', '4']}
+        self.assertIsNotNone(reader.normalize_composition({'format': CURRENT, 'seed': 1, 'mix': 's1.2', 'clocking': fast}))
+        refuse(self, {'format': CURRENT, 'seed': 1, 'mix': 's1.2.3', 'clocking': fast},
+               'panel 3 would play at rate 16, outside 1/16 to 8', record=True)
+        refuse(self, {'format': CURRENT, 'seed': 1, 'clocking': fast}, 'panel 3 would play at rate 16, outside 1/16 to 8',
+               record=True)
+        # A version 1 file has no clocking field.
+        refuse(self, {'format': V1, 'seed': 1, 'clocking': {'mode': 'sync'}}, 'unknown field "clocking"', record=True)
+        self.assertIsNone(reader.normalize_composition({'format': V1, 'seed': 1})['clocking'])
 
     def test_files_written_by_earlier_studios_open_and_save_to_their_own_bytes(self):
         paths = sorted(FIXTURES.glob('*.simvltanea.json'))
@@ -210,7 +280,8 @@ class FileTests(unittest.TestCase):
                 again = reader.composition_file(record)
                 self.assertEqual(reader.parse_composition_file(again), record)
                 if 'sparse' not in path.name:
-                    self.assertEqual(again, text)
+                    # Saved again, a version 1 file is the same bytes as a version 2 file.
+                    self.assertEqual(again, text.replace(f'"{V1}"', f'"{CURRENT}"'))
         full = reader.parse_composition_file((FIXTURES / 'studio-186-full.simvltanea.json').read_text(encoding='utf-8'))
         self.assertEqual((full['name'], full['mix'], full['muted_panels'], full['filter_settings']['attackSeconds'],
                           full['interaction']), ('Night window', 's5.3.11', [1, 3], 2.5, 0))
@@ -223,7 +294,7 @@ class FileTests(unittest.TestCase):
             for item in json.loads((FIXTURES / name).read_text(encoding='utf-8'))['links']:
                 with self.subTest(link=item['link']):
                     self.assertEqual(reader.normalize_composition(item['record'], seed_optional=True),
-                                     {'interaction': 0, **item['record']})
+                                     {'interaction': 0, **item['record'], 'format': CURRENT, 'clocking': None})
 
     def test_bytes_are_read_as_open_file_reads_them(self):
         full = (FIXTURES / 'studio-186-full.simvltanea.json').read_bytes()
@@ -247,7 +318,8 @@ class FileTests(unittest.TestCase):
 class StartingPointTests(unittest.TestCase):
     def test_every_starting_point_is_checked_by_the_reader_and_written_in_its_canonical_form(self):
         files = starting_points.composition_files()
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), len(starting_points.STARTING_POINTS))
+        self.assertGreaterEqual(len(files), 11)
         for name, data in files.items():
             with self.subTest(point=name):
                 self.assertEqual(data, (STARTING_POINTS / name).read_bytes())

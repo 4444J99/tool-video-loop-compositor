@@ -8,17 +8,18 @@ how a file is checked when it opens, and how every earlier shape still opens.
 The Studio's reader and writer are in
 [`browser.studio.js`](../src/simvltanea/browser/browser.studio.js)
 (`compositionVersion`, `normalizeComposition`, `compositionFile`,
-`parseCompositionFile`). The tests are
+`parseCompositionFile`); the `clocking` field is checked by
+[`browser.clocking.js`](../src/simvltanea/browser/browser.clocking.js). The tests are
 [`test_browser_composition_format.py`](../src/simvltanea/browser/test_browser_composition_format.py).
 
 A second reader, in Python, is
 [`composition_file.py`](../src/simvltanea/authoring/composition_file.py)
-(`composition_version`, `normalize_composition`, `composition_file`,
-`parse_composition_file`, `read_composition_bytes`). It reads every version this
-page defines, applies the same checks and defaults in the same order, returns the
-same current record, writes the same canonical bytes and refuses the same files
-with the same messages. The release tooling and the starting-points generator use
-it. The parity test,
+(`composition_version`, `normalize_composition`, `normalize_clocking`,
+`composition_file`, `parse_composition_file`, `read_composition_bytes`). It reads
+every version this page defines, applies the same checks and defaults in the same
+order, returns the same current record, writes the same canonical bytes and
+refuses the same files with the same messages. The starting-points generator and
+the `composition check` command use it. The parity test,
 [`test_browser_composition_parity.py`](../src/simvltanea/browser/test_browser_composition_parity.py),
 feeds one table of files to both readers and requires identical answers: every
 example on this page, every earlier shape below, each starting point and a set of
@@ -41,11 +42,12 @@ line `FILE: This composition cannot be opened: …` with the reason below. It ex
 
 The `format` field names the format and its version:
 `simvltanea.composition/N`, where `N` is a whole number from 1. The current
-version is **1**.
+version is **2**.
 
 | Version | First written by | Shape |
 | --- | --- | --- |
-| 1 | The Studio at `7374e95` (#186, 1 December 2026) | This page |
+| 1 | The Studio at `7374e95` (#186, 1 December 2026) | Every field below except `clocking` |
+| 2 | The Studio that added clocking (#238, 1 December 2026) | This page |
 
 Rules:
 
@@ -60,14 +62,15 @@ Rules:
   follow the Studio's own defaults, so a later Studio with a new roll version or
   piece length never changes what an existing file plays.
 
-## Fields (version 1)
+## Fields (version 2)
 
 A file is one JSON object. Only `format` and `seed` are required. An omitted
-field takes the default below.
+field takes the default below. Version 1 has the same fields without `clocking`,
+with the same meanings and defaults.
 
 | Field | Type | Meaning | Limits | Default |
 | --- | --- | --- | --- | --- |
-| `format` | text | Format and version | Exactly `simvltanea.composition/1` | required |
+| `format` | text | Format and version | Exactly `simvltanea.composition/2` (or `/1` for a version 1 file) | required |
 | `name` | text | The composition's name | One line in Unicode NFC, at most 80 characters, no control characters, no leading, trailing or repeated spaces | `""` |
 | `seed` | whole number | The roll: family, panel count, loops and strips framing | 0 to 4294967295 | required |
 | `roll` | whole number | Which version of the roll the seed names | 1 or 2 | 2 |
@@ -81,6 +84,7 @@ field takes the default below.
 | `volume` | whole number | Master level | 0 to 100 | 70 |
 | `muted_panels` | list of whole numbers | Panels muted on their own, numbered from 1 | Distinct, ascending, 1 to 12, and within the panel count when `mix` names it | `[]` |
 | `interaction` | whole number | How strongly the panels listen to each other: a louder panel makes the others yield (#219) | 0 to 100 | 0 (off) |
+| `clocking` | object or `null` | Each panel's rate as a ratio of a master clock and where in its cycle it starts (#238); settings below | Only the keys below, every panel's rate from 1/16 to 8 | `null` (off) |
 
 `filter_settings`:
 
@@ -95,17 +99,44 @@ field takes the default below.
 | `saturationDepth` | number | Colour swell | 0 to 1 | 1 |
 | `blurPx` | number | Blur, in CSS pixels | 0 to 2 | 2 |
 
+### `clocking`
+
+The same model as play states' clocking section
+([Clocking](architecture/PLAY_MODES.md#clocking-tempo-relationships-between-loops)).
+A loop's cycle is `cycle_seconds × master_rate` seconds of its own clock. Its rate is
+`master_rate × ratio` in sync mode and `master_rate × ratio × (1 + drift)` in free
+mode, and its phase starts it `phase × cycle` seconds into that clock. Values are
+rationals written as text (`"3/2"`, `"0.25"`) or numbers, with a denominator of at
+most 1000; the Studio writes them as `"3/2"` or `"2"`. A list is read in panel
+order and repeats when shorter than the panel count, and holds 1 to 12 values. An
+omitted setting takes the default below. A rate that needs a denominator above one
+million is rounded to the nearest millionth.
+
+| Key | Type | Meaning | Limits | Default |
+| --- | --- | --- | --- | --- |
+| `mode` | text | `off`: no clocking (the file then leaves the field out); `sync`: exact ratios; `free`: ratios with drift | `off`, `sync` or `free` | `off` |
+| `master_rate` | rational | Rate of a loop whose ratio is 1 | 1/16 to 8 | `1` |
+| `cycle_seconds` | rational | The master cycle, in seconds | 1/4 to 3600 | `4` |
+| `ratios` | list of rationals | Cycles each panel completes per master cycle | 1/16 to 8 each | `["1"]` |
+| `phases` | list of rationals, or `even` | Where each panel starts in its cycle; `even` starts panel k of n at k/n | 0 to 1 each, 1 not included | `["0"]` |
+| `drift` | list of rationals | Free mode only: a small change of each panel's rate; sync refuses any drift but 0 | -1/50 to 1/50 each | `["0"]` |
+
+When `mix` names the panels, every panel's rate must lie from 1/16 to 8, the range a
+browser plays. Without `mix`, every panel count up to twelve must. The Studio does
+not offer play states' `seeded` phases and drift, or `drift_max`.
+
 The loops in `mix` are numbers in the Studio's own pool: the twelve built-in loops,
 or the deployed library's clips in id order. A file names no media, paths,
 digests or tags.
 
 ## Example
 
-A file the Studio wrote, with every field (`interaction` is left out at 0):
+A file the Studio wrote, with every field (`interaction` is left out at 0 and
+`clocking` when it is off):
 
 ```json
 {
-  "format": "simvltanea.composition/1",
+  "format": "simvltanea.composition/2",
   "name": "Night window",
   "seed": 4242,
   "roll": 2,
@@ -134,16 +165,25 @@ A file the Studio wrote, with every field (`interaction` is left out at 0):
 ```
 
 A file written by hand, which leaves out every optional field it does not
-change. It opens with the version 1 defaults:
+change. It opens with the defaults, and its clocking plays the three panels at
+one, one and a half and two times the master rate, a third of a cycle apart:
 
 ```json
-{"format": "simvltanea.composition/1", "seed": 9, "volume": 55, "interaction": 40}
+{"format": "simvltanea.composition/2", "seed": 9, "mix": "s3.7.1", "volume": 55, "interaction": 40,
+ "clocking": {"mode": "sync", "ratios": ["1", "3/2", "2"], "phases": "even"}}
+```
+
+A version 1 file still opens, as a version 2 record without clocking:
+
+```json
+{"format": "simvltanea.composition/1", "seed": 9, "volume": 55}
 ```
 
 ## Canonical bytes
 
 The Studio writes every field, in the order of the table above (except
-`interaction` at 0, which it leaves out so files from before #219 keep their bytes), as JSON with
+`interaction` at 0, which it leaves out so files from before #219 keep their bytes,
+and `clocking` when it is off), as JSON with
 two-space indentation and a final newline. `filter_settings` keys follow their
 table's order. The same composition always gives the same bytes, and a written
 file read and written again gives the same bytes. A hand-written file may leave
@@ -182,21 +222,28 @@ is refused. The page stays as it was and says why. Every message begins
 | the muted panels must be distinct panel numbers from 1 to 12, in ascending order. | |
 | a muted panel is beyond the panel count. | A muted panel past the panels `mix` names |
 | the interaction must be a whole number from 0 to 100. | |
+| the clocking must be a record. | |
+| unknown clocking setting "…". | |
+| the clocking mode must be off, free or sync. | |
+| the clocking setting … is out of range. | Also a list of more than 12 values |
+| sync clocking cannot drift. | A nonzero `drift` in sync mode |
+| panel … would play at rate …, outside 1/16 to 8. | Names the first such panel |
 
 ## Earlier shapes, and how they open
 
 Every shape an earlier Studio saved still opens. Each one has a fixture under
 [`fixtures/compositions/`](../fixtures/compositions) produced by the code that
 wrote it. The tests open each one, check that it means what it meant then, and
-save it again.
+save it again. Every shape reads as a version 2 record without clocking, and
+saving it again writes a version 2 file.
 
 | Shape | Written by | How it opens | Fixture |
 | --- | --- | --- | --- |
-| Version 1 file, every field | **Download file**, Studio `7374e95` (#186) onward | Version 1 reader; saving again gives the same bytes | `studio-186-minimal`, `studio-186-full`, `studio-186-authored` |
+| Version 1 file, every field | **Download file**, Studio `7374e95` (#186) onward | Version 1 reader; saving again gives the same bytes, except `/1` becomes `/2` | `studio-186-minimal`, `studio-186-full`, `studio-186-authored` |
 | Version 1 file with `interaction` | **Download file**, Studio `4f5b10a` (#219) onward | Version 1 reader; a file without it means 0 | `studio-219-interaction` |
 | Version 1 file, fields left out | By hand, as the #186 documentation allows | Version 1 reader with the version 1 defaults; saving again writes the canonical form | `studio-186-sparse` |
-| Starting points | `examples/starting-points/` (#197) | Version 1 reader; each file saves again to the same bytes | the files themselves |
-| Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of version 1 records | Each entry through the version 1 reader; an entry that fails is left out, never repaired | `studio-186-shelf.json` |
+| Starting points | `examples/starting-points/` (#197; version 2 since #238) | Version 2 reader; each file saves again to the same bytes | the files themselves |
+| Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of records (version 1 until #238, version 2 after) | Each entry through its version's reader; an entry that fails is left out, never repaired | `studio-186-shelf.json` |
 | A Studio address | Every Studio: the page's own link (`?seed=…&rv=…&mix=…`) | `compositionFromSearch`, then saved as a file | `studio-links.json`, `studio-219-links.json` |
 
 An address is how Studios before #186 kept a composition. It has its own history:
@@ -207,6 +254,9 @@ An address is how Studios before #186 kept a composition. It has its own history
   written by the Studio at `9c4edf4`, the oldest commit in this repository.
 - `vol`, `mute` and `name` arrived with #186.
 - `listen`, which carries `interaction`, arrived with #219.
+- `clock`, `cr`, `cycle`, `ratios`, `phases` and `drift`, which carry `clocking`,
+  arrived with #238. `clock` is `sync` or `free`; without it the others are ignored.
+  Lists are separated by commas.
 
 Parameters may come in any order, and values the page would ignore read as their
 defaults. The canonical link is described in
@@ -230,5 +280,7 @@ written through `createCompositionShelf(...).save`. Each link goes through
 `compositionFromSearch` and `compositionSearch`. The fixtures are kept byte for
 byte and must never be regenerated by a later Studio.
 
-Version 1 is the first file version, so no file needs converting yet. The
-version 1 reader is where the next version's conversion will go.
+The version 1 reader converts a version 1 file by returning it as a version 2
+record with no clocking: version 2 only added a field, so nothing else changes.
+A version 1 file that names `clocking` is refused as an unknown field, as a
+version 1 Studio refuses it.

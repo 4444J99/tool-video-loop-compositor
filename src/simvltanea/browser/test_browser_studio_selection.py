@@ -28,7 +28,9 @@ const oldB={name:'old-B-variant',sha256:'old-B'};
 const sourcePool=[{name:'A-bad'},{name:'new-B-variant',sha256:'new-B'},{name:'C-good',sha256:'C'}];
 let selection={family:'strips',loops:[0,1],retained:new Map([[1,oldB]])};
 const pool=()=>sourcePool,usingLibrary=()=>true,available=()=>2;
-const library={broken:new Set([0])},familyCounts=()=>({strips:[2]}),nearestCount=api.nearestCount;
+const library={broken:new Set([0]),items:sourcePool,failures:new Map([['A-bad',{kind:'network',detail:'HTTP 404'}]])};
+let notice='';const toast=text=>{notice=text},clipFailureNotice=api.clipFailureNotice;
+const familyCounts=()=>({strips:[2]}),nearestCount=api.nearestCount;
 const moreLoops=(used,count)=>sourcePool.map((_,i)=>i).filter(i=>!used.includes(i)&&!library.broken.has(i)).slice(0,count);
 const launch=()=>{throw Error('unexpected launch')},fallbackToGenerated=()=>{throw Error('unexpected fallback')};
 let captured;const edited=()=>{captured=selectedItems()};
@@ -37,6 +39,7 @@ repairSelection();
 assert.deepEqual(selection.loops,[1,2]);assert.equal(captured[0],oldB);
 assert.equal(captured[1],sourcePool[2]);assert.deepEqual([...selection.retained.keys()],[0]);
 assert.equal(sourcePool[1].sha256,'new-B','repair must not overwrite the current library asset');
+assert.equal(notice,'A clip could not be loaded (HTTP 404) and was skipped. Another plays in its place.');
 `);run(api,assert);console.log('complete');
 ''')
 

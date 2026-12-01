@@ -42,6 +42,7 @@ COVERED = {
     "independent_loop_compositor proxy",
     "tools.media.import_folder",
     "tools.media.export_photos_album",
+    "tools.verification.windows_check",
 }
 PROJECT_PACKAGES = {"independent_loop_compositor", "simvltanea", "tools"}
 SPACED = "cross platform café "
@@ -306,6 +307,23 @@ class CommandPathTests(WorkspaceTestCase):
                 self.assertEqual(document["input_dir"], f"staged {index}")
                 for clip in document["clips"]:
                     self.assertTrue((Path(project).parent / clip["path"]).is_file(), clip)
+
+    def test_windows_check_verifies_a_receipt_in_every_spelling(self):
+        from tools.verification import windows_check
+        commit = retry.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True,
+                           encoding="utf-8", timeout=60).stdout.strip()
+        body = {"schema": windows_check.SCHEMA, "commit": commit, "tree_clean": True,
+                "os": {"system": "Windows", "release": "11", "version": "10.0.26100", "machine": "AMD64"},
+                "checks": {check.id: {"result": "passed"} for check in windows_check.CHECKS}, "passed": True}
+        receipt = self.workspace / "receipts café" / "receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(windows_check.render(windows_check.make_receipt(body, {"total": 1.0})), encoding="utf-8")
+        for spelling in spellings(receipt):
+            with self.subTest(spelling=spelling):
+                result = run_module("tools.verification.windows_check", "--verify-receipt", spelling)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(result.stdout.startswith("receipt ok: 3 of 3 checks passed on Windows 11"),
+                                result.stdout)
 
     def test_photos_export_refuses_any_root_spelling_without_macos(self):
         # A child process hides fcntl, as on Windows, then calls the documented entry point.

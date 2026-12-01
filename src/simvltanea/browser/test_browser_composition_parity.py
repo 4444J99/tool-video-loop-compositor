@@ -26,15 +26,17 @@ from simvltanea.authoring import composition_file as reader
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 STUDIO = HERE / 'browser.studio.js'
+CLOCKING = HERE / 'browser.clocking.js'
 FIXTURES = ROOT / 'fixtures' / 'compositions'
 STARTING_POINTS = ROOT / 'examples' / 'starting-points'
 DOCS = (ROOT / 'docs' / 'COMPOSITION_FORMAT.md', ROOT / 'docs' / 'authoring' / 'STUDIO_COMPOSITIONS.md')
 V1 = 'simvltanea.composition/1'
+V2 = 'simvltanea.composition/2'
 
 # The Studio's side: every case through parseCompositionFile (or normalizeComposition for a record read
 # from a link), the record as JSON.stringify writes it and the canonical bytes of compositionFile.
 NODE_SCRIPT = r'''
-const S = require(process.argv[1]);
+const S = require(process.argv[1]), C = require(process.argv[2]);
 let input = '';
 process.stdin.on('data', chunk => { input += chunk; }).on('end', async () => {
   const cases = JSON.parse(input), out = [];
@@ -55,7 +57,9 @@ process.stdin.on('data', chunk => { input += chunk; }).on('end', async () => {
     }
   }
   process.stdout.write(JSON.stringify({cases: out, defaults: S.COMPOSITION_V1_DEFAULTS, limits: S.COMPOSITION_V1_LIMITS,
-    version: S.COMPOSITION_VERSION, format: S.COMPOSITION_FORMAT}));
+    version: S.COMPOSITION_VERSION, format: S.COMPOSITION_FORMAT,
+    clocking: {modes: C.MODES, keys: C.KEYS, defaults: C.DEFAULTS, limits: C.LIMITS, low: C.RATE_LOW, high: C.RATE_HIGH,
+      list_max: C.LIST_MAX}}));
 });
 '''
 
@@ -77,6 +81,10 @@ def python_answer(kind: str, value) -> dict:
 
 def record_text(**fields) -> str:
     return json.dumps({'format': V1, 'seed': 1, **fields})
+
+
+def clocked(clocking, **fields) -> str:
+    return json.dumps({'format': V2, 'seed': 1, **fields, 'clocking': clocking})
 
 
 def raw_text(**fields) -> str:
@@ -214,6 +222,64 @@ def malformed() -> list[tuple[str, str, object]]:
         record_text(muted_panels=[3, 1], interaction=101, filter_settings=[]),
         json.dumps({'format': V1, 'seed': None, 'extra': 1, 'name': 5}),
     ]
+    # Version 2: clocking, and a version 1 file that names it.
+    texts += [
+        record_text(clocking=None), record_text(clocking={'mode': 'sync'}), clocked(None), clocked({}),
+        *(clocked(value) for value in (
+            [], 'sync', 5, True, {'mode': 'off'}, {'mode': 'sync'}, {'mode': 'free'}, {'mode': 'Sync'}, {'mode': None},
+            {'mode': 1}, {'extra': 1}, {'mode': 'sync', 'b': 1, 'a': 1}, {'mode': 'sync', 'k' * 50: 1},
+            {'mode': 'sync', '__proto__': 1}, {'mode': 'sync', 'toString': 1},
+            {'mode': 'off', 'master_rate': 'x'}, {'mode': 'off', 'ratios': ['1', '2', '3']},
+            {'mode': 'off', 'drift': ['1/100']}, {'mode': 'sync', 'drift': ['1/100']}, {'mode': 'sync', 'drift': ['0', '0/5']},
+            {'mode': 'free', 'drift': ['1/100', '-1/50']}, {'mode': 'free', 'drift': ['1/49']},
+            {'mode': 'free', 'drift': ['0.02']}, {'mode': 'free', 'drift': [-0.02, 0.01]},
+            {'mode': 'sync', 'master_rate': '3/2'}, {'mode': 'sync', 'master_rate': 1.5}, {'mode': 'sync', 'master_rate': 2},
+            {'mode': 'sync', 'master_rate': '1/16'}, {'mode': 'sync', 'master_rate': '1/17'}, {'mode': 'sync', 'master_rate': '8'},
+            {'mode': 'sync', 'master_rate': '8.001'}, {'mode': 'sync', 'master_rate': '0.0625'},
+            {'mode': 'sync', 'master_rate': '2/1'}, {'mode': 'sync', 'master_rate': '4/2'}, {'mode': 'sync', 'master_rate': '1/0'},
+            {'mode': 'sync', 'master_rate': '1.5/2'}, {'mode': 'sync', 'master_rate': '1/1001'},
+            {'mode': 'sync', 'master_rate': '1001/1001'}, {'mode': 'sync', 'master_rate': '0.0001'},
+            {'mode': 'sync', 'master_rate': '+1'}, {'mode': 'sync', 'master_rate': ' 1'}, {'mode': 'sync', 'master_rate': '1\n'},
+            {'mode': 'sync', 'master_rate': '1e0'}, {'mode': 'sync', 'master_rate': True}, {'mode': 'sync', 'master_rate': None},
+            {'mode': 'sync', 'master_rate': ['1']}, {'mode': 'sync', 'master_rate': '1234567890123'},
+            {'mode': 'sync', 'master_rate': '\u0661'}, {'mode': 'sync', 'master_rate': 1e-7},
+            {'mode': 'sync', 'cycle_seconds': '67/12'}, {'mode': 'sync', 'cycle_seconds': '1/4'},
+            {'mode': 'sync', 'cycle_seconds': '1/5'}, {'mode': 'sync', 'cycle_seconds': 3600}, {'mode': 'sync', 'cycle_seconds': 3601},
+            {'mode': 'sync', 'cycle_seconds': '0.25'}, {'mode': 'sync', 'cycle_seconds': '-4'},
+            {'mode': 'sync', 'ratios': ['3/2', '2']}, {'mode': 'sync', 'ratios': []}, {'mode': 'sync', 'ratios': '1'},
+            {'mode': 'sync', 'ratios': ['1'] * 12}, {'mode': 'sync', 'ratios': ['1'] * 13}, {'mode': 'sync', 'ratios': [1, '2', 0.5]},
+            {'mode': 'sync', 'ratios': ['1', None]}, {'mode': 'sync', 'ratios': ['1/32']}, {'mode': 'sync', 'ratios': ['9']},
+            {'mode': 'sync', 'ratios': ['8'], 'master_rate': '2'}, {'mode': 'sync', 'ratios': ['1', '8'], 'master_rate': '2'},
+            {'mode': 'sync', 'ratios': ['1/16'], 'master_rate': '1/16'},
+            {'mode': 'free', 'ratios': ['8'], 'drift': ['1/50']}, {'mode': 'free', 'ratios': ['1/16'], 'drift': ['-1/50']},
+            {'mode': 'free', 'ratios': ['1', '1/16'], 'drift': ['0', '-1/1000']},
+            {'mode': 'free', 'master_rate': '7/3', 'ratios': ['999/1000'], 'drift': ['7/997']},
+            {'mode': 'free', 'master_rate': '1/3', 'ratios': ['1/7'], 'drift': ['-1/999']},
+            # Rates that need rounding to the nearest millionth: in range, and out of it (the message names it).
+            {'mode': 'free', 'master_rate': '997/991', 'ratios': ['983/977'], 'drift': ['1/971']},
+            {'mode': 'free', 'master_rate': '991/124', 'ratios': ['983/977'], 'drift': ['1/971']},
+            {'mode': 'free', 'master_rate': '1/16', 'ratios': ['977/983'], 'drift': ['-1/971']},
+            {'mode': 'sync', 'phases': 'even'}, {'mode': 'sync', 'phases': 'Even'}, {'mode': 'sync', 'phases': ['0.25', '1/2']},
+            {'mode': 'sync', 'phases': ['1']}, {'mode': 'sync', 'phases': ['999/1000']}, {'mode': 'sync', 'phases': [-0.0]},
+            {'mode': 'sync', 'phases': ['-1/2']}, {'mode': 'sync', 'phases': []}, {'mode': 'sync', 'phases': 0},
+            {'mode': 'sync', 'master_rate': 'x', 'ratios': []}, {'mode': 'x', 'master_rate': 'x'},
+            {'mode': 'sync', 'master_rate': '2', 'cycle_seconds': '3/2', 'ratios': ['3/2', '1', '1/2', '1/4'],
+             'phases': 'even', 'drift': ['0']})),
+        clocked({'mode': 'sync', 'ratios': ['8'], 'master_rate': '2'}, mix='s1'),
+        clocked({'mode': 'sync', 'ratios': ['1', '1', '9']}, mix='s1.2'),
+        clocked({'mode': 'sync', 'ratios': ['1', '1', '9']}, mix='s1.2.3'),
+        clocked({'mode': 'sync', 'ratios': ['1', '1/32']}, mix='s1'),
+        clocked({'mode': 'sync'}, volume=101), clocked({'mode': 'x'}, mix='s1.1'),
+        json.dumps({'format': V2, 'seed': 1, 'clocking': {'mode': 'sync', 'cycle_seconds': '67/12', 'phases': 'even'},
+                    'interaction': 40, 'mix': 's59.92.105.139', 'name': 'Canon'}, ensure_ascii=False),
+        '{"format": "simvltanea.composition/2", "seed": 1, "clocking": {"mode": "sync", "master_rate": 1.50}}',
+        '{"format": "simvltanea.composition/2", "seed": 1, "clocking": {"mode": "sync", "master_rate": 2.0}}',
+        '{"format": "simvltanea.composition/2", "seed": 1, "clocking": {"mode": "sync", "master_rate": 1e0}}',
+        '{"format": "simvltanea.composition/2", "seed": 1, "clocking": {"mode": "sync", "master_rate": 1E-1}}',
+        '{"format": "simvltanea.composition/2", "seed": 1, "clocking": {"mode": "sync", "ratios": [1.0, 2.50]}}',
+    ]
+    # Every version 1 case again as a version 2 file: the fields they share are read the same way.
+    texts += [text.replace(f'"{V1}"', f'"{V2}"') for text in list(texts) if f'"{V1}"' in text]
     cases = [(f'malformed {index}', 'text', text) for index, text in enumerate(texts)]
     # A value that is not text at all.
     cases += [('not text: number', 'text', 5), ('not text: null', 'text', None), ('not text: list', 'text', ['{}'])]
@@ -247,7 +313,7 @@ def table() -> list[tuple[str, str, object]]:
 
 def studio_answers(cases):
     payload = json.dumps([{'kind': kind, 'value': value} for _, kind, value in cases])
-    completed = retry.run(['node', '-e', NODE_SCRIPT, str(STUDIO)], input=payload, capture_output=True, text=True,
+    completed = retry.run(['node', '-e', NODE_SCRIPT, str(STUDIO), str(CLOCKING)], input=payload, capture_output=True, text=True,
                           timeout=300)
     if completed.returncode:
         raise AssertionError(completed.stderr)
@@ -270,11 +336,12 @@ class ReaderParityTests(unittest.TestCase):
         answers = self.studio['cases']
         by_name = {name: answer for (name, _, _), answer in zip(self.cases, answers)}
         # Every documented example opens; every starting point and earlier file opens and saves to its own bytes.
-        examples = [name for name, _ in doc_examples()]
-        self.assertGreaterEqual(len(examples), 3)
+        # A fragment (a single field shown on its own) is in the table too; a whole record must open.
+        examples = [name for name, block in doc_examples() if block.startswith('{')]
+        self.assertGreaterEqual(len(examples), 4)
         self.assertTrue(all(by_name[name]['ok'] for name in examples), examples)
         points = sorted(STARTING_POINTS.glob('*.simvltanea.json'))
-        self.assertEqual(len(points), 10)
+        self.assertGreaterEqual(len(points), 11)
         for path in points:
             self.assertEqual(by_name[path.name]['file'], path.read_text(encoding='utf-8'))
         for path in sorted(FIXTURES.glob('*.simvltanea.json')):
@@ -286,8 +353,11 @@ class ReaderParityTests(unittest.TestCase):
         for reason in listed:
             pattern = re.compile('^' + re.escape(reader.REFUSAL_PREFIX + reason).replace(re.escape('…'), '.+') + '$')
             self.assertTrue(any(pattern.match(message) for message in messages), reason)
-        self.assertGreater(sum(answer['ok'] for answer in answers), 60)
-        self.assertGreater(sum(not answer['ok'] for answer in answers), 150)
+        self.assertGreater(sum(answer['ok'] for answer in answers), 150)
+        self.assertGreater(sum(not answer['ok'] for answer in answers), 400)
+        # Version 2 is in the table: clocked files that open, and version 1 files that name clocking, refused.
+        self.assertTrue(any(answer['ok'] and '"clocking":{' in answer['record'] for answer in answers))
+        self.assertIn(reader.REFUSAL_PREFIX + 'unknown field "clocking".', messages)
 
     def test_the_constants_are_the_studios(self):
         self.assertEqual(self.studio['version'], reader.COMPOSITION_VERSION)
@@ -299,6 +369,13 @@ class ReaderParityTests(unittest.TestCase):
         self.assertEqual(limits['interaction'], reader.COMPOSITION_V1_LIMITS['interaction'])
         self.assertEqual({key: list(value) for key, value in reader.COMPOSITION_V1_LIMITS['filter_settings'].items()},
                          limits['filter_settings'])
+        clocking = self.studio['clocking']
+        self.assertEqual(clocking['modes'], list(reader.CLOCKING_MODES))
+        self.assertEqual(clocking['keys'], list(reader.CLOCKING_KEYS))
+        self.assertEqual(clocking['defaults'], json.loads(json.dumps(reader.CLOCKING_DEFAULTS, default=dict)))
+        self.assertEqual(clocking['limits'], {key: list(value) for key, value in reader.CLOCKING_LIMITS.items()})
+        self.assertEqual((clocking['low'], clocking['high'], clocking['list_max']),
+                         (reader.RATE_LOW, reader.RATE_HIGH, reader.CLOCKING_LIST_MAX))
 
 
 if __name__ == '__main__':

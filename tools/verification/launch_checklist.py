@@ -432,9 +432,11 @@ GROUPS: tuple[Group, ...] = (
             proofs=(
                 "tests/test_macos_app.py::SwiftLimitsMatchThePythonStager",
                 "tests/test_macos_app.py::SwiftLibraryPassesPythonChecks",
+                "tests/test_macos_release.py::ReleaseScriptDryRun",
             ),
             guides=("tools/mac-app/README.md",),
-            commands=("cd tools/mac-app && swift run --build-system native simv-tests",),
+            commands=("cd tools/mac-app && swift run --build-system native simv-tests",
+                      "SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh"),
             owner="Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks "
                   "play in its web view; then decide on Developer ID signing and notarisation.",
         ),
@@ -446,7 +448,9 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
                       "into `.github/workflows/ci.yml`. The automation token cannot write workflow files."),
     ("Mac app on real Photos", "Run `simv-tests`, open the app, grant Photos access, import four clips and watch "
                                "them play with sound. No window has been observed with real Photos access."),
-    ("Signing", "Developer ID signing and notarisation of the Mac app need the owner's Apple account."),
+    ("Signing", "Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run "
+                "`SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` "
+                "([Mac app](../tools/mac-app/README.md#release-signing-and-notarisation))."),
     ("Physical iPhone", "Play the Studio on an iPhone and record it in "
                         "[WebKit verification](authoring/WEBKIT_VERIFICATION.md); this is all that keeps #89 "
                         "open."),

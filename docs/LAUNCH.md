@@ -394,8 +394,10 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Proof:**
   - `tests/test_macos_app.py::SwiftLimitsMatchThePythonStager`
   - `tests/test_macos_app.py::SwiftLibraryPassesPythonChecks`
+  - `tests/test_macos_release.py::ReleaseScriptDryRun`
 - **Run it:**
   - `cd tools/mac-app && swift run --build-system native simv-tests`
+  - `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh`
 - **Only the owner:** Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks play in its web view; then decide on Developer ID signing and notarisation.
 
 ## What only the owner can do
@@ -404,7 +406,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | --- | --- |
 | Windows in CI | Paste the `windows-2025` job from [Windows and macOS](authoring/WINDOWS_AND_MAC.md#windows-job) into `.github/workflows/ci.yml`. The automation token cannot write workflow files. |
 | Mac app on real Photos | Run `simv-tests`, open the app, grant Photos access, import four clips and watch them play with sound. No window has been observed with real Photos access. |
-| Signing | Developer ID signing and notarisation of the Mac app need the owner's Apple account. |
+| Signing | Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` ([Mac app](../tools/mac-app/README.md#release-signing-and-notarisation)). |
 | Physical iPhone | Play the Studio on an iPhone and record it in [WebKit verification](authoring/WEBKIT_VERIFICATION.md); this is all that keeps #89 open. |
 | The album | Resume the Live Photos export (paused at 897 clips), run the tagger with `--confirm-upload` and the owner's API key, and read `tag_coverage` until nothing is untagged. |
 | Listening | An audible review of four panels of real footage, including clipping. |

@@ -1224,6 +1224,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
     families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
     fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'),
+    welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     library: $('#library-open'), libraryDialog: $('#library'),
     safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
@@ -1338,7 +1339,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     idleTimer = setTimeout(() => {
       const active = document.activeElement;
       const focused = active && active !== document.body && (ui.bar.contains(active) || ui.corner.contains(active));
-      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !hold) studio.classList.add('idle');
+      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !hold && ui.welcome.hidden) studio.classList.add('idle');
     }, IDLE_MS);
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
@@ -1365,6 +1366,43 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // A click with no pointer (detail 0) is Enter or Space on the focused button.
   ui.help.addEventListener('click', event => setAbout(ui.about.hidden, event.detail === 0));
   ui.about.addEventListener('click', () => setAbout(false));
+
+  /* First visit: one line saying what this is, the controls that matter, and a way to the visitor's own
+   * videos. It sits over the already-playing field and keeps the controls from fading until the visitor
+   * acts: its buttons, Esc, a press anywhere else, a control key or adding files dismiss it, and a
+   * dismissal is remembered on this device (?welcome=1 shows it again). Storage that is unavailable
+   * only means the card shows on every visit. */
+  const WELCOME_KEY = 'simvltanea.welcome';
+  const welcomeSeen = () => { try { return root.localStorage.getItem(WELCOME_KEY) === 'seen'; } catch (error) { return false; } };
+  ui.welcome.hidden = welcomeSeen() && new URLSearchParams(search).get('welcome') !== '1';
+  // .welcoming hides the central play button the card would cover; .noticed means the flashing notice shares
+  // the first-screen column, so short screens drop the card's key list to keep both clear of the control bar.
+  function renderFirstScreen() {
+    studio.classList.toggle('welcoming', !ui.welcome.hidden);
+    studio.classList.toggle('noticed', Boolean(ui.safety && !ui.safety.hidden));
+  }
+  renderFirstScreen();
+  function dismissWelcome(focusTarget = ui.play) {
+    if (ui.welcome.hidden) return;
+    const inside = ui.welcome.contains(document.activeElement);
+    ui.welcome.hidden = true;
+    renderFirstScreen();
+    try { root.localStorage.setItem(WELCOME_KEY, 'seen'); } catch (error) { /* remembered for this page only */ }
+    if (inside) focusTarget.focus();
+    wake();
+  }
+  ui.welcomeClose.addEventListener('click', () => dismissWelcome());
+  ui.welcomeOwn.addEventListener('click', () => { dismissWelcome(ui.add); ui.files.click(); });
+  // Registered before the first-gesture handler, which may stop a first Space from reaching later listeners.
+  window.addEventListener('pointerdown', event => {
+    if (!ui.welcome.contains(event.target)) dismissWelcome();
+  }, true);
+  const WELCOME_KEEPS = new Set(['Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Escape', '?']);
+  window.addEventListener('keydown', event => {
+    if (ui.welcome.hidden || WELCOME_KEEPS.has(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target.closest && event.target.closest('#welcome, #about, #filter-settings')) return;
+    dismissWelcome();
+  }, true);
 
   // ---- Sound: gated until the first gesture, then each loop's own audio -----------
 
@@ -2355,6 +2393,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let admissions = Promise.resolve();
   async function addFiles(list) {
     const files = Array.from(list || []);
+    if (files.length) dismissWelcome(ui.add);
     const layouts = files.filter(file => /\.json$/i.test(file.name || '') || file.type === 'application/json');
     const videos = files.filter(file => !layouts.includes(file));
     for (const file of layouts) {
@@ -3288,6 +3327,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
   ui.play.addEventListener('click', togglePlay);
   ui.start.addEventListener('click', togglePlay);
+  // The welcome's main button: whatever state the field is in, it ends up playing with sound.
+  ui.welcomePlay.addEventListener('click', () => {
+    if (hold || paused) togglePlay();
+    unlock();
+    if (sound.muted) { sound.muted = false; renderSound(); applyVolume(); }
+    dismissWelcome();
+  });
 
   // Every first gesture turns the sound on; the page itself never needs one to play.
   const firstGesture = event => {
@@ -3477,6 +3523,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const inControl = event.target.closest && event.target.closest(INTERACTIVE);
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     if (key === 'Escape' && !ui.about.hidden) { setAbout(false); return; }
+    if (key === 'Escape' && !ui.welcome.hidden) { dismissWelcome(); return; }
     if (event.code === 'Space') {
       if (inControl) return;
       event.preventDefault();
@@ -3740,9 +3787,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     storeChoice(SAFETY_NOTICE_KEY, 'seen');
     const inside = ui.safety.contains(document.activeElement);
     ui.safety.hidden = true;
+    renderFirstScreen();
     if (inside) ui.help.focus();
   });
   if (ui.safety) ui.safety.hidden = storedChoice(SAFETY_NOTICE_KEY) === 'seen';
+  renderFirstScreen();
   // With no choice made here, calm mode follows the system setting as it changes.
   reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });
   renderSafety();
@@ -3769,6 +3818,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       keyboard: studio.dataset.keyboard === 'true',
+      welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
       calm, safety: guard ? guard.state() : null, safetyNotice: Boolean(ui.safety && !ui.safety.hidden),

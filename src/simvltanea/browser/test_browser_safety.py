@@ -8,6 +8,11 @@ every second (one in calm mode); still and slow pictures must never be touched. 
 then driven in headless Chrome: the warning and the calm-mode switch are on the first screen, the
 system's reduced-motion setting turns calm mode on, the choice is kept, and a real flashing canvas on
 the page is measured and greyed within a second.
+
+Red flashes (WCAG 2.2's saturated-red rule) are measured the same way on coloured frames: a red and
+grey alternation at constant luminance is counted as red flashing and missed by the luminance rule
+alone, reds below the chromaticity bounds and steady reds are not counted, and a saturated red canvas
+flashing on the page is held to three flashes a second.
 """
 from __future__ import annotations
 
@@ -33,6 +38,42 @@ function frame(scene, t) {
   return rgba;
 }
 const square = hz => t => Math.floor(t * hz * 2 / 1000) % 2;
+// Coloured frames: paint(t, x, y) gives one [r, g, b] in 0..255 sRGB.
+function colourFrame(paint, t) {
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const [r, g, b] = paint(t, x, y), at = (y * W + x) * 4;
+    rgba[at] = r; rgba[at + 1] = g; rgba[at + 2] = b; rgba[at + 3] = 255;
+  }
+  return rgba;
+}
+// The grey whose relative luminance is closest to pure red's (0.2126).
+const RED_GREY = (() => { let best = 0; for (let v = 0; v < 256; v++)
+  if (Math.abs(S.relativeLuminance(v / 255, v / 255, v / 255) - .2126) <
+      Math.abs(S.relativeLuminance(best / 255, best / 255, best / 255) - .2126)) best = v; return best; })();
+const alternate = (hz, a, b) => t => (square(hz)(t) ? a : b);
+const COLOURS = {
+  redGrey4: alternate(4, [255, 0, 0], [RED_GREY, RED_GREY, RED_GREY]),
+  redGrey10: alternate(10, [255, 0, 0], [RED_GREY, RED_GREY, RED_GREY]),
+  redBlack4: alternate(4, [255, 0, 0], [0, 0, 0]),
+  redGreen6: (t, x) => (x < W / 2 ? (square(6)(t) ? [255, 0, 0] : [0, 90, 0]) : [0, 0, 0]),
+  // R / (R + G + B) 0.73 on linear light: a pink that is not saturated red.
+  pinkGrey4: alternate(4, [255, 120, 120], [161, 161, 161]),
+  // Both saturated red, but less than 0.2 apart in u'v'.
+  redRed4: alternate(4, [255, 0, 0], [255, 30, 30]),
+  steadyRed: () => [255, 0, 0],
+  redFadeIn: t => [Math.min(255, Math.round(t / 3000 * 255)), 0, 0],
+};
+// Measure a coloured scene unlimited: the most luminance and red transitions in any second.
+function measuredColour(name, ms = 3000, fps = 60) {
+  const meter = new S.FlashMeter(); let luminance = 0, red = 0;
+  for (let i = 0; i * 1000 / fps < ms; i++) {
+    const t = i * 1000 / fps;
+    meter.push(t, S.cellColour(colourFrame(COLOURS[name], t), W, H));
+    luminance = Math.max(luminance, meter.transitions()); red = Math.max(red, meter.redTransitions());
+  }
+  return {luminance, red};
+}
 // A deterministic generator (mulberry32) for the noise scenes.
 function random(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let r = Math.imul(seed ^ seed >>> 15, 1 | seed);
   r = r + Math.imul(r ^ r >>> 7, 61 | r) ^ r; return ((r ^ r >>> 14) >>> 0) / 4294967296; }; }
@@ -60,16 +101,16 @@ const SCENES = {
 // Run a scene through a limiter, re-measuring the frames as drawn with an independent meter.
 function limited(name, {calm = false, ms = 6000, fps = 60} = {}) {
   const limiter = new S.FlashLimiter({calm}), meter = new S.FlashMeter();
-  let worst = 0, least = 1, clampedAt = null; const trace = [];
+  let worst = 0, worstRed = 0, least = 1, clampedAt = null; const trace = [];
   for (let i = 0; i * 1000 / fps < ms; i++) {
-    const t = i * 1000 / fps, raw = frame(SCENES[name], t);
-    meter.push(t, S.cellLuminance(raw, W, H, S.COLS, S.ROWS, limiter.contrast));
-    worst = Math.max(worst, meter.transitions());
+    const t = i * 1000 / fps, raw = name in COLOURS ? colourFrame(COLOURS[name], t) : frame(SCENES[name], t);
+    meter.push(t, S.cellColour(raw, W, H, S.COLS, S.ROWS, limiter.contrast));
+    worst = Math.max(worst, meter.transitions()); worstRed = Math.max(worstRed, meter.redTransitions());
     limiter.observe(t, raw, W, H);
     if (limiter.contrast < 1 && clampedAt === null) clampedAt = t;
     least = Math.min(least, limiter.contrast); trace.push(limiter.contrast);
   }
-  return {worst, least, clampedAt, final: limiter.state(), cut: limiter.cutSeconds(.2), trace};
+  return {worst, worstRed, least, clampedAt, final: limiter.state(), cut: limiter.cutSeconds(.2), trace};
 }
 // Measure a scene unlimited: the most transitions in any second.
 function measured(name, ms = 3000, fps = 60) {
@@ -234,6 +275,124 @@ process.stdout.write(JSON.stringify({before, near, released: calm.cutSeconds(.2)
         self.assertGreater(len(first), 1000)
 
 
+class RedFlashTests(unittest.TestCase):
+    """WCAG 2.2's red flash rule on synthetic coloured frames, on the same grid, regions and timing."""
+
+    def test_chromaticity_and_the_saturated_red_test_are_the_wcag_formulas(self):
+        out = node_json(r'''
+const lin = v => S.relativeLuminance(v / 255, 0, 0) / .2126;  // sRGB byte to linear light
+process.stdout.write(JSON.stringify({
+  red: S.chromaticity(1, 0, 0), white: S.chromaticity(1, 1, 1), none: S.chromaticity(0, 0, 0),
+  ratios: [S.redRatio(1, 0, 0), S.redRatio(0, 0, 0), S.redRatio(1, lin(120), lin(120))],
+  pairs: {redGrey: S.redTransition([1, 0, 0], [.2126, .2126, .2126]), redBlack: S.redTransition([1, 0, 0], [0, 0, 0]),
+    pinkGrey: S.redTransition([1, lin(120), lin(120)], [.35, .35, .35]), redRed: S.redTransition([1, 0, 0], [1, lin(30), lin(30)]),
+    greyGreen: S.redTransition([.2, .2, .2], [0, .3, 0]), same: S.redTransition([1, 0, 0], [1, 0, 0])},
+  constants: [S.RED_RATIO, S.RED_DISTANCE, S.COLS, S.ROWS],
+  grey: RED_GREY, greyLuminance: S.relativeLuminance(RED_GREY / 255, RED_GREY / 255, RED_GREY / 255),
+  colour: (() => { const c = S.cellColour(colourFrame(COLOURS.steadyRed, 0), W, H);
+    return [c.luminance[0], c.red[0], c.green[0], c.blue[0], c.luminance.length]; })(),
+  luminanceSame: Array.from(S.cellLuminance(frame(SCENES.split, 0), W, H)).join() ===
+    Array.from(S.cellColour(frame(SCENES.split, 0), W, H).luminance).join(),
+}));''')
+        # sRGB red and D65 white in the CIE 1976 UCS diagram.
+        self.assertAlmostEqual(out['red'][0], 0.4507, places=3)
+        self.assertAlmostEqual(out['red'][1], 0.5229, places=3)
+        self.assertAlmostEqual(out['white'][0], 0.1978, places=3)
+        self.assertAlmostEqual(out['white'][1], 0.4683, places=3)
+        self.assertIsNone(out['none'])
+        self.assertEqual(out['ratios'][:2], [1, 0])
+        self.assertLess(out['ratios'][2], 0.8)
+        self.assertGreater(out['ratios'][2], 0.7)
+        self.assertEqual(out['pairs'], {'redGrey': True, 'redBlack': True, 'pinkGrey': False, 'redRed': False,
+                                        'greyGreen': False, 'same': False})
+        self.assertEqual(out['constants'], [0.8, 0.2, 24, 18])
+        # The grey matches red's luminance to well under the luminance rule's tenth.
+        self.assertLess(abs(out['greyLuminance'] - 0.2126), 0.01)
+        self.assertAlmostEqual(out['colour'][0], 0.2126, places=6)
+        self.assertEqual(out['colour'][1:], [1, 0, 0, 24 * 18])
+        self.assertTrue(out['luminanceSame'])
+
+    def test_red_flashing_at_constant_luminance_is_counted_and_the_luminance_rule_misses_it(self):
+        out = node_json(r'''process.stdout.write(JSON.stringify(Object.fromEntries(
+          ['redGrey4', 'redGrey10', 'redBlack4', 'redGreen6'].map(name => [name, measuredColour(name, 4000)]))));''')
+        # A 4 Hz red / grey square wave makes 8 red transitions a second (four flashes) ...
+        self.assertIn(out['redGrey4']['red'], (8, 9), out)
+        self.assertIn(out['redGrey10']['red'], (20, 21), out)
+        # ... and no luminance transition at all: the gap the red rule closes.
+        self.assertEqual(out['redGrey4']['luminance'], 0, out)
+        self.assertEqual(out['redGrey10']['luminance'], 0, out)
+        # Red to black is both; red to dark green over half the frame is red flashing too.
+        self.assertIn(out['redBlack4']['red'], (8, 9), out)
+        self.assertIn(out['redBlack4']['luminance'], (8, 9), out)
+        self.assertIn(out['redGreen6']['red'], (12, 13), out)
+
+    def test_unsaturated_close_and_steady_reds_are_not_red_flashes(self):
+        out = node_json(r'''process.stdout.write(JSON.stringify(Object.fromEntries(
+          ['pinkGrey4', 'redRed4', 'steadyRed', 'redFadeIn'].map(name => [name, measuredColour(name, 4000)]))));''')
+        self.assertEqual(out['pinkGrey4'], {'luminance': 0, 'red': 0})
+        self.assertEqual(out['redRed4'], {'luminance': 0, 'red': 0})
+        self.assertEqual(out['steadyRed'], {'luminance': 0, 'red': 0})
+        # A slow fade up from black to red turns once: never a flash.
+        self.assertLessEqual(out['redFadeIn']['red'], 1)
+
+    def test_the_limiter_holds_red_flashing_to_three_a_second_and_one_in_calm_mode(self):
+        out = node_json(r'''
+const names = ['redGrey4', 'redGrey10', 'redGreen6'];
+const luminanceOnly = (() => { const limiter = new S.FlashLimiter();
+  for (let i = 0; i < 360; i++) { const t = i * 1000 / 60;
+    limiter.observeLuminance(t, S.cellLuminance(colourFrame(COLOURS.redGrey10, t), W, H, S.COLS, S.ROWS, limiter.contrast)); }
+  return limiter.state(); })();
+process.stdout.write(JSON.stringify({luminanceOnly, scenes: Object.fromEntries(names.flatMap(name => [false, true].map(calm => {
+  const {worst, worstRed, least, clampedAt, final} = limited(name, {calm});
+  return [`${name}:${calm}`, {worst, worstRed, least, clampedAt, final}];
+})))}));''')
+        # Without the red rule the limiter never acts on a red / grey flash.
+        self.assertEqual(out['luminanceOnly']['clamps'], 0)
+        self.assertEqual(out['luminanceOnly']['redTransitions'], 0)
+        for name in ('redGrey4', 'redGrey10', 'redGreen6'):
+            standard, calm = out['scenes'][f'{name}:false'], out['scenes'][f'{name}:true']
+            with self.subTest(scene=name):
+                self.assertLessEqual(standard['worstRed'], 6, standard)   # three red flashes
+                self.assertLessEqual(standard['worst'], 6, standard)
+                self.assertLessEqual(calm['worstRed'], 3, calm)           # one in calm mode
+                self.assertLessEqual(calm['worst'], 3, calm)
+                self.assertEqual(standard['least'], 0, standard)
+                self.assertGreaterEqual(standard['final']['clamps'], 1)
+                self.assertLess(standard['clampedAt'], 1000, standard)
+                self.assertLessEqual(standard['final']['peakRedTransitions'], 6, standard)
+                self.assertLessEqual(calm['final']['peakRedTransitions'], 3, calm)
+                for key in ('redTransitions', 'redFlashes', 'peakRedTransitions'):
+                    self.assertIn(key, standard['final'])
+
+    def test_steady_and_unsaturated_colour_is_never_touched(self):
+        out = node_json(r'''process.stdout.write(JSON.stringify(Object.fromEntries(['steadyRed', 'pinkGrey4', 'redRed4', 'redFadeIn']
+          .map(name => { const {least, final} = limited(name, {ms: 6000}); return [name, {least, clamps: final.clamps}]; }))));''')
+        for name, result in out.items():
+            with self.subTest(scene=name):
+                self.assertEqual(result, {'least': 1, 'clamps': 0})
+
+    def test_red_cuts_soften_and_the_same_frames_give_the_same_bytes(self):
+        near = node_json(r'''
+const busy = new S.FlashLimiter();
+for (let t = 0; t <= 300; t += 1000 / 60) busy.observe(t, colourFrame(COLOURS.redGrey4, t), W, H);
+process.stdout.write(JSON.stringify([busy.state().redTransitions, busy.state().transitions, busy.cutSeconds(.2)]));''')
+        self.assertGreaterEqual(near[0], 2)
+        self.assertEqual(near[1], 0)
+        self.assertEqual(near[2], 1)
+        body = r'''process.stdout.write(JSON.stringify(['redGrey10', 'redGreen6', 'pinkGrey4'].map(name => limited(name, {ms: 4000}))));'''
+        first, second = run_node(body), run_node(body)
+        self.assertEqual(first, second)
+        self.assertGreater(len(first), 1000)
+
+    def test_meter_refuses_colour_grids_that_do_not_match(self):
+        out = node_json(r'''
+const meter = new S.FlashMeter(), n = S.COLS * S.ROWS, errors = [];
+try { meter.push(0, {luminance: new Float64Array(n), red: new Float64Array(n), green: new Float64Array(3), blue: new Float64Array(n)}); }
+catch (error) { errors.push(error.message); }
+process.stdout.write(JSON.stringify(errors));''')
+        self.assertEqual(out, ['Frame grid does not match the meter'])
+
+
 class SafetyBrowserTests(unittest.TestCase):
     """The staged Studio in headless Chrome, through the same harness as test_browser_studio."""
 
@@ -361,6 +520,48 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertLess(result['greyedAt'], 1000, result)
         self.assertGreaterEqual(result['state']['clamps'], 1)
         self.assertLessEqual(result['state']['peakTransitions'], 6)
+        self.assertTrue(result['state']['measurable'])
+
+    def test_a_saturated_red_flashing_picture_is_held_to_three_flashes_on_the_page(self):
+        page = self.open()
+        result = page.evaluate('''async () => {
+          // A full-frame canvas panel flashing saturated red and a grey of the same luminance at 10 Hz.
+          const host = document.createElement('div'), layer = document.createElement('div');
+          const box = document.createElement('div'), canvas = document.createElement('canvas');
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0'});
+          canvas.width = 64; canvas.height = 48; Object.assign(canvas.style, {width: '100%', height: '100%'});
+          box.append(canvas); layer.append(box); host.append(layer); document.body.append(host);
+          const paint = canvas.getContext('2d'), began = performance.now();
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          // An independent meter re-measures every sample as it reaches the screen.
+          const meter = new SimvltaneaSafety.FlashMeter(), sample = guard.limiter.observe.bind(guard.limiter);
+          let worstRed = 0, worst = 0;
+          guard.limiter.observe = (t, rgba, w, h) => {
+            meter.push(t, SimvltaneaSafety.cellColour(rgba, w, h, SimvltaneaSafety.COLS, SimvltaneaSafety.ROWS, guard.limiter.contrast));
+            worstRed = Math.max(worstRed, meter.redTransitions()); worst = Math.max(worst, meter.transitions());
+            return sample(t, rgba, w, h);
+          };
+          let greyedAt = null, flashing = true;
+          (function draw(now) {
+            if (!flashing) return;
+            paint.fillStyle = Math.floor((now - began) / 50) % 2 ? '#ff0000' : '#7f7f7f'; paint.fillRect(0, 0, 64, 48);
+            if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = now - began;
+            requestAnimationFrame(draw);
+          })(began);
+          guard.start();
+          await new Promise(resolve => setTimeout(resolve, 3000));
+          flashing = false; guard.stop();
+          const state = guard.state(); host.remove();
+          return {greyedAt, state, worstRed, worst};
+        }''')
+        self.assertIsNotNone(result['greyedAt'], result)
+        self.assertLess(result['greyedAt'], 1000, result)
+        self.assertGreaterEqual(result['state']['clamps'], 1, result)
+        self.assertGreaterEqual(result['state']['peakRedTransitions'], 4, result)  # it was red flashing
+        self.assertLessEqual(result['state']['peakRedTransitions'], 6, result)     # never over three flashes
+        self.assertLessEqual(result['worstRed'], 6, result)
+        self.assertLessEqual(result['worst'], 6, result)
         self.assertTrue(result['state']['measurable'])
 
 

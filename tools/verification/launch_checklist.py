@@ -526,13 +526,14 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="viewer-safety",
             title="Viewer safety: flash limits and a calm mode",
-            sources=("#198", "#241"),
+            sources=("#198", "#241", "#242"),
             asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; "
                   "an exported video holds the same limit as the screen.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_safety.py::FlashMeterTests",
                 "src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests",
+                "src/simvltanea/browser/test_browser_safety.py::RedFlashTests",
                 "src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests",
                 "src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests",
                 "src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests",
@@ -700,7 +701,6 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#229", "Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app"),
     ("#230", "Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt"),
     ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
-    ("#242", "Viewer safety: measure and limit saturated red flashes"),
     ("#243", "Browser Studio speed on a large library: measure start-up and clip switching in Chromium"),
     ("#244", "Offline and home screen: install the Studio as a web app that works offline"),
 )

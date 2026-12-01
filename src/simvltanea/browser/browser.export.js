@@ -92,13 +92,13 @@
       const t = frame * 1000 / FPS;
       this.frames++;
       if (!this.limit) {
-        this.meter.push(t, this.safety.cellLuminance(rgba, width, height));
-        this.peak = Math.max(this.peak, this.meter.transitions());
+        this.meter.push(t, this.safety.cellColour(rgba, width, height));
+        this.peak = Math.max(this.peak, this.meter.worstTransitions());
         return 1;
       }
       const applied = this.limiter.contrast;
       this.limiter.observe(t, rgba, width, height);
-      this.peak = Math.max(this.peak, this.limiter.peakTransitions);
+      this.peak = Math.max(this.peak, this.limiter.peakTransitions, this.limiter.peakRedTransitions);
       if (applied < 1) this.greyedFrames++;
       this.lowestContrast = Math.min(this.lowestContrast, applied);
       return applied;

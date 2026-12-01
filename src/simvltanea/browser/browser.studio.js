@@ -33,8 +33,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
  * Library mode: when library/manifest.json (simvltanea.public-demo/1) sits beside the page and
  * validates, its clips replace the generated loops (?gen=1 forces the generated ones). A roll
  * picks clips by their tags (no palette+shot twice when avoidable, a portrait/landscape mix), and
- * only those clips are fetched, checked against their manifest and kept in a small LRU; the next
- * shuffle's clips are prefetched when idle. Real decoding is verified at standby admission.
+ * only those clips are fetched, on demand as the panels need them, checked against their manifest
+ * and kept in a small LRU. A clip a panel waits for always goes first; the next shuffle's clips are
+ * prefetched when idle and only while no panel clip is loading. Real decoding is verified at standby admission.
  * The clips' own audio plays in the spatial mix.
  *
  * A visitor's own files are optional. Each one is gated before it becomes a loop:
@@ -725,6 +726,53 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       a.loops.length === b.loops.length && a.loops.every((value, index) => value === b.loops[index]);
   }
 
+  /* Library fetches, bounded to `limit` at once and ordered by need (issue 166). A clip a panel
+   * needs now ("panel") always starts before a spare one fetched for the next shuffle ("spare"),
+   * panel jobs keep the order their panels asked in, and a spare starts only while no panel clip
+   * is waiting or downloading, so a prefetch never delays a clip a panel is waiting for. A spare
+   * still queued is promoted when a panel comes to need the same clip. */
+  function createFetchQueue(limit = 2) {
+    const queue = [];
+    let active = 0, activePanels = 0, order = 0;
+    const rank = job => (job.priority === 'panel' ? 0 : 1);
+    function pump() {
+      queue.sort((a, b) => rank(a) - rank(b) || a.order - b.order);
+      while (active < limit && queue.length) {
+        const job = queue[0];
+        if (job.priority === 'spare' && activePanels > 0) return;
+        queue.shift();
+        active++;
+        const panel = job.priority === 'panel';
+        if (panel) activePanels++;
+        job.started = true;
+        Promise.resolve().then(job.task).then(job.resolve, job.reject).finally(() => {
+          active--;
+          if (panel) activePanels--;
+          pump();
+        });
+      }
+    }
+    return {
+      run(key, task, priority = 'panel') {
+        if (priority !== 'panel' && priority !== 'spare') throw new Error(`unknown fetch priority ${priority}`);
+        return new Promise((resolve, reject) => {
+          queue.push({key, task, priority, order: order++, resolve, reject, started: false});
+          pump();
+        });
+      },
+      // A queued spare becomes a panel job; returns whether one was waiting.
+      promote(key) {
+        const job = queue.find(item => item.key === key && item.priority === 'spare');
+        if (!job) return false;
+        job.priority = 'panel';
+        job.order = order++;
+        pump();
+        return true;
+      },
+      state: () => ({active, activePanels, queued: queue.map(job => ({key: job.key, priority: job.priority}))}),
+    };
+  }
+
   const api = {
     repairDelayMs, sameIntent,
     FPS, DEFAULT_SECONDS, DEFAULT_PANELS, MAX_TOTAL_BYTES, MIN_FRAMES, MAX_SPANS_PER_TRACK, OWN_FAMILY,
@@ -732,7 +780,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     playbackQueries, blobType, mediaSuffix, compositionFrames, formatMiB, seededRandom, parseSeed, createSuccession,
     rollComposition, formatMix, parseMix, stripsPreset, loopGain, audioStream,
     ROLL_VERSION, rollCounts, parseRollVersion,
-    libraryClips, chooseClips, rollLibrary, LIBRARY_CACHE,
+    libraryClips, chooseClips, rollLibrary, LIBRARY_CACHE, createFetchQueue,
     effectSettingsFromSearch, effectSettingsSearch,
     BUILTINS: BUILTINS.map(item => ({name: item.name, frames: item.frames})),
   };
@@ -1913,22 +1961,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * codec support, using its already validated manifest dimensions and duration.
    * Actual decoding is checked by the persistent standby's admission gates, so
    * caching a spare clip does not allocate another temporary video decoder. */
-  let activeFetches = 0;
-  const fetchQueue = [];
-  function boundedFetch(task) {
-    return new Promise((resolve, reject) => {
-      fetchQueue.push({task, resolve, reject});
-      pumpFetches();
-    });
-  }
-  function pumpFetches() {
-    while (activeFetches < 2 && fetchQueue.length) {
-      const job = fetchQueue.shift(); activeFetches++;
-      Promise.resolve().then(job.task).then(job.resolve, job.reject).finally(() => {
-        activeFetches--; pumpFetches();
-      });
-    }
-  }
+  // Panel clips first, in panel order; spares for the next shuffle only when no panel waits.
+  const fetchQueue = createFetchQueue(2);
   async function fetchAsset(item, asset, controller) {
     if (controller.signal.aborted) return false;
     library.requested += 1;
@@ -1957,13 +1991,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     remember(item);
     return true;
   }
-  function loadClip(item) {
+  function loadClip(item, priority = 'panel') {
     if (item.sha256) { remember(item); return Promise.resolve(true); }
     const running = library.inflight.get(item.name);
-    if (running) return running.promise;
+    if (running) {
+      // A panel now needs a clip queued as a spare: it moves ahead of the other spares.
+      if (priority === 'panel') fetchQueue.promote(item.name);
+      return running.promise;
+    }
     const controller = new AbortController(), asset = assetFor(item);
     const job = {controller, promise: null};
-    job.promise = boundedFetch(async () => {
+    job.promise = fetchQueue.run(item.name, async () => {
       try { return await fetchAsset(item, asset, controller); }
       catch (error) {
         if (controller.signal.aborted || asset === item.clip) throw error;
@@ -1971,7 +2009,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         library.failedAssets.add(asset.id);
         return fetchAsset(item, item.clip, controller);
       }
-    }).catch(() => {
+    }, priority).catch(() => {
       if (!controller.signal.aborted) library.broken.add(item.index);
       return false;
     }).finally(() => { if (library.inflight.get(item.name) === job) library.inflight.delete(item.name); });
@@ -1981,7 +2019,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   async function loadClips(items) {
     abortStale(new Set([...items.map(item => item.name), ...library.prefetch]));
-    const results = await Promise.all(items.map(loadClip));
+    const results = await Promise.all(items.map(item => loadClip(item, 'panel')));
     return results.every(Boolean);
   }
 
@@ -2035,7 +2073,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       callback => setTimeout(callback, 300);
     idle(() => {
       if (!usingLibrary() || library.prefetch.join() !== items.map(item => item.name).join()) return;
-      items.forEach(item => { loadClip(item); });
+      items.forEach(item => { loadClip(item, 'spare'); });
     });
   }
 
@@ -2429,7 +2467,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       // Clip ids and counts only; the clips' tags are never exposed.
       library: library.active ? {clips: library.items.length, broken: library.broken.size,
         cached: [...library.cache.keys()], inflight: [...library.inflight.keys()], prefetch: library.prefetch.slice(),
-        next: library.next, requested: library.requested} : null,
+        next: library.next, requested: library.requested, queue: fetchQueue.state()} : null,
       builtinsReady: builtins.filter(item => item.sha256).length,
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,

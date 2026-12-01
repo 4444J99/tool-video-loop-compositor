@@ -23,6 +23,12 @@ Only UUIDs are logged or recorded: never names, captions or paths of personal me
 
 Only one export may run per root: a second run exits at once while <root>/.export.lock is held.
 
+``--visible N`` (1 to 12, the most panels a Studio field shows) requests just the set a demo of N
+panels plays, so a person can play their own library without downloading all of it: the first N
+items in album order (after ``--offset``) are in scope, items already receipted count toward the N
+and are not requested again, and nothing beyond them is asked of iCloud. It cannot be combined
+with ``--limit``.
+
 Exit codes: 0 all in-scope items exported, 1 failures remain after the retry rounds (even when STOP
 also ended the run), 2 stopped by STOP with no failures left, 3 refused or deferred by the
 metered-link rule, 4 another export holds the lock, 5 a local file error (type only, no path),
@@ -66,6 +72,7 @@ NEEDS_MACOS_MESSAGE = ("Photos export needs macOS (it drives Photos.app through 
                        "clips from your phone or from an iCloud Photos web download into a folder and point the "
                        "proxy, import_folder and render tools at that folder instead "
                        "(see docs/authoring/WINDOWS_AND_MAC.md).")
+MAX_VISIBLE_PANELS = 12  # the most loops one Studio field shows (the strips family runs 1..12)
 EXIT_FAILURES, EXIT_STOPPED, EXIT_METERED, EXIT_LOCKED, EXIT_IO_ERROR, EXIT_INTERRUPTED = 1, 2, 3, 4, 5, 130
 
 # AppleScript lives in Python strings (tools/ may only hold .py and .md) and is passed to
@@ -405,6 +412,24 @@ def load_ids(settings: ExportSettings, album: str, refresh: bool) -> list[str]:
     return ids
 
 
+def exported(root: pathlib.Path, photos_id: str) -> bool:
+    """Whether this item already has its receipt (``originals/<uuid>/.done``)."""
+    return ID_RE.fullmatch(photos_id) is not None and (root / "originals" / uuid_of(photos_id) / ".done").exists()
+
+
+def visible_scope(root: pathlib.Path, ids: list[str], visible: int) -> tuple[list[str], int]:
+    """(ids to request, ids already exported) for a demo that shows ``visible`` panels.
+
+    The visible set is the first ``visible`` items in album order. Items already receipted count
+    toward it and are never requested again; nothing past the set is requested at all.
+    """
+    if not 1 <= visible <= MAX_VISIBLE_PANELS:
+        raise ValueError(f"visible must be 1..{MAX_VISIBLE_PANELS}")
+    chosen = ids[:visible]
+    have = sum(1 for photos_id in chosen if exported(root, photos_id))
+    return [photos_id for photos_id in chosen if not exported(root, photos_id)], have
+
+
 def run_round(settings: ExportSettings, pending: list[str], workers: int, round_no: int) -> dict:
     """Export ``pending`` once. Returns counts plus the ids to retry and the ids deferred.
 
@@ -467,6 +492,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--limit", type=int, default=0, help="0 = all")
+    parser.add_argument("--visible", type=int, default=0, metavar="N",
+                        help=f"request only the N clips (1..{MAX_VISIBLE_PANELS}) a demo of N panels shows; "
+                             "items already exported count toward N (0 = off; not with --limit)")
     parser.add_argument("--timeout", type=int, default=3600, help="per-item seconds (AppleScript timeout block)")
     parser.add_argument("--refresh-ids", action="store_true", help="re-read album ids instead of album-ids.json")
     parser.add_argument("--rounds", type=int, default=3, help="retry rounds for failures")
@@ -529,6 +557,9 @@ def export(args, launcher: tuple[str, ...]) -> int:
         ids = load_ids(settings, args.album, args.refresh_ids)[args.offset:]
         if args.limit:
             ids = ids[: args.limit]
+        if args.visible:
+            ids, have = visible_scope(root, ids, args.visible)
+            print(f"visible set of {args.visible}: {have} already exported, {len(ids)} to request", flush=True)
         print(f"{len(ids)} items in scope, workers={args.workers}", flush=True)
 
         pending, deferred, stopped = ids, [], False
@@ -558,6 +589,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--stop-after must be >= 0")
     if min(args.offset, args.limit, args.timeout) < 0 or args.timeout == 0:
         raise SystemExit("--offset and --limit must be >= 0 and --timeout must be positive")
+    if args.visible and not 1 <= args.visible <= MAX_VISIBLE_PANELS:
+        raise SystemExit(f"--visible must be between 1 and {MAX_VISIBLE_PANELS} (the most panels a field shows)")
+    if args.visible and args.limit:
+        raise SystemExit("--visible and --limit cannot be combined: --visible already bounds the request")
     launcher = tuple(shlex.split(args.launcher))
     try:
         return export(args, launcher)

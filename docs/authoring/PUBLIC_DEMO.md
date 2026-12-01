@@ -9,6 +9,11 @@ python3 -m tools.media.build_public_demo --root /path/to/live-photos --out /path
 python3 -m tools.media.build_public_demo --root /path/to/live-photos --out /path/outside/repo --limit 20
 ```
 
+`--visible N` (1 to 12) builds only the visible set of a demo of N panels: the
+first N selectable clips. It cannot be combined with `--limit`. See
+[your own library](OWN_LIBRARY.md) for exporting only those clips from Photos,
+reconciling proxies against the album and checking playback.
+
 `--out` must be outside the checkout or under `var/`, and must not contain the
 private root. `--dry-run` prints counts only and writes nothing. Output is
 counts only: no identifier, caption, file name or path of a single clip is

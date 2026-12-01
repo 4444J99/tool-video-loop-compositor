@@ -3164,6 +3164,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
   if (ui.safety) ui.safety.hidden = storedChoice(SAFETY_NOTICE_KEY) === 'seen';
   renderFirstScreen();
+  // Like the welcome card, a press anywhere else puts the notice away so it never covers a panel; only OK
+  // remembers that, so it shows again on the next visit until the visitor has acknowledged it.
+  window.addEventListener('pointerdown', event => {
+    if (!ui.safety || ui.safety.hidden || ui.safety.contains(event.target)) return;
+    ui.safety.hidden = true;
+    renderFirstScreen();
+  }, true);
   // With no choice made here, calm mode follows the system setting as it changes.
   reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });
   renderSafety();

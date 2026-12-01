@@ -559,7 +559,7 @@ function applySlice(node) {
     }
     // A cut between clips, lengthened when the viewer-safety guard asks (calm mode, or flashing near).
     cutSeconds(requested) {
-      const softened = this.options.cutSeconds?.(requested);
+      const softened = this.options?.cutSeconds?.(requested);
       return Number.isFinite(softened) && softened >= requested ? softened : requested;
     }
     get origin() { return (this.audio.context?.currentTime ?? 0) - this.clock.simTime; }

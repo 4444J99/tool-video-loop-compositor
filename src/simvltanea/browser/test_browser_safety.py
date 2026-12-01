@@ -276,6 +276,24 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertFalse(page.is_visible('#safety'))
         self.assertFalse(self.snapshot(page)['safetyNotice'])
 
+    def test_a_press_elsewhere_puts_the_warning_away_for_this_visit_only(self):
+        page = self.open()
+        self.assertTrue(page.is_visible('#safety'))
+        # A press inside the warning keeps it.
+        page.locator('#safety-title').click()
+        self.assertTrue(page.is_visible('#safety'))
+        box = page.locator('#frame').bounding_box()
+        page.mouse.click(box['x'] + box['width'] - 40, box['y'] + box['height'] / 2)
+        page.wait_for_function("() => document.querySelector('#safety').hidden")
+        # The panel the warning sat over can now be pressed.
+        corner = page.locator('#stage .loop').first.bounding_box()
+        hit = page.evaluate('([x, y]) => document.elementFromPoint(x, y).closest("#safety")',
+                            [corner['x'] + 20, corner['y'] + 30])
+        self.assertIsNone(hit)
+        page.reload()
+        page.wait_for_function('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot().seed !== null')
+        self.assertTrue(page.is_visible('#safety'))
+
     def test_reduced_motion_turns_calm_mode_on_and_the_choice_is_kept(self):
         page = self.open(reduced_motion='reduce')
         snap = self.snapshot(page)

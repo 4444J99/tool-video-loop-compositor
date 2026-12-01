@@ -12,7 +12,7 @@ from pathlib import Path
 
 from simvltanea.browser.browser_studio import STUDIO_FILES as STAGED_FILES, stage_studio
 from tools.publishing.stage_library_site import (STUDIO_FILES, LibrarySiteError, main, stage_library_site,
-                                                 validate_manifest)
+                                                 thumbnail_problem, validate_manifest)
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
@@ -291,6 +291,60 @@ class StageLibrarySiteTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def segment(marker: int, payload: bytes) -> bytes:
+    return bytes([0xFF, marker]) + (len(payload) + 2).to_bytes(2, 'big') + payload
+
+
+def tiny_jpeg(*, frame: bool = True, extra: bytes = b'') -> bytes:
+    """A minimal baseline JPEG layout: SOI, optional extra segments, DQT, SOF0, DHT, SOS, scan, EOI."""
+    sof = segment(0xC0, b'\x08' + (8).to_bytes(2, 'big') + (8).to_bytes(2, 'big') + b'\x01' + b'\x01\x11\x00')
+    return (b'\xff\xd8' + extra + segment(0xDB, b'\x00' + bytes(range(1, 65))) + (sof if frame else b'')
+            + segment(0xC4, b'\x00' + bytes(16) + b'') + segment(0xDA, b'\x01\x01\x00\x00\x3f\x00')
+            + b'\x12\x34\xff\x00\x56' + b'\xff\xd9')
+
+
+class ThumbnailCheckTests(unittest.TestCase):
+    """``thumbnail_problem`` decides which thumbnails are published and which cached ones are reused."""
+
+    def test_a_whole_plain_jpeg_passes(self):
+        self.assertIsNone(thumbnail_problem(tiny_jpeg()))
+        self.assertIsNone(thumbnail_problem(tiny_jpeg(extra=segment(0xFE, b'plain comment'))))
+
+    def test_a_real_encoder_jpeg_passes(self):
+        from PIL import Image
+        import io as _io
+        buffer = _io.BytesIO()
+        Image.new('RGB', (32, 18), (40, 90, 160)).save(buffer, 'JPEG', quality=80)
+        self.assertIsNone(thumbnail_problem(buffer.getvalue()))
+        buffer = _io.BytesIO()
+        Image.new('L', (17, 9), 200).save(buffer, 'JPEG', progressive=True)
+        self.assertIsNone(thumbnail_problem(buffer.getvalue()))
+
+    def test_a_start_marker_alone_is_not_enough(self):
+        good = tiny_jpeg()
+        self.assertIn('end marker', thumbnail_problem(good[:-2]))
+        self.assertIn('end marker', thumbnail_problem(good[:len(good) // 2]))
+        self.assertIn('malformed JPEG segment', thumbnail_problem(b'\xff\xd8\xff' + bytes(40) + b'\xff\xd9'))
+        self.assertIn('not a JPEG', thumbnail_problem(b'\x89PNG\r\n\x1a\n' + bytes(8)))
+        self.assertIn('not a JPEG', thumbnail_problem(b''))
+
+    def test_a_jpeg_without_a_decodable_frame_header_is_refused(self):
+        self.assertIn('no JPEG frame header', thumbnail_problem(tiny_jpeg(frame=False)))
+        zero = segment(0xC0, b'\x08' + bytes(4) + b'\x01\x01\x11\x00')
+        self.assertIn('frame header', thumbnail_problem(tiny_jpeg(frame=False, extra=zero)))
+        overrun = b'\xff\xd8' + b'\xff\xdb\x7f\xff' + bytes(10) + b'\xff\xd9'
+        self.assertIn('malformed JPEG segment', thumbnail_problem(overrun))
+
+    def test_exif_and_device_metadata_are_still_refused(self):
+        exif = segment(0xE1, b'Exif\x00\x00' + bytes(8))
+        self.assertIn('EXIF', thumbnail_problem(tiny_jpeg(extra=exif)))
+        self.assertIn('device metadata', thumbnail_problem(tiny_jpeg(extra=segment(0xFE, b'com.apple.camera'))))
+
+    def test_oversized_thumbnails_are_refused(self):
+        padding = segment(0xFE, bytes(60000)) * 18
+        self.assertIn('at most 1 MiB', thumbnail_problem(tiny_jpeg(extra=padding)))
 
 
 class StageLabSiteTests(unittest.TestCase):

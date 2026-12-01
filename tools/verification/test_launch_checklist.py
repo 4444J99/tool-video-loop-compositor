@@ -137,7 +137,7 @@ class ChecklistIntegrityTests(unittest.TestCase):
     def test_every_merged_ask_since_the_first_checklist_is_proven_not_in_flight(self):
         cited = {ref for ask in lc.all_asks() for ref in ask.sources}
         in_flight = {ref for ref, _ in lc.IN_FLIGHT}
-        for ref in ("#180", "#187", "#188", "#190", "#193", "#194", "#196", "#197"):
+        for ref in ("#180", "#187", "#188", "#190", "#193", "#194", "#196", "#197", "#214", "#218"):
             with self.subTest(issue=ref):
                 self.assertIn(ref, cited)
                 self.assertNotIn(ref, in_flight)

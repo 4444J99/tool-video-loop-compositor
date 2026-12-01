@@ -792,12 +792,29 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * string; the file is the same record as canonical JSON. Both are deterministic: the same record
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
-  const COMPOSITION_FORMAT = 'simvltanea.composition/1';
+  // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
+  const COMPOSITION_VERSION = 1;
+  const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
+  /* What an omitted field means in a version 1 file, fixed when that version shipped (#186). These are
+   * deliberately not the live constants: a later Studio with a new roll version, piece length or filter
+   * default must not change what an existing file plays. */
+  const COMPOSITION_V1_DEFAULTS = Object.freeze({name: '', roll: 2, mix: null, builtin: false, seconds: 120,
+    loop: 'boomerang', evolve: true, filters: true, volume: 70, muted_panels: Object.freeze([]), interaction: 0,
+    filter_settings: Object.freeze({attackSeconds: 1.2, curve: 'linear', tail: .12, gainDepth: 1, lowpassDepth: 1,
+      brightnessDepth: 1, saturationDepth: 1, blurPx: 2})});
+  // The version 1 limits, fixed likewise: the longest piece and each filter setting's range.
+  const COMPOSITION_V1_LIMITS = Object.freeze({seconds: 600, interaction: 100, filter_settings: Object.freeze({attackSeconds: [.1, 5],
+    tail: [.05, .5], gainDepth: [0, 1], lowpassDepth: [0, 1], brightnessDepth: [0, 1], saturationDepth: [0, 1], blurPx: [0, 2]})});
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-    'filters', 'filter_settings', 'volume', 'muted_panels'];
+    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction'];
+  /* How strongly the panels listen to each other (browser.mix.js): 0, off, by default. The file
+   * leaves the field out at 0, so every record made before it existed keeps its exact bytes and a
+   * composition without interaction still opens in a Studio that predates it. */
+  const mixApi = () => root.SimvltaneaMix ||
+    (typeof module === 'object' && module.exports ? require('./browser.mix.js') : null);
   const MIX_PATTERN = /^([sa])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
 
   // A name is one line of at most 80 characters; control characters and runs of spaces become one space.
@@ -827,7 +844,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function defaultComposition() {
     return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
       seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
-      filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: []};
+      filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: [],
+      interaction: mixApi().INTERACTION_DEFAULT};
   }
   // The filter settings in their fixed key order, normalized into the presence bounds.
   function orderedSettings(settings) {
@@ -853,6 +871,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // The page drops mutes beyond the panel count; a link with hand edits names that count.
     const panels = record.mix ? record.mix.split('.').length : MAX_PANELS;
     record.muted_panels = parseMuted(params.get('mute')).filter(panel => panel <= panels);
+    record.interaction = mixApi().parseInteraction(params.get('listen'));
     return record;
   }
 
@@ -873,24 +892,43 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     for (const [key, value] of new URLSearchParams(effectSettingsSearch('', record.filter_settings))) params.set(key, value);
     if (record.volume !== DEFAULT_VOLUME) params.set('vol', String(record.volume));
     if (record.muted_panels.length) params.set('mute', record.muted_panels.join('.'));
+    if (record.interaction !== mixApi().INTERACTION_DEFAULT) params.set('listen', String(record.interaction));
     if (record.name) params.set('name', record.name);
     return params.toString();
   }
 
-  /* Strict validation of a record (from a file or the saved list). Missing optional fields take
-   * their defaults; anything present must be exactly right, and unknown fields are refused. */
-  function normalizeComposition(input, {seedOptional = false} = {}) {
-    const fail = message => { throw new Error(`This composition cannot be opened: ${message}.`); };
+  const compositionFailure = message => { throw new Error(`This composition cannot be opened: ${message}.`); };
+  /* The format version a record declares: the integer after simvltanea.composition/. Anything else is
+   * refused here, with a reason, before any field is read. */
+  function compositionVersion(input) {
+    const fail = compositionFailure;
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail('it is not a composition record');
     const format = input.format;
     if (typeof format !== 'string' || !format.startsWith(COMPOSITION_FORMAT_PREFIX)) fail('it is not a SIMVLTANEA composition');
-    if (format !== COMPOSITION_FORMAT) {
-      fail(/^simvltanea\.composition\/\d+$/.test(format) ? `it was made by a newer Studio (${format})` :
-        `unknown format ${JSON.stringify(format).slice(0, 60)}`);
-    }
+    const match = /^simvltanea\.composition\/([1-9]\d{0,5})$/.exec(format);
+    if (!match) fail(`unknown format ${JSON.stringify(format).slice(0, 60)}`);
+    const version = Number(match[1]);
+    if (version > COMPOSITION_VERSION) fail(`it was made by a newer Studio (${format})`);
+    return version;
+  }
+  /* Strict validation of a record (from a file, the saved list or a starting point), whatever version
+   * wrote it: each version has its own reader, which validates that version's fields and brings the
+   * record up to the current version. A version 2 would add a reader for 2 and keep this one for 1,
+   * changed only to return the version 2 shape. The result is always a current record. */
+  function normalizeComposition(input, options = {}) {
+    return COMPOSITION_READERS[compositionVersion(input)](input, options);
+  }
+  // Version 1 (#186): the first file version. Missing optional fields take COMPOSITION_V1_DEFAULTS; anything
+  // present must be exactly right, and unknown fields are refused.
+  function readCompositionV1(input, {seedOptional = false} = {}) {
+    const fail = compositionFailure;
     const unknown = Object.keys(input).filter(key => !COMPOSITION_KEYS.includes(key)).sort();
     if (unknown.length) fail(`unknown field ${unknown.map(key => JSON.stringify(key).slice(0, 40)).join(', ')}`);
-    const record = defaultComposition(), has = key => Object.prototype.hasOwnProperty.call(input, key);
+    const V1 = COMPOSITION_V1_DEFAULTS;
+    const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
+      builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
+      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction};
+    const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
       record.name = compositionName(input.name);
@@ -919,8 +957,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     flag('evolve', 'evolve');
     flag('filters', 'filters');
     if (has('seconds')) {
-      if (!Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds * FPS > MAX_FRAMES) {
-        fail(`the length must be a whole number of seconds from 1 to ${MAX_FRAMES / FPS}`);
+      if (!Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds > COMPOSITION_V1_LIMITS.seconds) {
+        fail(`the length must be a whole number of seconds from 1 to ${COMPOSITION_V1_LIMITS.seconds}`);
       }
       record.seconds = input.seconds;
     }
@@ -929,18 +967,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       record.loop = input.loop;
     }
     if (has('filter_settings')) {
-      const settings = input.filter_settings, P = presenceApi();
+      const settings = input.filter_settings;
       if (!settings || typeof settings !== 'object' || Array.isArray(settings)) fail('the filter settings must be a record');
       for (const key of Object.keys(settings)) if (!(key in EFFECT_PARAMS)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
       for (const key of Object.keys(EFFECT_PARAMS)) {
         if (!(key in settings)) continue;
         const value = settings[key];
+        const [low, high] = COMPOSITION_V1_LIMITS.filter_settings[key] || [];
         if (key === 'curve' ? value !== 'linear' && value !== 'smooth' :
-          !Number.isFinite(value) || P.normalizeSettings({[key]: value})[key] !== value) {
+          !Number.isFinite(value) || value < low || value > high) {
           fail(`the filter setting ${key} is out of range`);
         }
       }
-      record.filter_settings = orderedSettings(settings);
+      record.filter_settings = orderedSettings({...V1.filter_settings, ...settings});
     }
     if (has('volume')) {
       if (!Number.isInteger(input.volume) || input.volume < 0 || input.volume > 100) fail('the volume must be a whole number from 0 to 100');
@@ -955,13 +994,22 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (record.mix && panels.some(panel => panel > record.mix.split('.').length)) fail('a muted panel is beyond the panel count');
       record.muted_panels = panels.slice();
     }
+    if (has('interaction')) {
+      if (!Number.isInteger(input.interaction) || input.interaction < 0 || input.interaction > COMPOSITION_V1_LIMITS.interaction) {
+        fail(`the interaction must be a whole number from 0 to ${COMPOSITION_V1_LIMITS.interaction}`);
+      }
+      record.interaction = input.interaction;
+    }
     return record;
   }
+
+  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1});
 
   // The canonical file bytes: fixed key order, two-space indentation and a final newline.
   function compositionFile(input) {
     const record = normalizeComposition(input);
-    return `${JSON.stringify(Object.fromEntries(COMPOSITION_KEYS.map(key => [key, record[key]])), null, 2)}\n`;
+    const keys = COMPOSITION_KEYS.filter(key => key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction);
+    return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {
     if (typeof text !== 'string') throw new Error('This composition cannot be opened: it is not text.');
@@ -1040,7 +1088,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const LOCAL_SCHEMA = 'simvltanea.local-library/1';
   const LOCAL_MAX_CLIPS = 5000, LOCAL_MAX_BYTES = 1024 * MIB, LOCAL_MAX_SIDE = 8192, LOCAL_MAX_SECONDS = 6 * 3600;
   const LOCAL_NAME_MAX = 120;
-  const LOCAL_SKIP_KEYS = ['hidden', 'other', 'empty', 'large', 'repeated', 'extra'];
+  const LOCAL_SKIP_KEYS = ['hidden', 'other', 'empty', 'large', 'repeated', 'extra', 'deep', 'unread'];
+  // How far a chosen folder is read: folders nested at most LOCAL_WALK_DEPTH deep are taken, and at most
+  // LOCAL_WALK_ENTRIES files are listed. Files past either cap are still counted (by name, never opened),
+  // up to LOCAL_WALK_NAMES names in all; a folder larger than that is said to be read only in part.
+  const LOCAL_WALK_DEPTH = 16, LOCAL_WALK_ENTRIES = LOCAL_MAX_CLIPS * 4, LOCAL_WALK_NAMES = LOCAL_MAX_CLIPS * 40;
+  const LOCAL_WALK_HARD_DEPTH = 64;
   const byCodePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
   // Forward slashes, no leading ./ or /, no empty segments: the same file has one spelling on every system.
@@ -1061,9 +1114,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* The video files among `entries` ({path, size, lastModified, type?}), sorted by path in code-point
    * order (never the locale's), each path once, at most LOCAL_MAX_CLIPS. `skipped` counts what was
    * left out and why. `strip` drops the chosen folder's own name from the front of every path, so a
-   * folder read through an <input> and the same folder read through a directory handle agree. */
-  function localCandidates(entries, {strip = false} = {}) {
+   * folder read through an <input> and the same folder read through a directory handle agree. `cut`
+   * (from localWalk) adds the files a folder walk counted past its caps, and whether it stopped early. */
+  function localCandidates(entries, {strip = false, cut = null} = {}) {
     const skipped = Object.fromEntries(LOCAL_SKIP_KEYS.map(key => [key, 0]));
+    if (cut) {
+      skipped.deep = cut.deep; skipped.unread = cut.unread;
+      if (cut.unfinished) skipped.unfinished = true;
+    }
     const rows = [];
     for (const entry of Array.from(entries || [])) {
       let path = localPath(entry && entry.path);
@@ -1096,7 +1154,86 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     add(skipped.large, `${skipped.large === 1 ? 'file is' : 'files are'} over ${formatMiB(LOCAL_MAX_BYTES)}`);
     add(skipped.repeated, skipped.repeated === 1 ? 'file was listed twice' : 'files were listed twice');
     add(skipped.extra, `${skipped.extra === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_MAX_CLIPS}`);
+    add(skipped.deep, `${skipped.deep === 1 ? 'file is' : 'files are'} in folders nested more than ${LOCAL_WALK_DEPTH} deep`);
+    add(skipped.unread, `${skipped.unread === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_WALK_ENTRIES} in the folder`);
+    if (skipped.unfinished) parts.push(`the folder holds more than ${LOCAL_WALK_NAMES} entries and was read only in part`);
     return parts.length ? `${parts.join('; ')}.` : '';
+  }
+  // How many files were left out, for the one-line summary (the in-part flag is not a file).
+  const localSkippedCount = skipped => LOCAL_SKIP_KEYS.reduce((sum, key) => sum + (skipped[key] || 0), 0);
+
+  /* What a folder walk counts past its caps: files in folders nested too deep (`deep`), files past
+   * the listing cap (`unread`), and whether it stopped before the end (`unfinished`). */
+  function localWalk({depth = LOCAL_WALK_DEPTH, entries = LOCAL_WALK_ENTRIES, names = LOCAL_WALK_NAMES,
+    hardDepth = LOCAL_WALK_HARD_DEPTH} = {}) {
+    return {limits: {depth, entries, names, hardDepth}, seen: 0, deep: 0, unread: 0, unfinished: false};
+  }
+  // One name met by a walk: false once the walk must stop. Hidden names are listed only while files are.
+  function walkName(cut) {
+    cut.seen += 1;
+    if (cut.seen > cut.limits.names) cut.unfinished = true;
+    return !cut.unfinished;
+  }
+  // Where a file at `depth` goes: listed ('take'), or counted past a cap ('deep' or 'unread').
+  function walkPlace(cut, out, depth) {
+    if (depth > cut.limits.depth) return 'deep';
+    return out.length >= cut.limits.entries ? 'unread' : 'take';
+  }
+  const hiddenName = name => name.startsWith('.') || name === '__MACOSX';
+
+  /* The files of a directory handle, recursively, with paths relative to it, in code-point order.
+   * Hidden entries are listed by name only (to be counted and skipped); only video files are opened.
+   * Files past the depth or listing caps are counted in `cut`, never silently dropped. */
+  async function walkDirectory(handle, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    const children = [];
+    for await (const [name, child] of handle.entries()) children.push([name, child]);
+    children.sort(([a], [b]) => byCodePoint(a, b));
+    for (const [name, child] of children) {
+      if (!walkName(cut)) return out;
+      const path = `${prefix}${name}`;
+      if (child.kind === 'directory') {
+        if (!hiddenName(name)) await walkDirectory(child, `${path}/`, out, depth + 1, cut);
+        else if (walkPlace(cut, out, depth) === 'take') out.push({path});
+        continue;
+      }
+      const place = walkPlace(cut, out, depth);
+      if (place !== 'take') { if (!hiddenName(name)) cut[place] += 1; continue; }
+      if (hiddenName(name)) { out.push({path}); continue; }
+      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, extensionOf(name))) { out.push({path, size: 1}); continue; }
+      try {
+        const file = await child.getFile();
+        out.push({path, size: file.size, lastModified: file.lastModified, type: file.type, file});
+      } catch (error) { out.push({path, size: 0}); }
+    }
+    return out;
+  }
+  // The entries of a dropped folder (DataTransfer webkitGetAsEntry, in every current browser), counted
+  // past the caps the same way.
+  async function walkEntry(entry, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (!entry || cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    if (!walkName(cut)) return out;
+    const path = `${prefix}${entry.name}`;
+    // The top entry is the dropped folder itself, at depth 0; its files are at depth 1.
+    const place = walkPlace(cut, out, Math.max(0, depth - 1));
+    if (hiddenName(entry.name)) { if (place === 'take') out.push({path}); return out; }
+    if (entry.isFile) {
+      if (place !== 'take') { cut[place] += 1; return out; }
+      const file = await new Promise(resolve => entry.file(resolve, () => resolve(null)));
+      out.push(file ? {path, size: file.size, lastModified: file.lastModified, type: file.type, file} : {path, size: 0});
+      return out;
+    }
+    const reader = entry.createReader(), children = [];
+    for (;;) {
+      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
+      if (!batch.length) break;
+      children.push(...batch);
+    }
+    children.sort((a, b) => byCodePoint(a.name, b.name));
+    for (const child of children) await walkEntry(child, `${path}/`, out, depth + 1, cut);
+    return out;
   }
 
   /* A clip's id: the first 12 hex digits of SHA-256 over its relative path, size and modification
@@ -1220,8 +1357,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   const api = {
     LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
+    LOCAL_WALK_DEPTH, LOCAL_WALK_ENTRIES, LOCAL_WALK_NAMES, localWalk, walkDirectory, walkEntry, localSkippedCount,
     localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
-    COMPOSITION_FORMAT, compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
+    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS, compositionVersion,
+    compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
     compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
     STARTING_POINTS_FORMAT, startingPoints,
     repairDelayMs, sameIntent,
@@ -1255,7 +1394,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
     families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
-    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), exportButton: $('#export'),
+    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), announcer: $('#announcer'), exportButton: $('#export'),
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     library: $('#library-open'), libraryDialog: $('#library'),
@@ -1266,6 +1405,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let loopMode = new URLSearchParams(search).get('loop') === 'forward' ? 'forward' : 'boomerang';
   let evolving = new URLSearchParams(search).get('evolve') !== '0';
   let manualPopulation = new URLSearchParams(search).has('mix');
+  /* Panels that listen to each other (browser.mix.js): 0, the default, leaves every panel on its own;
+   * above 0 a panel yields when another peaks, by up to 12 dB at 100. ?listen carries it on the link. */
+  let interaction = mixApi().parseInteraction(new URLSearchParams(search).get('listen'));
+  const ducker = mixApi().createDucker();
+  let lastDucking = [];
   /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
    * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
    * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
@@ -1280,7 +1424,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let filtersEnabled = !calm && new URLSearchParams(search).get('fx') !== '0';
   let filtersBeforeCalm = new URLSearchParams(search).get('fx') !== '0';
   let effectSettings = effectSettingsFromSearch(search);
-  const IDLE_MS = 3000, TOAST_MS = 4200;
+  const IDLE_MS = 3000, TOAST_MS = 4200, ANNOUNCE_MS = 120;
   const fadeMs = () => (calm ? 0 : 220);
   const compiler = () => root.SimvltaneaCompiler;
   const runtime = () => root.compositionRuntime;
@@ -1359,9 +1503,23 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let toastTimer = null;
   function toast(text) {
     clearTimeout(toastTimer);
+    // The toast is itself a polite status: a change it reports is not spoken a second time.
+    clearTimeout(announceTimer); announceTimer = null;
+    if (ui.announcer) ui.announcer.textContent = '';
     ui.toast.textContent = text;
     ui.toast.classList.add('on');
     toastTimer = setTimeout(() => ui.toast.classList.remove('on'), TOAST_MS);
+  }
+
+  /* A change the visitor makes that shows no toast (play, pause, shuffle, panels, layout, hold, filters, sound,
+   * loop direction, a panel's clip) is said politely through a visually hidden status. The region is emptied
+   * first, so the same words said twice are heard twice; a toast in the same moment speaks instead. */
+  let announceTimer = null;
+  function announce(text) {
+    if (!ui.announcer) return;
+    clearTimeout(announceTimer);
+    ui.announcer.textContent = '';
+    announceTimer = setTimeout(() => { announceTimer = null; ui.announcer.textContent = text; }, ANNOUNCE_MS);
   }
 
   let idleTimer = null;
@@ -1510,11 +1668,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return true;
   }
   function toggleSound() {
-    if (unlock()) return;
+    if (unlock()) { announce('Sound on.'); return; }
     sound.muted = !sound.muted;
     renderSound();
     applyVolume();
     if (recordMode === 'canvas') fallbackAudio();
+    announce(sound.muted ? 'Sound off.' : 'Sound on.');
   }
   ui.speaker.addEventListener('click', toggleSound);
   ui.volume.addEventListener('input', () => {
@@ -2128,6 +2287,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, selection.family)) :
       selection.loops.slice(0, count), retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
     edited();
+    announce(`${plural(count, 'panel')}.`);
   }
 
   function setFamily(family) {
@@ -2135,7 +2295,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const counts = layout.families[family].counts.filter(count => count <= available());
     if (!counts.length) { toast(`${familyLabel(family)} needs ${layout.families[family].counts[0]} loops.`); return; }
     const count = nearestCount(counts, selection.loops.length);
-    if (count !== selection.loops.length) toast(`${familyLabel(family, layout.own && layout.own.name)}: ${count} panels.`);
+    const label = familyLabel(family, layout.own && layout.own.name);
+    if (count !== selection.loops.length) toast(`${label}: ${count} panels.`);
+    else announce(`Layout: ${label}.`);
     selection = {...selection, family, loops: count <= selection.loops.length ? selection.loops.slice(0, count) :
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, family)),
       retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
@@ -2151,6 +2313,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     rememberPanelClip(index, selection.loops[index]);
     selection = replaceSelectionItem(selection, index, fresh);
     edited();
+    announce(`Panel ${index + 1}: new clip.`);
   }
 
   /* Per-panel clip history: each slot remembers the clips it showed, so the keyboard can step a panel
@@ -2187,6 +2350,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     (direction < 0 ? entry.forward : entry.back).push(current);
     selection = replaceSelectionItem(selection, index, clip);
     edited();
+    announce(`Panel ${index + 1}: ${direction < 0 ? 'earlier' : 'next'} clip.`);
   }
 
   // ---- Preview: the built-in pictures drawn live until their recordings are ready ----
@@ -2500,8 +2664,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (folders.length) {
       // The drop is the newest choice from now: a choice made while these folders are read supersedes it.
       const token = ++localOpening;
-      Promise.all(folders.map(folder => walkEntry(folder))).then(lists => openLocal(lists.flat(),
-        {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders', strip: folders.length === 1}, token));
+      // One walk over all of them, so the caps (and what they leave out) count the whole drop.
+      const cut = localWalk();
+      (async () => {
+        const out = [];
+        for (const folder of folders) await walkEntry(folder, '', out, 0, cut);
+        return openLocal(out, {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders',
+          strip: folders.length === 1}, token, cut);
+      })();
       return;
     }
     addFiles(event.dataTransfer && event.dataTransfer.files);
@@ -2784,13 +2954,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer));
       const twin = local.owners.get(sha256);
       if (twin !== undefined && twin !== clip.id) throw new Error('the same video as another clip');
+      // Reserved before the next await: a second clip with these bytes, read at the same time, now
+      // finds this one as its twin instead of also passing the check. The reservation stays even if
+      // this clip proves unplayable, since the same bytes could not play under another name either.
+      local.owners.set(sha256, clip.id);
       if (!library.probe) library.probe = document.createElement('video');
       const checked = await inspect(source.file, buffer, clip.path, source.type, library.probe,
         {width: clip.width, height: clip.height, duration: clip.duration_seconds});
       if (checked.refusal) throw new Error('not playable');
       known = {sha256, type: checked.type, suffix: mediaSuffix(clip.path, checked.sniff), audioStream: audioStream(buffer),
         codec: checked.sniff.codec ? checked.sniff.codec.label : null, facts: checked.facts, quantized: checked.quantized};
-      local.owners.set(sha256, clip.id);
       local.checked.set(clip.id, known);
     }
     if (controller.signal.aborted || library.local !== local) return false;
@@ -2803,45 +2976,6 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Choosing ----
 
-  /* The files of a directory handle, recursively, with paths relative to it. Hidden entries are
-   * listed by name only (to be counted and skipped); only video files are opened. */
-  async function walkDirectory(handle, prefix = '', out = [], depth = 0) {
-    if (depth > 16 || out.length > LOCAL_MAX_CLIPS * 4) return out;
-    const children = [];
-    for await (const [name, child] of handle.entries()) children.push([name, child]);
-    children.sort(([a], [b]) => byCodePoint(a, b));
-    for (const [name, child] of children) {
-      const path = `${prefix}${name}`;
-      if (name.startsWith('.') || name === '__MACOSX') { out.push({path}); continue; }
-      if (child.kind === 'directory') { await walkDirectory(child, `${path}/`, out, depth + 1); continue; }
-      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, extensionOf(name))) { out.push({path, size: 1}); continue; }
-      try {
-        const file = await child.getFile();
-        out.push({path, size: file.size, lastModified: file.lastModified, type: file.type, file});
-      } catch (error) { out.push({path, size: 0}); }
-    }
-    return out;
-  }
-  // The entries of a dropped folder (DataTransfer webkitGetAsEntry, in every current browser).
-  async function walkEntry(entry, prefix = '', out = [], depth = 0) {
-    if (!entry || depth > 16 || out.length > LOCAL_MAX_CLIPS * 4) return out;
-    const path = `${prefix}${entry.name}`;
-    if (entry.name.startsWith('.') || entry.name === '__MACOSX') { out.push({path}); return out; }
-    if (entry.isFile) {
-      const file = await new Promise(resolve => entry.file(resolve, () => resolve(null)));
-      out.push(file ? {path, size: file.size, lastModified: file.lastModified, type: file.type, file} : {path, size: 0});
-      return out;
-    }
-    const reader = entry.createReader(), children = [];
-    for (;;) {
-      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
-      if (!batch.length) break;
-      children.push(...batch);
-    }
-    children.sort((a, b) => byCodePoint(a.name, b.name));
-    for (const child of children) await walkEntry(child, `${path}/`, out, depth + 1);
-    return out;
-  }
   const inputEntries = list => Array.from(list || [], file => ({path: file.webkitRelativePath || file.name,
     size: file.size, lastModified: file.lastModified, type: file.type, file}));
   const folderOf = list => {
@@ -2876,8 +3010,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const token = ++localOpening;
     localStatus(`Reading “${choice.name}”…`);
     let entries;
+    const cut = localWalk();
     try {
-      if (choice.kind === 'folder') entries = await walkDirectory(choice.handle);
+      if (choice.kind === 'folder') entries = await walkDirectory(choice.handle, '', [], 0, cut);
       else {
         entries = [];
         for (const handle of choice.handles) {
@@ -2891,20 +3026,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       }
       return false;
     }
-    return token === localOpening ? openLocal(entries, choice, token) : false;
+    return token === localOpening ? openLocal(entries, choice, token, cut) : false;
   }
 
   /* Lists, names and probes the chosen files, builds the manifest and, when any clip can play,
    * puts it on screen. A later choice supersedes an earlier one still being read; `token` is taken
    * when the choice was made, before any folder traversal. */
-  async function openLocal(entries, choice, token = ++localOpening) {
+  async function openLocal(entries, choice, token = ++localOpening, cut = null) {
     if (token !== localOpening) return false;
     const epoch = memoryEpoch;
     if (!root.isSecureContext || !(root.crypto && crypto.subtle)) {
       localStatus('This page needs HTTPS or localhost to read your clips.'); return false;
     }
     const name = localName(choice.name);
-    const {files, skipped} = localCandidates(entries, {strip: Boolean(choice.strip)});
+    const {files, skipped} = localCandidates(entries, {strip: Boolean(choice.strip), cut});
     const skippedText = localSkippedText(skipped);
     if (!files.length) {
       const message = `No videos found in “${name}”.${skippedText ? ` ${skippedText}` : ''}`;
@@ -2980,7 +3115,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     writeUrl(null);
     renderControls(); renderPreview(); renderLocal();
     launch();
-    const left = manifest.refused.length + Object.values(counts.skipped).reduce((sum, value) => sum + value, 0);
+    const left = manifest.refused.length + localSkippedCount(counts.skipped);
     const message = `${plural(clips.length, 'clip')} from “${manifest.name}”. Nothing was uploaded.` +
       (left ? ` ${plural(left, 'file')} left out; see Your library.` : '');
     toast(message);
@@ -3197,12 +3332,21 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (residents[i].hasAudio && !residents[i].resting)
         leadingProminence = Math.max(leadingProminence, out.prominence[i]);
     }
+    // Each panel's loudness now, from its clip's envelope; a muted or resting panel takes no part.
+    const Mix = mixApi(), levels = residents.map(model => {
+      const node = live.nodes.get(model.id);
+      return model.resting || mutedPanels.has(model.index) || !node?.media ? null :
+        Mix.levelDb(node.item.asset, node.media.currentTime);
+    });
+    const ducking = ducker.step(residents.map(model => model.index), levels, interaction, dt);
+    lastDucking = new Array(residents.length).fill(1);
+    residents.forEach((model, i) => { if (model.index >= 0 && model.index < lastDucking.length) lastDucking[model.index] = ducking[i]; });
     for (let i = 0; i < residents.length; i++) {
       const node = live.nodes.get(residents[i].id);
       // Solo/tied leaders stay open; quieter rivals yield spectral space.
       const spectralPriority = !residents[i].hasAudio || residents[i].resting ? 0
         : leadingProminence > 0 ? out.prominence[i] / leadingProminence : 1;
-      live.setTargetGain(node.id, out.gains[i]);
+      live.setTargetGain(node.id, out.gains[i] * ducking[i]);
       live.setPresence(node.id, out.presence[i], spectralPriority);
     }
     if (selection.family === 'strips' && !calm && time - lastSpaceTime >= .05 &&
@@ -3259,6 +3403,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const query = params.toString();
     history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
     renderActivity();
+    announce(evolving ? 'Changes allowed: the field evolves.' : 'Changes held.');
   });
   ui.effects.addEventListener('click', () => {
     if (!filtersAvailable()) return;
@@ -3267,6 +3412,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('fx', filtersEnabled ? '1' : '0');
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity();
+    announce(filtersEnabled ? 'Filters on.' : 'Filters off.');
   });
   const filterControls = [
     ['attackSeconds', 'fx-attack', 1, ' s'], ['tail', 'fx-tail', 100, '%'],
@@ -3291,11 +3437,34 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     $(`#${id}`).addEventListener('input', event => applyFilterSettings({[key]: Number(event.target.value) / scale}));
   }
   $('#fx-curve').addEventListener('change', event => applyFilterSettings({curve: event.target.value}));
+  // How strongly the panels listen to each other: the slider, its readout and ?listen follow one value.
+  function renderInteraction() {
+    const slider = $('#mix-listen'), readout = $('#mix-listen-value');
+    if (!slider || !readout) return;
+    if (document.activeElement !== slider) slider.value = String(interaction);
+    readout.textContent = interaction === mixApi().INTERACTION_DEFAULT ? 'Off' : `${interaction}%`;
+  }
+  function setInteraction(value) {
+    const next = mixApi().normalizeInteraction(value);
+    if (next === null || next === interaction) { renderInteraction(); return; }
+    interaction = next;
+    if (root.history && history.replaceState) {
+      const params = new URLSearchParams(root.location.search);
+      if (interaction === mixApi().INTERACTION_DEFAULT) params.delete('listen'); else params.set('listen', String(interaction));
+      const query = params.toString();
+      history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
+    }
+    renderInteraction();
+  }
+  if ($('#mix-listen')) {
+    $('#mix-listen').addEventListener('input', event => setInteraction(Number(event.target.value)));
+    renderInteraction();
+  }
   $('#fx-reset').addEventListener('click', () => applyFilterSettings(root.SimvltaneaPresence.DEFAULT_SETTINGS));
   $('#fx-close').addEventListener('click', () => ui.filterDialog.close());
   ui.filterTune.addEventListener('click', () => {
     if (!filtersAvailable()) return;
-    setAbout(false); renderFilterSettings(); ui.filterDialog.showModal();
+    setAbout(false); renderFilterSettings(); renderInteraction(); ui.filterDialog.showModal();
     ui.filterTune.setAttribute('aria-expanded', 'true'); wake();
   });
   ui.filterDialog.addEventListener('close', () => {
@@ -3311,6 +3480,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('loop', loopMode);
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity(); launch({shareMix: true, repair: {attempts: LOOP_MODE_REPAIR_ATTEMPTS}});
+    announce(loopMode === 'boomerang' ? 'Boomerang loops.' : 'Forward loops.');
   });
 
   // ---- Controls -------------------------------------------------------------------
@@ -3359,7 +3529,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const next = buttons[(at + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length];
     setFamily(next.dataset.family); next.focus();
   });
-  ui.shuffle.addEventListener('click', () => roll());
+  // A shuffle the visitor asks for says what it rolled; a refused one has already said why in a toast.
+  function shuffle() {
+    const before = selection;
+    roll();
+    if (selection && selection !== before) {
+      announce(`Shuffled: ${plural(selection.loops.length, 'panel')}, ${familyLabel(selection.family, layout.own && layout.own.name)} layout.`);
+    }
+  }
+  ui.shuffle.addEventListener('click', shuffle);
   ui.fewer.addEventListener('click', () => selection && setCount(selection.loops.length - 1));
   ui.more.addEventListener('click', () => selection && setCount(selection.loops.length + 1));
   ui.fullscreen.hidden = !document.fullscreenEnabled;
@@ -3374,6 +3552,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
 
   function togglePlay() {
+    togglePlayState();
+    announce(!paused && !hold ? 'Playing.' : 'Paused.');
+  }
+  function togglePlayState() {
     const r = runtime();
     if (hold) { hold = false; paused = false; studio.classList.remove('held'); unlock(); launch({fade: false}); sync(); return; }
     if (!r || !r.ready) {
@@ -3399,9 +3581,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     dismissWelcome();
   });
 
-  // Every first gesture turns the sound on; the page itself never needs one to play.
+  /* Every first gesture turns the sound on; the page itself never needs one to play. A mouse button or a
+   * key grants the page its user activation as it goes down, a finger or a pen only as it lifts, so a
+   * touch unlocks on pointerup: an AudioContext resumed on a touch pointerdown stays suspended. */
   const firstGesture = event => {
     if (sound.unlocked && (!live.audio.context || live.audio.context.state === 'running')) return;
+    if (event.type === 'pointerdown' && event.pointerType && event.pointerType !== 'mouse') return;
+    if (event.type === 'pointerup' && (!event.pointerType || event.pointerType === 'mouse')) return;
     if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune, ' +
       '#compositions, #compositions-open, #library, #library-open')) return;
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
@@ -3409,19 +3595,22 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'keydown' && (event.key === 'm' || event.key === 'M')) return;  // M itself turns sound on
     if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
       event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O')) return;  // help, panel mute, compositions and your library stay silent
-    unlock();
-    if (event.type === 'pointerdown' && ui.frame.contains(event.target)) consumeClick = true;
+    if (unlock()) announce('Sound on.');
+    if ((event.type === 'pointerdown' || event.type === 'pointerup') && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
     if (event.type === 'keydown' && event.code === 'Space' && !hold &&
       !(event.target.closest && event.target.closest(INTERACTIVE))) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
-  let consumeClick = false;
+  let consumeClick = false, touchTapTaken = false;
   window.addEventListener('pointerdown', firstGesture, true);
+  window.addEventListener('pointerup', firstGesture, true);
   window.addEventListener('keydown', firstGesture, true);
 
   // A tap on a panel rerolls that panel; the runtime's own stage click (play/pause) never fires.
   ui.frame.addEventListener('click', event => {
     event.stopPropagation();
+    // A finger's swipe, hold or waking tap has already been handled; its trailing click does nothing more.
+    if (touchTapTaken) { touchTapTaken = false; consumeClick = false; return; }
     if (hold) { consumeClick = false; togglePlay(); return; }
     if (consumeClick) { consumeClick = false; return; }
     // The preview layer ignores the pointer, so its panels are found by position.
@@ -3503,6 +3692,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const match = root.SimvltaneaLiveAudio && root.SimvltaneaLiveAudio.loudnessGain;
     const mix = {volume: sound.volume, gains: items.map((item, index) => (mutedPanels.has(index) ? 0 :
       fraction(loopGain(items.length)) * panelLevel(index) * (match && item.asset ? match(item.asset) : 1)))};
+    // Panels that listen to each other yield in the file exactly as computed from their envelopes over
+    // the export's own timeline (its seed sets where each loop starts), so the same composition and
+    // seed give the same ducking.
+    if (interaction !== mixApi().INTERACTION_DEFAULT) {
+      mix.automation = mixApi().duckingTrack(plan.tracks.map((track, index) => ({asset: items[index].asset || null,
+        segments: Export.trackSegments(plan, track), muted: mutedPanels.has(index)})), interaction, request.seconds);
+      mix.automationHz = mixApi().ENVELOPE_HZ;
+    }
     const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal});
     const sha256 = hex(await crypto.subtle.digest('SHA-256', await result.blob.arrayBuffer()));
     return {...result, sha256, seed, plan: {state_sha256: plan.state_sha256, frames: plan.frames}};
@@ -3645,9 +3842,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const count = selection.loops.length;
     choosePanel(studio.dataset.keyboard === 'true' ? (chosenPanel + step + count) % count : chosenPanel);
   }
-  function toggleMutePanel(index = chosenPanel) {
+  function toggleMutePanel(index = chosenPanel, byKey = true) {
     if (!selection || index < 0 || index >= selection.loops.length) return;
-    studio.dataset.keyboard = 'true';
+    if (byKey) studio.dataset.keyboard = 'true';
     if (mutedPanels.has(index)) mutedPanels.delete(index); else mutedPanels.add(index);
     renderPanelMarks();
     writeLevels();
@@ -3685,11 +3882,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     studio.dataset.keyboard = 'true'; renderPanelMarks();
     stepPanelClip(chosenPanel, direction);
   }
-  function cycleFamily() {
+  function cycleFamily(step = 1) {
     if (!selection) return;
     const names = Object.keys(layout.families);
-    if (names.length < 2) return;
-    const next = names[(names.indexOf(selection.family) + 1) % names.length];
+    if (names.length < 2) { toast(`Layout: ${familyLabel(selection.family, layout.own && layout.own.name)} is the only one.`); return; }
+    const next = names[(names.indexOf(selection.family) + step + names.length) % names.length];
     setFamily(next);
     toast(`Layout: ${familyLabel(next, layout.own && layout.own.name)}.`);
   }
@@ -3702,9 +3899,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The help overlay lists these, in this order; each entry is [keys shown, what they do, keys handled, action].
   const KEYS = [
     ['Space', 'Play or pause'],
-    ['R', 'Shuffle', ['r'], () => roll()],
+    ['R', 'Shuffle', ['r'], shuffle],
     ['↑ ↓ ← → or + −', 'More or fewer panels'],
-    ['L', 'Next layout (strips, authored)', ['l'], cycleFamily],
+    ['L', 'Next layout (strips, authored)', ['l'], () => cycleFamily()],
     ['B', 'Boomerang or forward loops, when offered', ['b'], press(ui.loopMode)],
     ['H', 'Hold changes or let it evolve', ['h'], press(ui.activity)],
     ['E', 'Filters on or off', ['e'], press(ui.effects)],
@@ -3767,6 +3964,102 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     keyActions[key]();
   }, true);
 
+  // ---- Touch: a finger on a panel taps, holds or swipes (browser.touch.js reads the gesture) ----
+
+  /* Only fingers and pens go through the tracker; a mouse keeps its click. A tap still reaches the panel's
+   * click (a new clip), except the tap that wakes faded controls, which only shows them, as a mouse
+   * movement would. A swipe sideways swaps the panel's clip (next, or back to the previous one), a hold
+   * mutes or unmutes the panel and a swipe up or down changes the layout mode. */
+  const touchGestures = root.SimvltaneaTouch;
+  let idleAtTouch = false, lastGesture = null, touchPointer = false;
+  function panelIndexAt(x, y) {
+    const boxes = [...ui.frame.querySelectorAll('#stage .loop[data-loop-id]'), ...ui.preview.children];
+    const box = boxes.find(item => {
+      const rect = item.getBoundingClientRect();
+      return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+    });
+    return box ? Number(String(box.dataset.loopId || '').replace('loop-', '')) - 1 : -1;
+  }
+  function onGesture(gesture) {
+    const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);
+    lastGesture = action;
+    if (action === 'reroll') { if (idleAtTouch) touchTapTaken = true; return; }
+    touchTapTaken = true;
+    if (!selection || action === null) return;
+    if (action === 'next-layout' || action === 'previous-layout') { cycleFamily(action === 'next-layout' ? 1 : -1); return; }
+    if (index < 0 || index >= selection.loops.length) return;
+    chosenPanel = index;
+    if (action === 'mute') { toggleMutePanel(index, false); return; }
+    const direction = action === 'next-clip' ? 1 : -1;
+    renderPanelMarks();
+    stepPanelClip(index, direction);
+    toast(`Panel ${index + 1}: ${direction > 0 ? 'next' : 'previous'} clip.`);
+  }
+  const gestureTracker = touchGestures ? touchGestures.createTracker({onGesture}) : null;
+  const fingered = event => event.pointerType && event.pointerType !== 'mouse';
+  // Window capture runs before the document's wake(), so the idle state is read as it was before the touch.
+  window.addEventListener('pointerdown', event => {
+    touchPointer = fingered(event);
+    if (!touchPointer) return;
+    touchTapTaken = false;
+    idleAtTouch = studio.classList.contains('idle');
+  }, true);
+  if (gestureTracker) {
+    ui.frame.addEventListener('pointerdown', event => {
+      if (fingered(event)) gestureTracker.down(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointermove', event => {
+      if (fingered(event)) gestureTracker.move(event.pointerId, event.clientX, event.clientY);
+    });
+    ui.frame.addEventListener('pointerup', event => {
+      if (fingered(event)) gestureTracker.up(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointercancel', () => gestureTracker.cancel());
+  }
+  // A long press would otherwise open the browser's menu for the video under the finger.
+  ui.frame.addEventListener('contextmenu', event => { if (touchPointer) event.preventDefault(); });
+
+  /* Turning the device: the runtime picks the other authored layout by itself and keeps every loop. Here
+   * a press in progress is dropped (its coordinates no longer mean the same panel), the controls are
+   * shown, and the space the bottom controls take is measured again for the first-screen cards. */
+  function measureDock() {
+    const bar = `${Math.ceil(ui.bar.getBoundingClientRect().height)}px`;
+    if (studio.style.getPropertyValue('--bar') !== bar) studio.style.setProperty('--bar', bar);
+    const tops = [ui.bar, ui.corner].filter(node => node && !node.hidden)
+      .map(node => node.getBoundingClientRect().top).filter(top => top > root.innerHeight / 2);
+    const dock = tops.length ? Math.max(0, Math.ceil(root.innerHeight - Math.min(...tops))) : 0;
+    const value = `${dock}px`;
+    if (studio.style.getPropertyValue('--dock') !== value) studio.style.setProperty('--dock', value);
+  }
+  function turned() {
+    // The press is dropped, and so is the click its lift would bring.
+    if (gestureTracker && gestureTracker.active()) { gestureTracker.cancel(); touchTapTaken = true; }
+    studio.dataset.orientation = orientationNow();
+    measureDock();
+    wake();
+  }
+  studio.dataset.orientation = orientationNow();
+  if (root.ResizeObserver) {
+    const dockWatch = new ResizeObserver(measureDock);
+    dockWatch.observe(ui.bar); dockWatch.observe(ui.corner);
+  }
+  root.addEventListener('resize', measureDock);
+  root.addEventListener('orientationchange', turned);
+  const portraitQuery = root.matchMedia ? matchMedia('(orientation: portrait)') : null;
+  portraitQuery?.addEventListener?.('change', turned);
+  measureDock();
+
+  const gestureList = $('#gesture-list'), welcomeTouch = $('#welcome-touch');
+  for (const list of [gestureList, welcomeTouch]) {
+    if (!list || !touchGestures) continue;
+    const rows = list === welcomeTouch ? touchGestures.GESTURES.slice(0, 4) : touchGestures.GESTURES;
+    list.replaceChildren(...rows.flatMap(([gesture, label]) => {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = gesture; detail.textContent = label;
+      return [term, detail];
+    }));
+  }
+
   // ---- Compositions: save under a name, reopen, share as a link or a small file -----
 
   // ?vol, ?mute and ?name follow the levels and the name, so the address always reproduces the field.
@@ -3803,7 +4096,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       seed: base.seed ?? selection.seed, roll: base.seed === null ? rollVersion : base.roll,
       evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
-      muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1)});
+      muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1),
+      interaction});
   }
   // The page that owns the address: the application shell when the Studio is embedded in it.
   function addressOwner() {
@@ -4098,7 +4392,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
-      keyboard: studio.dataset.keyboard === 'true',
+      // How strongly the panels listen to each other, and each panel's ducking factor at the last tick.
+      interaction, ducking: lastDucking.slice(),
+      keyboard: studio.dataset.keyboard === 'true', gesture: lastGesture, orientation: studio.dataset.orientation || null,
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
         message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,
           sha256: exportState.file.sha256} : null},

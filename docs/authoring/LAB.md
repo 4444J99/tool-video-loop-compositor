@@ -304,7 +304,9 @@ Performance mode is for showing the work. Press **P** (or open the lab with
 screen but the panels: no settings, no panel buttons, no meters, no toasts, no
 cursor. Pointer clicks do nothing on stage (a click only asks for full screen
 when the browser refused it without a gesture). **Esc** or **P** leaves, and so
-does leaving full screen with the browser's own Escape.
+does leaving full screen with the browser's own Escape, also when the page was
+already full screen before performance mode began. Leaving with **Esc** or **P**
+keeps such a full screen, since performance mode did not ask for it.
 
 Every action is on the keyboard and, where the browser offers Web MIDI, on a MIDI
 controller. One table in `app/perform.js` holds both; the printable one-page key

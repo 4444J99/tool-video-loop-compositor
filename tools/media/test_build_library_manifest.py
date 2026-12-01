@@ -305,6 +305,57 @@ class BuildLibraryManifestTests(unittest.TestCase):
         self.assertEqual((report['encoded'], report['reused']), (1, 0))
         self.assertEqual((self.out / clip['thumbnail']).read_bytes(), good)
 
+    def test_a_changed_cached_thumbnail_is_rebuilt_even_when_it_is_still_a_jpeg(self):
+        self.add('sound.mp4')
+        self.build()
+        [clip] = self.manifest()['clips']
+        thumb = self.out / clip['thumbnail']
+        good = thumb.read_bytes()
+        # Still a whole, plain JPEG (a comment segment after the start marker), but not the bytes written.
+        changed = good[:2] + b'\xff\xfe\x00\x08edited' + good[2:]
+        self.assertTrue(builder.thumbnail_ok(changed))
+        thumb.write_bytes(changed)
+        report = self.build()
+        self.assertEqual((report['encoded'], report['reused']), (1, 0))
+        self.assertEqual(thumb.read_bytes(), good)
+        self.assertEqual(self.build()['reused'], 1)  # once rewritten, the recorded digest matches again
+
+    def test_a_cache_record_without_a_thumbnail_digest_is_redone(self):
+        self.add('sound.mp4')
+        self.build()
+        cache_path = self.temp / 'library.cache.json'
+        cache = json.loads(cache_path.read_text(encoding='utf-8'))
+        for record in cache['sources'].values():
+            del record['thumbnail_sha256']
+        cache_path.write_text(json.dumps(cache), encoding='utf-8')
+        report = self.build()
+        self.assertEqual((report['encoded'], report['reused']), (1, 0))
+
+    def test_the_tool_fingerprint_covers_the_whole_ffmpeg_build(self):
+        def version(configuration: str):
+            output = ('ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers\n'
+                      f'configuration: {configuration}\nlibavcodec     61. 19.100 / 61. 19.100\n')
+            return mock.Mock(stdout=output, returncode=0)
+
+        with mock.patch.object(builder.subprocess, 'run', return_value=version('--enable-libx264')):
+            first = builder.tool_fingerprint()
+        with mock.patch.object(builder.subprocess, 'run', return_value=version('--enable-libx264 --enable-gpl')):
+            second = builder.tool_fingerprint()
+        with mock.patch.object(builder.subprocess, 'run', return_value=version('--enable-libx264')):
+            again = builder.tool_fingerprint()
+        self.assertIn('ffmpeg version 7.1', first)
+        self.assertNotEqual(first, second)  # same first line, other configure flags: other outputs
+        self.assertEqual(first, again)
+        with mock.patch.object(builder.subprocess, 'run', side_effect=OSError):
+            self.assertTrue(builder.tool_fingerprint().endswith('ffmpeg unknown'))
+
+    def test_another_ffmpeg_build_redoes_cached_results(self):
+        self.add('sound.mp4')
+        self.build()
+        with mock.patch.object(builder, 'tool_fingerprint', return_value='pipeline 1; another build'):
+            report = self.build()
+        self.assertEqual((report['encoded'], report['reused']), (1, 0))
+
     def test_a_foreign_manifest_or_asset_is_refused_before_anything_changes(self):
         self.add('sound.mp4')
         self.out.mkdir()
@@ -374,6 +425,16 @@ class BuildLibraryManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(LibrarySiteError, 'thumbs/ holds 1 files'):
             check_library(self.out)
         extra.unlink()
+        [first, *_] = self.manifest()['clips']
+        thumb = self.out / first['thumbnail']
+        good = thumb.read_bytes()
+        thumb.write_bytes(good[:len(good) // 2])  # starts like a JPEG but is cut short
+        with self.assertRaisesRegex(LibrarySiteError, 'no JPEG end marker'):
+            check_library(self.out)
+        thumb.write_bytes(b'\xff\xd8\xff' + bytes(64) + b'\xff\xd9')  # both markers, nothing decodable
+        with self.assertRaisesRegex(LibrarySiteError, 'malformed JPEG segment'):
+            check_library(self.out)
+        thumb.write_bytes(good)
         document = self.manifest()
         document['clips'][0]['thumbnail'] = 'thumbs/elsewhere.jpg'
         (self.out / 'manifest.json').write_text(json.dumps(document), encoding='utf-8')

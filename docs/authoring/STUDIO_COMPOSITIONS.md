@@ -46,6 +46,7 @@ public library.
 | `filters`, `filter_settings` | `fx`, `fx_attack`, `fx_curve`, `fx_tail`, `fx_gain`, `fx_lowpass`, `fx_brightness`, `fx_saturation`, `fx_blur` | Clip presence filters and their settings |
 | `volume` | `vol` | Master level, 0 to 100 (default 70) |
 | `muted_panels` | `mute` | Panels muted on their own, numbered from 1 (for example `mute=1.3`) |
+| `interaction` | `listen` | How strongly the panels listen to each other, 0 to 100 (default 0, off). See [panels that listen](../architecture/AUDIO_ARCHITECTURE.md#panels-that-listen-to-each-other) |
 
 The canonical link writes the parameters in this order and leaves out every
 default. Equal compositions therefore give equal links.
@@ -61,7 +62,9 @@ apply from that moment.
 
 ## The file
 
-The file is the record as JSON, schema `simvltanea.composition/1`:
+The file is the record as JSON, schema `simvltanea.composition/1`. Every field,
+its limits, the version rule and how older files open are defined in
+[Composition format](../COMPOSITION_FORMAT.md).
 
 ```json
 {
@@ -94,6 +97,11 @@ The bytes are canonical: fields in this order, two-space indentation and a final
 newline. The same composition always gives the same file. Only `format` and
 `seed` are required. Any other field left out takes its default.
 
+`interaction` comes last and is written only when it is above 0, as
+`"interaction": 40`. A composition whose panels do not listen to each other
+therefore has the same bytes it had before the field existed, and still opens in
+a Studio that predates it.
+
 The reader is strict. It refuses each of these with a reason and leaves the page
 as it was:
 
@@ -115,6 +123,7 @@ Every link an earlier Studio wrote still opens as it did:
 - `fx`, `loop` and the filter parameters keep their meaning.
 
 A link without levels or a name opens at the default volume with no panel muted.
+A file or link without `interaction` opens with the panels on their own (0).
 Saving or sharing such a link keeps its roll version, so a version 1 link never
 turns into a different roll.
 

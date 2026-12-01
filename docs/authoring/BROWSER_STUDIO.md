@@ -56,10 +56,13 @@ dismissal is stored on this device as `simvltanea.welcome` in `localStorage`.
 every visit and still dismisses.
 
 The card shares one top-left column with the flashing notice, which sits
-below it. On narrow screens the column sits below the top controls. When both
-show on a short narrow screen, the card drops its key list. On short landscape
-screens the two sit side by side and the card also drops its privacy note,
-which the **?** overlay keeps. Neither overlaps the control bar or the top
+below it. On screens up to 900 pixels wide the column is centred below the top
+controls. On touch screens, and on screens up to 600 pixels wide, it sits at
+the top, above the bottom dock. When both
+show on a short narrow screen, the card drops its key list. When both show on
+a screen up to 600 pixels wide and 900 tall, it also drops its privacy note,
+which the **?** overlay keeps. On short landscape screens the two sit side by
+side and the card drops that note too. Neither overlaps the control bar or the top
 controls, and the page never scrolls. Its text
 keeps at least 4.5:1 contrast over a white or a black picture. The control
 bar's icons keep at least 3:1. The card has no motion, so reduced motion
@@ -70,8 +73,10 @@ changes nothing about it.
 A small floating bar sits at the bottom of the screen, with full screen and
 **?** in the top corner. Both fade after about three seconds without pointer
 movement, never while the first-visit card is up, and come back on movement, a touch, or keyboard focus. Every icon has
-an accessible name and a visible focus ring, and every target is at least 40
-pixels (44 on wider screens).
+an accessible name and a visible focus ring, and every target is at least 44
+pixels square at every screen size. On phones, tablets and any screen 600
+pixels wide or less, both rows move into one dock at the bottom; see
+[Touch and small screens](#touch-and-small-screens).
 
 | Control | Key | Effect |
 | --- | --- | --- |
@@ -80,7 +85,7 @@ pixels (44 on wider screens).
 | Fewer / more panels | ← → (also ↓ ↑, − +) | Removes the last loop, or adds an unused one |
 | Strips / authored | L | Switches family; the nearest count it offers is kept. Inside the layout group, arrows move between families |
 | Speaker | M | Three states: tap for sound, sound on, muted by you |
-| Volume | none | Master level; appears when the speaker is hovered or focused |
+| Volume | none | Master level; appears when the speaker is hovered or focused, and always shows on a touch screen |
 | Add yours | none | Opens the file picker for your own videos |
 | Your library | O; Esc closes | Plays a folder or files of your own clips, read in this browser; see [Your own library](#your-own-library) |
 | ∞ Hold changes | H | Holds the current loops, or lets the field evolve again |
@@ -111,9 +116,80 @@ outline disappears at the next pointer press, so mouse and touch visitors see
 no change. Per-panel mutes stay with their panel through clip changes and are
 dropped when that panel is removed.
 
+## Touch and small screens
+
+The Studio composes with a finger on a phone or a tablet. The gestures are read
+by `browser.touch.js`, which ships inside `runtime.js`. Only a finger or a pen
+goes through it; a mouse keeps its clicks.
+
+| Gesture | Effect |
+| --- | --- |
+| Tap a panel | A new clip in that panel |
+| Swipe a panel left or right | Swaps its clip: left for the next clip, right back to the previous one (the N and P keys) |
+| Hold a panel (about half a second) | Mutes or unmutes that panel (the X key); the "muted" label marks it |
+| Swipe up or down, anywhere on the field | Changes mode: the next or previous layout (the L key) |
+| Tap the speaker | All sound on or off |
+
+A press that stays within 10 pixels is a tap, or a hold once 550 ms have
+passed. The hold acts while the finger is still down. A swipe travels at
+least 40 pixels within 800 ms, along an axis that is 1.5 times the other.
+Anything else, including a diagonal, a slow drag or a second finger, does
+nothing. The same touches always give the same gesture. The welcome card on a
+touch screen lists the gestures instead of keys. The **?** overlay lists them
+above the keys.
+
+- **Reflow.** On a touch screen, or a screen 600 pixels wide or less, the
+  control bar and the top controls stack into one dock at the bottom. Each row
+  wraps, so every control stays on screen within reach of a thumb. The welcome
+  card and the flashing notice move to the top and stop above the dock.
+- **Targets.** Every button, link, slider and field, including those in the
+  filter and composition dialogs, is at least 44 by 44 pixels.
+- **No hover.** Hover styles apply only where a pointer can hover. The volume
+  sliders always show on a touch screen. When controls have faded, the first
+  tap only brings them back; it does not change a clip.
+- **Sound.** A finger grants the page permission to play sound as it lifts,
+  not as it lands, so the first touch turns the sound on at the lift. Like the
+  first click, it changes nothing else.
+- **Turning the device.** The runtime switches to the other orientation's
+  layout and keeps every loop, its clip and its sound. A press in progress is
+  dropped, its trailing tap is ignored, and the dock is measured again.
+
+`test_browser_studio_touch.py` proves this in headless Chromium as a touch
+device at three sizes: a phone (390 by 844), the same phone turned (844 by
+390) and a tablet (820 by 1180). It also runs the gesture classifier in Node.
+
 Messages appear as one short toast that dismisses itself, for example
 "Authored: 7 panels." or a file refusal. Apart from the first-visit card,
 nothing stays on screen as text.
+
+## Keyboard and screen readers
+
+Every control has an accessible name and, where it toggles, a state: the
+layout radios are checked or not, hold, filters and calm mode are pressed or
+not, and the buttons that open a dialog say whether it is open. Tab follows
+the screen: the first-visit card, then the page toolbar at the top, then the
+control bar below, each toolbar left to right. Every stop shows a white focus
+ring, and the faded controls come back when one of them takes focus.
+
+Each change a visitor makes is announced politely, without interrupting: play
+or pause, shuffle, the panel count, the layout, hold, filters, sound, loop
+direction, calm mode, and a panel's new clip after a tap or N and P. A change
+that shows a toast is spoken once, by the toast; the others are spoken by a
+status that is not seen. Clips the field swaps on its own are not announced,
+so the field can evolve without a running commentary.
+
+Nothing traps focus. The dialogs (keys, filter settings, your library,
+compositions and export) take focus when they open from the keyboard and return it to the
+button that opened them when Esc closes them. Text keeps at least 4.5:1
+contrast and icons 3:1, measured over a white and a black picture wherever
+the picture shows through the controls.
+
+`python3 -m tools.verification.verify_studio_accessibility` checks all of this
+in headless Chromium, reading the browser's own accessibility tree, at
+1280 × 720 and on a 390 × 844 phone. It is part of the test suite
+(`tools/verification/test_verify_studio_accessibility.py`), which also feeds
+it pages with one fault each so every check is shown to fail when it should.
+`--json` prints the report; the same Studio gives the same bytes.
 
 ## URL parameters
 
@@ -340,7 +416,9 @@ When you choose, the page:
    sorted by their path inside the folder. Hidden files and folders, such as
    `.DS_Store`, `._clip.mov` and `__MACOSX`, are skipped. Empty files, files
    over 1024 MiB, and files beyond the first 5,000 are left out, and the
-   dialog says how many and why.
+   dialog says how many and why. A folder is read at most 16 folders deep
+   and to its first 20,000 files; files past either limit are counted and
+   named in the same message, never dropped without a word.
 2. Names each clip by the first 12 hex digits of a SHA-256 over its relative
    path, size and modification time. Naming reads none of the media, so the
    same file has the same name on every visit.

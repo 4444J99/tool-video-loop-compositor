@@ -409,13 +409,14 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 </dialog>
 <dialog id="export-settings" aria-labelledby="export-title">
 <header><h2 id="export-title">Export video</h2><button id="export-close" type="button" aria-label="Close export">×</button></header>
-<p>Renders the panels on screen, with their sound, into one WebM file on this device. Nothing is uploaded.</p>
+<p>Renders the panels on screen, with their sound, into one video file on this device: MP4 where this browser can write it, else WebM. Nothing is uploaded.</p>
 <div class="export-field"><label for="export-seconds">Length in seconds</label>
 <input id="export-seconds" type="number" min="1" max="300" step="1" value="30" inputmode="numeric"></div>
 <div class="export-field"><label for="export-shape">Shape</label>
 <select id="export-shape"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div>
 <div class="export-field"><label for="export-size">Size</label><select id="export-size"></select></div>
 <p id="export-seed"></p>
+<p id="export-format"></p>
 <progress id="export-progress" max="1" value="0" aria-label="Export progress" hidden></progress>
 <p id="export-status" role="status" aria-live="polite"></p>
 <div class="export-actions"><button id="export-start" type="button">Export</button>

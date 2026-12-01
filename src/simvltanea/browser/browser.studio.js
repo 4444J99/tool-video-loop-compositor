@@ -3630,7 +3630,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * is compiled for the export's length from the composition and its seed: the seed sets each loop's
    * phase and the strips' slice windows, so the same composition and seed give the same cut. */
   const Export = root.SimvltaneaExport;
-  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', file: null, controller: null, url: null};
+  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', format: '', container: null, file: null, controller: null, url: null};
   async function builtinDigest(item) {
     if (!item.exportSha) item.exportSha = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`simvltanea-builtin:${item.name}`)));
     return item.exportSha;
@@ -3706,7 +3706,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   const exportUi = {dialog: $('#export-settings'), seconds: $('#export-seconds'), shape: $('#export-shape'), size: $('#export-size'),
-    seed: $('#export-seed'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
+    seed: $('#export-seed'), format: $('#export-format'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
     cancel: $('#export-cancel'), save: $('#export-save'), close: $('#export-close')};
   const exportRequestFromDialog = () => ({seconds: Number(exportUi.seconds.value),
     ...Export.sizeFor(exportUi.shape.value, Number(exportUi.size.value))});
@@ -3717,6 +3717,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     exportUi.progress.hidden = !running && exportState.phase !== 'done';
     exportUi.progress.value = exportState.total ? exportState.done / exportState.total : 0;
     exportUi.status.textContent = exportState.message;
+    if (exportUi.format) exportUi.format.textContent = exportState.format;
     exportUi.save.hidden = !exportState.file;
     if (exportState.file) { exportUi.save.href = exportState.url; exportUi.save.download = exportState.file.name;
       exportUi.save.textContent = `Save ${exportState.file.name} (${formatMiB(exportState.file.blob.size)})`; }
@@ -3737,10 +3738,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   async function checkExportSupport() {
     let request;
     try { request = Export.exportRequest(exportRequestFromDialog()); }
-    catch (error) { exportState.message = error.message; exportUi.start.disabled = true; renderExport(); return false; }
+    catch (error) { Object.assign(exportState, {message: error.message, format: '', container: null}); exportUi.start.disabled = true; renderExport(); return false; }
     const support = await Export.exportSupport(request.width, request.height);
     if (exportState.running) return support.ok;
-    exportState.message = support.ok ? '' : support.message;
+    // Which file this browser writes at this size, and why, stays in view next to the Export button.
+    Object.assign(exportState, {message: support.ok ? '' : support.message, format: support.ok ? support.note : '',
+      container: support.ok ? support.container : null});
     renderExport();
     exportUi.start.disabled = !support.ok;
     return support.ok;
@@ -4396,7 +4399,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       interaction, ducking: lastDucking.slice(),
       keyboard: studio.dataset.keyboard === 'true', gesture: lastGesture, orientation: studio.dataset.orientation || null,
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
-        message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,
+        message: exportState.message, format: exportState.format, container: exportState.container,
+        file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size, container: exportState.file.container,
           sha256: exportState.file.sha256} : null},
       welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),

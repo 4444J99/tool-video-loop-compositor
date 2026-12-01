@@ -321,11 +321,14 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         page.click('#lib-forget')
         page.wait_for_function("() => /^Forgotten/.test(document.querySelector('#lib-status').textContent)")
         self.assertTrue(page.is_hidden('#lib-remembered'))
-        counts = page.evaluate('''() => new Promise(resolve => { const open = indexedDB.open('simvltanea-local-library');
+        self.assertEqual(self.counts(page), [0, 0])
+
+    def counts(self, page):
+        """How many records the library's IndexedDB holds: [choice, facts]."""
+        return page.evaluate('''() => new Promise(resolve => { const open = indexedDB.open('simvltanea-local-library');
           open.onsuccess = () => { const tx = open.result.transaction(['choice', 'facts']);
             const a = tx.objectStore('choice').count(), b = tx.objectStore('facts').count();
             tx.oncomplete = () => resolve([a.result, b.result]); }; })''')
-        self.assertEqual(counts, [0, 0])
 
     def write_private_folder(self, page):
         """Copy the clips into the origin-private file system and hand out its folder as the picker would."""
@@ -422,6 +425,91 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         page.wait_for_function("() => /No videos found/.test(SimvltaneaStudio.snapshot().toast)")
         self.assertEqual(self.snapshot(page)['toast'], 'No videos found in “Chosen files”. 1 file is not a video.')
         self.assertEqual(self.snapshot(page)['local']['clips'], 2)
+
+    def test_forget_during_an_import_keeps_nothing_from_it(self):
+        page = self.open('?seconds=30', init_script=NO_HANDLES)
+        self.open_library(page)
+        # A remembered choice first, so Forget is offered.
+        page.set_input_files('#lib-files-input', [str(path) for path in self.videos[:2]])
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().local && !SimvltaneaStudio.snapshot().busy && "
+                               "SimvltaneaStudio.snapshot().local.remembered", timeout=90000)
+        self.assertEqual(self.counts(page)[0], 1)
+        # A new folder is being read when Forget is pressed.
+        page.set_input_files('#lib-folder-input', str(FOLDER / 'Clips'))
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().busy')
+        page.click('#lib-forget')
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=90000)
+        # The library plays, but nothing about it outlives the Forget.
+        page.wait_for_timeout(500)
+        self.assertEqual(self.counts(page), [0, 0])
+        self.assertIsNone(self.snapshot(page)['local']['remembered'])
+        self.playing(page)
+
+    def test_the_newest_choice_wins_even_when_an_earlier_folder_is_slower_to_read(self):
+        # Two private folders; the first one's listing is held until the second has opened.
+        picker = '''
+          window.releaseSlow = null;
+          const held = new Promise(resolve => { window.releaseSlow = resolve; });
+          let calls = 0;
+          window.showDirectoryPicker = async () => {
+            const root = await navigator.storage.getDirectory();
+            const folder = await root.getDirectoryHandle(calls++ === 0 ? 'Slow' : 'Clips');
+            if (folder.name !== 'Slow') return folder;
+            return {kind: 'directory', name: 'Slow', async *entries() { await held; yield* folder.entries(); }};
+          };'''
+        page = self.open('?seconds=30', init_script=picker)
+        self.write_private_folder(page)
+        page.evaluate('''async () => { const root = await navigator.storage.getDirectory();
+          const clips = await root.getDirectoryHandle('Clips'), slow = await root.getDirectoryHandle('Slow', {create: true});
+          for await (const [name, handle] of clips.entries()) {
+            if (handle.kind !== 'file' || name.startsWith('.')) continue;
+            const writable = await (await slow.getFileHandle('slow-' + name, {create: true})).createWritable();
+            await writable.write(await (await handle.getFile()).arrayBuffer()); await writable.close();
+          } }''')
+        self.open_library(page)
+        page.click('#lib-folder')
+        page.wait_for_function("() => /Reading “Slow”/.test(document.querySelector('#lib-status').textContent)")
+        page.click('#lib-folder')
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=90000)
+        self.assertEqual(self.snapshot(page)['local']['name'], 'Clips')
+        # The slow listing completes last and is discarded.
+        page.evaluate('releaseSlow()')
+        page.wait_for_timeout(1500)
+        snap = self.snapshot(page)
+        self.assertEqual((snap['local']['name'], snap['busy']), ('Clips', False))
+        self.assertFalse(any(path.startswith('slow-') for path in snap['local']['paths']))
+
+    def test_a_folder_chosen_while_the_page_starts_is_not_replaced_by_the_public_library(self):
+        # The public manifest is held back until the folder has been read: the page's own start finishes first.
+        hold = NO_HANDLES + '''
+          window.releaseManifest = null;
+          const gate = new Promise(resolve => { window.releaseManifest = resolve; });
+          const original = window.fetch;
+          window.fetch = (input, init) => String(input).endsWith('library/manifest.json') ?
+            gate.then(() => new Response(MANIFEST, {headers: {'content-type': 'application/json'}})) : original(input, init);
+        '''.replace('MANIFEST', json.dumps(json.dumps(harness.fake_manifest(12))))
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720})
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.add_init_script(harness.silent_init_script() + '\n' + hold)
+        page.goto(self.url + '?seconds=30')
+        page.wait_for_function('() => window.SimvltaneaStudio && window.releaseManifest')
+        self.assertIsNone(page.evaluate('SimvltaneaStudio.snapshot().seed'))
+        page.evaluate("document.querySelector('#library').showModal()")
+        page.set_input_files('#lib-folder-input', str(FOLDER / 'Clips'))
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().busy")
+        page.wait_for_timeout(3000)
+        self.assertIsNone(page.evaluate('SimvltaneaStudio.snapshot().local'))
+        page.evaluate('releaseManifest()')
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=90000)
+        page.wait_for_timeout(1000)
+        snap = page.evaluate('SimvltaneaStudio.snapshot()')
+        self.assertEqual((snap['source'], snap['local']['clips']), ('local', 6))
+        ids = {clip['id'] for clip in json.loads(snap['local']['manifest'])['clips']}
+        self.assertTrue(set(snap['selection']) <= ids, snap['selection'])
 
 
 if __name__ == '__main__':

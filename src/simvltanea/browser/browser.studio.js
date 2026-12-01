@@ -2486,8 +2486,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       (item.kind === 'file' && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null));
     const folders = entries.filter(entry => entry && entry.isDirectory);
     if (folders.length) {
+      // The drop is the newest choice from now: a choice made while these folders are read supersedes it.
+      const token = ++localOpening;
       Promise.all(folders.map(folder => walkEntry(folder))).then(lists => openLocal(lists.flat(),
-        {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders', strip: folders.length === 1}));
+        {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders', strip: folders.length === 1}, token));
       return;
     }
     addFiles(event.dataTransfer && event.dataTransfer.files);
@@ -2673,6 +2675,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     memory: $('#lib-memory'), status: $('#lib-status'), clips: $('#lib-clips')};
   const handlesAllowed = () => typeof root.showDirectoryPicker === 'function' && root.isSecureContext;
   let localOpening = 0, rememberedChoice = null, storageWorks = Boolean(root.indexedDB);
+  // Forget bumps this: an import that began before it writes nothing to IndexedDB afterwards.
+  let memoryEpoch = 0;
   let localProgress = {phase: 'idle', done: 0, total: 0};
 
   let databasePromise = null;
@@ -2856,6 +2860,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     await openHandles({kind: 'files', name: 'Chosen files', handles});
   }
   async function openHandles(choice) {
+    // Ordered by when the choice was made, not by when its (possibly slow) traversal finishes.
+    const token = ++localOpening;
     localStatus(`Reading “${choice.name}”…`);
     let entries;
     try {
@@ -2868,16 +2874,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         }
       }
     } catch (error) {
-      localStatus(oneLine(`“${choice.name}” could not be read (${error.message || error.name || error}). Choose it again.`));
+      if (token === localOpening) {
+        localStatus(oneLine(`“${choice.name}” could not be read (${error.message || error.name || error}). Choose it again.`));
+      }
       return false;
     }
-    return openLocal(entries, choice);
+    return token === localOpening ? openLocal(entries, choice, token) : false;
   }
 
   /* Lists, names and probes the chosen files, builds the manifest and, when any clip can play,
-   * puts it on screen. A later choice supersedes an earlier one still being read. */
-  async function openLocal(entries, choice) {
-    const token = ++localOpening;
+   * puts it on screen. A later choice supersedes an earlier one still being read; `token` is taken
+   * when the choice was made, before any folder traversal. */
+  async function openLocal(entries, choice, token = ++localOpening) {
+    if (token !== localOpening) return false;
+    const epoch = memoryEpoch;
     if (!root.isSecureContext || !(root.crypto && crypto.subtle)) {
       localStatus('This page needs HTTPS or localhost to read your clips.'); return false;
     }
@@ -2903,7 +2913,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         else {
           facts = file ? await probeLocal(file, type) : null;
           read += 1;
-          if (facts) await writeStored('facts', id, facts);
+          if (facts && epoch === memoryEpoch) await writeStored('facts', id, facts);
         }
         localProgress.done += 1;
         if (!facts) { probed.push({path: row.path, refusal: 'this browser cannot play it'}); continue; }
@@ -2919,9 +2929,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           (first ? ` (${first.path}: ${first.reason}).` : '.');
         localStatus(message); toast(oneLine(message)); return false;
       }
-      if (!Object.values(familyCounts()).some(counts => counts.length)) { localStatus('The layouts are still loading.'); return false; }
+      // The page's own start (layouts, and a public library that would replace the field) finishes first.
+      await startup.catch(() => {});
+      if (token !== localOpening) return false;
+      if (!Object.values(familyCounts()).some(counts => counts.length)) { localStatus('The layouts could not be loaded.'); return false; }
       useLocalLibrary(manifest, clips, sources, choice, {skipped, reused, read});
-      await rememberChoice(choice, manifest);
+      if (epoch === memoryEpoch) await rememberChoice(choice, manifest, epoch);
       return true;
     } finally {
       if (token === localOpening) localProgress.phase = 'idle';
@@ -2960,14 +2973,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Remembering ----
 
-  async function rememberChoice(choice, manifest) {
+  async function rememberChoice(choice, manifest, epoch) {
     const record = {kind: choice.kind, name: manifest.name, count: manifest.clips.length};
     if (handlesAllowed() && choice.handle) record.handle = choice.handle;
     if (handlesAllowed() && choice.handles) record.handles = choice.handles;
     let kept = await writeStored('choice', 'last', record);
     // A browser that cannot store handles still keeps the name, so it can say what to choose again.
-    if (kept === null && (record.handle || record.handles)) {
+    if (kept === null && (record.handle || record.handles) && epoch === memoryEpoch) {
       kept = await writeStored('choice', 'last', {kind: record.kind, name: record.name, count: record.count});
+    }
+    if (epoch !== memoryEpoch) {
+      // Forget ran while this was being written: it must not survive.
+      await stored('choice', 'readwrite', objects => objects.delete('last'));
+      return;
     }
     rememberedChoice = kept === null ? null : record;
     renderLocal();
@@ -3076,6 +3094,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     await openHandles(record);
   });
   lib.forget.addEventListener('click', async () => {
+    memoryEpoch += 1;
     await stored('choice', 'readwrite', objects => objects.delete('last'));
     await stored('facts', 'readwrite', objects => objects.clear());
     rememberedChoice = null;
@@ -3801,7 +3820,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     fetch('library/manifest.json', {redirect: 'error'})
       .then(response => (response.ok ? response.json() : null)).then(libraryClips).catch(() => null);
 
-  Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
+  const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
     layout.loading = false;
     if (!Object.keys(layout.families).length) return;
     if (clips && Object.values(familyCounts()).some(counts => counts.some(count => count <= clips.length))) useLibrary(clips);

@@ -262,6 +262,29 @@ pytest
 python3 -m tools.verification.verify_local_lifecycle
 ```
 
+### Cutting a release
+
+The version lives in one place, `version` under `[project]` in `pyproject.toml`.
+`independent-loop-compositor --version` and the Studio help overlay read it from there;
+the Mac app's `tools/mac-app/app_info.plist` (`CFBundleShortVersionString`) states it
+again and must match. [CHANGELOG.md](CHANGELOG.md) records what changed.
+
+1. Bump the one source: set the new `version` in `pyproject.toml`, and the same value in
+   `CFBundleShortVersionString` in `tools/mac-app/app_info.plist`.
+2. In `CHANGELOG.md`, move the entries under `## [Unreleased]` into a new
+   `## [X.Y.Z] - YYYY-MM-DD` section directly below it, and leave `## [Unreleased]` empty above it.
+3. Run the check, then the full suite:
+
+```bash
+python3 -m tools.verification.verify_version # must print "version ok: X.Y.Z"
+python3 -m pytest -q
+```
+
+The check fails if the command line, the Mac app or the Studio states a different version,
+or if `CHANGELOG.md` has no section for it, or a newer section sits above it. An installed
+copy reports the version it was installed with, so reinstall (`python3 -m pip install -e .`)
+after a bump.
+
 Generate the synthetic Artifact 001 family:
 
 ```bash

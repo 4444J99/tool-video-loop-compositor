@@ -67,7 +67,9 @@ process.stdout.write(JSON.stringify(data.map(link => {
                                                           'blurPx': 2})
         self.assertEqual(out[10]['search'], 'seed=8&fx_attack=2.5&fx_curve=smooth')
         for item in records:
-            self.assertEqual((item['format'], item['name'], item['volume'], item['muted_panels']), (FORMAT, '', 70, []))
+            # Read into the current version; none of these links names own clips.
+            self.assertEqual((item['format'], item['name'], item['volume'], item['muted_panels'], item['own_clips']),
+                             ('simvltanea.composition/2', '', 70, [], None))
         # The canonical link is a fixed point.
         self.assertEqual([item['search'] for item in out], [item['again'] for item in out])
 

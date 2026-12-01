@@ -457,10 +457,10 @@ def example_block(name: str) -> str:
     walks = shape in CURSOR_SHAPES or (shape == "round" and path["voice"] == "clips")
     rank = {clip: i for i, clip in enumerate(out["order"])} if walks else None
     if name in PRESETS:
-        heading, description, flags = f"#### Preset `{name}`", PRESET_TABLE[name]["description"], f"--mode {name}"
+        heading, description, flags = f"### Preset `{name}`", PRESET_TABLE[name]["description"], f"--mode {name}"
     else:
         description, _, sets = SHAPE_EXAMPLES[name]
-        heading = f"#### Shape `{name}` (no preset uses it)"
+        heading = f"### Shape `{name}` (no preset uses it)"
         flags = "--mode sticky " + " ".join(f"--set {s}" for s in sets)
     lines = [heading, "", description, "",
              f"Reproduce: `python3 -m tools.media.play_examples --mode {name}`. The same configuration on your own "

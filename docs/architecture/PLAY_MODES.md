@@ -480,7 +480,7 @@ Fixture: the first 20 records of the synthetic pool, 3 loops, 20 s at 24 fps, se
 | 19 | none | 0.386 | 0.118 | 0.861 | wide | event | yes |
 | 20 | 2023-11-17 | 0.355 | 0.071 | 0.825 | wide | urban | yes |
 
-#### Preset `random`
+### Preset `random`
 
 Totally random: uniform over free clips, no immediate repeat, cooldown honoured.
 
@@ -501,7 +501,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode random`. The same config
 
 Each loop in turn: loop 1 18 → 13 → 19 → 09; loop 2 15 → 05 → 02 → 01; loop 3 14 → 10.
 
-#### Preset `chronological`
+### Preset `chronological`
 
 Oldest to newest by capture time; loops start evenly spaced along the timeline and wrap.
 
@@ -524,7 +524,7 @@ Order by `captured_at`, ascending: r0 11 (2023-02-03), r1 12 (2023-03-05), r2 17
 
 Each loop in turn: loop 1 11 → 12 → 17 → 05; loop 2 09 → 20 → 18 → 14; loop 3 02 → 13.
 
-#### Preset `reverse_chronological`
+### Preset `reverse_chronological`
 
 Newest to oldest by capture time.
 
@@ -547,7 +547,7 @@ Order by `captured_at`, descending: r0 10 (2024-11-22), r1 07 (2024-11-21), r2 0
 
 Each loop in turn: loop 1 10 → 07 → 01 → 15; loop 2 02 → 16 → 14 → 18; loop 3 09 → 04.
 
-#### Preset `oldest_meets_newest`
+### Preset `oldest_meets_newest`
 
 Loops alternate between the oldest and newest ends and move toward each other, meet at the middle of the order (for any loop count), then bounce back out.
 
@@ -570,7 +570,7 @@ Order by `captured_at`, ascending: r0 11 (2023-02-03), r1 12 (2023-03-05), r2 17
 
 Each loop in turn: loop 1 11 → 17 → 04 → 09; loop 2 10 → 07 → 01 → 15; loop 3 12 → 05.
 
-#### Preset `newest_meets_oldest`
+### Preset `newest_meets_oldest`
 
 The same, with loop 0 starting at the newest end (an odd loop count gives that end the extra loop).
 
@@ -593,7 +593,7 @@ Order by `captured_at`, ascending: r0 11 (2023-02-03), r1 12 (2023-03-05), r2 17
 
 Each loop in turn: loop 1 10 → 01 → 13 → 02; loop 2 11 → 12 → 17 → 05; loop 3 07 → 15.
 
-#### Preset `round_clips`
+### Preset `round_clips`
 
 A round (canon) in time: loop 0 walks the timeline and each later loop plays the same clips 3 beats (6 s) after the one before. Nothing in it is random, so every seed shows the same clips.
 
@@ -622,7 +622,7 @@ Order by `captured_at`, ascending: r0 11 (2023-02-03), r1 12 (2023-03-05), r2 17
 
 Each loop in turn: loop 1 05 → 04 → 09 → 20 → 18; loop 2 12 → 17 → 05 → 04 → 09 → 20; loop 3 11 → 12 → 17 → 05 → 04.
 
-#### Preset `round_tags`
+### Preset `round_tags`
 
 A round of tags: every loop plays the same sequence of shot sizes, each loop on different clips of that size.
 
@@ -651,7 +651,7 @@ A shot value can carry the voice only when at least 4 eligible clips share it (o
 
 Each loop in turn: loop 1 13 → 14 → 06 → 14 → 15; loop 2 15 → 17 → 13 → 16 → 20 → 01; loop 3 16 → 05 → 09 → 18 → 02.
 
-#### Preset `opposites`
+### Preset `opposites`
 
 Repel: clips unlike what is already on screen are favoured (negative strength). It tilts the odds toward unlike clips; it does not choose the least related one (see GRAVITY.md).
 
@@ -672,7 +672,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode opposites`. The same con
 
 Each loop in turn: loop 1 19 → 15 → 18 → 06; loop 2 16 → 05 → 03 → 01; loop 3 14 → 10.
 
-#### Preset `city_vs_nature`
+### Preset `city_vs_nature`
 
 Match colour and tone but contrast environment: urban beside nature.
 
@@ -693,7 +693,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode city_vs_nature`. The sam
 
 Each loop in turn: loop 1 02 → 01 → 12 → 19; loop 2 20 → 03 → 06 → 15; loop 3 14 → 13.
 
-#### Preset `near_vs_far`
+### Preset `near_vs_far`
 
 Contrast shot size: close-ups beside wide shots, everything else neutral.
 
@@ -714,7 +714,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode near_vs_far`. The same c
 
 Each loop in turn: loop 1 20 → 19 → 17 → 09; loop 2 15 → 04 → 02 → 05; loop 3 14 → 06.
 
-#### Preset `drift`
+### Preset `drift`
 
 Mild gravity: related clips are slightly favoured (about 1.3 times uniform at N=5).
 
@@ -735,7 +735,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode drift`. The same configu
 
 Each loop in turn: loop 1 17 → 13 → 18 → 09; loop 2 15 → 06 → 02 → 01; loop 3 14 → 10.
 
-#### Preset `sticky`
+### Preset `sticky`
 
 Gravity: related clips tend to appear together (about 2.5 times uniform at N=5). The starting values of every setting.
 
@@ -756,7 +756,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode sticky`. The same config
 
 Each loop in turn: loop 1 15 → 09 → 18 → 11; loop 2 13 → 02 → 05 → 04; loop 3 14 → 01.
 
-#### Preset `magnetic`
+### Preset `magnetic`
 
 Strong gravity: tight clusters of related clips (about 4.8 times uniform at N=5).
 
@@ -777,7 +777,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode magnetic`. The same conf
 
 Each loop in turn: loop 1 13 → 02 → 18 → 16; loop 2 09 → 01 → 05 → 04; loop 3 14 → 15.
 
-#### Preset `calm_to_intense`
+### Preset `calm_to_intense`
 
 Ordered by measured motion, calm to intense and back (bounce), gravity-flavoured over a window of 5 clips.
 
@@ -800,7 +800,7 @@ Order by `motion`, ascending: r0 01 (0.007), r1 15 (0.022), r2 10 (0.041), r3 09
 
 Each loop in turn: loop 1 01 → 11 → 14 → 07; loop 2 15 → 12 → 02 → 11; loop 3 10 → 13.
 
-#### Preset `dark_to_light`
+### Preset `dark_to_light`
 
 Ordered by luma, dark to light, loops side by side, gravity-flavoured over 5 clips.
 
@@ -823,7 +823,7 @@ Order by `luma`, ascending: r0 06 (0.175), r1 03 (0.344), r2 20 (0.355), r3 19 (
 
 Each loop in turn: loop 1 06 → 12 → 17 → 18; loop 2 03 → 19 → 14 → 11; loop 3 20 → 10.
 
-#### Preset `rainbow`
+### Preset `rainbow`
 
 Ordered by hue around the colour wheel, loops side by side, wrapping.
 
@@ -846,7 +846,7 @@ Order by `hue`, ascending: r0 01 (0.029), r1 04 (0.045), r2 16 (0.078), r3 11 (0
 
 Each loop in turn: loop 1 01 → 17 → 15 → 20; loop 2 04 → 11 → 10 → 17; loop 3 16 → 12.
 
-#### Shape `playlist` (no preset uses it)
+### Shape `playlist` (no preset uses it)
 
 A shuffled deck dealt to the loops: every clip is shown once before any clip repeats.
 
@@ -867,7 +867,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode playlist`. The same conf
 
 Each loop in turn: loop 1 10 → 18 → 07 → 16; loop 2 17 → 12 → 03 → 20; loop 3 11 → 09.
 
-#### Shape `follow` (no preset uses it)
+### Shape `follow` (no preset uses it)
 
 Each loop walks from its own current clip to a related one (gravity to its own thread only).
 
@@ -888,7 +888,7 @@ Reproduce: `python3 -m tools.media.play_examples --mode follow`. The same config
 
 Each loop in turn: loop 1 18 → 16 → 17 → 07; loop 2 15 → 02 → 01 → 05; loop 3 14 → 09.
 
-#### Shape `pingpong` (no preset uses it)
+### Shape `pingpong` (no preset uses it)
 
 Sweep the capture-time order end to end and back (four places per change, so the example reaches an end).
 
@@ -911,7 +911,7 @@ Order by `captured_at`, ascending: r0 11 (2023-02-03), r1 12 (2023-03-05), r2 17
 
 Each loop in turn: loop 1 11 → 04 → 14 → 15; loop 2 09 → 16 → 01 → 16; loop 3 02 → 07.
 
-#### Shape `diverge` (no preset uses it)
+### Shape `diverge` (no preset uses it)
 
 Start in the middle of the capture-time order and move out toward both ends.
 

@@ -264,7 +264,7 @@ class PageTests(unittest.TestCase):
     def test_the_page_carries_the_generated_examples_unchanged(self):
         self.assertIn(ex.examples_block(), self.text)
         for name in ex.example_names():
-            self.assertRegex(self.text, rf"#### (Preset|Shape) `{name}`")
+            self.assertRegex(self.text, rf"### (Preset|Shape) `{name}`")
 
     def test_the_command_prints_each_example_as_it_appears_on_the_page(self):
         for name in ex.example_names():

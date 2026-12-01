@@ -1,7 +1,8 @@
 """Executed proofs for the studio's video export (browser.export.js and its studio wiring).
 
 The pure helpers run under Node: request limits, seeded phases, plan sampling against a plan compiled
-by browser.compiler.js, whole-pixel cells, framing, panning, the two-input summing ladder and the
+by browser.compiler.js, whole-pixel cells with the live bleed and rounded corners, framing, panning,
+voices already sounding at the starting phase, the two-input summing ladder and the
 WebM writer, whose output is walked element by element here. The pipeline then runs headless in the
 installed Chrome on the staged studio at a small size (160 x 90 and 640 x 360, one to three seconds):
 FFmpeg must read a VP8 + Opus WebM of the requested size and length, with audible sound; the same
@@ -41,8 +42,8 @@ OUTPUT = ROOT / 'output'
 SUBPATH = 'studio'
 
 
-def node(script: str, payload=None) -> object:
-    completed = retry.run([tool('node'), '-e', script, str(EXPORT_JS), str(COMPILER_JS)],
+def node(script: str, payload=None, extra=()) -> object:
+    completed = retry.run([tool('node'), '-e', script, str(EXPORT_JS), str(COMPILER_JS), *extra],
                           input=json.dumps(payload), capture_output=True, text=True, timeout=120)
     if completed.returncode:
         raise AssertionError(completed.stderr)
@@ -216,6 +217,50 @@ console.log(JSON.stringify({cover, contain, slice, jitter,
         self.assertEqual(result['overlap'], {'x': 5, 'y': 5, 'w': 5, 'h': 5})
         self.assertIsNone(result['apart'])
 
+    def test_presented_cells_carry_the_live_bleed_and_rounded_corners(self):
+        layout_file = HERE.parents[2] / 'fixtures' / 'layouts' / 'valid' / 'grid-4-bleed-pair.json'
+        result = node(r'''
+const E = require(process.argv[1]), live = require(process.argv[1].replace('browser.export.js', 'browser.live.js'));
+const pair = JSON.parse(require('fs').readFileSync(process.argv[3], 'utf8')), layout = pair.landscape;
+console.log(JSON.stringify({live: E.presentedCells(layout, 400, 200, live.rasterLayout(layout, 400, 200, 1)),
+  plain: E.presentedCells(layout, 400, 200)}));''', extra=[str(layout_file)])
+        plain = [(cell['box']['x'], cell['box']['y'], cell['box']['w'], cell['box']['h']) for cell in result['plain']]
+        self.assertEqual(plain, [(0, 0, 200, 100), (200, 0, 200, 100), (0, 100, 200, 100), (200, 100, 200, 100)])
+        self.assertTrue(all(cell['radii'] == [0, 0, 0, 0] for cell in result['plain']))
+        cells = result['live']
+        self.assertEqual([cell['cell']['loop'] for cell in cells], ['loop-1', 'loop-2', 'loop-3', 'loop-4'])
+        # The first cell bleeds under its later neighbours and is not rounded; it is painted first.
+        first = cells[0]['box']
+        self.assertEqual((first['x'], first['y']), (0, 0))
+        self.assertGreater(first['w'], 200)
+        self.assertGreater(first['h'], 100)
+        self.assertEqual(cells[0]['radii'], [0, 0, 0, 0])
+        # A later cell is rounded on the sides it shares with earlier cells, at the live radius.
+        self.assertTrue(any(radius > 0 for radius in cells[3]['radii']), cells[3])
+        self.assertEqual(cells[3]['radii'][0], max(cells[3]['radii']))
+
+    def test_a_voice_sounding_before_the_starting_phase_is_kept(self):
+        result = node(r'''
+const fs = require('fs'), source = fs.readFileSync(process.argv[1].replace('browser.export.js', 'browser.studio.js'), 'utf8');
+const extract = (start, end) => { const at = source.indexOf(start), until = source.indexOf(end, at); return source.slice(at, until); };
+const voices = extract('  const VOICES = {', '\n  };\n') + '\n  };\n';
+const helpers = extract('  function voiceLength(item) {', '  async function exportComposition');
+const sung = [];
+const run = Function('sung', `const sing = (context, out, event, when, period) => sung.push([event.type, +when.toFixed(6)]);
+  ${voices}\n${helpers}\nreturn {voiceLength, builtinVoice};`);
+const {voiceLength, builtinVoice} = run(sung);
+const drift = {name: 'drift', quantized: {seconds: 4}};
+const voice = builtinVoice(drift), out = () => ({});
+// A loop that starts 2.875 s into its 4 s cycle: its pad began 2.875 s before the export starts.
+voice(null, out, {offset: 2.875, start: 5.2, end: 6.2, rate: 1, lead: 5.2});
+const first = sung.splice(0);
+// A later segment (after a wrap) has no lead: only onsets inside it.
+voice(null, out, {offset: 0, start: 6.325, end: 10.325, rate: 1, lead: 0});
+console.log(JSON.stringify({length: voiceLength(drift), first, later: sung}));''')
+        self.assertAlmostEqual(result['length'], 5.2)
+        self.assertEqual(result['first'], [['pad', 2.325]])  # 5.2 - 2.875: inside the render's lead-in
+        self.assertEqual(result['later'], [['pad', 6.325]])
+
     def test_summing_ladder_never_gives_a_node_more_than_two_inputs(self):
         result = node(r'''
 const E = require(process.argv[1]);
@@ -381,6 +426,20 @@ class ExportBrowserTests(unittest.TestCase):
         self.assertGreater(max_volume(path), -30)
         _, again = self.export(page, 'own-b.webm', seconds=3, width=90, height=160)
         self.assertEqual(again['sha256'], result['sha256'])
+
+    def test_a_layout_file_with_rounded_bleeding_cells_exports(self):
+        page = self.open('?seed=9')
+        layout_file = HERE.parents[2] / 'fixtures' / 'layouts' / 'valid' / 'grid-4-bleed-pair.json'
+        page.set_input_files('#files', [str(self.fixtures[name]) for name, _, _ in LOOPS[:4]] + [str(layout_file)])
+        page.wait_for_function('() => { const s = SimvltaneaStudio.snapshot(); return s.source === "own" && !s.busy && '
+                               's.loops.length === 4 && s.layoutFile !== null; }', timeout=60000)
+        if page.evaluate('SimvltaneaStudio.snapshot().family') != 'file':
+            page.keyboard.press('l')
+            page.wait_for_function('() => SimvltaneaStudio.snapshot().family === "file"')
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().panels === 4')
+        path, result = self.export(page, 'layout-file.webm', seconds=1, width=320, height=180)
+        self.assertEqual(result['family'], 'file')
+        self.assert_video(path, 1, 320, 180)
 
     def test_dialog_shows_progress_and_offers_the_file(self):
         page = self.open('?seed=5')

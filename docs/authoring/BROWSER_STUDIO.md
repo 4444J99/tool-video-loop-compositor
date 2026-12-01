@@ -179,14 +179,18 @@ The export renders the composition rather than recording the screen:
   strips' slice windows.
 - **Picture.** For every frame at 24 fps, each panel's video is seeked to the
   plan's time and drawn into its cell with the cell's fit, focal point, slice
-  window and lateral jitter. Built-in loops are drawn directly from their
+  window and lateral jitter. Cells are painted in layout order with the same
+  bleed and rounded corners as live playback (`rasterLayout`), so a layout
+  file's presentation carries into the file. Built-in loops are drawn directly from their
   drawings at that time; the in-page recordings are not used. Frames are
   encoded as VP8 (VP9 where VP8 is missing) with WebCodecs, with a key frame
   every two seconds.
 - **Sound.** Each panel's own audio plays for exactly the plan's spans in an
   `OfflineAudioContext`, at about 1/√N per loop, panned by panel position in
   landscape and centred in portrait. Built-in loops schedule their generated
-  voices instead. A panel muted with X stays silent, and each panel keeps its
+  voices instead. The sound is rendered from a short lead-in before the start
+  and that lead-in is cut, so a voice that began before a loop's starting phase
+  is already sounding in the first second. A panel muted with X stays silent, and each panel keeps its
   own level (J, K) and its clip's loudness match. The mix passes through the
   same master bus as live playback, at the volume slider's level. The result is
   encoded as 48 kHz stereo Opus.
@@ -212,8 +216,10 @@ width, height})` runs the same export from script and resolves to the blob,
 its name and its SHA-256.
 
 `src/simvltanea/browser/test_browser_export.py` checks the pure helpers under
-Node (limits, seeded phases, plan sampling, cell framing, panning, the summing
-ladder and the WebM writer's structure). It then exports headless at 160 × 90,
+Node (limits, seeded phases, plan sampling, cell framing with the live bleed
+and corners, panning, voices sounding at the starting phase, the summing ladder
+and the WebM writer's structure). A dropped layout file with rounded, bleeding
+cells also exports. It then exports headless at 160 × 90,
 90 × 160 and 640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus
 at the requested size, length and frame count, with audible sound. The same
 seed must give the same bytes in the same page and after a reload. The dialog

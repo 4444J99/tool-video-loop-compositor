@@ -2794,14 +2794,24 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (!item.exportSha) item.exportSha = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`simvltanea-builtin:${item.name}`)));
     return item.exportSha;
   }
+  // The longest any of a built-in loop's voice events sounds, as sing() shapes them (a pad lasts 1.3 periods).
+  function voiceLength(item) {
+    const period = item.quantized.seconds;
+    return Math.max(0, ...(VOICES[item.name] || []).map(event => (event.type === 'pad' ? period * 1.3 :
+      event.type === 'breath' ? period : event.type === 'swell' ? period * 0.9 : event.type === 'tick' ? 0.09 :
+        (event.decay || 0) + 0.05)));
+  }
   function builtinVoice(item) {
     const period = item.quantized.seconds, events = VOICES[item.name] || [];
+    /* Events whose onset falls in the segment, and, for a loop's first segment, those in the `lead` seconds
+     * before it: a voice that began before the export's starting phase is still sounding when it starts. */
     return (context, out, segment) => {
       const from = segment.offset, until = from + (segment.end - segment.start) * segment.rate;
-      for (let cycle = Math.floor(from / period); cycle * period < until; cycle++) {
+      const earliest = from - (segment.lead || 0) * segment.rate;
+      for (let cycle = Math.floor(earliest / period); cycle * period < until; cycle++) {
         for (const event of events) {
           const at = (cycle + event.at) * period;
-          if (at >= from && at < until) sing(context, out(), event, segment.start + (at - from) / segment.rate, period);
+          if (at >= earliest && at < until) sing(context, out(), event, segment.start + (at - from) / segment.rate, period);
         }
       }
     };
@@ -2835,7 +2845,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         oneLine(`This composition could not be prepared for export (${error.message || error}).`));
     }
     const sources = new Map(items.map((item, index) => [`source-${index + 1}`, builtins.includes(item) ?
-      {draw: VISUALS[item.name], period: item.quantized.seconds, voice: builtinVoice(item)} : {blob: item.file}]));
+      {draw: VISUALS[item.name], period: item.quantized.seconds, voice: builtinVoice(item),
+        preroll: voiceLength(item)} : {blob: item.file}]));
     // Each panel as live: about 1/sqrt(N), its own level (J K), its clip's loudness match; a muted panel is silent.
     const match = root.SimvltaneaLiveAudio && root.SimvltaneaLiveAudio.loudnessGain;
     const mix = {volume: sound.volume, gains: items.map((item, index) => (mutedPanels.has(index) ? 0 :

@@ -314,6 +314,23 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/STUDIO_COMPOSITIONS.md",),
         ),
         Ask(
+            key="studio-clocking",
+            title="Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display",
+            sources=("#190", "#238"),
+            asked="Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free "
+                  "mode, with a display of where each loop is in its cycle, saved with the composition and its link.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_clocking.py::ParityTests",
+                "src/simvltanea/browser/test_browser_clocking.py::LinkTests",
+                "src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests",
+                "src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests",
+                "src/simvltanea/browser/test_browser_starting_points.py::StartingPointTableTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md", "docs/COMPOSITION_FORMAT.md",
+                    "docs/architecture/PLAY_MODES.md"),
+        ),
+        Ask(
             key="panels-listen",
             title="Panels that listen to each other: ducking and equal-power crossfades",
             sources=("#219",),
@@ -465,7 +482,6 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#180", "Speed on a large library: measure start-up and clip switching, and hold a budget"),
     ("#187", "Record a composition: export what is playing as one video with sound"),
     ("#188", "First minute: a landing state that shows what this is and gets a new person playing"),
-    ("#190", "Clocking: tempo relationships between loops (ratios, phase, drift) as a composable control"),
 )
 
 

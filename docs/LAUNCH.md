@@ -33,6 +33,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Choose which clips play: gravity and play modes](#play-modes) | Proven by tests |
 | [Save and reopen what was played](#session-playlists) | Proven by tests |
 | [Save, name, reopen and share a composition by link](#compositions) | Proven by tests |
+| [Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display](#studio-clocking) | Proven by tests |
 | [Panels that listen to each other: ducking and equal-power crossfades](#panels-listen) | Proven by tests; a check remains that only the owner can make |
 | [Viewer safety: flash limits and a calm mode](#viewer-safety) | Proven by tests |
 | [End-to-end tests against the built Studio](#studio-end-to-end) | Proven by tests |
@@ -276,6 +277,21 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests`
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests`
 
+<a id="studio-clocking"></a>
+
+### Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display
+
+- **Asked in:** [#190](https://github.com/4444J99/tool-video-loop-compositor/issues/190), [#238](https://github.com/4444J99/tool-video-loop-compositor/issues/238)
+- **Ask:** Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free mode, with a display of where each loop is in its cycle, saved with the composition and its link.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md), [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_clocking.py::ParityTests`
+  - `src/simvltanea/browser/test_browser_clocking.py::LinkTests`
+  - `src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests`
+  - `src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests`
+  - `src/simvltanea/browser/test_browser_starting_points.py::StartingPointTableTests`
+
 <a id="panels-listen"></a>
 
 ### Panels that listen to each other: ducking and equal-power crossfades
@@ -419,4 +435,3 @@ These asks have their own open issues; each records its proof when it closes.
 - [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180): Speed on a large library: measure start-up and clip switching, and hold a budget
 - [#187](https://github.com/4444J99/tool-video-loop-compositor/issues/187): Record a composition: export what is playing as one video with sound
 - [#188](https://github.com/4444J99/tool-video-loop-compositor/issues/188): First minute: a landing state that shows what this is and gets a new person playing
-- [#190](https://github.com/4444J99/tool-video-loop-compositor/issues/190): Clocking: tempo relationships between loops (ratios, phase, drift) as a composable control

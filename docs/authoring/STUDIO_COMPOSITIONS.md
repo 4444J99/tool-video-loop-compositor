@@ -47,6 +47,7 @@ public library.
 | `volume` | `vol` | Master level, 0 to 100 (default 70) |
 | `muted_panels` | `mute` | Panels muted on their own, numbered from 1 (for example `mute=1.3`) |
 | `interaction` | `listen` | How strongly the panels listen to each other, 0 to 100 (default 0, off). See [panels that listen](../architecture/AUDIO_ARCHITECTURE.md#panels-that-listen-to-each-other) |
+| `clocking` | `clock`, `cr`, `cycle`, `ratios`, `phases`, `drift` | Each panel's rate as a ratio of a master clock, and its phase (default off). See [Clocking](BROWSER_STUDIO.md#clocking) |
 
 The canonical link writes the parameters in this order and leaves out every
 default. Equal compositions therefore give equal links.
@@ -54,21 +55,22 @@ default. Equal compositions therefore give equal links.
 The loops are named by their number in the Studio's own pool. That pool is the
 twelve built-in loops, or the library's clips in id order. A link therefore
 reproduces the composition wherever the same Studio and library are deployed.
-Each loop keeps its own clock, at its own length. The Studio has no tempo
-control beyond the length of the piece, so a composition records none.
+Each loop keeps its own clock, at its own length, unless the composition has a
+clocking: then each panel plays at its ratio of the master clock from its phase.
+
 
 Sound still starts at the first gesture, as browsers require. The saved levels
 apply from that moment.
 
 ## The file
 
-The file is the record as JSON, schema `simvltanea.composition/1`. Every field,
+The file is the record as JSON, schema `simvltanea.composition/2`. Every field,
 its limits, the version rule and how older files open are defined in
 [Composition format](../COMPOSITION_FORMAT.md).
 
 ```json
 {
-  "format": "simvltanea.composition/1",
+  "format": "simvltanea.composition/2",
   "name": "Night window",
   "seed": 4242,
   "roll": 2,
@@ -102,6 +104,19 @@ newline. The same composition always gives the same file. Only `format` and
 therefore has the same bytes it had before the field existed, and still opens in
 a Studio that predates it.
 
+`clocking` follows it, written only when clocking is on:
+
+```json
+  "clocking": {
+    "mode": "sync",
+    "master_rate": "1",
+    "cycle_seconds": "4",
+    "ratios": ["1", "3/2", "2"],
+    "phases": "even",
+    "drift": ["0"]
+  }
+```
+
 The reader is strict. It refuses each of these with a reason and leaves the page
 as it was:
 
@@ -111,7 +126,8 @@ as it was:
 - a `mix` with repeated loops;
 - muted panels that are unsorted, repeated, or beyond the panel count;
 - a file over 64 KiB;
-- a newer format, such as `simvltanea.composition/2`. The message says that a newer Studio made it.
+- a clocking setting out of range, drift in sync mode, or a panel whose rate would leave 1/16 to 8;
+- a newer format, such as `simvltanea.composition/3`. The message says that a newer Studio made it.
 
 ## Links from older versions
 
@@ -124,6 +140,7 @@ Every link an earlier Studio wrote still opens as it did:
 
 A link without levels or a name opens at the default volume with no panel muted.
 A file or link without `interaction` opens with the panels on their own (0).
+A version 1 file, or a link without `clock`, opens unclocked.
 Saving or sharing such a link keeps its roll version, so a version 1 link never
 turns into a different roll.
 

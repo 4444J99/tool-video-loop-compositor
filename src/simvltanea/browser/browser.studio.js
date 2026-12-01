@@ -793,7 +793,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
   // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
-  const COMPOSITION_VERSION = 1;
+  const COMPOSITION_VERSION = 2;
   const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
   /* What an omitted field means in a version 1 file, fixed when that version shipped (#186). These are
@@ -808,13 +808,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     tail: [.05, .5], gainDepth: [0, 1], lowpassDepth: [0, 1], brightnessDepth: [0, 1], saturationDepth: [0, 1], blurPx: [0, 2]})});
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
+  // Version 2 (#238) adds `clocking`; every other field means what it meant in version 1.
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction'];
+    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking'];
+  const COMPOSITION_V1_KEYS = COMPOSITION_KEYS.filter(key => key !== 'clocking');
   /* How strongly the panels listen to each other (browser.mix.js): 0, off, by default. The file
    * leaves the field out at 0, so every record made before it existed keeps its exact bytes and a
    * composition without interaction still opens in a Studio that predates it. */
   const mixApi = () => root.SimvltaneaMix ||
     (typeof module === 'object' && module.exports ? require('./browser.mix.js') : null);
+  /* Clocking (browser.clocking.js): the panels' rates and phases as ratios of a master clock. null, off,
+   * by default; the file leaves the field out then, so an unclocked composition reads as it always did. */
+  const clockingApi = () => root.SimvltaneaClocking ||
+    (typeof module === 'object' && module.exports ? require('./browser.clocking.js') : null);
   const MIX_PATTERN = /^([sa])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
 
   // A name is one line of at most 80 characters; control characters and runs of spaces become one space.
@@ -845,7 +851,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
       seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
       filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: [],
-      interaction: mixApi().INTERACTION_DEFAULT};
+      interaction: mixApi().INTERACTION_DEFAULT, clocking: null};
   }
   // The filter settings in their fixed key order, normalized into the presence bounds.
   function orderedSettings(settings) {
@@ -872,6 +878,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const panels = record.mix ? record.mix.split('.').length : MAX_PANELS;
     record.muted_panels = parseMuted(params.get('mute')).filter(panel => panel <= panels);
     record.interaction = mixApi().parseInteraction(params.get('listen'));
+    record.clocking = clockingApi().clockingFromSearch(search, record.mix ? panels : MAX_PANELS);
     return record;
   }
 
@@ -893,6 +900,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (record.volume !== DEFAULT_VOLUME) params.set('vol', String(record.volume));
     if (record.muted_panels.length) params.set('mute', record.muted_panels.join('.'));
     if (record.interaction !== mixApi().INTERACTION_DEFAULT) params.set('listen', String(record.interaction));
+    for (const [key, value] of clockingApi().clockingSearchEntries(record.clocking)) params.set(key, value);
     if (record.name) params.set('name', record.name);
     return params.toString();
   }
@@ -918,16 +926,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function normalizeComposition(input, options = {}) {
     return COMPOSITION_READERS[compositionVersion(input)](input, options);
   }
-  // Version 1 (#186): the first file version. Missing optional fields take COMPOSITION_V1_DEFAULTS; anything
-  // present must be exactly right, and unknown fields are refused.
-  function readCompositionV1(input, {seedOptional = false} = {}) {
+  /* The fields versions 1 and 2 share, read the version 1 way: missing optional fields take
+   * COMPOSITION_V1_DEFAULTS; anything present must be exactly right, and fields outside `keys` are refused.
+   * The result is a current (version 2) record, unclocked. */
+  function readCompositionFields(input, keys, {seedOptional = false} = {}) {
     const fail = compositionFailure;
-    const unknown = Object.keys(input).filter(key => !COMPOSITION_KEYS.includes(key)).sort();
+    const unknown = Object.keys(input).filter(key => !keys.includes(key)).sort();
     if (unknown.length) fail(`unknown field ${unknown.map(key => JSON.stringify(key).slice(0, 40)).join(', ')}`);
     const V1 = COMPOSITION_V1_DEFAULTS;
     const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
       builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
-      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction};
+      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction,
+      clocking: null};
     const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
@@ -1002,13 +1012,34 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     return record;
   }
+  // Version 1 (#186): the first file version. It has no clocking, so it reads as unclocked.
+  function readCompositionV1(input, options = {}) {
+    return readCompositionFields(input, COMPOSITION_V1_KEYS, options);
+  }
+  /* Version 2 (#238): version 1 and `clocking`. An omitted clocking, or one whose mode is off, is null.
+   * Clocking is checked against the composition's panel count when `mix` names it, else every count to 12. */
+  function readCompositionV2(input, options = {}) {
+    const record = readCompositionFields(input, COMPOSITION_KEYS, options);
+    // null, like an omitted clocking, is no clocking: an in-memory record carries it so.
+    if (Object.prototype.hasOwnProperty.call(input, 'clocking') && input.clocking !== null) {
+      try {
+        record.clocking = clockingApi().normalizeClocking(input.clocking,
+          record.mix ? record.mix.split('.').length : MAX_PANELS);
+      } catch (error) {
+        if (error instanceof clockingApi().ClockingError) compositionFailure(error.message);
+        throw error;
+      }
+    }
+    return record;
+  }
 
-  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1});
+  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1, 2: readCompositionV2});
 
   // The canonical file bytes: fixed key order, two-space indentation and a final newline.
   function compositionFile(input) {
     const record = normalizeComposition(input);
-    const keys = COMPOSITION_KEYS.filter(key => key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction);
+    const keys = COMPOSITION_KEYS.filter(key => (key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction) &&
+      (key !== 'clocking' || record.clocking !== null));
     return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {
@@ -1308,6 +1339,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     library: $('#library-open'), libraryDialog: $('#library'),
+    clockingOpen: $('#clocking-open'), clockingDialog: $('#clocking-settings'), cycles: $('#cycles'),
     safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
   };
   const search = root.location ? root.location.search : '';
@@ -1320,6 +1352,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let interaction = mixApi().parseInteraction(new URLSearchParams(search).get('listen'));
   const ducker = mixApi().createDucker();
   let lastDucking = [];
+  /* Clocking (browser.clocking.js): null, off, plays every loop at rate 1 from where its clip starts, as the
+   * Studio always has. With a clocking, each panel plays at its rate, and its clock starts `offset` seconds
+   * in when the clocks are set (the first frame every panel shows, and every change of the clocking). A clip
+   * that comes into a panel later joins that panel's clock where it stands. The link carries it. */
+  let clocking = clockingApi().clockingFromSearch(search);
+  let clockEpoch = null, clockToken = 0, cyclesShown = false, cyclesDrawnAt = -1;
+  const clockAligned = new WeakMap();
   /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
    * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
    * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
@@ -1426,7 +1465,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const active = document.activeElement;
       const focused = active && active !== document.body && (ui.bar.contains(active) || ui.corner.contains(active));
       const exporting = document.querySelector('#export-settings')?.open;
-      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !exporting && !hold && ui.welcome.hidden) studio.classList.add('idle');
+      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !ui.clockingDialog.open &&
+        !exporting && !hold && ui.welcome.hidden) studio.classList.add('idle');
     }, IDLE_MS);
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
@@ -3212,6 +3252,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   function ecologyTick(time, dt) {
     renderPanelMarks();
+    tickClocks(time);
     if (!live.ready || !selection) return;
     const published = usingLibrary(), automaticSources = published || own.length > 0;
     residents.length = 0; currentLogicalIds.clear();
@@ -3378,6 +3419,175 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     renderInteraction();
   }
   $('#fx-reset').addEventListener('click', () => applyFilterSettings(root.SimvltaneaPresence.DEFAULT_SETTINGS));
+
+  // ---- Clocking: each panel's rate as a ratio of a master, its phase, and a display of the cycles ----
+
+  const CLOCK_PARAMS = ['clock', 'cr', 'cycle', 'ratios', 'phases', 'drift'];
+  // The clocks of the panels now on screen, in panel order, or null when clocking is off.
+  function currentClocks() {
+    return clocking && selection ? clockingApi().resolveClocks(clocking, selection.loops.length) : null;
+  }
+  const rationalNumber = value => { const [num, den = '1'] = String(value).split('/'); return Number(num) / Number(den); };
+  const clockSeconds = () => (clockEpoch === null ? 0 : Math.max(0, live.clock.simTime - clockEpoch));
+  /* Bring every panel onto its clock. A deck is set once per clock (its rate, and its position on the
+   * panel's clock: offset + elapsed * rate, wrapped at the clip's end); a new clocking starts a new clock
+   * for every panel at once, so their phases stand exactly as written. Off returns every deck to rate 1. */
+  function tickClocks(time) {
+    const clocks = currentClocks();
+    if (!clocks) {
+      if (clockEpoch !== null) {
+        clockEpoch = null; clockToken++;
+        for (const node of live.nodes.values()) for (const deck of node.decks) {
+          deck.media.defaultPlaybackRate = 1; deck.media.playbackRate = 1;
+          const voice = liveVoices.get(deck);
+          if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds,
+            offset: live.clock.simTime - deck.media.currentTime});
+        }
+      }
+      renderCycles(time);
+      return;
+    }
+    if (clockEpoch === null) {
+      // The clock starts once every panel shows a frame, so panels that loaded at different moments still
+      // start together.
+      if (!live.ready || !live.nodes.size || [...live.nodes.values()].some(node => !node.active || node.active.media.readyState < 1)) {
+        renderCycles(time); return;
+      }
+      clockEpoch = live.clock.simTime; clockToken++;
+    }
+    const elapsed = clockSeconds();
+    for (const node of live.nodes.values()) {
+      const index = Number(String(node.id).replace('loop-', '')) - 1, clock = clocks[index], deck = node.active;
+      if (!clock || !deck || !deck.media || !deck.url) continue;
+      const mark = clockAligned.get(deck);
+      if (mark && mark.token === clockToken && mark.url === deck.url) continue;
+      const media = deck.media, duration = media.duration;
+      if (media.readyState < 1 || !Number.isFinite(duration) || duration <= 0) continue;
+      const rate = rationalNumber(clock.rate), local = rationalNumber(clock.offset) + elapsed * rate;
+      media.defaultPlaybackRate = rate; media.playbackRate = rate;
+      media.currentTime = ((local % duration) + duration) % duration;
+      clockAligned.set(deck, {token: clockToken, url: deck.url});
+      // A built-in loop's voice follows its picture: its period shrinks with the rate.
+      const voice = liveVoices.get(deck);
+      if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds / rate,
+        offset: live.clock.simTime - media.currentTime / rate});
+    }
+    renderCycles(time);
+  }
+  function clockingSnapshot() {
+    const clocks = currentClocks();
+    return {record: clocking, shown: cyclesShown, epoch: clockEpoch, seconds: clocks ? clockSeconds() : null,
+      clocks, rates: [...live.nodes.values()].map(node => (node.active ? node.active.media.playbackRate : null))};
+  }
+  // The address follows the clocking, so a link always reproduces it.
+  function writeClockingUrl() {
+    if (!root.history || !history.replaceState) return;
+    const params = new URLSearchParams(root.location.search);
+    for (const key of CLOCK_PARAMS) params.delete(key);
+    for (const [key, value] of clockingApi().clockingSearchEntries(clocking)) params.set(key, value);
+    const query = params.toString();
+    history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
+  }
+  function setClocking(record) {
+    clocking = record;
+    // A new clocking starts a new clock for every panel; off returns every deck to rate 1 at once.
+    if (clocking) { clockEpoch = null; clockToken++; } else tickClocks(live.clock.simTime);
+    writeClockingUrl(); renderClockingSettings();
+    toast(clocking ? `Clocking ${clocking.mode}.` : 'Clocking off.');
+  }
+
+  /* The cycle display: one row per panel with a bar of where its clock is in its cycle, the cycles it has
+   * completed and its ratio; in sync mode, how long until every loop is back at its starting phase. */
+  const cyclesList = $('#cycles-list'), cyclesHead = $('#cycles-head');
+  function setCyclesShown(on) {
+    cyclesShown = Boolean(on);
+    ui.cycles.hidden = !cyclesShown;
+    const box = $('#clk-show');
+    if (box) box.checked = cyclesShown;
+    cyclesDrawnAt = -1;
+    renderCycles(live.clock.simTime);
+    toast(cyclesShown ? 'Cycle display on.' : 'Cycle display off.');
+  }
+  function renderCycles(time) {
+    if (!cyclesShown) return;
+    if (cyclesDrawnAt >= 0 && Math.abs(time - cyclesDrawnAt) < 0.1) return;
+    cyclesDrawnAt = time;
+    const clocks = currentClocks();
+    if (!clocks) {
+      cyclesHead.textContent = 'Clocking off: each loop plays at its own length. Press G to set the clocks.';
+      cyclesList.replaceChildren();
+      return;
+    }
+    const API = clockingApi(), length = API.cycleLocal(clocking);
+    const realign = clocking.mode === 'sync' ? API.realignmentSeconds(clocks.map(clock => clock.rate), length) : null;
+    const seconds = rationalNumber;
+    cyclesHead.textContent = `${clocking.mode === 'sync' ? 'Sync' : 'Free'}: master cycle ${seconds(clocking.cycle_seconds)} s` +
+      (realign ? `; every loop is back at its start every ${Number(seconds(realign).toFixed(3))} s` : '; free clocks need not meet again') +
+      (clockEpoch === null ? '; waiting for every panel' : '');
+    const positions = API.displayPositions(clocks, length, clockSeconds());
+    const rows = cyclesList.children;
+    while (rows.length > positions.length) rows[rows.length - 1].remove();
+    positions.forEach((position, index) => {
+      let row = rows[index];
+      if (!row) {
+        row = document.createElement('li');
+        row.innerHTML = '<span class="cyc-name"></span><span class="cyc-bar"><span class="cyc-fill"></span></span><span class="cyc-text"></span>';
+        cyclesList.append(row);
+      }
+      row.querySelector('.cyc-name').textContent = `${index + 1}`;
+      row.querySelector('.cyc-fill').style.width = `${(position.phase * 100).toFixed(1)}%`;
+      row.querySelector('.cyc-text').textContent = `×${clocks[index].ratio}` +
+        (clocks[index].drift !== '0' ? ` (${clocks[index].drift} drift)` : '') + ` · cycle ${position.cycle}`;
+      row.setAttribute('aria-label', `Panel ${index + 1}: ${Math.floor(position.phase * 100)}% through cycle ${position.cycle}, ratio ${clocks[index].ratio}`);
+    });
+  }
+
+  // The settings dialog: what a person types is checked exactly as a composition file's clocking is.
+  const clk = {mode: $('#clk-mode'), master: $('#clk-master'), cycle: $('#clk-cycle'), ratios: $('#clk-ratios'),
+    phases: $('#clk-phases'), drift: $('#clk-drift'), driftRow: $('#clk-drift-row'), status: $('#clk-status'),
+    apply: $('#clk-apply'), off: $('#clk-off'), show: $('#clk-show'), close: $('#clk-close')};
+  function renderClockingSettings() {
+    const value = clocking || {...clockingApi().DEFAULTS, mode: 'sync'};
+    clk.mode.value = clocking ? clocking.mode : 'off';
+    clk.master.value = value.master_rate; clk.cycle.value = value.cycle_seconds;
+    clk.ratios.value = value.ratios.join(', ');
+    clk.phases.value = value.phases === 'even' ? 'even' : value.phases.join(', ');
+    clk.drift.value = value.drift.join(', ');
+    clk.driftRow.hidden = clk.mode.value !== 'free';
+    clk.show.checked = cyclesShown;
+  }
+  function readClockingSettings() {
+    const API = clockingApi(), mode = clk.mode.value;
+    if (mode === 'off') return null;
+    const list = (input, key) => {
+      const value = API.parseListText(input.value, key);
+      if (value === null) throw new API.ClockingError(`the clocking setting ${key} is out of range`);
+      return value;
+    };
+    const input = {mode, master_rate: clk.master.value.trim(), cycle_seconds: clk.cycle.value.trim(),
+      ratios: list(clk.ratios, 'ratios'), phases: list(clk.phases, 'phases')};
+    if (mode === 'free') input.drift = list(clk.drift, 'drift');
+    return API.normalizeClocking(input);
+  }
+  clk.mode.addEventListener('change', () => { clk.driftRow.hidden = clk.mode.value !== 'free'; clk.status.textContent = ''; });
+  clk.apply.addEventListener('click', () => {
+    let record;
+    try { record = readClockingSettings(); } catch (error) {
+      clk.status.textContent = `Not applied: ${error.message}.`; return;
+    }
+    setClocking(record);
+    clk.status.textContent = record ? 'Applied. Every panel starts its clock now.' : 'Clocking is off.';
+  });
+  clk.off.addEventListener('click', () => { setClocking(null); clk.status.textContent = 'Clocking is off.'; });
+  clk.show.addEventListener('change', () => setCyclesShown(clk.show.checked));
+  clk.close.addEventListener('click', () => ui.clockingDialog.close());
+  ui.clockingOpen.addEventListener('click', () => {
+    setAbout(false); renderClockingSettings(); clk.status.textContent = '';
+    ui.clockingDialog.showModal(); ui.clockingOpen.setAttribute('aria-expanded', 'true'); wake();
+  });
+  ui.clockingDialog.addEventListener('close', () => {
+    ui.clockingOpen.setAttribute('aria-expanded', 'false'); ui.clockingOpen.focus(); wake();
+  });
   $('#fx-close').addEventListener('click', () => ui.filterDialog.close());
   ui.filterTune.addEventListener('click', () => {
     if (!filtersAvailable()) return;
@@ -3489,12 +3699,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const firstGesture = event => {
     if (sound.unlocked && (!live.audio.context || live.audio.context.state === 'running')) return;
     if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune, ' +
-      '#compositions, #compositions-open, #library, #library-open')) return;
+      '#compositions, #compositions-open, #library, #library-open, #clocking-settings, #clocking-open, #cycles')) return;
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
       event.key === 'Shift' || event.key === 'Escape')) return;
     if (event.type === 'keydown' && (event.key === 'm' || event.key === 'M')) return;  // M itself turns sound on
     if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
-      event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O')) return;  // help, panel mute, compositions and your library stay silent
+      event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O' || event.key === 'g' || event.key === 'G' ||
+      event.key === 'd' || event.key === 'D')) return;  // help, panel mute, compositions, your library and clocking stay silent
     unlock();
     if (event.type === 'pointerdown' && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
@@ -3571,9 +3782,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const entry = arrangement(sel);
     const named = new Set(entry.layouts.portrait.cells.map(cell => cell.loop));
     const layouts = named.size === ids.length && ids.every(id => named.has(id)) ? entry.layouts : C.bindLayouts(entry.layouts, ids);
-    const offsets = Export.exportOffsets(seed, items.map(item => item.quantized.frames));
+    // Clocked, every panel starts its clock at its phase and runs at its rate, as on screen; unclocked, the
+    // export's own seeded offsets spread the loops.
+    const clocks = clocking ? clockingApi().resolveClocks(clocking, items.length) : null;
+    const offsets = clocks ? clocks.map(clock => clock.offset) : Export.exportOffsets(seed, items.map(item => item.quantized.frames));
     const input = {sources: sourcesIn, frames: request.frames, fps: FPS, seed, layouts,
-      loops: sourcesIn.map((source, index) => ({id: ids[index], source: source.id, offset: offsets[index]}))};
+      loops: sourcesIn.map((source, index) => ({id: ids[index], source: source.id, offset: offsets[index],
+        ...(clocks ? {rate: clocks[index].rate} : {})}))};
     if (entry.slice) input.slice = entry.slice;
     let plan;
     try { plan = C.compile(input); }
@@ -3803,6 +4018,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['H', 'Hold changes or let it evolve', ['h'], press(ui.activity)],
     ['E', 'Filters on or off', ['e'], press(ui.effects)],
     ['T', 'Filter settings', ['t'], press(ui.filterTune)],
+    ['G', 'Clocking: rates and phases of the panels', ['g'], press(ui.clockingOpen)],
+    ['D', 'Show or hide where each loop is in its cycle', ['d'], () => setCyclesShown(!cyclesShown)],
     ['1–9, 0', 'Choose panel 1 to 10', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
       key => choosePanel(key === '0' ? 9 : Number(key) - 1)],
     ['[ ]', 'Previous or next panel', ['[', ']'], key => movePanel(key === '[' ? -1 : 1)],
@@ -3840,7 +4057,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   document.addEventListener('keydown', event => {
-    if (ui.filterDialog.open || ui.compositionDialog.open || ui.libraryDialog.open ||
+    if (ui.filterDialog.open || ui.compositionDialog.open || ui.libraryDialog.open || ui.clockingDialog.open ||
       (exportUi.dialog && exportUi.dialog.open)) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const inControl = event.target.closest && event.target.closest(INTERACTIVE);
@@ -3898,7 +4115,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
       muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1),
-      interaction});
+      interaction, clocking});
   }
   // The page that owns the address: the application shell when the Studio is embedded in it.
   function addressOwner() {
@@ -3930,7 +4147,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     saved: $('#cmp-saved'), empty: $('#cmp-empty'), unavailable: $('#cmp-unavailable'), close: $('#cmp-close'),
     start: $('#cmp-start'), startNote: $('#cmp-start-note')};
   function compositionStatus(text) { cmp.status.textContent = text; }
-  /* Starting points: ten saved compositions of the public library, fetched the first time the dialog
+  /* Starting points: eleven saved compositions of the public library, fetched the first time the dialog
    * opens. Each opens with one click, exactly as a shared link does; its link is the address itself. */
   let startingState = 'idle', startingData = null;
   function loadStartingPoints() {
@@ -4195,6 +4412,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       // How strongly the panels listen to each other, and each panel's ducking factor at the last tick.
       interaction, ducking: lastDucking.slice(),
+      clocking: clockingSnapshot(),
       keyboard: studio.dataset.keyboard === 'true',
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
         message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,

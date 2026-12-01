@@ -792,8 +792,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * string; the file is the same record as canonical JSON. Both are deterministic: the same record
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
-  const COMPOSITION_FORMAT = 'simvltanea.composition/1';
+  // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
+  const COMPOSITION_VERSION = 1;
+  const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
+  /* What an omitted field means in a version 1 file, fixed when that version shipped (#186). These are
+   * deliberately not the live constants: a later Studio with a new roll version, piece length or filter
+   * default must not change what an existing file plays. */
+  const COMPOSITION_V1_DEFAULTS = Object.freeze({name: '', roll: 2, mix: null, builtin: false, seconds: 120,
+    loop: 'boomerang', evolve: true, filters: true, volume: 70, muted_panels: Object.freeze([]),
+    filter_settings: Object.freeze({attackSeconds: 1.2, curve: 'linear', tail: .12, gainDepth: 1, lowpassDepth: 1,
+      brightnessDepth: 1, saturationDepth: 1, blurPx: 2})});
+  // The version 1 limits, fixed likewise: the longest piece and each filter setting's range.
+  const COMPOSITION_V1_LIMITS = Object.freeze({seconds: 600, filter_settings: Object.freeze({attackSeconds: [.1, 5],
+    tail: [.05, .5], gainDepth: [0, 1], lowpassDepth: [0, 1], brightnessDepth: [0, 1], saturationDepth: [0, 1], blurPx: [0, 2]})});
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
@@ -885,20 +897,38 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return params.toString();
   }
 
-  /* Strict validation of a record (from a file or the saved list). Missing optional fields take
-   * their defaults; anything present must be exactly right, and unknown fields are refused. */
-  function normalizeComposition(input, {seedOptional = false} = {}) {
-    const fail = message => { throw new Error(`This composition cannot be opened: ${message}.`); };
+  const compositionFailure = message => { throw new Error(`This composition cannot be opened: ${message}.`); };
+  /* The format version a record declares: the integer after simvltanea.composition/. Anything else is
+   * refused here, with a reason, before any field is read. */
+  function compositionVersion(input) {
+    const fail = compositionFailure;
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail('it is not a composition record');
     const format = input.format;
     if (typeof format !== 'string' || !format.startsWith(COMPOSITION_FORMAT_PREFIX)) fail('it is not a SIMVLTANEA composition');
-    if (format !== COMPOSITION_FORMAT) {
-      fail(/^simvltanea\.composition\/\d+$/.test(format) ? `it was made by a newer Studio (${format})` :
-        `unknown format ${JSON.stringify(format).slice(0, 60)}`);
-    }
+    const match = /^simvltanea\.composition\/([1-9]\d{0,5})$/.exec(format);
+    if (!match) fail(`unknown format ${JSON.stringify(format).slice(0, 60)}`);
+    const version = Number(match[1]);
+    if (version > COMPOSITION_VERSION) fail(`it was made by a newer Studio (${format})`);
+    return version;
+  }
+  /* Strict validation of a record (from a file, the saved list or a starting point), whatever version
+   * wrote it: each version has its own reader, which validates that version's fields and brings the
+   * record up to the current version. A version 2 would add a reader for 2 and keep this one for 1,
+   * changed only to return the version 2 shape. The result is always a current record. */
+  function normalizeComposition(input, options = {}) {
+    return COMPOSITION_READERS[compositionVersion(input)](input, options);
+  }
+  // Version 1 (#186): the first file version. Missing optional fields take COMPOSITION_V1_DEFAULTS; anything
+  // present must be exactly right, and unknown fields are refused.
+  function readCompositionV1(input, {seedOptional = false} = {}) {
+    const fail = compositionFailure;
     const unknown = Object.keys(input).filter(key => !COMPOSITION_KEYS.includes(key)).sort();
     if (unknown.length) fail(`unknown field ${unknown.map(key => JSON.stringify(key).slice(0, 40)).join(', ')}`);
-    const record = defaultComposition(), has = key => Object.prototype.hasOwnProperty.call(input, key);
+    const V1 = COMPOSITION_V1_DEFAULTS;
+    const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
+      builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
+      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: []};
+    const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
       record.name = compositionName(input.name);
@@ -927,8 +957,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     flag('evolve', 'evolve');
     flag('filters', 'filters');
     if (has('seconds')) {
-      if (!Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds * FPS > MAX_FRAMES) {
-        fail(`the length must be a whole number of seconds from 1 to ${MAX_FRAMES / FPS}`);
+      if (!Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds > COMPOSITION_V1_LIMITS.seconds) {
+        fail(`the length must be a whole number of seconds from 1 to ${COMPOSITION_V1_LIMITS.seconds}`);
       }
       record.seconds = input.seconds;
     }
@@ -937,18 +967,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       record.loop = input.loop;
     }
     if (has('filter_settings')) {
-      const settings = input.filter_settings, P = presenceApi();
+      const settings = input.filter_settings;
       if (!settings || typeof settings !== 'object' || Array.isArray(settings)) fail('the filter settings must be a record');
       for (const key of Object.keys(settings)) if (!(key in EFFECT_PARAMS)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
       for (const key of Object.keys(EFFECT_PARAMS)) {
         if (!(key in settings)) continue;
         const value = settings[key];
+        const [low, high] = COMPOSITION_V1_LIMITS.filter_settings[key] || [];
         if (key === 'curve' ? value !== 'linear' && value !== 'smooth' :
-          !Number.isFinite(value) || P.normalizeSettings({[key]: value})[key] !== value) {
+          !Number.isFinite(value) || value < low || value > high) {
           fail(`the filter setting ${key} is out of range`);
         }
       }
-      record.filter_settings = orderedSettings(settings);
+      record.filter_settings = orderedSettings({...V1.filter_settings, ...settings});
     }
     if (has('volume')) {
       if (!Number.isInteger(input.volume) || input.volume < 0 || input.volume > 100) fail('the volume must be a whole number from 0 to 100');
@@ -969,6 +1000,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     return record;
   }
+
+  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1});
 
   // The canonical file bytes: fixed key order, two-space indentation and a final newline.
   function compositionFile(input) {
@@ -1234,7 +1267,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const api = {
     LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
     localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
-    COMPOSITION_FORMAT, compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
+    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS, compositionVersion,
+    compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
     compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
     STARTING_POINTS_FORMAT, startingPoints,
     repairDelayMs, sameIntent,

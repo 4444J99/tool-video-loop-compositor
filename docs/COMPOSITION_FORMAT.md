@@ -1,0 +1,161 @@
+# Composition format
+
+A composition file is what the Studio's **Download file** writes and **Open file**
+reads (see [Studio compositions](authoring/STUDIO_COMPOSITIONS.md)). This page is
+the format's definition: every field, its meaning and limits, the version rule,
+how a file is checked when it opens, and how every earlier shape still opens.
+
+The reader and writer are in
+[`browser.studio.js`](../src/simvltanea/browser/browser.studio.js)
+(`compositionVersion`, `normalizeComposition`, `compositionFile`,
+`parseCompositionFile`). The tests are
+[`test_browser_composition_format.py`](../src/simvltanea/browser/test_browser_composition_format.py).
+
+## Version
+
+The `format` field names the format and its version:
+`simvltanea.composition/N`, where `N` is a whole number from 1. The current
+version is **1**.
+
+| Version | First written by | Shape |
+| --- | --- | --- |
+| 1 | The Studio at `7374e95` (#186, 1 December 2026) | This page |
+
+Rules:
+
+- A Studio writes only the current version.
+- A Studio reads its own version and every earlier one. Each version has its own
+  reader, which checks that version's fields and returns a current record.
+- A later version adds a reader for itself. The earlier readers stay, each changed
+  only to return the newer shape.
+- A file from a later version is refused with the message that a newer Studio
+  made it. It is never half-read.
+- What an omitted field means is fixed when its version ships. It does not
+  follow the Studio's own defaults, so a later Studio with a new roll version or
+  piece length never changes what an existing file plays.
+
+## Fields (version 1)
+
+A file is one JSON object. Only `format` and `seed` are required. An omitted
+field takes the default below.
+
+| Field | Type | Meaning | Limits | Default |
+| --- | --- | --- | --- | --- |
+| `format` | text | Format and version | Exactly `simvltanea.composition/1` | required |
+| `name` | text | The composition's name | One line in Unicode NFC, at most 80 characters, no control characters, no leading, trailing or repeated spaces | `""` |
+| `seed` | whole number | The roll: family, panel count, loops and strips framing | 0 to 4294967295 | required |
+| `roll` | whole number | Which version of the roll the seed names | 1 or 2 | 2 |
+| `mix` | text or `null` | Hand edits: the family's initial (`s` strips, `a` authored), then the loops by number, panel by panel | Like `s3.7.1`: 1 to 12 distinct numbers of up to 4 digits | `null` (no hand edits) |
+| `builtin` | `true` or `false` | Play the built-in loops even where a library is deployed | | `false` |
+| `seconds` | whole number | Length of one pass of the piece | 1 to 600 | 120 |
+| `loop` | text | Loop direction | `boomerang` or `forward` | `boomerang` |
+| `evolve` | `true` or `false` | `true` lets the field evolve; `false` holds the loops | | `true` |
+| `filters` | `true` or `false` | Clip presence filters on or off | | `true` |
+| `filter_settings` | object | The filters' settings (below); any setting left out takes its default | Only the keys below | all defaults |
+| `volume` | whole number | Master level | 0 to 100 | 70 |
+| `muted_panels` | list of whole numbers | Panels muted on their own, numbered from 1 | Distinct, ascending, 1 to 12, and within the panel count when `mix` names it | `[]` |
+
+`filter_settings`:
+
+| Key | Type | Meaning | Limits | Default |
+| --- | --- | --- | --- | --- |
+| `attackSeconds` | number | How long a clip takes to rise | 0.1 to 5 | 1.2 |
+| `curve` | text | Shape of the rise | `linear` or `smooth` | `linear` |
+| `tail` | number | Presence of a clip that is waiting | 0.05 to 0.5 | 0.12 |
+| `gainDepth` | number | Volume swell | 0 to 1 | 1 |
+| `lowpassDepth` | number | Low-pass filter | 0 to 1 | 1 |
+| `brightnessDepth` | number | Brightness swell | 0 to 1 | 1 |
+| `saturationDepth` | number | Colour swell | 0 to 1 | 1 |
+| `blurPx` | number | Blur, in CSS pixels | 0 to 2 | 2 |
+
+The loops in `mix` are numbers in the Studio's own pool: the twelve built-in loops,
+or the deployed library's clips in id order. A file names no media, paths,
+digests or tags.
+
+## Canonical bytes
+
+The Studio writes every field, in the order of the table above, as JSON with
+two-space indentation and a final newline. `filter_settings` keys follow their
+table's order. The same composition always gives the same bytes, and a written
+file read and written again gives the same bytes. A hand-written file may leave
+fields out or order them freely; saving it again writes the canonical form.
+
+## Checked on load
+
+A file over 64 KiB, text that is not JSON, or a record that breaks any rule above
+is refused. The page stays as it was and says why. Every message begins
+`This composition cannot be opened:` and ends with one of these reasons:
+
+| Reason | When |
+| --- | --- |
+| it is not text. | The file could not be read as text |
+| the file is too large. | Over 64 KiB |
+| it is not valid JSON. | |
+| it is not a composition record. | JSON that is not an object |
+| it is not a SIMVLTANEA composition. | `format` missing or not `simvltanea.composition/…` |
+| unknown format "…". | `format` with a version that is not a whole number from 1, such as `/0` or `/1.0` |
+| it was made by a newer Studio (…). | A later version than this Studio reads |
+| unknown field "…". | Any field not in the table; all are named |
+| the name must be text. | |
+| the name must be one line of at most 80 characters. | |
+| the seed must be a whole number from 0 to 4294967295. | Also when `seed` is missing |
+| the roll version must be 1 or 2. | |
+| the panels must be a family letter and distinct loop numbers, like s3.7.1. | `mix` malformed or with a repeated loop |
+| builtin must be true or false. | |
+| evolve must be true or false. | |
+| filters must be true or false. | |
+| the length must be a whole number of seconds from 1 to 600. | |
+| the loop direction must be boomerang or forward. | |
+| the filter settings must be a record. | |
+| unknown filter setting "…". | |
+| the filter setting … is out of range. | Also a `curve` other than `linear` or `smooth` |
+| the volume must be a whole number from 0 to 100. | |
+| the muted panels must be distinct panel numbers from 1 to 12, in ascending order. | |
+| a muted panel is beyond the panel count. | A muted panel past the panels `mix` names |
+
+## Earlier shapes, and how they open
+
+Every shape an earlier Studio saved still opens. Each one has a fixture under
+[`fixtures/compositions/`](../fixtures/compositions) produced by the code that
+wrote it. The tests open each one, check that it means what it meant then, and
+save it again.
+
+| Shape | Written by | How it opens | Fixture |
+| --- | --- | --- | --- |
+| Version 1 file, every field | **Download file**, Studio `7374e95` (#186) onward | Version 1 reader; saving again gives the same bytes | `studio-186-minimal`, `studio-186-full`, `studio-186-authored` |
+| Version 1 file, fields left out | By hand, as the #186 documentation allows | Version 1 reader with the version 1 defaults; saving again writes the canonical form | `studio-186-sparse` |
+| Starting points | `examples/starting-points/` (#197) | Version 1 reader; each file saves again to the same bytes | the files themselves |
+| Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of version 1 records | Each entry through the version 1 reader; an entry that fails is left out, never repaired | `studio-186-shelf.json` |
+| A Studio address | Every Studio: the page's own link (`?seed=…&rv=…&mix=…`) | `compositionFromSearch`, then saved as a file | `studio-links.json` |
+
+An address is how Studios before #186 kept a composition. It has its own history:
+
+- A seed without `rv` replays the version 1 roll.
+- `rv=2` replays the current roll.
+- `mix`, `gen`, `seconds`, `loop`, `evolve`, `fx` and the `fx_…` settings were
+  written by the Studio at `9c4edf4`, the oldest commit in this repository.
+- `vol`, `mute` and `name` arrived with #186.
+
+Parameters may come in any order, and values the page would ignore read as their
+defaults. The canonical link is described in
+[Studio compositions](authoring/STUDIO_COMPOSITIONS.md#what-a-composition-records).
+
+### How the fixtures were made
+
+Apart from the hand-written `studio-186-sparse.simvltanea.json`, the
+`studio-186-*` files and the records in `studio-links.json` were made by running
+`browser.studio.js` and `browser.presence.js` in Node as they were at `7374e95`
+(#186), the first Studio that saved files:
+
+```bash
+git show 7374e95:src/simvltanea/browser/browser.studio.js > old/browser.studio.js
+git show 7374e95:src/simvltanea/browser/browser.presence.js > old/browser.presence.js
+```
+
+The files are the output of that code's `compositionFile`. The saved list is
+written through `createCompositionShelf(...).save`. Each link goes through
+`compositionFromSearch` and `compositionSearch`. The fixtures are kept byte for
+byte and must never be regenerated by a later Studio.
+
+Version 1 is the first file version, so no file needs converting yet. The
+version 1 reader is where the next version's conversion will go.

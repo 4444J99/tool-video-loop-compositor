@@ -45,6 +45,58 @@ Cloudflare's Git integration performs the asset upload within its build system.
 This build does not require a direct-upload token or a client call to the Pages
 asset-preflight API.
 
+## Launch files
+
+The build writes four more files into the deploy directory, all derived from what
+it has just staged (`tools/publishing/launch_files.py`), so they cannot drift
+from the pages they describe. A file of the same name already in the staging
+tree stops the build.
+
+| File | What it does |
+| --- | --- |
+| `_headers` | Cloudflare Pages response headers, described below. |
+| `404.html` | The page Pages serves, with status 404, for any path that does not exist. It uses the Studio's colours, carries its own Content-Security-Policy and links back to the Studio at `/`. |
+| `robots.txt` | Allows every crawler. Link-preview fetchers read the pages and `share-preview.png`. |
+| `share-preview.png` | The 1200 x 630 image a shared link shows. |
+
+`_headers` sends to every path `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer` and a `Permissions-Policy` that denies the
+accelerometer, camera, geolocation, gyroscope, magnetometer, microphone, payment
+and USB features. No page uses them. Fullscreen and the clipboard stay at the
+browser default because the Studio's fullscreen button and share-link copy use
+them.
+
+Every page that declares a Content-Security-Policy in a meta tag is sent the
+same policy as a header, under both its file path and its Pages pretty URL
+(`/watch` and `/watch.html`, `/` and `/index.html`). A browser enforces both
+copies, so the header is never looser than the page. Preserved historical pages
+that declare no policy are not given one they were never written against. A
+page with two meta policies stops the build.
+
+Content-addressed clips under `/library/clips/` (named by the SHA-256 prefix of
+their bytes) are cached for a year as `immutable`. HTML pages, the historical
+iterations and `library/manifest.json` are revalidated on every load
+(`public, max-age=0, must-revalidate`). Other files keep the Pages default.
+Pages joins a header repeated by two matching rules with a comma. The build
+checks that no staged file receives the same header from two rules, and it
+refuses more than the 100 rules Pages reads.
+
+`watch.html` and `index.html` carry the link-preview tags: `description`, Open
+Graph (`og:title`, `og:description`, `og:url`, `og:image` and its size and
+alternative text) and a Twitter `summary_large_image` card. The description is
+README.md's own one-line description, word for word. The image is drawn at build
+time from the public library's manifest: four panels side by side, each a
+vertical blend of one clip's palette tags, taking the first tagged clips in id
+order. The Pages build has no FFmpeg, so the still is drawn from the manifest,
+not decoded from video. Its PNG holds only image data, with no text, time, EXIF
+or location chunk.
+
+`tools/verification/test_launch_files.py` stages a site through this build and
+checks each file, each header value, the policy comparison and that two builds
+give the same bytes. `tests/test_launch_site_headers.py` serves the staged site
+with its `_headers` applied and checks in headless Chromium that the Studio
+plays four panels with no policy violation.
+
 ## Direct-upload authentication
 
 Pages asset endpoints require the project upload JWT, not an account API token.

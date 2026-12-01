@@ -28,6 +28,7 @@ from simvltanea import subprocess_retry as retry
 from tools.paths import REPO_ROOT, SITE_DIR
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, stage_studio
 from tools.publishing.iteration_archive import preserved_iteration_files
+from tools.publishing.launch_files import write_launch_files
 from tools.publishing.iteration_replays import historical_replay_files
 from tools.publishing.stage_library_site import (LibrarySiteError, check_library, manifest_assets,
                                                  stage_library_site, validate_manifest)
@@ -102,6 +103,8 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
         (release / BUILD_RECORD).write_bytes(record)
+        # _headers, 404.html, robots.txt and the link-preview still, derived from the staged pages.
+        write_launch_files(release, clips)
         if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
             raise LibrarySiteError('output must still be absent or an empty directory')
         release.replace(output)

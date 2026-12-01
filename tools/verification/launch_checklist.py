@@ -442,6 +442,23 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/COMPOSITION_FORMAT.md", "docs/authoring/STUDIO_COMPOSITIONS.md"),
         ),
         Ask(
+            key="studio-clocking",
+            title="Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display",
+            sources=("#238",),
+            asked="Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free "
+                  "mode, with a display of where each loop is in its cycle, saved with the composition and its link.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_clocking.py::ParityTests",
+                "src/simvltanea/browser/test_browser_clocking.py::LinkTests",
+                "src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests",
+                "src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests",
+                "src/simvltanea/browser/test_browser_starting_points.py::StartingPointTableTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md", "docs/COMPOSITION_FORMAT.md",
+                    "docs/architecture/PLAY_MODES.md"),
+        ),
+        Ask(
             key="panels-listen",
             title="Panels that listen to each other: ducking and equal-power crossfades",
             sources=("#219",),
@@ -494,13 +511,16 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="viewer-safety",
             title="Viewer safety: flash limits and a calm mode",
-            sources=("#198",),
-            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.",
+            sources=("#198", "#241"),
+            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; "
+                  "an exported video holds the same limit as the screen.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_safety.py::FlashMeterTests",
                 "src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests",
                 "src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests",
             ),
             guides=("docs/authoring/VIEWER_SAFETY.md",),
         ),
@@ -665,10 +685,8 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#229", "Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app"),
     ("#230", "Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt"),
     ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
-    ("#238", "Studio clocking: per-panel ratio, phase and drift with a cycle display, saved in the composition"),
     ("#239", "Own-folder compositions: save, name and reopen a composition of your own clips on this device"),
     ("#240", "Boomerang loops for your own clips: build forward-and-back variants on the device"),
-    ("#241", "Export: hold the same flash limit as the screen"),
     ("#242", "Viewer safety: measure and limit saturated red flashes"),
     ("#243", "Browser Studio speed on a large library: measure start-up and clip switching in Chromium"),
     ("#244", "Offline and home screen: install the Studio as a web app that works offline"),

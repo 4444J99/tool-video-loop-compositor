@@ -22,6 +22,15 @@
  * the composition and its seed (loop phases and slice windows), so the same composition and seed give
  * the same cut.
  *
+ * Viewer safety: every frame the export writes is held to the same flash limit as the screen
+ * (browser.safety.js, docs/authoring/VIEWER_SAFETY.md). The composed frame is sampled into the screen's
+ * small measuring picture and measured in the export's own time (frame / FPS, never the wall clock);
+ * the limiter's contrast is then written into the frame itself, and a cut between clips becomes a
+ * crossfade whenever the limiter would soften it on screen (always in calm mode). A frame that cannot be
+ * read cannot be checked, so the export is refused rather than written unchecked. With no flashing the
+ * frames are exactly those of an export without the check. renderExport reports what the limiter did in
+ * a small summary (ExportFlashGuard.summary).
+ *
  * Where a browser lacks a piece (VideoEncoder, AudioEncoder, VideoFrame, AudioData, OfflineAudioContext,
  * or a VP8/VP9 or Opus encoder for the chosen size), exportSupport says which, in one sentence.
  */
@@ -49,6 +58,82 @@
   }
 
   // ---- Pure helpers --------------------------------------------------------------------------
+
+  // The shared measurement: on the page it is loaded before this script; under Node it sits beside it.
+  function safetyModule(scope = root) {
+    if (scope.SimvltaneaSafety) return scope.SimvltaneaSafety;
+    if (typeof require === 'function') { try { return require('./browser.safety.js'); } catch (_) { return null; } }
+    return null;
+  }
+  const UNCHECKED = 'The export could not read its own frames to check them for flashing, so no file was written.';
+
+  /* The flash limit for an export: measures each frame at its own time (frame / FPS) and says at what
+   * contrast that frame is written and how long a cut starting on it lasts. `limit: false` is a switch
+   * for tests only: the frames are still measured but written as composed, which is how the proofs show
+   * that an unlimited export of the same composition does flash. */
+  class ExportFlashGuard {
+    constructor({calm = false, limit = true, safety = safetyModule()} = {}) {
+      if (!safety || typeof safety.FlashLimiter !== 'function') throw new ExportError(UNCHECKED);
+      this.safety = safety; this.limit = limit !== false; this.calm = Boolean(calm);
+      this.limiter = new safety.FlashLimiter({calm: this.calm});
+      this.meter = this.limit ? null : new safety.FlashMeter();
+      this.frames = 0; this.greyedFrames = 0; this.lowestContrast = 1; this.softenedCuts = 0; this.peak = 0;
+      this.width = safety.SAMPLE_WIDTH; this.height = safety.SAMPLE_HEIGHT;
+    }
+    // Frames a cut starting on the next frame lasts: 0 is a hard cut, as composed.
+    cutFrames() {
+      if (!this.limit) return 0;
+      return Math.round(this.limiter.cutSeconds(0) * FPS);
+    }
+    noteSoftenedCut() { this.softenedCuts++; }
+    /* Measure output frame `frame`, given as the RGBA of its measuring picture drawn as composed; returns
+     * the contrast the frame is written at (1: untouched). */
+    measure(frame, rgba, width = this.width, height = this.height) {
+      const t = frame * 1000 / FPS;
+      this.frames++;
+      if (!this.limit) {
+        this.meter.push(t, this.safety.cellLuminance(rgba, width, height));
+        this.peak = Math.max(this.peak, this.meter.transitions());
+        return 1;
+      }
+      const applied = this.limiter.contrast;
+      this.limiter.observe(t, rgba, width, height);
+      this.peak = Math.max(this.peak, this.limiter.peakTransitions);
+      if (applied < 1) this.greyedFrames++;
+      this.lowestContrast = Math.min(this.lowestContrast, applied);
+      return applied;
+    }
+    /* Deterministic: the same frames give the same summary. `limited` is whether the limiter acted, and
+     * `clamps` how many times it greyed the picture. */
+    summary() {
+      return {checked: true, limit: this.limit, calm: this.calm, frames: this.frames,
+        maxFlashes: this.calm ? 1 : this.safety.MAX_FLASHES,
+        limited: this.limit && (this.limiter.clamps > 0 || this.greyedFrames > 0 || this.softenedCuts > 0),
+        clamps: this.limit ? this.limiter.clamps : 0, greyedFrames: this.greyedFrames,
+        lowestContrast: Math.round(this.lowestContrast * 1000) / 1000, softenedCuts: this.softenedCuts,
+        peakTransitions: this.peak};
+    }
+  }
+
+  // One plain line for the export dialog from a guard summary.
+  function flashSummaryLine(summary) {
+    if (!summary || !summary.checked) return '';
+    const limit = summary.maxFlashes === 1 ? 'one flash a second' : `${summary.maxFlashes} flashes a second`;
+    if (!summary.limit) return `Flashing check: measured, not limited (at most ${summary.peakTransitions} transitions in a second).`;
+    const done = [];
+    if (summary.clamps > 0) done.push(`the picture was greyed ${summary.clamps === 1 ? 'once' : `${summary.clamps} times`} to stay under ${limit}`);
+    if (summary.softenedCuts > 0) done.push(summary.softenedCuts === 1 ? 'one cut became a crossfade' : `${summary.softenedCuts} cuts became crossfades`);
+    return done.length ? `Flashing check: ${done.join('; ')}.` : `Flashing check: nothing flashed past ${limit}; the picture is as composed.`;
+  }
+
+  // The tracks whose source changes between two sampled frames (a cut between clips).
+  function cutTracks(before, after) {
+    if (!before || !after) return [];
+    const sources = new Map(before.map(item => [item.track, item.source]));
+    return after.filter(item => sources.has(item.track) && sources.get(item.track) !== item.source).map(item => item.track);
+  }
+  // The incoming picture's opacity on frame k (0-based) of an n-frame crossfade: never 0, reaching 1 after it.
+  const fadeAlpha = (k, n) => (k + 1) / (n + 1);
 
   const fraction = value => {
     if (typeof value === 'number') return value;
@@ -760,11 +845,15 @@
    * and the longest time one of its voice events sounds).
    * `mix` is {gains: one level per panel (0 for a muted panel), volume}, and, when the panels listen to each
    * other, {automation: one array of gain factors per panel, automationHz: their rate}. onProgress receives
-   * {phase, done, total}.
-   * Resolves {blob, name, container} (container "mp4" or "webm"); rejects ExportError (or an AbortError when `signal` aborts). */
-  async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null}) {
+   * {phase, done, total}. `calm` holds the picture to calm mode's flash limit; `limitFlashes: false` is
+   * a switch for tests only (ExportFlashGuard).
+   * Resolves {blob, name, container, safety: the guard's summary} (container "mp4" or "webm"); rejects
+   * ExportError (or an AbortError when `signal` aborts). */
+  async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null,
+    calm = false, limitFlashes = true}) {
     const support = await exportSupport(request.width, request.height);
     if (!support.ok) throw new ExportError(support.message);
+    const guard = new ExportFlashGuard({calm, limit: limitFlashes});
     const total = request.frames;
     onProgress({phase: 'sound', done: 0, total});
     const sound = await renderSound(plan, request, sources, mix, signal);
@@ -793,10 +882,33 @@
       canvas.width = request.width; canvas.height = request.height;
       const g = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      // The measuring picture: the composed frame drawn small, as the screen's guard samples the stage.
+      const sample = document.createElement('canvas');
+      sample.width = guard.width; sample.height = guard.height;
+      const m = sample.getContext('2d', {willReadFrequently: true});
+      if (!m) throw new ExportError(UNCHECKED);
+      m.imageSmoothingEnabled = true; m.imageSmoothingQuality = 'high';
+      // A cut softened into a crossfade dissolves the last frame before it into the incoming clip.
+      const copy = () => {
+        const still = document.createElement('canvas');
+        still.width = request.width; still.height = request.height;
+        still.getContext('2d').drawImage(canvas, 0, 0);
+        return still;
+      };
+      const fades = new Map();
+      let before = null, previous = null;
       for (let frame = 0; frame < total; frame++) {
         aborted(signal);
         if (failure) throw failure;
         const shown = sampleFrame(plan, frame);
+        const cuts = cutTracks(previous, shown);
+        if (cuts.length) {
+          const length = guard.cutFrames();
+          for (const track of cuts) {
+            if (length > 0 && before) { fades.set(track, {still: before, start: frame, length}); guard.noteSoftenedCut(); }
+            else fades.delete(track);
+          }
+        }
         const pictures = await Promise.all(shown.map(item => readers.get(item.source).at(item.time)));
         g.fillStyle = '#000'; g.fillRect(0, 0, request.width, request.height);
         const byTrack = new Map(shown.map((item, index) => [item.track, {item, picture: pictures[index]}]));
@@ -804,18 +916,47 @@
           const {item, picture} = byTrack.get(cell.loop), reader = readers.get(item.source);
           if (!(reader.width > 0 && reader.height > 0) || box.w <= 0 || box.h <= 0) continue;
           const place = placement(cell, box, layout, request.orientation, reader.width, reader.height, item.slice);
+          const fade = fades.get(cell.loop), step = fade ? frame - fade.start : 0;
+          const fading = Boolean(fade) && step < fade.length;
           // Only the slice window shows, and only inside the cell (cover: the cell; contain: letterboxed),
           // with the cell's rounded corners where the layout's presentation gives it some.
           const clip = intersect(box, place.window);
-          if (!clip) continue;
+          if (!clip && !fading) continue;
           g.save();
           g.beginPath();
           if (radii.some(radius => radius > 0) && typeof g.roundRect === 'function') {
             g.roundRect(box.x, box.y, box.w, box.h, radii); g.clip(); g.beginPath();
           }
-          g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();
-          g.drawImage(picture, place.draw.x, place.draw.y, place.draw.w, place.draw.h);
+          if (fading) {
+            g.save(); g.rect(box.x, box.y, box.w, box.h); g.clip();
+            g.drawImage(fade.still, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
+            g.restore(); g.beginPath();
+            g.globalAlpha = fadeAlpha(step, fade.length);
+          }
+          if (clip) {
+            g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();
+            g.drawImage(picture, place.draw.x, place.draw.y, place.draw.w, place.draw.h);
+          }
           g.restore();
+        }
+        for (const [track, fade] of fades) if (frame - fade.start >= fade.length - 1) fades.delete(track);
+        // The next frame cuts somewhere: keep this one, as composed, to dissolve from.
+        const next = frame + 1 < total ? sampleFrame(plan, frame + 1) : null;
+        before = cutTracks(shown, next).length ? copy() : null;
+        previous = shown;
+        // Measure the frame as composed; write it at the limiter's contrast. Unreadable means unchecked.
+        let contrast;
+        try {
+          m.globalAlpha = 1; m.fillStyle = '#000'; m.fillRect(0, 0, sample.width, sample.height);
+          m.drawImage(canvas, 0, 0, sample.width, sample.height);
+          contrast = guard.measure(frame, m.getImageData(0, 0, sample.width, sample.height).data, sample.width, sample.height);
+          if (contrast < 1) {
+            const pixels = g.getImageData(0, 0, request.width, request.height);
+            guard.safety.applyContrast(pixels.data, contrast);
+            g.putImageData(pixels, 0, 0);
+          }
+        } catch (error) {
+          throw new ExportError(UNCHECKED);
         }
         const picture = new VideoFrame(canvas, {timestamp: Math.round(frame * 1e6 / FPS), duration: Math.round(1e6 / FPS)});
         encoder.encode(picture, {keyFrame: frame % (KEYFRAME_SECONDS * FPS) === 0});
@@ -846,12 +987,14 @@
         durationUs});
     }
     return {blob: new Blob([bytes], {type: support.format.type}), container: support.container,
-      name: exportFileName(seed, request.width, request.height, request.seconds, support.format.extension)};
+      name: exportFileName(seed, request.width, request.height, request.seconds, support.format.extension),
+      safety: guard.summary()};
   }
 
   const api = {FPS, SAMPLE_RATE, MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS, MIN_SIDE, MAX_SIDE, SIZES, ExportError,
     sizeFor, sizeChoices, exportRequest, exportOffsets, spanAt, sampleFrame, trackSegments, cellBoxes, presentedCells, placement, intersect, panFor,
-    exportFileName, avcCodecs, writeWebM, opusHead, writeMP4, aacConfig, exportSupport, formatNote, ladder, renderSound, renderExport};
+    exportFileName, avcCodecs, writeWebM, opusHead, writeMP4, aacConfig, exportSupport, formatNote, ladder, renderSound, renderExport,
+    ExportFlashGuard, flashSummaryLine, cutTracks, fadeAlpha, safetyModule};
   root.SimvltaneaExport = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

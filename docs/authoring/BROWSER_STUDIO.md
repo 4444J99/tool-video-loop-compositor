@@ -92,6 +92,8 @@ pixels wide or less, both rows move into one dock at the bottom; see
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
+| ◷ Clocking | G; Esc closes | Sets each panel's rate as a ratio of a master clock and where in its cycle it starts; see [Clocking](#clocking) |
+| Cycle display | D | Shows or hides where each panel's loop is in its cycle |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file, and opens the [starting points](STARTING_POINTS.md); see [Studio compositions](STUDIO_COMPOSITIONS.md) |
 | ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one MP4 or WebM file (see [Export a video](#export-a-video)) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
@@ -204,6 +206,8 @@ it pages with one fault each so every check is shown to fail when it should.
 | `&evolve=0` | Holds the loops instead of letting the field evolve |
 | `&vol=<0-100>` | Master level (default 70); written when the volume changes |
 | `&mute=1.3` | Panels muted on their own, numbered from 1; written when a panel is muted or unmuted |
+| `&listen=<1-100>` | How strongly the panels listen to each other; written when it is set |
+| `&clock=sync` / `&clock=free` | Clocking on; with `cr`, `cycle`, `ratios`, `phases` and `drift` (see [Clocking](#clocking)), each left out at its default |
 | `&name=<text>` | The composition's name; written when it is named in the Compositions dialog |
 
 The address is always a composition: [Studio compositions](STUDIO_COMPOSITIONS.md)
@@ -211,6 +215,46 @@ describes its canonical form, the matching file and links from older versions.
 
 See [continuous Studio playback](STUDIO_PLAYBACK.md#clip-presence-filters) for
 the current resident lifecycle, filter envelope, and device verification boundaries.
+
+## Clocking
+
+Every loop keeps its own clock. Clocking (#238, **◷** or **G**) makes the
+relationship between those clocks a control, with the same model as play states'
+[clocking](../architecture/PLAY_MODES.md#clocking-tempo-relationships-between-loops):
+
+| Setting | Meaning | Range | Default |
+| --- | --- | --- | --- |
+| Mode | Off: every loop plays at its own length, as without clocking. Sync: each panel plays at exactly master rate × ratio. Free: master rate × ratio × (1 + drift), so loops slide apart | off, sync, free | off |
+| Master rate | The rate of a panel whose ratio is 1 | 1/16 to 8 | 1 |
+| Master cycle | One master cycle, in seconds | 1/4 to 3600 | 4 |
+| Ratios | Cycles each panel completes per master cycle, panel by panel, like `1, 3/2, 2` | 1/16 to 8 each | 1 |
+| Phases | Where each panel starts in its cycle, like `0, 1/4`, or `even` (panel k of n at k/n) | 0 up to 1 each | 0 |
+| Drift | Free only: a small change of each panel's rate, like `0, 1/200` | -1/50 to 1/50 each | 0 |
+
+Lists repeat over the panels when they are shorter. Values are exact rationals with
+a denominator of at most 1000. A panel's cycle is master cycle × master rate seconds
+of its own clock, and its phase starts it that fraction of a cycle in. **Apply**
+checks everything the way a composition file is checked and says what is wrong,
+including a panel whose rate would leave 1/16 to 8, the range a browser plays.
+
+When the clocking is applied, and when a composition opens with one, every panel
+starts its clock at the same moment, once every panel shows a frame: each plays at
+its rate from its phase. A clip that comes into a panel later (a shuffle, a panel
+key, evolve) joins that panel's clock where it stands, at the panel's rate. A
+panel's clock wraps at the end of its clip, as its loop does. Sound plays at the
+same rate, with its pitch kept.
+
+**D** (or the switch in the dialog) shows the cycle display: one row per panel with
+a bar of where its clock is in its cycle, its ratio and the cycles completed, and in
+sync mode how long until every panel is back at its starting phase (play_clock's
+realignment interval). The display follows the clocks, computed exactly as
+`tools.media.clock_display` computes them for a play state; it does not read the
+video.
+
+The clocking is saved with the composition and carried by its link (`clock`, `cr`,
+`cycle`, `ratios`, `phases`, `drift`). The export plays each panel from its phase
+at its rate. The Studio does not offer play states' `seeded` phases and drift;
+every value is written out.
 
 ## Sound
 

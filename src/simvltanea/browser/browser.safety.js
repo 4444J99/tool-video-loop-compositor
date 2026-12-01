@@ -20,12 +20,18 @@
  * has passed without a transition, and only to a ceiling below the level that flashed last, which
  * itself recovers slowly.
  * Cuts between clips are softened into longer crossfades while flashing is near or in calm mode.
+ *
+ * The same measurement and limiter hold the Studio's export (browser.export.js): it samples each frame
+ * it writes into a SAMPLE_WIDTH x SAMPLE_HEIGHT picture like the screen does, in the export's own time,
+ * and writes the frame at the limiter's contrast with applyContrast, the same per-channel model.
  */
 (function (root) {
   'use strict';
   const COLS = 24, ROWS = 18, REGION_COLS = 8, REGION_ROWS = 6;
   const TRANSITION_DELTA = .1, DARK_LIMIT = .8, AREA_FRACTION = .25, COINCIDENCE_MS = 250, WINDOW_MS = 1000;
   const CLAMP_CONTRAST = 0, MIN_CEILING = .1, MAX_FLASHES = 3;
+  // The small picture the composed frame is sampled into before it is measured.
+  const SAMPLE_WIDTH = 72, SAMPLE_HEIGHT = 54;
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -40,6 +46,18 @@
   }
   // CSS contrast(c) on one 0..255 channel, clamped like the browser does.
   const contrasted = (byte, contrast) => Math.max(0, Math.min(1, (byte / 255 - .5) * contrast + .5));
+
+  /* Write CSS contrast(c) into RGBA pixels in place (alpha untouched), each channel rounded to the
+   * nearest byte: the picture the limiter's model measures, as a file stores it. */
+  function applyContrast(rgba, contrast) {
+    if (contrast === 1) return rgba;
+    const table = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) table[i] = Math.round(contrasted(i, contrast) * 255);
+    for (let at = 0; at < rgba.length; at += 4) {
+      rgba[at] = table[rgba[at]]; rgba[at + 1] = table[rgba[at + 1]]; rgba[at + 2] = table[rgba[at + 2]];
+    }
+    return rgba;
+  }
 
   /* Mean relative luminance per cell of an RGBA image (width x height), as drawn at `contrast`.
    * Cells are equal-area: cell (col, row) holds the pixels whose centres fall in it. Alpha is ignored
@@ -178,7 +196,7 @@
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black. */
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = 72, height = 54, intervalMs = 30} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -259,7 +277,8 @@
   }
 
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
-    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, MODES, relativeLuminance, cellLuminance, FlashMeter, FlashLimiter, StageGuard};
+    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, SAMPLE_WIDTH, SAMPLE_HEIGHT, MODES, relativeLuminance, cellLuminance,
+    applyContrast, FlashMeter, FlashLimiter, StageGuard};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

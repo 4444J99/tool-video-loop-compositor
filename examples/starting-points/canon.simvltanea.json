@@ -1,0 +1,36 @@
+{
+  "format": "simvltanea.composition/2",
+  "name": "Four loops of one length in canon, each a quarter turn behind",
+  "seed": 11,
+  "roll": 2,
+  "mix": "s59.92.105.139",
+  "builtin": false,
+  "seconds": 134,
+  "loop": "boomerang",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 70,
+  "muted_panels": [],
+  "clocking": {
+    "mode": "sync",
+    "master_rate": "1",
+    "cycle_seconds": "67/12",
+    "ratios": [
+      "1"
+    ],
+    "phases": "even",
+    "drift": [
+      "0"
+    ]
+  }
+}

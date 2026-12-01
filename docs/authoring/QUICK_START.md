@@ -124,6 +124,8 @@ the list the Studio shows.
 | H | Hold changes or let it evolve |
 | E | Filters on or off |
 | T | Filter settings |
+| G | Clocking: rates and phases of the panels |
+| D | Show or hide where each loop is in its cycle |
 | 1–9, 0 | Choose panel 1 to 10 |
 | [ ] | Previous or next panel |
 | N or . | Next clip in the chosen panel |

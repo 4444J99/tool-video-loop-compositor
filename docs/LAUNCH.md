@@ -41,6 +41,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Save and reopen what was played](#session-playlists) | Proven by tests |
 | [Save, name, reopen and share a composition by link](#compositions) | Proven by tests |
 | [Composition files: a written format with versions, and old files that still open](#composition-format) | Proven by tests |
+| [Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display](#studio-clocking) | Proven by tests |
 | [Panels that listen to each other: ducking and equal-power crossfades](#panels-listen) | Proven by tests; a check remains that only the owner can make |
 | [Ten named starting compositions that ship with the Studio](#starting-points) | Proven by tests |
 | [Record a composition: export what plays as one video with sound](#export-video) | Proven by tests; a check remains that only the owner can make |
@@ -400,6 +401,21 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `src/simvltanea/browser/test_browser_composition_format.py::VersionTests`
   - `src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests`
 
+<a id="studio-clocking"></a>
+
+### Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display
+
+- **Asked in:** [#238](https://github.com/4444J99/tool-video-loop-compositor/issues/238)
+- **Ask:** Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free mode, with a display of where each loop is in its cycle, saved with the composition and its link.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md), [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_clocking.py::ParityTests`
+  - `src/simvltanea/browser/test_browser_clocking.py::LinkTests`
+  - `src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests`
+  - `src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests`
+  - `src/simvltanea/browser/test_browser_starting_points.py::StartingPointTableTests`
+
 <a id="panels-listen"></a>
 
 ### Panels that listen to each other: ducking and equal-power crossfades
@@ -449,14 +465,16 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Viewer safety: flash limits and a calm mode
 
-- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198)
-- **Ask:** Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.
+- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198), [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241)
+- **Ask:** Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; an exported video holds the same limit as the screen.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/VIEWER_SAFETY.md](authoring/VIEWER_SAFETY.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_safety.py::FlashMeterTests`
   - `src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests`
   - `src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests`
+  - `src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests`
+  - `src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests`
 
 <a id="studio-end-to-end"></a>
 
@@ -608,10 +626,8 @@ These asks have their own open issues; each records its proof when it closes.
 - [#229](https://github.com/4444J99/tool-video-loop-compositor/issues/229): Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app
 - [#230](https://github.com/4444J99/tool-video-loop-compositor/issues/230): Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt
 - [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
-- [#238](https://github.com/4444J99/tool-video-loop-compositor/issues/238): Studio clocking: per-panel ratio, phase and drift with a cycle display, saved in the composition
 - [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239): Own-folder compositions: save, name and reopen a composition of your own clips on this device
 - [#240](https://github.com/4444J99/tool-video-loop-compositor/issues/240): Boomerang loops for your own clips: build forward-and-back variants on the device
-- [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241): Export: hold the same flash limit as the screen
 - [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242): Viewer safety: measure and limit saturated red flashes
 - [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243): Browser Studio speed on a large library: measure start-up and clip switching in Chromium
 - [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244): Offline and home screen: install the Studio as a web app that works offline

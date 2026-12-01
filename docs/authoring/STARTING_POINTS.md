@@ -1,6 +1,6 @@
 # Studio starting points
 
-The Studio ships ten starting compositions. Each plays clips from the public
+The Studio ships eleven starting compositions. Each plays clips from the public
 library and shows a different relationship between its loops: unison, cross
 rhythms, a slow drift, opposites and so on. The names describe the
 relationship plainly. They are not titles.
@@ -23,8 +23,9 @@ the same way a shared link does. Each link below does the same.
 | Three loops with no mood, colour or shot size in common | Opposites | [open](https://loop-compositor-studio.pages.dev/?seed=8&rv=2&mix=s24.80.384&evolve=0&name=Three+loops+with+no+mood%2C+colour+or+shot+size+in+common#watch) | [opposites.simvltanea.json](../../examples/starting-points/opposites.simvltanea.json) |
 | Close-ups beside wide shots | Near against far | [open](https://loop-compositor-studio.pages.dev/?seed=9&rv=2&mix=s4.3.8.10&evolve=0&name=Close-ups+beside+wide+shots#watch) | [close-ups-and-wide-shots.simvltanea.json](../../examples/starting-points/close-ups-and-wide-shots.simvltanea.json) |
 | Four green, serene loops together | Kindred | [open](https://loop-compositor-studio.pages.dev/?seed=10&rv=2&mix=s20.50.65.94&evolve=0&name=Four+green%2C+serene+loops+together#watch) | [green-and-serene.simvltanea.json](../../examples/starting-points/green-and-serene.simvltanea.json) |
+| Four loops of one length in canon, each a quarter turn behind | Canon | [open](https://loop-compositor-studio.pages.dev/?seed=11&rv=2&mix=s59.92.105.139&seconds=134&evolve=0&clock=sync&cycle=67%2F12&phases=even&name=Four+loops+of+one+length+in+canon%2C+each+a+quarter+turn+behind#watch) | [canon.simvltanea.json](../../examples/starting-points/canon.simvltanea.json) |
 
-Each file is an ordinary `simvltanea.composition/1` file, so **Open file**, a
+Each file is an ordinary `simvltanea.composition/2` file, so **Open file**, a
 drop or the add-yours picker opens it too. See
 [Studio compositions](STUDIO_COMPOSITIONS.md) for the format.
 
@@ -48,15 +49,19 @@ same everywhere.
 | Opposites | A close-up, a medium shot and a wide shot. No two share a palette colour or a mood. |
 | Near against far | Panels alternate a close-up and a wide shot. |
 | Kindred | Four loops, each with green in its palette and a serene mood. |
+| Canon | The four unison loops of 134 frames, clocked in sync with a master cycle of 134 frames (67/12 s) and even phases: each starts a quarter of a turn after the one before, so one turn passes from panel to panel. |
 
 Where the lengths share a cycle that fits, the piece length is a whole number
 of those cycles. Each pass then ends on a shared downbeat.
 
-Two relationships from [play modes](../architecture/PLAY_MODES.md) are not
-here, because the Studio cannot show them honestly yet:
+The canon uses the Studio's [clocking](BROWSER_STUDIO.md#clocking) (#238). Play
+modes' round plays the very same clips on every loop, which the Studio never does
+(no clip plays twice at once), so the Studio's canon is four distinct loops of one
+length, each a phase behind the last.
 
-- **A canon (round)** needs one loop to start later than another. Every Studio
-  loop starts together at the beginning of the piece.
+One relationship from [play modes](../architecture/PLAY_MODES.md) is not here,
+because the Studio cannot show it honestly yet:
+
 - **Oldest meets newest** needs capture times. The public manifest leaves them
   out on purpose, so the public library cannot order clips by date.
 

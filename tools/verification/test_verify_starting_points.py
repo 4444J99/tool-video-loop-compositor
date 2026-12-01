@@ -51,7 +51,7 @@ class PinTests(unittest.TestCase):
                                                                           len(PIN['ids'])))
         code, out, _ = run([])
         self.assertEqual(code, 0)
-        self.assertIn(f'10 starting points resolve against {len(PIN["ids"])} public clips', out)
+        self.assertIn(f'{len(STARTING_POINTS)} starting points resolve against {len(PIN["ids"])} public clips', out)
 
     def test_a_pin_rebuilt_from_a_manifest_is_the_same_view_and_deterministic(self):
         data = json.dumps(manifest_from_pin(PIN)).encode()

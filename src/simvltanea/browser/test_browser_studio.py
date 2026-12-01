@@ -355,6 +355,10 @@ class StageStudioTests(unittest.TestCase):
         }
         for name in ('index.html', 'iterations.html', 'engineered-iterations.json'):
             lab_https_urls[name] = iteration_urls
+        # Link previews need absolute URLs: the page's public address and its preview image (#227).
+        preview = 'https://loop-compositor-studio.pages.dev/share-preview.png'
+        lab_https_urls['index.html'] = iteration_urls | {'https://loop-compositor-studio.pages.dev/', preview}
+        lab_https_urls['watch.html'] = {'https://loop-compositor-studio.pages.dev/watch.html', preview}
         for path in output.iterdir():
             text = path.read_text(encoding='utf-8')
             with self.subTest(file=path.name):
@@ -373,7 +377,10 @@ class StageStudioTests(unittest.TestCase):
         # The one sentence a first-time visitor reads is the README's description, word for word, and nothing more.
         paragraph = README.read_text(encoding='utf-8').split('\n\n')[1]
         self.assertEqual(' '.join(paragraph.split()).split('. ')[0] + '.', WELCOME_LINE)
-        self.assertEqual(INDEX_HTML.count(WELCOME_LINE), 1)
+        # The page body says it once; the head repeats it only as the link-preview description (#227).
+        body = INDEX_HTML[INDEX_HTML.index('<body>'):]
+        self.assertEqual(body.count(WELCOME_LINE), 1)
+        self.assertIn(f'<meta name="description" content="{WELCOME_LINE}">', INDEX_HTML)
         html = studio_files()['watch.html'].decode()
         card = html[html.index('<section id="welcome"'):html.index('</section>')]
         self.assertEqual(re.findall(r'<button id="([a-z-]+)" type="button"', card),

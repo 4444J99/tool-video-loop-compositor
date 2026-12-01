@@ -33,6 +33,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Choose which clips play: gravity and play modes](#play-modes) | Proven by tests |
 | [Save and reopen what was played](#session-playlists) | Proven by tests |
 | [Save, name, reopen and share a composition by link](#compositions) | Proven by tests |
+| [Panels that listen to each other: ducking and equal-power crossfades](#panels-listen) | Proven by tests; a check remains that only the owner can make |
 | [Viewer safety: flash limits and a calm mode](#viewer-safety) | Proven by tests |
 | [End-to-end tests against the built Studio](#studio-end-to-end) | Proven by tests |
 | [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start) | Proven by tests; a check remains that only the owner can make |
@@ -274,6 +275,22 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Proof:**
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests`
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests`
+
+<a id="panels-listen"></a>
+
+### Panels that listen to each other: ducking and equal-power crossfades
+
+- **Asked in:** [#219](https://github.com/4444J99/tool-video-loop-compositor/issues/219)
+- **Ask:** The loudness envelopes shape the mix: optional ducking so one panel yields when another peaks, equal-power crossfades at clip changes, and a per-composition interaction strength (off by default), deterministic and saved with the composition.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/architecture/AUDIO_ARCHITECTURE.md](architecture/AUDIO_ARCHITECTURE.md), [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_mix.py::DuckingTests`
+  - `src/simvltanea/browser/test_browser_mix.py::CrossfadeTests`
+  - `src/simvltanea/browser/test_browser_mix.py::ExportDuckingTests`
+  - `src/simvltanea/browser/test_browser_mix.py::CompositionInteractionTests`
+  - `src/simvltanea/browser/test_browser_mix.py::StudioDuckingBrowserTests`
+- **Only the owner:** Listen, and choose the strength. The checks read gains on synthetic tones in a muted headless Chromium; how strongly real footage should interact is the owner's ear.
 
 <a id="viewer-safety"></a>
 

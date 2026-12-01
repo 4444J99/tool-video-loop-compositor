@@ -379,6 +379,11 @@ aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['ex
 <div class="filter-control"><label for="fx-blur">Blur</label><output id="fx-blur-value" for="fx-blur">2 px</output>
 <input id="fx-blur" type="range" min="0" max="2" step="0.1" value="2"></div>
 </fieldset>
+<fieldset><legend>Panels together</legend>
+<div class="filter-control"><label for="mix-listen">Listen to each other</label><output id="mix-listen-value" for="mix-listen">Off</output>
+<input id="mix-listen" type="range" min="0" max="100" step="5" value="0" aria-describedby="mix-listen-about"></div>
+<p id="mix-listen-about">A panel yields when another peaks. Off by default; saved with the composition.</p>
+</fieldset>
 <button id="fx-reset" type="button">Reset filters</button>
 </dialog>
 <dialog id="export-settings" aria-labelledby="export-title">
@@ -474,8 +479,8 @@ def studio_files() -> dict[str, bytes]:
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
-                                ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.safety.js',
-                                 'browser.live.js')),
+                                ('browser.audio.js', 'browser.mix.js', 'browser.presence.js', 'browser.ecosystem.js',
+                                 'browser.safety.js', 'browser.live.js')),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
         # The export engine (globalThis.SimvltaneaExport) runs first, so the studio controller finds it.
         'studio.js': (HERE / 'browser.export.js').read_bytes() + b'\n' + (HERE / 'browser.studio.js').read_bytes(),

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import math
 import unittest
 
 from simvltanea.browser import test_browser_live as live_tests
@@ -57,7 +58,7 @@ class FailedOutgoingHandoffTests(unittest.TestCase):
           live.clock.subscribe(()=>{if(live.fade)fadeRows.push({wall:performance.now(),
             duration:live.fade.duration,oldWeight:outgoing.weight,newWeight:incoming.weight,
             oldOpacity:Number(outgoing.media.style.opacity),newOpacity:Number(incoming.media.style.opacity),
-            gains:outgoing.binding.target+incoming.binding.target,
+            gains:Math.hypot(outgoing.binding.target,incoming.binding.target),
             incomingChanges:incoming.progress.sourceChanges,
             incomingSeeking:incoming.media.seeking,incomingPaused:incoming.media.paused})});
         }''')
@@ -105,9 +106,11 @@ class FailedOutgoingHandoffTests(unittest.TestCase):
         self.assertGreaterEqual(rows[0]['incomingChanges'], 2)
         self.assertTrue(all(not row['incomingSeeking'] and not row['incomingPaused'] for row in rows))
         self.assertTrue(all(row['oldOpacity'] == 1 for row in rows))
-        self.assertTrue(all(abs(row['oldWeight'] + row['newWeight'] - 1) < 1e-8 for row in rows))
-        self.assertTrue(all(abs(row['newOpacity'] - row['newWeight']) < 1e-8 for row in rows))
-        self.assertTrue(all(abs(row['gains'] - 2 ** -.5) < 1e-8 for row in rows))
+        # The sound crosses with equal power (issue 219): the weights' squares sum to one, the incoming
+        # weight is the sine of the picture's linear progress, and the summed power of the two gains holds.
+        self.assertTrue(all(abs(row['oldWeight'] ** 2 + row['newWeight'] ** 2 - 1) < 1e-8 for row in rows))
+        self.assertTrue(all(abs(math.sin(row['newOpacity'] * math.pi / 2) - row['newWeight']) < 1e-6 for row in rows))
+        self.assertTrue(all(abs(row['gains'] - 2 ** -.5) < 1e-6 for row in rows))
         self.assertTrue(all(a['newWeight'] <= b['newWeight'] for a, b in zip(rows, rows[1:])))
         self.assertGreater(sum(0 < row['newWeight'] < 1 for row in rows), 2)
 

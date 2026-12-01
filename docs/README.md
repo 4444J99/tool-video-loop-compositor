@@ -1,5 +1,6 @@
 # SIMVLTANEA documentation
 
+- [Quick start](authoring/QUICK_START.md): your own clips playing in the Studio in ten minutes on a Mac or Windows PC, then play modes and saved sessions
 - [Architecture and audio](architecture/AUDIO_ARCHITECTURE.md), [canon](architecture/CANON.md), and [slice field](architecture/SEAMED_SLICE_FIELD.md)
 - [Edition authoring](authoring/EDITION_AUTHORING.md), [configuration](authoring/CONFIG.md), and the [browser compiler](authoring/BROWSER_COMPILER.md)
 - [Proxy clips](authoring/PROXY_CLIPS.md): small, browser-playable copies of phone clips

@@ -88,7 +88,7 @@ pixels (44 on wider screens).
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file, and opens the [starting points](STARTING_POINTS.md); see [Studio compositions](STUDIO_COMPOSITIONS.md) |
-| ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one WebM file (see [Export a video](#export-a-video)) |
+| ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one MP4 or WebM file (see [Export a video](#export-a-video)) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
 | Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
@@ -157,7 +157,7 @@ runtime's per-loop pan and gain.
 ## Export a video
 
 The ⤓ button, or V, opens the export dialog. It renders the composition on
-screen, with its mixed sound, into one WebM file on this device. Nothing is
+screen, with its mixed sound, into one video file on this device. Nothing is
 uploaded and the page keeps playing while it works.
 
 | Setting | Choices |
@@ -168,9 +168,9 @@ uploaded and the page keeps playing while it works.
 
 A progress bar and a line of status follow the render: the sound first, then
 "Frame n of total (p%)", then the file. Cancel stops it. When it finishes, a
-**Save** link offers `simvltanea-<seed>-<width>x<height>-<seconds>s.webm` and
-its size. Closing the dialog does not stop an export; reopening it shows the
-progress again.
+**Save** link offers `simvltanea-<seed>-<width>x<height>-<seconds>s.mp4` (or
+`.webm`, see below) and its size. Closing the dialog does not stop an export;
+reopening it shows the progress again.
 
 The export renders the composition rather than recording the screen:
 
@@ -184,8 +184,8 @@ The export renders the composition rather than recording the screen:
   bleed and rounded corners as live playback (`rasterLayout`), so a layout
   file's presentation carries into the file. Built-in loops are drawn directly from their
   drawings at that time; the in-page recordings are not used. Frames are
-  encoded as VP8 (VP9 where VP8 is missing) with WebCodecs, with a key frame
-  every two seconds.
+  encoded with WebCodecs as H.264 for an MP4 file, or VP8 (VP9 where VP8 is
+  missing) for a WebM file, with a key frame every two seconds.
 - **Sound.** Each panel's own audio plays for exactly the plan's spans in an
   `OfflineAudioContext`, at about 1/√N per loop, panned by panel position in
   landscape and centred in portrait. Built-in loops schedule their generated
@@ -194,9 +194,32 @@ The export renders the composition rather than recording the screen:
   is already sounding in the first second. A panel muted with X stays silent, and each panel keeps its
   own level (J, K) and its clip's loudness match. The mix passes through the
   same master bus as live playback, at the volume slider's level. The result is
-  encoded as 48 kHz stereo Opus.
-- **File.** Both streams are written into a WebM file by `browser.export.js`,
-  with cues for seeking and no clock, random identifier or library version.
+  encoded as 48 kHz stereo AAC for an MP4 file, or Opus for a WebM file.
+- **File.** Both streams are written by `browser.export.js` itself, with no
+  library: an MP4 with its index (`moov`) before the media, so the file starts
+  playing before it has all arrived, and an edit list that trims the AAC
+  encoder's priming; or a WebM with cues for seeking. Neither holds a clock (an
+  MP4's creation and modification times are zero), random identifier or library
+  version.
+
+### Which file a browser writes
+
+When the dialog opens, and whenever the size changes, the export asks the
+browser's encoders (`VideoEncoder.isConfigSupported` and
+`AudioEncoder.isConfigSupported`) whether they take H.264 at the chosen size
+(Baseline profile, at the smallest level that holds it) and AAC-LC sound
+(`mp4a.40.2`). When both are taken it writes **MP4 (H.264 + AAC)**, which
+opens in QuickTime Player, Photos and iMovie on a Mac and in Photos on an
+iPhone. Otherwise it writes **WebM (VP8 or VP9 + Opus)**, which plays in
+Chrome, Edge, Firefox and VLC but not in QuickTime or Photos. Above the
+Export button, the dialog says which file it will write and, for WebM, which
+encoder is missing. The file name ends in `.mp4` or `.webm` to match.
+
+| Browser | Writes | Why |
+| --- | --- | --- |
+| Chrome or Edge on macOS or Windows | MP4 | They encode H.264 and AAC with the system's encoders. Expected; this repository's CI does not run them. |
+| Chrome or Chromium on Linux | WebM | It encodes H.264 but has no AAC encoder. Measured here with Chromium 158. |
+| Firefox, Safari, other browsers | Whatever their encoders report | The dialog names the file and, for WebM, the missing encoder. |
 
 The same composition and seed give the same file, byte for byte, in the same
 browser: nothing in the chain reads the clock or a random source, and every
@@ -209,23 +232,38 @@ the whole length. Calm mode and the flash guard also act only on live playback
 
 A browser that lacks a piece is told which, in one sentence, and the Export
 button stays disabled: `VideoEncoder`, `VideoFrame`, `AudioEncoder`,
-`AudioData`, `OfflineAudioContext`, a VP8 or VP9 encoder for the chosen size,
-or an Opus encoder. Current Chrome, Edge and Firefox can export. Loops so short
+`AudioData`, `OfflineAudioContext`, or, when MP4 cannot be written, a VP8 or
+VP9 encoder for the chosen size or an Opus encoder. Current Chrome, Edge and Firefox can export. Loops so short
 that the plan would need more than 1,024 spans per panel are refused with a
 request for a shorter length. `SimvltaneaStudio.exportComposition({seconds,
 width, height})` runs the same export from script and resolves to the blob,
-its name and its SHA-256.
+its name, its container (`mp4` or `webm`) and its SHA-256.
 
 `src/simvltanea/browser/test_browser_export.py` checks the pure helpers under
 Node (limits, seeded phases, plan sampling, cell framing with the live bleed
-and corners, panning, voices sounding at the starting phase, the summing ladder
-and the WebM writer's structure). A dropped layout file with rounded, bleeding
-cells also exports. It then exports headless at 160 × 90,
-90 × 160 and 640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus
-at the requested size, length and frame count, with audible sound. The same
-seed must give the same bytes in the same page and after a reload. The dialog
-must show progress and offer the file, Cancel must stop an export, and a
-browser without WebCodecs must be told so.
+and corners, panning, voices sounding at the starting phase, the summing ladder,
+the WebM writer's structure, and which container the encoders' answers choose).
+The MP4 writer's output from synthetic chunks is read back box by box: the
+index before the media, sample counts, durations and sizes, key frames, the
+interleaved chunks, the edit lists for priming and late starts, and the `avcC`
+and `esds` contents; its bytes are pinned by a digest.
+
+In headless Chromium, the WebM tests stub the probe to report no H.264 and no
+AAC, so they check the fallback wherever they run. A dropped layout file with
+rounded, bleeding cells also exports. They export at 160 × 90, 90 × 160 and
+640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus at the
+requested size, length and frame count, with audible sound. The same seed must
+give the same bytes in the same page and after a reload. The dialog must show
+progress, say it writes WebM and offer the file, Cancel must stop an export,
+and a browser without WebCodecs must be told so.
+
+The MP4 tests export the built-in loops and three of your own videos, and use
+the dialog. FFmpeg must read exactly one H.264 and one AAC stream of the
+requested size, frame count and length from the MP4, with audible sound, and
+decode it without errors (`ffmpeg -v error -i out.mp4 -f null -`). The same
+seed must give the same bytes. Chromium on Linux has no AAC encoder, so there
+the tests stand in one with the same WebCodecs surface, backed by FFmpeg; with
+a browser that has its own AAC encoder, they use it.
 
 ## Built-in loops
 

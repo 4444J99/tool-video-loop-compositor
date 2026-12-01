@@ -3562,7 +3562,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * is compiled for the export's length from the composition and its seed: the seed sets each loop's
    * phase and the strips' slice windows, so the same composition and seed give the same cut. */
   const Export = root.SimvltaneaExport;
-  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', file: null, controller: null, url: null};
+  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', file: null, controller: null, url: null,
+    safety: null};
   async function builtinDigest(item) {
     if (!item.exportSha) item.exportSha = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`simvltanea-builtin:${item.name}`)));
     return item.exportSha;
@@ -3589,7 +3590,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       }
     };
   }
-  async function exportComposition({seconds, width, height, onProgress = () => {}, signal = null} = {}) {
+  /* The file is held to the same flash limit as the screen, calm mode's when calm mode is on
+   * (browser.safety.js). `limitFlashes: false` is a switch for tests only: it shows that the same
+   * composition flashes in a file written without the limit. */
+  async function exportComposition({seconds, width, height, onProgress = () => {}, signal = null, limitFlashes = true} = {}) {
     const request = Export.exportRequest({seconds, width, height});
     // The composition as it is now: an evolving field may move on while the export renders.
     const sel = selection;
@@ -3632,13 +3636,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         segments: Export.trackSegments(plan, track), muted: mutedPanels.has(index)})), interaction, request.seconds);
       mix.automationHz = mixApi().ENVELOPE_HZ;
     }
-    const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal});
+    const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal, calm, limitFlashes});
     const sha256 = hex(await crypto.subtle.digest('SHA-256', await result.blob.arrayBuffer()));
     return {...result, sha256, seed, plan: {state_sha256: plan.state_sha256, frames: plan.frames}};
   }
 
   const exportUi = {dialog: $('#export-settings'), seconds: $('#export-seconds'), shape: $('#export-shape'), size: $('#export-size'),
-    seed: $('#export-seed'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
+    seed: $('#export-seed'), progress: $('#export-progress'), status: $('#export-status'), flashes: $('#export-flashes'),
+    start: $('#export-start'),
     cancel: $('#export-cancel'), save: $('#export-save'), close: $('#export-close')};
   const exportRequestFromDialog = () => ({seconds: Number(exportUi.seconds.value),
     ...Export.sizeFor(exportUi.shape.value, Number(exportUi.size.value))});
@@ -3649,6 +3654,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     exportUi.progress.hidden = !running && exportState.phase !== 'done';
     exportUi.progress.value = exportState.total ? exportState.done / exportState.total : 0;
     exportUi.status.textContent = exportState.message;
+    if (exportUi.flashes) {
+      exportUi.flashes.textContent = exportState.safety ? Export.flashSummaryLine(exportState.safety) : '';
+      exportUi.flashes.hidden = !exportState.safety;
+    }
     exportUi.save.hidden = !exportState.file;
     if (exportState.file) { exportUi.save.href = exportState.url; exportUi.save.download = exportState.file.name;
       exportUi.save.textContent = `Save ${exportState.file.name} (${formatMiB(exportState.file.blob.size)})`; }
@@ -3681,7 +3690,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (exportState.running) return;
     clearExportFile();
     const controller = new AbortController();
-    Object.assign(exportState, {running: true, phase: 'sound', done: 0, total: 0, message: 'Rendering the sound…', controller});
+    Object.assign(exportState, {running: true, phase: 'sound', done: 0, total: 0, message: 'Rendering the sound…', controller,
+      safety: null});
     renderExport();
     try {
       const request = exportRequestFromDialog();
@@ -3690,7 +3700,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           phase === 'file' ? 'Writing the file…' : `Frame ${done} of ${total} (${Math.floor(100 * done / total)}%)`});
         renderExport();
       }});
-      exportState.file = result; exportState.url = URL.createObjectURL(result.blob);
+      exportState.file = result; exportState.url = URL.createObjectURL(result.blob); exportState.safety = result.safety;
       Object.assign(exportState, {phase: 'done', message: `Done: ${request.seconds} seconds at ${request.width} × ${request.height}.`});
     } catch (error) {
       const cancelled = error && error.name === 'AbortError';
@@ -4233,7 +4243,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       keyboard: studio.dataset.keyboard === 'true',
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
         message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,
-          sha256: exportState.file.sha256} : null},
+          sha256: exportState.file.sha256} : null, safety: exportState.safety ? {...exportState.safety} : null,
+        flashes: exportUi.flashes ? exportUi.flashes.textContent : ''},
       welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       startingPoints: [...cmp.start.querySelectorAll('a')].map(link => link.dataset.slug), startingState,

@@ -350,13 +350,16 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="viewer-safety",
             title="Viewer safety: flash limits and a calm mode",
-            sources=("#198",),
-            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.",
+            sources=("#198", "#241"),
+            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; "
+                  "an exported video holds the same limit as the screen.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_safety.py::FlashMeterTests",
                 "src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests",
                 "src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests",
             ),
             guides=("docs/authoring/VIEWER_SAFETY.md",),
         ),

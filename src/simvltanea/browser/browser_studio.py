@@ -397,6 +397,7 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 <p id="export-seed"></p>
 <progress id="export-progress" max="1" value="0" aria-label="Export progress" hidden></progress>
 <p id="export-status" role="status" aria-live="polite"></p>
+<p id="export-flashes" aria-live="polite" hidden></p>
 <div class="export-actions"><button id="export-start" type="button">Export</button>
 <button id="export-cancel" type="button" hidden>Cancel</button></div>
 <a id="export-save" href="#" download hidden></a>

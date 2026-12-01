@@ -310,3 +310,29 @@ assembled by `stage_library_site`. They prove the following:
 - the clips' own audio plays after the first click;
 - an invalid manifest falls back to the built-in loops;
 - `?gen=1` forces the built-in loops.
+
+### End-to-end journey
+
+`tests/test_studio_e2e.py` proves the launched site as a visitor meets it. It
+builds the Pages tree the way the deploy does: synthetic FFmpeg clips with a
+tone, verified boomerang variants from `tools.media.build_boomerangs`, the staged
+Studio, and `stage_library_site`. A second build from nothing must give the
+same bytes. It serves that tree locally and drives `watch.html` in headless
+Chromium through one journey:
+
+- the manifest is fetched once and four library panels play before any gesture;
+- the first click turns sound on and every panel decodes audio;
+- M mutes and unmutes all sound, X mutes and unmutes one chosen panel;
+- every play mode switches and back: play and pause (every clock stops and
+  resumes together), hold, presence filters, loop direction, layout family
+  and shuffle;
+- the clocking relationships change: each panel keeps its own period, the loop
+  direction changes every period and so the ratios between them, and swapping
+  one panel's clip leaves the other panels' clocks running unrestarted;
+- the address saves the session, and a fresh browser that opens it gets the
+  same family, panels, clips and play modes.
+
+Any console error, page error, failed request, HTTP error or request outside
+the staged site fails it. The build and the journey together must finish within
+`BUDGET_SECONDS` (240 s; about 15 s on a four-core Linux container), so it runs
+in the ordinary `python3 -m unittest discover -s tests` gate.

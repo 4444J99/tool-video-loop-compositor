@@ -1053,7 +1053,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     corner: $('#corner'), activity: $('#activity'), effects: $('#effects'), loopMode: $('#loop-mode'),
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
-    families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), add: $('#add'), files: $('#files'),
+    families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
     fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
   };
@@ -1980,7 +1980,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const box = canvas.parentElement, pan = context.createStereoPanner(), gain = context.createGain();
       pan.pan.value = landscape ? 2 * (box.offsetLeft + box.offsetWidth / 2) / ui.preview.clientWidth - 1 : 0;
-      gain.gain.value = mutedPanels.has(index) ? 0 : fraction(loopGain(selection.loops.length));
+      gain.gain.value = mutedPanels.has(index) ? 0 : fraction(loopGain(selection.loops.length)) * panelLevel(index);
       pan.connect(gain); gain.connect(mix.input);
       return {period: item.quantized.seconds, events: VOICES[item.name], input: pan, until: 0, index};
     });
@@ -2690,6 +2690,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * disappears at the next pointer press, so nothing changes for mouse and touch visitors. */
   // Panels muted from a link (?mute=1.3, numbered from one); renderPanelMarks drops any beyond the count.
   const mutedPanels = new Set(compositionFromSearch(search).muted_panels.map(panel => panel - 1));
+  /* Each panel's own volume, 0 to 1 in steps of PANEL_LEVEL_STEP; a panel not listed plays at 1.
+   * Like mute, a level belongs to the slot and outlives the clips that pass through it. */
+  const panelLevels = new Map(), PANEL_LEVEL_STEP = 0.1;
+  const panelLevel = slot => panelLevels.has(slot) ? panelLevels.get(slot) : 1;
   let chosenPanel = 0;
   function panelBoxes() { return ui.frame.querySelectorAll('.loop[data-loop-id]'); }
   function renderPanelMarks() {
@@ -2697,8 +2701,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     let dropped = false;
     for (const slot of [...mutedPanels]) if (slot >= count && count) { mutedPanels.delete(slot); dropped = true; }
     if (dropped) writeLevels();
+    for (const slot of [...panelLevels.keys()]) if (slot >= count && count) panelLevels.delete(slot);
     if (chosenPanel >= count) chosenPanel = Math.max(0, count - 1);
-    for (const node of live.slots.values()) live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
+    for (const node of live.slots.values()) {
+      live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
+      live.setLevel(node.id, panelLevel(node.ordinal - 1));
+    }
+    renderPanelVolume();
     const keyboard = studio.dataset.keyboard === 'true';
     for (const box of panelBoxes()) {
       const slot = Number(String(box.dataset.loopId).replace('loop-', '')) - 1;
@@ -2729,6 +2738,32 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     writeLevels();
     if (recordMode === 'canvas') fallbackAudio();
     toast(`Panel ${index + 1} ${mutedPanels.has(index) ? 'muted' : 'unmuted'}.`);
+  }
+  function renderPanelVolume() {
+    if (!ui.panelVolume) return;
+    const label = `Panel ${chosenPanel + 1} volume`, value = String(Math.round(panelLevel(chosenPanel) * 100));
+    if (ui.panelVolume.getAttribute('aria-label') !== label) ui.panelVolume.setAttribute('aria-label', label);
+    if (ui.panelVolume.title !== label) ui.panelVolume.title = label;
+    if (document.activeElement !== ui.panelVolume && ui.panelVolume.value !== value) ui.panelVolume.value = value;
+  }
+  // Levels are kept on the 0.1 grid, so repeated steps never drift and the same keys give the same mix.
+  function setPanelLevel(index, level, announce = true) {
+    if (!selection || index < 0 || index >= selection.loops.length) return;
+    const value = Math.round(Math.max(0, Math.min(1, level)) * 100) / 100;
+    if (value === 1) panelLevels.delete(index); else panelLevels.set(index, value);
+    renderPanelMarks();
+    if (recordMode === 'canvas') fallbackAudio();
+    if (announce) toast(`Panel ${index + 1} volume ${Math.round(value * 100)}%${mutedPanels.has(index) ? ' (muted)' : ''}.`);
+  }
+  function stepPanelLevel(direction) {
+    if (!selection) return;
+    studio.dataset.keyboard = 'true';
+    const steps = Math.round(panelLevel(chosenPanel) / PANEL_LEVEL_STEP) + direction;
+    setPanelLevel(chosenPanel, steps * PANEL_LEVEL_STEP);
+  }
+  if (ui.panelVolume) {
+    ui.panelVolume.addEventListener('input', () => setPanelLevel(chosenPanel, Number(ui.panelVolume.value) / 100, false));
+    ui.panelVolume.addEventListener('change', () => setPanelLevel(chosenPanel, Number(ui.panelVolume.value) / 100));
   }
   function panelClip(direction) {
     if (!selection) return;
@@ -2765,6 +2800,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['N or .', 'Next clip in the chosen panel', ['n', '.'], () => panelClip(1)],
     ['P or ,', 'Previous clip in the chosen panel', ['p', ','], () => panelClip(-1)],
     ['X', 'Mute or unmute the chosen panel', ['x'], () => toggleMutePanel()],
+    ['J K', 'Chosen panel quieter or louder', ['j', 'k'], key => stepPanelLevel(key === 'j' ? -1 : 1)],
     ['M', 'All sound on or off', ['m'], toggleSound],
     ['S', 'Save, open or share this composition', ['s'], press(ui.compositions)],
     ['F', 'Full screen', ['f'], toggleFullscreen],
@@ -2781,7 +2817,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     '-': () => selection && setCount(selection.loops.length - 1),
   };
   for (const [, , keys, action] of KEYS) for (const key of keys || []) keyActions[key] = () => action(key);
-  const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']']);
+  const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']', 'j', 'k']);
   const keyList = $('#key-list');
   if (keyList) {
     keyList.replaceChildren(...KEYS.flatMap(([keys, label]) => {
@@ -3050,6 +3086,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       builtinsReady: builtins.filter(item => item.sha256).length,
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
+      panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       keyboard: studio.dataset.keyboard === 'true',
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,

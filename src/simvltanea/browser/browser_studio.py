@@ -91,9 +91,11 @@ button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6
 .lab-link{color:var(--fg);text-decoration:none;font-size:12px;padding:10px 12px;border-radius:999px;white-space:nowrap}
 .lab-link:hover{background:rgba(255,255,255,.1);color:#fff}
 #sound{display:flex;align-items:center}
-#volume{width:0;opacity:0;margin:0;height:44px;accent-color:#fff;cursor:pointer;
+#volume,#panel-volume{width:0;opacity:0;margin:0;height:44px;accent-color:#fff;cursor:pointer;
 transition:width 200ms var(--ease),opacity 200ms var(--ease),margin 200ms var(--ease)}
-#sound:hover #volume,#sound:focus-within #volume{width:84px;opacity:1;margin:0 8px 0 2px}
+#panel-volume{accent-color:#bbb}
+#sound:hover #volume,#sound:focus-within #volume,#sound:hover #panel-volume,#sound:focus-within #panel-volume
+{width:84px;opacity:1;margin:0 8px 0 2px}
 [data-sound=on] .s-off,[data-sound=on] .s-lock,[data-sound=off] .s-on,[data-sound=off] .s-lock,
 [data-sound=locked] .s-on,[data-sound=locked] .s-off{display:none}
 [data-sound=locked] #speaker::after{content:"";position:absolute;inset:6px;border-radius:999px;
@@ -158,8 +160,9 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
 .dragging #drop{display:flex}
 @media (max-width:480px){button{width:40px;height:40px}#bar{padding:4px;gap:0}.sep{margin:0 2px}
-#families button[aria-checked=false]{display:none}#sound:hover #volume{width:0;opacity:0;margin:0}
-#sound:focus-within #volume{width:72px;opacity:1;margin:0 6px 0 0}}
+#families button[aria-checked=false]{display:none}
+#sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
+#sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -231,6 +234,8 @@ INDEX_HTML = '''<!doctype html>
 <div id="sound">
 <button id="speaker" type="button" aria-label="Tap for sound" aria-keyshortcuts="M">''' + ICONS['speaker'] + '''</button>
 <input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume">
+<input id="panel-volume" type="range" min="0" max="100" step="10" value="100" aria-label="Panel 1 volume"
+title="Panel 1 volume" aria-keyshortcuts="J K">
 </div>
 <button id="add" type="button" aria-label="Add your own videos">''' + ICONS['add'] + '''</button>
 <input id="files" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"

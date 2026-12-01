@@ -613,7 +613,7 @@ function applySlice(node) {
       Object.assign(box.style, {position: 'absolute', overflow: 'hidden', display: 'none'});
       const node = {id, ordinal, box, decks: [], active: null, promoting: null, media: null, item: null, audio: null,
         source: null, kind: 'video', busy: false, callbacks: 0, decoded: null, stallCount: 0,
-        targetGain: null, resting: false, muted: false, phase: 'IDLE', span: null, residentIdentity: null, nativeRescue: null};
+        targetGain: null, resting: false, muted: false, level: 1, phase: 'IDLE', span: null, residentIdentity: null, nativeRescue: null};
       for (let i = 0; i < 2; i++) {
         const media = document.createElement('video');
         media.dataset.loopId = id; media.dataset.deck = 'standby';
@@ -1382,8 +1382,23 @@ function applySlice(node) {
       if (node.muted) node.box.dataset.muted = 'true'; else delete node.box.dataset.muted;
       this.updateNodeAudio(node);
     }
+    // A visitor's per-panel volume (0 to 1) scales only that slot and, like mute, follows the slot.
+    setLevel(id, level) {
+      const node = this.slots.get(id) || this.nodes.get(id);
+      const value = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 1;
+      if (!node || node.level === value) return;
+      node.level = value;
+      this.updateNodeAudio(node);
+    }
+    // Each deck's clip is turned toward the common loudness target from its manifest fields.
+    deckLoudness(deck) {
+      const match = root.SimvltaneaLiveAudio?.loudnessGain;
+      return match && deck.item ? match(deck.item.asset) : 1;
+    }
     updateNodeAudio(node) {
-      const gain = node.resting || node.muted || !this.running ? 0 : node.targetGain ?? 1 / Math.sqrt(Math.max(1, this.nodes.size));
+      const level = Number.isFinite(node.level) ? node.level : 1;
+      const gain = node.resting || node.muted || !this.running ? 0
+        : (node.targetGain ?? 1 / Math.sqrt(Math.max(1, this.nodes.size))) * level;
       for (const deck of node.decks) {
         const audible = Boolean(deck.binding) && this.audio.enabled && this.sound.enabled && !node.muted &&
           (deck === node.active || deck === this.fade?.incoming || deck === node.promoting);
@@ -1393,7 +1408,7 @@ function applySlice(node) {
         // turns a lone receding voice back up to the full mix ceiling.
         const modulation = this.effectsEnabled && root.SimvltaneaPresence
           ? root.SimvltaneaPresence.filterTargets(deck.presence, this.audio.context.sampleRate, this.effectSettings).gain : 1;
-        const target = gain * deck.weight * modulation;
+        const target = gain * deck.weight * modulation * this.deckLoudness(deck);
         if (Math.abs(deck.binding.target - target) > .00001) {
           deck.binding.target = target;
           deck.binding.gain.gain.setTargetAtTime(target, this.audio.context.currentTime, .015);
@@ -1787,7 +1802,8 @@ function applySlice(node) {
         loops: [...this.nodes.values()].map(node => ({id: node.id, source: node.source, kind: 'video',
           currentTime: node.media?.currentTime ?? 0, rate: 1, paused: node.media?.paused ?? true,
           readyState: node.media?.readyState ?? 0, busy: node.busy, callbacks: node.callbacks, decoded: node.decoded,
-          phase: node.phase, muted: node.muted, presence: node.active?.presence ?? null,
+          phase: node.phase, muted: node.muted, level: node.level,
+          loudness: node.active ? this.deckLoudness(node.active) : 1, presence: node.active?.presence ?? null,
           stalls: node.stallCount, rect: node.box.getBoundingClientRect().toJSON(),
           audio: node.audio ? {gain: node.audio.gain.gain.value, pan: node.audio.pan.pan.value,
             cutoffHz: node.audio.filter.frequency.value} : null}))};

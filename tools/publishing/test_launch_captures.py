@@ -17,12 +17,17 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 
 from simvltanea.authoring.play_presets import PRESET_TABLE
-from tools.paths import REPO_ROOT, WORK_DIR
+from tools.paths import LAYOUT, REPO_ROOT, WORK_DIR
 from tools.publishing import launch_captures as lc
 from tools.verification.verify_live_site import LIVE_URL
 
-README = (REPO_ROOT / 'README.md').read_text(encoding='utf-8')
-QUICK_START = (REPO_ROOT / 'docs' / 'authoring' / 'QUICK_START.md').read_text(encoding='utf-8')
+
+def readme() -> str:
+    return (REPO_ROOT / 'README.md').read_text(encoding='utf-8')
+
+
+def quick_start() -> str:
+    return (LAYOUT.path('docs') / 'authoring' / 'QUICK_START.md').read_text(encoding='utf-8')
 
 
 def section(text: str, title: str) -> str:
@@ -72,13 +77,13 @@ class CaptureDefinitionTests(unittest.TestCase):
 
 class ReadmeLaunchSectionTests(unittest.TestCase):
     def test_opening_paragraph_links_the_live_studio(self):
-        opening = README.split('\n\n')[1]
+        opening = readme().split('\n\n')[1]
         self.assertTrue(opening.startswith('Reusable software for independently clocked simultaneous audiovisual '
                                            'compositions.'))
-        self.assertIn(f'<{LIVE_URL}>', README.split('\n## ')[0])
+        self.assertIn(f'<{LIVE_URL}>', readme().split('\n## ')[0])
 
     def test_every_capture_is_shown_with_its_caption(self):
-        studio = section(README, 'The Studio')
+        studio = section(readme(), 'The Studio')
         for shot in lc.CAPTURES:
             path = lc.CAPTURE_DIR.relative_to(REPO_ROOT).as_posix() + '/' + shot.name
             self.assertIn(path, studio)
@@ -86,20 +91,20 @@ class ReadmeLaunchSectionTests(unittest.TestCase):
         self.assertIn('python3 -m tools.publishing.launch_captures', studio)
 
     def test_every_play_mode_has_one_line_in_the_preset_tables_words(self):
-        lines = [line for line in section(README, 'Play modes').splitlines() if line.startswith('- `')]
+        lines = [line for line in section(readme(), 'Play modes').splitlines() if line.startswith('- `')]
         self.assertEqual(lines, [f"- `{name}`: {entry['description']}" for name, entry in PRESET_TABLE.items()])
 
     def test_own_library_section_links_existing_guides(self):
-        own = section(README, 'Your own library')
+        own = section(readme(), 'Your own library')
         links = re.findall(r'\]\(([^)]+)\)', own)
         self.assertGreaterEqual(len(links), 3)
         for link in links:
             self.assertTrue((REPO_ROOT / link).is_file(), link)
 
     def test_quick_start_runs_only_commands_the_tested_guide_runs(self):
-        commands = code_lines(section(README, 'Quick start'))
+        commands = code_lines(section(readme(), 'Quick start'))
         self.assertGreaterEqual(len(commands), 5)
-        guide = set(code_lines(QUICK_START))
+        guide = set(code_lines(quick_start()))
         self.assertEqual([command for command in commands if command not in guide], [])
 
 

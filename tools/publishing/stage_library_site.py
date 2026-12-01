@@ -10,16 +10,18 @@ into one fresh directory, so the studio finds its library on the same origin::
     <site>/lab_compiler.js  lab_layouts.js
     <site>/library/manifest.json
     <site>/library/clips/<id>.mp4
+    <site>/library/thumbs/<id>.jpg     (only when the manifest lists thumbnails)
 
     python3 -m tools.publishing.stage_library_site --studio-out var/site/studio \\
         --library /path/to/public-demo --site var/site/deploy
 
 Everything is checked before a byte is written, and a refusal writes nothing:
 the studio output must hold exactly the declared studio files; the library must hold
-only ``manifest.json`` and ``clips/*.mp4``, with a valid
+only ``manifest.json``, ``clips/*.mp4`` and optionally ``thumbs/*.jpg``
+(``tools.media.build_library_manifest`` writes them), with a valid
 ``simvltanea.public-demo/1`` manifest; every clip must be listed, every listed
 forward/variant clip present, and each file's size and SHA-256 prefix must match
-its entry. No clip may carry location, capture-time or device metadata (the
+its entry. Every thumbnail must be listed, present and a plain JPEG without EXIF. No clip may carry location, capture-time or device metadata (the
 byte markers ``build_public_demo`` already refuses). No symlinks or hidden files are accepted. ``--site`` must be absent or empty.
 Output is counts only. Standard library only.
 """
@@ -39,6 +41,9 @@ LAB_REQUIRED = ('index.html', 'player.js')
 SCHEMA = 'simvltanea.public-demo/1'
 MANIFEST = 'manifest.json'
 CLIPS = 'clips'
+THUMBS = 'thumbs'
+THUMB_FILE = re.compile(r'^thumbs/[0-9a-f]{12}\.jpg$')
+MAX_THUMB_BYTES = 1024 * 1024
 CLIP_ID = re.compile(r'^[0-9a-f]{12}$')
 CLIP_FILE = re.compile(r'^clips/[0-9a-f]{12}\.mp4$')
 # The same bounds browser.studio.js applies before it trusts a manifest.
@@ -186,6 +191,10 @@ def validate_manifest(document) -> list[dict]:
         if clip['id'] in logical_ids:
             raise LibrarySiteError(f'{where}: duplicate id')
         logical_ids.add(clip['id'])
+        thumbnail = clip.get('thumbnail')
+        if 'thumbnail' in clip and (not isinstance(thumbnail, str) or not THUMB_FILE.fullmatch(thumbnail)
+                                      or thumbnail != f"{THUMBS}/{clip['id']}.jpg"):
+            raise LibrarySiteError(f'{where}: thumbnail must be thumbs/<id>.jpg')
         if not isinstance(clip.get('tags', {}), dict):
             raise LibrarySiteError(f'{where}: tags must be an object')
         remember(clip, where)
@@ -217,9 +226,9 @@ def check_library(library: Path) -> list[dict]:
     """Validate the builder output and return its clips."""
     if library.is_symlink() or not library.is_dir():
         raise LibrarySiteError('library must be a directory written by build_public_demo')
-    foreign = sorted(entry.name for entry in library.iterdir() if entry.name not in (MANIFEST, CLIPS))
+    foreign = sorted(entry.name for entry in library.iterdir() if entry.name not in (MANIFEST, CLIPS, THUMBS))
     if foreign:
-        raise LibrarySiteError(f'library holds {len(foreign)} entries other than manifest.json and clips/')
+        raise LibrarySiteError(f'library holds {len(foreign)} entries other than manifest.json, clips/ and thumbs/')
     manifest = library / MANIFEST
     if not _plain_file(manifest):
         raise LibrarySiteError('library has no manifest.json')
@@ -255,7 +264,38 @@ def check_library(library: Path) -> list[dict]:
                 marker in moov for marker in MOOV_ONLY_METADATA):
             raise LibrarySiteError('library clip carries location, time or device metadata; '
                                    'strip it (see build_public_demo) before publishing')
+    check_thumbnails(library, clips)
     return clips
+
+
+def check_thumbnails(library: Path, clips: list[dict]) -> None:
+    """``thumbs/`` holds exactly the listed thumbnails, each a small plain JPEG without EXIF metadata."""
+    listed = {clip['thumbnail'].split('/', 1)[1] for clip in clips if 'thumbnail' in clip}
+    folder = library / THUMBS
+    if not folder.exists() and not folder.is_symlink():
+        if listed:
+            raise LibrarySiteError(f'library manifest lists {len(listed)} thumbnails but there is no thumbs/')
+        return
+    if folder.is_symlink() or not folder.is_dir():
+        raise LibrarySiteError('library thumbs/ must be a directory')
+    present = {entry.name: entry for entry in folder.iterdir()}
+    unlisted = [name for name in present if name not in listed]
+    if unlisted:
+        raise LibrarySiteError(f'library thumbs/ holds {len(unlisted)} files the manifest does not list')
+    missing = [name for name in listed if name not in present]
+    if missing:
+        raise LibrarySiteError(f'library manifest lists {len(missing)} thumbnails that are missing from thumbs/')
+    for name in listed:
+        path = present[name]
+        if not _plain_file(path):
+            raise LibrarySiteError('library thumbnails must be regular files, not links or directories')
+        data = path.read_bytes()
+        if len(data) > MAX_THUMB_BYTES or not data.startswith(b'\xff\xd8\xff'):
+            raise LibrarySiteError('library thumbnail is not a JPEG of at most 1 MiB')
+        # Metadata segments precede the scan data (SOS, FF DA); compressed bytes after it are not searched.
+        header = data[:data.find(b'\xff\xda')] if b'\xff\xda' in data else data
+        if b'Exif' in header or any(marker in header for marker in FORBIDDEN_METADATA):
+            raise LibrarySiteError('library thumbnail carries EXIF or device metadata')
 
 
 
@@ -334,6 +374,11 @@ def stage_library_site(studio_out: Path, library: Path, site: Path) -> int:
     shutil.copyfile(library / MANIFEST, site / 'library' / MANIFEST)
     for asset in manifest_assets(clips):
         shutil.copyfile(library / asset['file'], site / 'library' / asset['file'])
+    thumbnails = [clip['thumbnail'] for clip in clips if 'thumbnail' in clip]
+    if thumbnails:
+        (site / 'library' / THUMBS).mkdir()
+    for thumbnail in thumbnails:
+        shutil.copyfile(library / thumbnail, site / 'library' / thumbnail)
     return len(clips)
 
 
@@ -341,7 +386,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--studio-out', type=Path, default=None, help='directory stage_studio wrote (studio playback)')
     parser.add_argument('--lab-out', type=Path, default=None, help='directory containing the Lab app (lab playback)')
-    parser.add_argument('--library', type=Path, required=True, help='build_public_demo output directory')
+    parser.add_argument('--library', type=Path, required=True,
+                        help='build_public_demo or build_library_manifest output directory')
     parser.add_argument('--site', type=Path, required=True, help='absent or empty directory to receive the site')
     parser.add_argument('--playback', choices=('studio', 'lab'), default='studio', help='which playback surface to stage')
     args = parser.parse_args(argv)

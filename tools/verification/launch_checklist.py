@@ -1,0 +1,578 @@
+"""Keep docs/LAUNCH.md: every thing the owner asked for, the proof behind it, and what only the owner can do.
+
+The checklist is data in this module. ``docs/LAUNCH.md`` is rendered from it, byte for byte, so the page can
+never claim a proof the repository does not hold:
+
+* every proof is a pytest node id (``path``, ``path::Class`` or ``path::Class::test``) whose file exists and
+  whose class and test are defined in that file;
+* every guide the page links to exists;
+* the page on disk equals the rendering (same data, same bytes).
+
+Commands::
+
+    python3 -m tools.verification.launch_checklist            # check the page and every reference; exit 1 if not
+    python3 -m tools.verification.launch_checklist --write    # rewrite docs/LAUNCH.md from the data
+    python3 -m tools.verification.launch_checklist --run      # also run every proof with pytest, ask by ask
+    python3 -m tools.verification.launch_checklist --run --only own-library --json
+
+``--run`` prints one line per ask (``PASS``, ``FAIL`` or ``SKIP`` when pytest skipped every proof, for example
+without a browser) and exits 1 if any ask failed. The page itself never records a run, so rendering it is
+deterministic; a run is evidence for a pull request, not part of the page.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PAGE = Path("docs/LAUNCH.md")
+
+STATUSES = {
+    "proven": "Proven by tests",
+    "proven-owner-check": "Proven by tests; a check remains that only the owner can make",
+    "owner": "Only the owner can do this",
+}
+
+
+@dataclass(frozen=True)
+class Ask:
+    key: str
+    title: str
+    sources: tuple[str, ...]
+    asked: str
+    status: str
+    proofs: tuple[str, ...]
+    guides: tuple[str, ...] = ()
+    commands: tuple[str, ...] = ()
+    owner: str = ""
+
+
+@dataclass(frozen=True)
+class Group:
+    title: str
+    asks: tuple[Ask, ...]
+
+
+GROUPS: tuple[Group, ...] = (
+    Group("The four asks named for launch", (
+        Ask(
+            key="own-library",
+            title="Play your own Photos library without downloading it all",
+            sources=("#166", "#164", "#184"),
+            asked="Play a person's own Photos library, fetching only the clips the panels show, not the whole "
+                  "album from iCloud.",
+            status="proven-owner-check",
+            proofs=(
+                "tools/media/test_export_photos_album.py::VisibleSetTests",
+                "tools/media/test_build_public_demo.py::SelectionCountTests",
+                "src/simvltanea/browser/test_browser_library_fetch_order.py::FetchQueueTests",
+                "src/simvltanea/browser/test_browser_library_fetch_order.py::LibraryFetchOrderBrowserTests",
+                "src/simvltanea/browser/test_browser_library_prefetch.py",
+                "tools/media/test_reconcile_library.py::ReconcileTests",
+                "tests/test_macos_app.py::SwiftLibraryPassesPythonChecks",
+            ),
+            guides=("docs/authoring/OWN_LIBRARY.md", "tools/mac-app/README.md"),
+            commands=("python3 -m tools.verification.verify_library_playback",),
+            owner="On a Mac with the real library: open the Mac app, grant Photos access, import with a clip "
+                  "count of 4, and watch the four panels play. `export_photos_album --visible N` and the Mac "
+                  "app's import both drive Photos, which cannot run in CI. The Swift planning that bounds the "
+                  "import (`simv-tests`) also runs only on a Mac.",
+        ),
+        Ask(
+            key="four-panels-sound",
+            title="Clips play with sound, checked with four panels at once",
+            sources=("#166", "#167", "#184"),
+            asked="Every panel is heard, and the check plays four panels at once.",
+            status="proven-owner-check",
+            proofs=(
+                "tools/verification/test_verify_library_playback.py::LibraryPlaybackCheckTests::"
+                "test_four_fixture_panels_play_and_each_is_heard",
+                "tools/verification/test_verify_library_playback.py::LibraryPlaybackCheckTests::"
+                "test_silent_clips_fail_the_sound_check",
+                "tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests::"
+                "test_four_panels_play_with_audio_from_every_panel",
+                "tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests::"
+                "test_a_clip_without_audio_is_reported_silent",
+                "src/simvltanea/browser/test_browser_live_audio.py",
+            ),
+            guides=("docs/authoring/OWN_LIBRARY.md",),
+            commands=("python3 -m tools.verification.verify_library_playback",),
+            owner="Listen. The checks read the Web Audio graph in a muted headless Chromium; nothing is played "
+                  "through a speaker. An audible review of four panels on real footage is the owner's.",
+        ),
+        Ask(
+            key="windows-and-mac",
+            title="Playback on Windows as well as Mac",
+            sources=("#167", "#184"),
+            asked='"This needs to work for both Windows and Mac."',
+            status="proven-owner-check",
+            proofs=(
+                "tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests",
+                "tests/test_cross_platform_paths.py",
+                "tests/test_platform_portability.py",
+                "src/simvltanea/browser/test_webkit_verifier.py",
+            ),
+            guides=("docs/authoring/WINDOWS_AND_MAC.md", "docs/authoring/WEBKIT_VERIFICATION.md"),
+            owner="Add the ready-made `windows-2025` job from the Windows guide to `.github/workflows/ci.yml` "
+                  "(the automation token cannot write workflow files), or run the three checks once on a "
+                  "Windows PC. Until then Windows is proven only by tests that run unchanged on every system "
+                  "and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` "
+                  "workflow on every pull request.",
+        ),
+        Ask(
+            key="tag-and-screen-album",
+            title="Tag and screen the whole album with small proxies",
+            sources=("#42", "#171", "#46", "#184"),
+            asked="Tag the whole album, screen every clip for safety, and work from small copies rather than "
+                  "originals.",
+            status="proven-owner-check",
+            proofs=(
+                "tools/media/test_tag_clips.py::RequestBuildingTests",
+                "tools/media/test_tag_clips.py::SubmitAndConsentTests",
+                "tools/media/test_tag_clips.py::UploadSafetyTests",
+                "tools/media/test_tag_clips.py::SafetyPrivacySplitTests",
+                "tools/media/test_tag_coverage.py::CoverageTests",
+                "tools/media/test_build_public_demo.py::ExclusionRuleTests",
+                "tools/media/test_screen_audio.py",
+                "src/independent_loop_compositor/test_proxy.py::ProxyCommandTests",
+            ),
+            guides=("docs/authoring/LIVE_PHOTOS_EDITION.md", "docs/authoring/PUBLIC_DEMO.md",
+                    "docs/authoring/PROXY_CLIPS.md"),
+            commands=("python3 -m tools.media.tag_coverage --root /path/to/live-photos --counts-only",),
+            owner="Resume the paused Live Photos export on the Mac that holds the library, then run "
+                  "`tag_clips run --confirm-upload` with the owner's API key (nothing is uploaded without that "
+                  "flag) and read `tag_coverage` until `untagged` is zero.",
+        ),
+    )),
+    Group("The field and its layouts", (
+        Ask(
+            key="independent-loops",
+            title="N independently clocked loops in one field, no filler, no duplication",
+            sources=("README",),
+            asked="Adding a panel adds a loop; a loop is never padded, duplicated or substituted.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/authoring/test_authoring_contract.py",
+                "src/simvltanea/authoring/test_composition_model.py",
+                "src/simvltanea/authoring/test_layout_presets.py::SelectionTests",
+            ),
+            guides=("docs/architecture/CANON.md",),
+        ),
+        Ask(
+            key="full-bleed-strips",
+            title="Full-bleed strips for 1 to 12 panels, zoom tied to the count",
+            sources=("#48",),
+            asked="Panels abut with no gutter or margin and fill any screen; zoom falls as panels are added.",
+            status="proven-owner-check",
+            proofs=(
+                "src/simvltanea/authoring/test_layout_presets.py::SeamGeometryTests",
+                "src/simvltanea/authoring/test_layout_presets.py::ZoomTests",
+                "tools/verification/test_verify_layouts.py",
+            ),
+            guides=("docs/authoring/LAYOUT_PRESETS.md",),
+            owner="Approve or change the strips and the zoom curve; they are engineering presets matched to "
+                  "the owner's sketch, not artist-approved designs.",
+        ),
+        Ask(
+            key="authored-layouts",
+            title="Authored portrait and landscape pairs",
+            sources=("#3", "#104"),
+            asked="Authored layouts for 2 to 7 loops (and mosaics for 8 to 12); counts outside a family are "
+                  "refused.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/authoring/test_layout_presets.py::AuthoredRegressionTests",
+                "src/simvltanea/browser/test_browser_compiler.py::LoopCountTests",
+            ),
+            guides=("docs/authoring/LAYOUT_PRESETS.md",),
+        ),
+        Ask(
+            key="orientation-continuity",
+            title="Turning the screen never resets a loop",
+            sources=("README",),
+            asked="Orientation changes are presentation only: no loop is reset, duplicated or substituted.",
+            status="proven",
+            proofs=("src/simvltanea/browser/test_browser_continuity.py::ContinuityTests",),
+            guides=("docs/authoring/STUDIO_PLAYBACK.md",),
+        ),
+        Ask(
+            key="audio-modes",
+            title="A synchronized soundtrack or a spatial loop mix",
+            sources=("#2",),
+            asked="Two explicit audio modes in renders and in the browser; schema-1 states stay silent.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/authoring/test_audio_model.py",
+                "src/simvltanea/rendering/test_audio_render.py::AudioRenderTests",
+                "src/simvltanea/browser/test_browser_audio.py::NativeAudioTests",
+            ),
+            guides=("docs/architecture/AUDIO_ARCHITECTURE.md",),
+        ),
+    )),
+    Group("The Studio", (
+        Ask(
+            key="studio-page",
+            title="A page where anyone drops their own loops and watches them play",
+            sources=("#50",),
+            asked="A static, client-only page: files never leave the device, phone clips work, play, pause, "
+                  "restart and orientation controls.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_studio.py::StageStudioTests",
+                "src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+        ),
+        Ask(
+            key="client-compiler",
+            title="Compile a composition in the browser, without Python",
+            sources=("#40", "#61", "#140"),
+            asked="The browser compiles what Python compiles, including play states and cue events.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_compiler.py::CompilerParityTests",
+                "src/simvltanea/browser/test_browser_compiler.py::PlayStateCompilerTests",
+            ),
+            guides=("docs/authoring/BROWSER_COMPILER.md",),
+        ),
+        Ask(
+            key="keyboard",
+            title="Keyboard control and a help overlay",
+            sources=("#173",),
+            asked="Every Studio control reachable by keyboard, with a help overlay and visible focus.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::"
+                "test_keyboard_reaches_every_control_with_a_help_overlay",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+        ),
+        Ask(
+            key="continuous-playback",
+            title="Continuous playback, boomerang loops and evolving sound",
+            sources=("#89", "#88", "#95"),
+            asked="Changing one panel never disturbs its neighbours; loops play forward-reverse without "
+                  "turnaround freezes; panels compete for sound.",
+            status="proven-owner-check",
+            proofs=(
+                "src/simvltanea/browser/test_browser_ecosystem.py::EcosystemTests",
+                "src/simvltanea/browser/test_browser_handoff.py",
+                "tools/media/test_build_boomerangs.py",
+            ),
+            guides=("docs/authoring/STUDIO_PLAYBACK.md", "docs/authoring/WEBKIT_VERIFICATION.md"),
+            owner="Play the Studio on a physical iPhone and record the run in the WebKit verification guide; "
+                  "#89 stays open for that device run only.",
+        ),
+        Ask(
+            key="play-modes",
+            title="Choose which clips play: gravity and play modes",
+            sources=("#66",),
+            asked="Stickiness between related clips, presets as data, the same seed giving the same bytes.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/authoring/test_play_modes.py",
+                "src/simvltanea/authoring/test_gravity_scheduler.py",
+                "tools/media/test_play_state.py",
+            ),
+            guides=("docs/architecture/PLAY_MODES.md", "docs/architecture/GRAVITY.md"),
+        ),
+        Ask(
+            key="session-playlists",
+            title="Save and reopen what was played",
+            sources=("#176",),
+            asked="A plain playlist file of clip ids, mode, seed and settings; missing clips are skipped and "
+                  "named.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/authoring/test_play_session.py",
+                "tools/media/test_play_session_cli.py",
+            ),
+            guides=("docs/authoring/SESSION_PLAYLISTS.md",),
+        ),
+    )),
+    Group("Clips, privacy and the command line", (
+        Ask(
+            key="proxies",
+            title="Light, colour-correct, browser-playable proxies",
+            sources=("#46", "#53"),
+            asked="Small H.264 proxies with rotation baked in and the correct colour range; bad inputs refused "
+                  "one line at a time.",
+            status="proven",
+            proofs=("src/independent_loop_compositor/test_proxy.py::ProxyCommandTests",),
+            guides=("docs/authoring/PROXY_CLIPS.md",),
+        ),
+        Ask(
+            key="cli-doctor",
+            title="An installed command with a version, a prerequisite check and one-line errors",
+            sources=("#44",),
+            asked="`doctor` checks FFmpeg; errors are one line, not tracebacks.",
+            status="proven",
+            proofs=("tools/verification/test_cli_doctor.py::CommandLineTests",),
+            guides=("docs/authoring/WINDOWS_AND_MAC.md",),
+        ),
+        Ask(
+            key="safe-export",
+            title="Export Live Photos safely at album scale",
+            sources=("#42",),
+            asked="Resumable, stoppable export that refuses a metered link and never writes into the Photos "
+                  "library or the repository.",
+            status="proven-owner-check",
+            proofs=(
+                "tools/media/test_export_photos_album.py::ResumeAndRetryTests",
+                "tools/media/test_export_photos_album.py::StopTests",
+                "tools/media/test_export_photos_album.py::MeteredLinkTests",
+                "tools/media/test_export_photos_album.py::PrivateRootTests",
+            ),
+            guides=("docs/authoring/LIVE_PHOTOS_EDITION.md",),
+            owner="Resume the export from its receipt on the Mac that holds the library; it is paused at 897 "
+                  "clips (#71).",
+        ),
+        Ask(
+            key="no-gps-exif",
+            title="The public demo never carries GPS or EXIF",
+            sources=("#154",),
+            asked="Every clip and still that can reach the public site is stripped and checked for location, "
+                  "capture time and device data.",
+            status="proven",
+            proofs=(
+                "tools/verification/test_media_metadata_stripping.py::MetadataStrippingTests",
+                "tools/verification/test_public_site.py::PublicMediaTagTests",
+                "tools/verification/test_verify_live_site.py::LiveSiteTests",
+                "src/independent_loop_compositor/test_proxy.py::ProxyCommandTests::"
+                "test_proxy_strips_gps_and_private_stream_handler",
+            ),
+            guides=("docs/authoring/PUBLIC_DEMO.md",),
+        ),
+    )),
+    Group("The Mac app", (
+        Ask(
+            key="mac-app",
+            title="A native Mac app over the owner's Photos videos, with sound",
+            sources=("#101", "#164", "#165", "#161"),
+            asked="Import from Photos with a picker (album, days, favourites, clip count), measure each clip's "
+                  "sound, tag clips and build boomerang variants, strip private metadata, and play the Studio "
+                  "over the result.",
+            status="proven-owner-check",
+            proofs=(
+                "tests/test_macos_app.py::SwiftLimitsMatchThePythonStager",
+                "tests/test_macos_app.py::SwiftLibraryPassesPythonChecks",
+            ),
+            guides=("tools/mac-app/README.md",),
+            commands=("cd tools/mac-app && swift run --build-system native simv-tests",),
+            owner="Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks "
+                  "play in its web view; then decide on Developer ID signing and notarisation.",
+        ),
+    )),
+)
+
+OWNER_ONLY: tuple[tuple[str, str], ...] = (
+    ("Windows in CI", "Paste the `windows-2025` job from [Windows and macOS](authoring/WINDOWS_AND_MAC.md#windows-job) "
+                      "into `.github/workflows/ci.yml`. The automation token cannot write workflow files."),
+    ("Mac app on real Photos", "Run `simv-tests`, open the app, grant Photos access, import four clips and watch "
+                               "them play with sound. No window has been observed with real Photos access."),
+    ("Signing", "Developer ID signing and notarisation of the Mac app need the owner's Apple account."),
+    ("Physical iPhone", "Play the Studio on an iPhone and record it in "
+                        "[WebKit verification](authoring/WEBKIT_VERIFICATION.md); this is all that keeps #89 "
+                        "open."),
+    ("The album", "Resume the Live Photos export (paused at 897 clips), run the tagger with "
+                  "`--confirm-upload` and the owner's API key, and read `tag_coverage` until nothing is "
+                  "untagged."),
+    ("Listening", "An audible review of four panels of real footage, including clipping."),
+    ("Design approval", "Approve or change the strips, the zoom curve and the authored layouts; all are "
+                        "engineering presets, not artist-approved designs."),
+    ("Announcement", "Choose the go-live date for announcing the public Studio. Publishing or redeploying "
+                     "the site is the owner's step; no automated run here publishes."),
+    ("Historical originals", "The TripTicks source MOV is still missing; only the owner can supply it."),
+)
+
+IN_FLIGHT: tuple[tuple[str, str], ...] = (
+    ("#174", "Docs: how each play mode chooses clips, with worked examples"),
+    ("#175", "Play modes: seeded, repeatable selection with tests for every mode"),
+    ("#180", "Speed on a large library: measure start-up and clip switching, and hold a budget"),
+    ("#181", "Quick start: a new person playing their own library in ten minutes on Mac or Windows"),
+    ("#185", "Sound: every panel audible, mixed sensibly, with a four-panel check that runs headless"),
+    ("#186", "Compositions: save, name, reopen and share an arrangement by link"),
+    ("#187", "Record a composition: export what is playing as one video with sound"),
+    ("#188", "First minute: a landing state that shows what this is and gets a new person playing"),
+    ("#189", "End-to-end tests against the built Studio in a headless browser, run in the gate"),
+    ("#190", "Clocking: tempo relationships between loops (ratios, phase, drift) as a composable control"),
+)
+
+
+def all_asks() -> tuple[Ask, ...]:
+    return tuple(ask for group in GROUPS for ask in group.asks)
+
+
+def _issue_link(ref: str) -> str:
+    if ref.startswith("#"):
+        return f"[{ref}](https://github.com/4444J99/tool-video-loop-compositor/issues/{ref[1:]})"
+    return f"[{ref}](../{ref}.md)"
+
+
+def _page_link(path: str) -> str:
+    target = os.path.relpath(path, "docs").replace(os.sep, "/")
+    return f"[{path}]({target})"
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|")
+
+
+def render() -> str:
+    lines = [
+        "# Launch readiness",
+        "",
+        "Everything the owner asked the Studio and the Mac app to do, the proof behind each ask, and what only",
+        "the owner can do. The asks come from the issues, pull requests and guides in this repository.",
+        "",
+        "This page is generated from `tools/verification/launch_checklist.py`. Regenerate it with",
+        "`python3 -m tools.verification.launch_checklist --write`. The check",
+        "`python3 -m tools.verification.launch_checklist` fails when the page is stale, when a proof names a",
+        "test that does not exist, or when a linked guide is missing. Run every proof, ask by ask, with",
+        "`python3 -m tools.verification.launch_checklist --run`.",
+        "",
+        "A proof is a pytest node id; `python3 -m pytest -q` runs every one of them. A check that plays sound",
+        "reads the Web Audio graph in a muted headless Chromium; none plays through a speaker. A run is not",
+        "recorded on this page, so the page stays the same bytes for the same checklist.",
+        "",
+        "## Summary",
+        "",
+        "| Ask | Status |",
+        "| --- | --- |",
+    ]
+    for ask in all_asks():
+        lines.append(f"| [{_cell(ask.title)}](#{ask.key}) | {STATUSES.get(ask.status, ask.status)} |")
+    for group in GROUPS:
+        lines += ["", f"## {group.title}"]
+        for ask in group.asks:
+            lines += ["", f'<a id="{ask.key}"></a>', "", f"### {ask.title}", ""]
+            lines.append(f"- **Asked in:** {', '.join(_issue_link(ref) for ref in ask.sources)}")
+            lines.append(f"- **Ask:** {ask.asked}")
+            lines.append(f"- **Status:** {STATUSES.get(ask.status, ask.status)}")
+            if ask.guides:
+                lines.append(f"- **Guide:** {', '.join(_page_link(path) for path in ask.guides)}")
+            lines.append("- **Proof:**")
+            lines += [f"  - `{proof}`" for proof in ask.proofs]
+            if ask.commands:
+                lines.append("- **Run it:**")
+                lines += [f"  - `{command}`" for command in ask.commands]
+            if ask.owner:
+                lines.append(f"- **Only the owner:** {ask.owner}")
+    lines += ["", "## What only the owner can do", "", "| Item | What |", "| --- | --- |"]
+    lines += [f"| {_cell(item)} | {_cell(what)} |" for item, what in OWNER_ONLY]
+    lines += ["", "## Asked and still being built", "",
+              "These asks have their own open issues; each records its proof when it closes.", ""]
+    lines += [f"- {_issue_link(ref)}: {title}" for ref, title in IN_FLIGHT]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _defined(tree: ast.Module, parts: list[str]) -> bool:
+    """True when ``Class[::Inner]::name`` is defined: every part but the last is a class."""
+    body = tree.body
+    for depth, name in enumerate(parts):
+        last = depth == len(parts) - 1
+        kinds = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef) if last else (ast.ClassDef,)
+        node = next((n for n in body if isinstance(n, kinds) and n.name == name), None)
+        if node is None:
+            return False
+        body = node.body
+    return True
+
+
+def proof_problems(proof: str, root: Path = REPO_ROOT) -> list[str]:
+    path, *parts = proof.split("::")
+    file = root / path
+    if not path.endswith(".py") or not Path(path).name.startswith("test_"):
+        return [f"{proof}: not a test file"]
+    if not file.is_file():
+        return [f"{proof}: file does not exist"]
+    if not parts:
+        return []
+    tree = ast.parse(file.read_text(encoding="utf-8"), filename=path)
+    if not _defined(tree, parts):
+        return [f"{proof}: {'::'.join(parts)} is not defined in {path}"]
+    return []
+
+
+def problems(root: Path = REPO_ROOT) -> list[str]:
+    found: list[str] = []
+    keys = [ask.key for ask in all_asks()]
+    found += [f"duplicate ask key {key}" for key in sorted({k for k in keys if keys.count(k) > 1})]
+    for ask in all_asks():
+        if ask.status not in STATUSES:
+            found.append(f"{ask.key}: unknown status {ask.status}")
+        if not ask.proofs and ask.status != "owner":
+            found.append(f"{ask.key}: no proof")
+        if ask.status != "proven" and not ask.owner:
+            found.append(f"{ask.key}: status {ask.status} names nothing for the owner")
+        if ask.status == "proven" and ask.owner:
+            found.append(f"{ask.key}: proven, yet names something for the owner")
+        for proof in ask.proofs:
+            found += [f"{ask.key}: {problem}" for problem in proof_problems(proof, root)]
+        found += [f"{ask.key}: guide {guide} does not exist" for guide in ask.guides if not (root / guide).is_file()]
+    page = root / PAGE
+    if not page.is_file():
+        found.append(f"{PAGE.as_posix()} does not exist; run with --write")
+    elif page.read_text(encoding="utf-8") != render():
+        found.append(f"{PAGE.as_posix()} is stale; run with --write")
+    return found
+
+
+def run_proofs(asks: tuple[Ask, ...], root: Path = REPO_ROOT) -> list[dict]:
+    results = []
+    for ask in asks:
+        junit = root / "var" / "proofs" / "launch" / f"{ask.key}.xml"
+        junit.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={junit}", *ask.proofs],
+            cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        summary = next((line for line in reversed(proc.stdout.splitlines()) if line.strip()), "")
+        if proc.returncode == 0:
+            verdict = "SKIP" if " passed" not in summary and "skipped" in summary else "PASS"
+        else:
+            verdict = "FAIL"
+        results.append({"ask": ask.key, "verdict": verdict, "pytest": summary.strip("= ")})
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--write", action="store_true", help="rewrite docs/LAUNCH.md from the checklist data")
+    parser.add_argument("--run", action="store_true", help="run every proof with pytest, ask by ask")
+    parser.add_argument("--only", action="append", default=[], metavar="KEY", help="with --run: only this ask")
+    parser.add_argument("--json", action="store_true", help="with --run: print the results as JSON")
+    args = parser.parse_args(argv)
+    known = {ask.key for ask in all_asks()}
+    unknown = [key for key in args.only if key not in known]
+    if unknown:
+        print(f"unknown ask: {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    if args.write:
+        (REPO_ROOT / PAGE).write_text(render(), encoding="utf-8", newline="\n")
+    found = problems()
+    for problem in found:
+        print(problem, file=sys.stderr)
+    if found:
+        return 1
+    if not args.run:
+        print("launch checklist ok")
+        return 0
+    chosen = tuple(ask for ask in all_asks() if not args.only or ask.key in args.only)
+    results = run_proofs(chosen)
+    if args.json:
+        print(json.dumps(results, indent=2, sort_keys=True))
+    else:
+        for result in results:
+            print(f"{result['verdict']} {result['ask']}: {result['pytest']}")
+    return 1 if any(result["verdict"] == "FAIL" for result in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

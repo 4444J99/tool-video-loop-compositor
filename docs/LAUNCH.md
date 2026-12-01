@@ -1,0 +1,355 @@
+# Launch readiness
+
+Everything the owner asked the Studio and the Mac app to do, the proof behind each ask, and what only
+the owner can do. The asks come from the issues, pull requests and guides in this repository.
+
+This page is generated from `tools/verification/launch_checklist.py`. Regenerate it with
+`python3 -m tools.verification.launch_checklist --write`. The check
+`python3 -m tools.verification.launch_checklist` fails when the page is stale, when a proof names a
+test that does not exist, or when a linked guide is missing. Run every proof, ask by ask, with
+`python3 -m tools.verification.launch_checklist --run`.
+
+A proof is a pytest node id; `python3 -m pytest -q` runs every one of them. A check that plays sound
+reads the Web Audio graph in a muted headless Chromium; none plays through a speaker. A run is not
+recorded on this page, so the page stays the same bytes for the same checklist.
+
+## Summary
+
+| Ask | Status |
+| --- | --- |
+| [Play your own Photos library without downloading it all](#own-library) | Proven by tests; a check remains that only the owner can make |
+| [Clips play with sound, checked with four panels at once](#four-panels-sound) | Proven by tests; a check remains that only the owner can make |
+| [Playback on Windows as well as Mac](#windows-and-mac) | Proven by tests; a check remains that only the owner can make |
+| [Tag and screen the whole album with small proxies](#tag-and-screen-album) | Proven by tests; a check remains that only the owner can make |
+| [N independently clocked loops in one field, no filler, no duplication](#independent-loops) | Proven by tests |
+| [Full-bleed strips for 1 to 12 panels, zoom tied to the count](#full-bleed-strips) | Proven by tests; a check remains that only the owner can make |
+| [Authored portrait and landscape pairs](#authored-layouts) | Proven by tests |
+| [Turning the screen never resets a loop](#orientation-continuity) | Proven by tests |
+| [A synchronized soundtrack or a spatial loop mix](#audio-modes) | Proven by tests |
+| [A page where anyone drops their own loops and watches them play](#studio-page) | Proven by tests |
+| [Compile a composition in the browser, without Python](#client-compiler) | Proven by tests |
+| [Keyboard control and a help overlay](#keyboard) | Proven by tests |
+| [Continuous playback, boomerang loops and evolving sound](#continuous-playback) | Proven by tests; a check remains that only the owner can make |
+| [Choose which clips play: gravity and play modes](#play-modes) | Proven by tests |
+| [Save and reopen what was played](#session-playlists) | Proven by tests |
+| [Light, colour-correct, browser-playable proxies](#proxies) | Proven by tests |
+| [An installed command with a version, a prerequisite check and one-line errors](#cli-doctor) | Proven by tests |
+| [Export Live Photos safely at album scale](#safe-export) | Proven by tests; a check remains that only the owner can make |
+| [The public demo never carries GPS or EXIF](#no-gps-exif) | Proven by tests |
+| [A native Mac app over the owner's Photos videos, with sound](#mac-app) | Proven by tests; a check remains that only the owner can make |
+
+## The four asks named for launch
+
+<a id="own-library"></a>
+
+### Play your own Photos library without downloading it all
+
+- **Asked in:** [#166](https://github.com/4444J99/tool-video-loop-compositor/issues/166), [#164](https://github.com/4444J99/tool-video-loop-compositor/issues/164), [#184](https://github.com/4444J99/tool-video-loop-compositor/issues/184)
+- **Ask:** Play a person's own Photos library, fetching only the clips the panels show, not the whole album from iCloud.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/OWN_LIBRARY.md](authoring/OWN_LIBRARY.md), [tools/mac-app/README.md](../tools/mac-app/README.md)
+- **Proof:**
+  - `tools/media/test_export_photos_album.py::VisibleSetTests`
+  - `tools/media/test_build_public_demo.py::SelectionCountTests`
+  - `src/simvltanea/browser/test_browser_library_fetch_order.py::FetchQueueTests`
+  - `src/simvltanea/browser/test_browser_library_fetch_order.py::LibraryFetchOrderBrowserTests`
+  - `src/simvltanea/browser/test_browser_library_prefetch.py`
+  - `tools/media/test_reconcile_library.py::ReconcileTests`
+  - `tests/test_macos_app.py::SwiftLibraryPassesPythonChecks`
+- **Run it:**
+  - `python3 -m tools.verification.verify_library_playback`
+- **Only the owner:** On a Mac with the real library: open the Mac app, grant Photos access, import with a clip count of 4, and watch the four panels play. `export_photos_album --visible N` and the Mac app's import both drive Photos, which cannot run in CI. The Swift planning that bounds the import (`simv-tests`) also runs only on a Mac.
+
+<a id="four-panels-sound"></a>
+
+### Clips play with sound, checked with four panels at once
+
+- **Asked in:** [#166](https://github.com/4444J99/tool-video-loop-compositor/issues/166), [#167](https://github.com/4444J99/tool-video-loop-compositor/issues/167), [#184](https://github.com/4444J99/tool-video-loop-compositor/issues/184)
+- **Ask:** Every panel is heard, and the check plays four panels at once.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/OWN_LIBRARY.md](authoring/OWN_LIBRARY.md)
+- **Proof:**
+  - `tools/verification/test_verify_library_playback.py::LibraryPlaybackCheckTests::test_four_fixture_panels_play_and_each_is_heard`
+  - `tools/verification/test_verify_library_playback.py::LibraryPlaybackCheckTests::test_silent_clips_fail_the_sound_check`
+  - `tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests::test_four_panels_play_with_audio_from_every_panel`
+  - `tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests::test_a_clip_without_audio_is_reported_silent`
+  - `src/simvltanea/browser/test_browser_live_audio.py`
+- **Run it:**
+  - `python3 -m tools.verification.verify_library_playback`
+- **Only the owner:** Listen. The checks read the Web Audio graph in a muted headless Chromium; nothing is played through a speaker. An audible review of four panels on real footage is the owner's.
+
+<a id="windows-and-mac"></a>
+
+### Playback on Windows as well as Mac
+
+- **Asked in:** [#167](https://github.com/4444J99/tool-video-loop-compositor/issues/167), [#184](https://github.com/4444J99/tool-video-loop-compositor/issues/184)
+- **Ask:** "This needs to work for both Windows and Mac."
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md), [docs/authoring/WEBKIT_VERIFICATION.md](authoring/WEBKIT_VERIFICATION.md)
+- **Proof:**
+  - `tests/test_cross_platform_playback.py::CrossPlatformStudioPlaybackTests`
+  - `tests/test_cross_platform_paths.py`
+  - `tests/test_platform_portability.py`
+  - `src/simvltanea/browser/test_webkit_verifier.py`
+- **Only the owner:** Add the ready-made `windows-2025` job from the Windows guide to `.github/workflows/ci.yml` (the automation token cannot write workflow files), or run the three checks once on a Windows PC. Until then Windows is proven only by tests that run unchanged on every system and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` workflow on every pull request.
+
+<a id="tag-and-screen-album"></a>
+
+### Tag and screen the whole album with small proxies
+
+- **Asked in:** [#42](https://github.com/4444J99/tool-video-loop-compositor/issues/42), [#171](https://github.com/4444J99/tool-video-loop-compositor/issues/171), [#46](https://github.com/4444J99/tool-video-loop-compositor/issues/46), [#184](https://github.com/4444J99/tool-video-loop-compositor/issues/184)
+- **Ask:** Tag the whole album, screen every clip for safety, and work from small copies rather than originals.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/LIVE_PHOTOS_EDITION.md](authoring/LIVE_PHOTOS_EDITION.md), [docs/authoring/PUBLIC_DEMO.md](authoring/PUBLIC_DEMO.md), [docs/authoring/PROXY_CLIPS.md](authoring/PROXY_CLIPS.md)
+- **Proof:**
+  - `tools/media/test_tag_clips.py::RequestBuildingTests`
+  - `tools/media/test_tag_clips.py::SubmitAndConsentTests`
+  - `tools/media/test_tag_clips.py::UploadSafetyTests`
+  - `tools/media/test_tag_clips.py::SafetyPrivacySplitTests`
+  - `tools/media/test_tag_coverage.py::CoverageTests`
+  - `tools/media/test_build_public_demo.py::ExclusionRuleTests`
+  - `tools/media/test_screen_audio.py`
+  - `src/independent_loop_compositor/test_proxy.py::ProxyCommandTests`
+- **Run it:**
+  - `python3 -m tools.media.tag_coverage --root /path/to/live-photos --counts-only`
+- **Only the owner:** Resume the paused Live Photos export on the Mac that holds the library, then run `tag_clips run --confirm-upload` with the owner's API key (nothing is uploaded without that flag) and read `tag_coverage` until `untagged` is zero.
+
+## The field and its layouts
+
+<a id="independent-loops"></a>
+
+### N independently clocked loops in one field, no filler, no duplication
+
+- **Asked in:** [README](../README.md)
+- **Ask:** Adding a panel adds a loop; a loop is never padded, duplicated or substituted.
+- **Status:** Proven by tests
+- **Guide:** [docs/architecture/CANON.md](architecture/CANON.md)
+- **Proof:**
+  - `src/simvltanea/authoring/test_authoring_contract.py`
+  - `src/simvltanea/authoring/test_composition_model.py`
+  - `src/simvltanea/authoring/test_layout_presets.py::SelectionTests`
+
+<a id="full-bleed-strips"></a>
+
+### Full-bleed strips for 1 to 12 panels, zoom tied to the count
+
+- **Asked in:** [#48](https://github.com/4444J99/tool-video-loop-compositor/issues/48)
+- **Ask:** Panels abut with no gutter or margin and fill any screen; zoom falls as panels are added.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/LAYOUT_PRESETS.md](authoring/LAYOUT_PRESETS.md)
+- **Proof:**
+  - `src/simvltanea/authoring/test_layout_presets.py::SeamGeometryTests`
+  - `src/simvltanea/authoring/test_layout_presets.py::ZoomTests`
+  - `tools/verification/test_verify_layouts.py`
+- **Only the owner:** Approve or change the strips and the zoom curve; they are engineering presets matched to the owner's sketch, not artist-approved designs.
+
+<a id="authored-layouts"></a>
+
+### Authored portrait and landscape pairs
+
+- **Asked in:** [#3](https://github.com/4444J99/tool-video-loop-compositor/issues/3), [#104](https://github.com/4444J99/tool-video-loop-compositor/issues/104)
+- **Ask:** Authored layouts for 2 to 7 loops (and mosaics for 8 to 12); counts outside a family are refused.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/LAYOUT_PRESETS.md](authoring/LAYOUT_PRESETS.md)
+- **Proof:**
+  - `src/simvltanea/authoring/test_layout_presets.py::AuthoredRegressionTests`
+  - `src/simvltanea/browser/test_browser_compiler.py::LoopCountTests`
+
+<a id="orientation-continuity"></a>
+
+### Turning the screen never resets a loop
+
+- **Asked in:** [README](../README.md)
+- **Ask:** Orientation changes are presentation only: no loop is reset, duplicated or substituted.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/STUDIO_PLAYBACK.md](authoring/STUDIO_PLAYBACK.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_continuity.py::ContinuityTests`
+
+<a id="audio-modes"></a>
+
+### A synchronized soundtrack or a spatial loop mix
+
+- **Asked in:** [#2](https://github.com/4444J99/tool-video-loop-compositor/issues/2)
+- **Ask:** Two explicit audio modes in renders and in the browser; schema-1 states stay silent.
+- **Status:** Proven by tests
+- **Guide:** [docs/architecture/AUDIO_ARCHITECTURE.md](architecture/AUDIO_ARCHITECTURE.md)
+- **Proof:**
+  - `src/simvltanea/authoring/test_audio_model.py`
+  - `src/simvltanea/rendering/test_audio_render.py::AudioRenderTests`
+  - `src/simvltanea/browser/test_browser_audio.py::NativeAudioTests`
+
+## The Studio
+
+<a id="studio-page"></a>
+
+### A page where anyone drops their own loops and watches them play
+
+- **Asked in:** [#50](https://github.com/4444J99/tool-video-loop-compositor/issues/50)
+- **Ask:** A static, client-only page: files never leave the device, phone clips work, play, pause, restart and orientation controls.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_studio.py::StageStudioTests`
+  - `src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests`
+
+<a id="client-compiler"></a>
+
+### Compile a composition in the browser, without Python
+
+- **Asked in:** [#40](https://github.com/4444J99/tool-video-loop-compositor/issues/40), [#61](https://github.com/4444J99/tool-video-loop-compositor/issues/61), [#140](https://github.com/4444J99/tool-video-loop-compositor/issues/140)
+- **Ask:** The browser compiles what Python compiles, including play states and cue events.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_COMPILER.md](authoring/BROWSER_COMPILER.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_compiler.py::CompilerParityTests`
+  - `src/simvltanea/browser/test_browser_compiler.py::PlayStateCompilerTests`
+
+<a id="keyboard"></a>
+
+### Keyboard control and a help overlay
+
+- **Asked in:** [#173](https://github.com/4444J99/tool-video-loop-compositor/issues/173)
+- **Ask:** Every Studio control reachable by keyboard, with a help overlay and visible focus.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::test_keyboard_reaches_every_control_with_a_help_overlay`
+
+<a id="continuous-playback"></a>
+
+### Continuous playback, boomerang loops and evolving sound
+
+- **Asked in:** [#89](https://github.com/4444J99/tool-video-loop-compositor/issues/89), [#88](https://github.com/4444J99/tool-video-loop-compositor/issues/88), [#95](https://github.com/4444J99/tool-video-loop-compositor/issues/95)
+- **Ask:** Changing one panel never disturbs its neighbours; loops play forward-reverse without turnaround freezes; panels compete for sound.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/STUDIO_PLAYBACK.md](authoring/STUDIO_PLAYBACK.md), [docs/authoring/WEBKIT_VERIFICATION.md](authoring/WEBKIT_VERIFICATION.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_ecosystem.py::EcosystemTests`
+  - `src/simvltanea/browser/test_browser_handoff.py`
+  - `tools/media/test_build_boomerangs.py`
+- **Only the owner:** Play the Studio on a physical iPhone and record the run in the WebKit verification guide; #89 stays open for that device run only.
+
+<a id="play-modes"></a>
+
+### Choose which clips play: gravity and play modes
+
+- **Asked in:** [#66](https://github.com/4444J99/tool-video-loop-compositor/issues/66)
+- **Ask:** Stickiness between related clips, presets as data, the same seed giving the same bytes.
+- **Status:** Proven by tests
+- **Guide:** [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md), [docs/architecture/GRAVITY.md](architecture/GRAVITY.md)
+- **Proof:**
+  - `src/simvltanea/authoring/test_play_modes.py`
+  - `src/simvltanea/authoring/test_gravity_scheduler.py`
+  - `tools/media/test_play_state.py`
+
+<a id="session-playlists"></a>
+
+### Save and reopen what was played
+
+- **Asked in:** [#176](https://github.com/4444J99/tool-video-loop-compositor/issues/176)
+- **Ask:** A plain playlist file of clip ids, mode, seed and settings; missing clips are skipped and named.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/SESSION_PLAYLISTS.md](authoring/SESSION_PLAYLISTS.md)
+- **Proof:**
+  - `src/simvltanea/authoring/test_play_session.py`
+  - `tools/media/test_play_session_cli.py`
+
+## Clips, privacy and the command line
+
+<a id="proxies"></a>
+
+### Light, colour-correct, browser-playable proxies
+
+- **Asked in:** [#46](https://github.com/4444J99/tool-video-loop-compositor/issues/46), [#53](https://github.com/4444J99/tool-video-loop-compositor/issues/53)
+- **Ask:** Small H.264 proxies with rotation baked in and the correct colour range; bad inputs refused one line at a time.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/PROXY_CLIPS.md](authoring/PROXY_CLIPS.md)
+- **Proof:**
+  - `src/independent_loop_compositor/test_proxy.py::ProxyCommandTests`
+
+<a id="cli-doctor"></a>
+
+### An installed command with a version, a prerequisite check and one-line errors
+
+- **Asked in:** [#44](https://github.com/4444J99/tool-video-loop-compositor/issues/44)
+- **Ask:** `doctor` checks FFmpeg; errors are one line, not tracebacks.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md)
+- **Proof:**
+  - `tools/verification/test_cli_doctor.py::CommandLineTests`
+
+<a id="safe-export"></a>
+
+### Export Live Photos safely at album scale
+
+- **Asked in:** [#42](https://github.com/4444J99/tool-video-loop-compositor/issues/42)
+- **Ask:** Resumable, stoppable export that refuses a metered link and never writes into the Photos library or the repository.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/LIVE_PHOTOS_EDITION.md](authoring/LIVE_PHOTOS_EDITION.md)
+- **Proof:**
+  - `tools/media/test_export_photos_album.py::ResumeAndRetryTests`
+  - `tools/media/test_export_photos_album.py::StopTests`
+  - `tools/media/test_export_photos_album.py::MeteredLinkTests`
+  - `tools/media/test_export_photos_album.py::PrivateRootTests`
+- **Only the owner:** Resume the export from its receipt on the Mac that holds the library; it is paused at 897 clips (#71).
+
+<a id="no-gps-exif"></a>
+
+### The public demo never carries GPS or EXIF
+
+- **Asked in:** [#154](https://github.com/4444J99/tool-video-loop-compositor/issues/154)
+- **Ask:** Every clip and still that can reach the public site is stripped and checked for location, capture time and device data.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/PUBLIC_DEMO.md](authoring/PUBLIC_DEMO.md)
+- **Proof:**
+  - `tools/verification/test_media_metadata_stripping.py::MetadataStrippingTests`
+  - `tools/verification/test_public_site.py::PublicMediaTagTests`
+  - `tools/verification/test_verify_live_site.py::LiveSiteTests`
+  - `src/independent_loop_compositor/test_proxy.py::ProxyCommandTests::test_proxy_strips_gps_and_private_stream_handler`
+
+## The Mac app
+
+<a id="mac-app"></a>
+
+### A native Mac app over the owner's Photos videos, with sound
+
+- **Asked in:** [#101](https://github.com/4444J99/tool-video-loop-compositor/issues/101), [#164](https://github.com/4444J99/tool-video-loop-compositor/issues/164), [#165](https://github.com/4444J99/tool-video-loop-compositor/issues/165), [#161](https://github.com/4444J99/tool-video-loop-compositor/issues/161)
+- **Ask:** Import from Photos with a picker (album, days, favourites, clip count), measure each clip's sound, tag clips and build boomerang variants, strip private metadata, and play the Studio over the result.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [tools/mac-app/README.md](../tools/mac-app/README.md)
+- **Proof:**
+  - `tests/test_macos_app.py::SwiftLimitsMatchThePythonStager`
+  - `tests/test_macos_app.py::SwiftLibraryPassesPythonChecks`
+- **Run it:**
+  - `cd tools/mac-app && swift run --build-system native simv-tests`
+- **Only the owner:** Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks play in its web view; then decide on Developer ID signing and notarisation.
+
+## What only the owner can do
+
+| Item | What |
+| --- | --- |
+| Windows in CI | Paste the `windows-2025` job from [Windows and macOS](authoring/WINDOWS_AND_MAC.md#windows-job) into `.github/workflows/ci.yml`. The automation token cannot write workflow files. |
+| Mac app on real Photos | Run `simv-tests`, open the app, grant Photos access, import four clips and watch them play with sound. No window has been observed with real Photos access. |
+| Signing | Developer ID signing and notarisation of the Mac app need the owner's Apple account. |
+| Physical iPhone | Play the Studio on an iPhone and record it in [WebKit verification](authoring/WEBKIT_VERIFICATION.md); this is all that keeps #89 open. |
+| The album | Resume the Live Photos export (paused at 897 clips), run the tagger with `--confirm-upload` and the owner's API key, and read `tag_coverage` until nothing is untagged. |
+| Listening | An audible review of four panels of real footage, including clipping. |
+| Design approval | Approve or change the strips, the zoom curve and the authored layouts; all are engineering presets, not artist-approved designs. |
+| Announcement | Choose the go-live date for announcing the public Studio. Publishing or redeploying the site is the owner's step; no automated run here publishes. |
+| Historical originals | The TripTicks source MOV is still missing; only the owner can supply it. |
+
+## Asked and still being built
+
+These asks have their own open issues; each records its proof when it closes.
+
+- [#174](https://github.com/4444J99/tool-video-loop-compositor/issues/174): Docs: how each play mode chooses clips, with worked examples
+- [#175](https://github.com/4444J99/tool-video-loop-compositor/issues/175): Play modes: seeded, repeatable selection with tests for every mode
+- [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180): Speed on a large library: measure start-up and clip switching, and hold a budget
+- [#181](https://github.com/4444J99/tool-video-loop-compositor/issues/181): Quick start: a new person playing their own library in ten minutes on Mac or Windows
+- [#185](https://github.com/4444J99/tool-video-loop-compositor/issues/185): Sound: every panel audible, mixed sensibly, with a four-panel check that runs headless
+- [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186): Compositions: save, name, reopen and share an arrangement by link
+- [#187](https://github.com/4444J99/tool-video-loop-compositor/issues/187): Record a composition: export what is playing as one video with sound
+- [#188](https://github.com/4444J99/tool-video-loop-compositor/issues/188): First minute: a landing state that shows what this is and gets a new person playing
+- [#189](https://github.com/4444J99/tool-video-loop-compositor/issues/189): End-to-end tests against the built Studio in a headless browser, run in the gate
+- [#190](https://github.com/4444J99/tool-video-loop-compositor/issues/190): Clocking: tempo relationships between loops (ratios, phase, drift) as a composable control

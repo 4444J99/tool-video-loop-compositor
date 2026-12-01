@@ -533,6 +533,48 @@ class ResumeAndRetryTests(ExporterTestCase):
         self.assertEqual(self.host.exports, [pid(2), pid(3)])
 
 
+class VisibleSetTests(ExporterTestCase):
+    """--visible N requests only the clips a demo of N panels shows (issue 166)."""
+
+    def test_visible_requests_only_the_first_n_album_items(self):
+        self.seed({n: live_photo(bytes([96 + n])) for n in range(1, 9)})
+        self.assertEqual(self.run_main("--visible", "4"), 0)
+        self.assertEqual(sorted(self.host.exports), [pid(n) for n in range(1, 5)])
+        self.assertIn("visible set of 4: 0 already exported, 4 to request", self.output)
+        for n in range(5, 9):
+            self.assertFalse(self.folder(n).exists(), "an item outside the visible set was downloaded")
+
+    def test_already_exported_items_count_toward_the_visible_set(self):
+        self.seed({n: live_photo(bytes([96 + n])) for n in range(1, 9)})
+        self.assertEqual(self.run_main("--visible", "2"), 0)
+        self.assertEqual(self.run_main("--visible", "4"), 0)
+        self.assertEqual(sorted(self.host.exports), [pid(n) for n in range(1, 5)])  # 1 and 2 never requested twice
+        self.assertIn("visible set of 4: 2 already exported, 2 to request", self.output)
+        self.assertEqual(self.run_main("--visible", "4"), 0)
+        self.assertEqual(len(self.host.exports), 4)
+        self.assertIn("visible set of 4: 4 already exported, 0 to request", self.output)
+
+    def test_visible_honours_offset(self):
+        self.seed({n: live_photo(bytes([96 + n])) for n in range(1, 9)})
+        self.assertEqual(self.run_main("--offset", "3", "--visible", "2"), 0)
+        self.assertEqual(sorted(self.host.exports), [pid(4), pid(5)])
+
+    def test_visible_bounds_and_limit_conflict_are_refused_before_any_request(self):
+        self.seed({1: live_photo(b"a")})
+        for extra in (("--visible", "13"), ("--visible", "-1"), ("--visible", "4", "--limit", "2")):
+            with self.assertRaises(SystemExit):
+                self.run_main(*extra)
+        self.assertEqual(self.host.exports, [])
+
+    def test_visible_scope_is_pure_and_bounded(self):
+        ids = [pid(n) for n in range(1, 20)]
+        self.assertEqual(exporter.visible_scope(self.root, ids, 12), (ids[:12], 0))
+        self.assertEqual(exporter.visible_scope(self.root, ids[:3], 12), (ids[:3], 0))
+        for bad in (0, 13):
+            with self.assertRaises(ValueError):
+                exporter.visible_scope(self.root, ids, bad)
+
+
 class StopTests(ExporterTestCase):
     def test_stop_file_finishes_the_in_flight_item_and_skips_queued_ones(self):
         self.seed({n: live_photo(bytes([96 + n])) for n in range(1, 5)})

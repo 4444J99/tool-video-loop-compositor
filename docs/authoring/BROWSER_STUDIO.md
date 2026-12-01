@@ -128,6 +128,12 @@ checked clips stay in memory, so rerolls are quick. While the page is idle,
 it fetches the next shuffle's clips, unless the browser asks to save data. A
 reroll cancels fetches it no longer needs.
 
+Fetches are ordered by need, two at a time. A clip a panel is waiting for
+always starts first, in panel order. A prefetch for the next shuffle starts
+only while no panel clip is waiting or loading, and a queued prefetch that a
+panel comes to need moves ahead of the others. See
+[your own library](OWN_LIBRARY.md).
+
 A roll picks a family, a panel count, and then clips by their tags. It avoids
 two clips with the same palette and shot when others exist, mixes portrait and
 landscape clips, and prefers moods not yet on screen. The same seed with the
@@ -263,6 +269,8 @@ assembled by `stage_library_site`. They prove the following:
 
 - library mode is used;
 - only the roll's clips and the prefetched next roll are requested;
+- the roll's clips are requested first, and a shuffle's panel clips never wait
+  behind a prefetch (`test_browser_library_fetch_order`);
 - a seed reproduces the same clips;
 - a shuffle plays the prefetched roll;
 - the clips' own audio plays after the first click;

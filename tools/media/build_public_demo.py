@@ -20,6 +20,9 @@ named option with a safe default; unknown or missing facts exclude the clip.
   readable_text           privacy flag is true or unknown                         (--exclude-readable-text)
   missing_original        no original video on disk for the record                (always)
 
+``--visible N`` (1 to 12, the most panels a Studio field shows) builds just the visible set of a demo of N
+panels: the first N selectable clips, in tag-record order. It cannot be combined with ``--limit``.
+
 Audio: ``--audio keep`` (default; the owner decided people and their voices may be published) writes AAC 64k
 mono; ``mute`` writes no audio stream at all.
 
@@ -63,6 +66,7 @@ KEYWORD_RE = re.compile(r"[a-z][a-z0-9 \-]{0,31}")  # a short plain word; anythi
 EXIT_VERIFY_FAILED = 3
 EXIT_IO_ERROR = 5
 FFMPEG_TIMEOUT = 600
+MAX_VISIBLE_PANELS = 12  # the most loops one Studio field shows (the strips family runs 1..12)
 HDR_TRANSFERS = frozenset({"smpte2084", "arib-std-b67"})
 
 # Exclusion reasons in the order they are tested; a clip is counted under the first that applies.
@@ -148,8 +152,9 @@ def select(root: pathlib.Path, options) -> tuple[list[tuple[str, pathlib.Path, d
                 counts["flag_hits"][reason] += 1
             continue
         selected.append((uuid, original, record))
-    if options.limit:
-        selected = selected[: options.limit]
+    cap = getattr(options, "visible", 0) or options.limit
+    if cap:
+        selected = selected[:cap]
     counts["selected"] = len(selected)
     return selected, counts
 
@@ -346,7 +351,7 @@ def build(args) -> int:
     selected, counts = select(root, args)
     summary = {"examined": counts["examined"], "selected": counts["selected"], "excluded": counts["excluded"],
                "excluded_by_reason": counts["excluded_by_reason"], "flag_hits_not_exclusive": counts["flag_hits"],
-               "audio": args.audio}
+               "audio": args.audio, "visible": args.visible}
     if args.dry_run:
         print(json.dumps({"dry_run": True, **summary}, indent=1))
         return 0
@@ -423,6 +428,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", type=pathlib.Path, required=True,
                         help="public output directory (outside the checkout, or under var/)")
     parser.add_argument("--limit", type=int, default=0, help="publish at most N selected clips (0 = all)")
+    parser.add_argument("--visible", type=int, default=0, metavar="N",
+                        help=f"build only the visible set of a demo of N panels (1..{MAX_VISIBLE_PANELS}); "
+                             "0 = off; not with --limit")
     parser.add_argument("--dry-run", action="store_true", help="print selection counts only; encode and write nothing")
     parser.add_argument("--audio", choices=("keep", "mute"), default="keep",
                         help="keep (default): AAC 64k mono; mute: no audio stream")
@@ -443,6 +451,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.limit < 0:
         raise SystemExit("--limit must be >= 0.")
+    if args.visible and not 1 <= args.visible <= MAX_VISIBLE_PANELS:
+        raise SystemExit(f"--visible must be between 1 and {MAX_VISIBLE_PANELS} (the most panels a field shows).")
+    if args.visible and args.limit:
+        raise SystemExit("--visible and --limit cannot be combined.")
     try:
         return build(args)
     except OSError as exc:  # the message and filename can hold private paths: type only

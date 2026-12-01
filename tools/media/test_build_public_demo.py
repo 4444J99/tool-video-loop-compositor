@@ -176,6 +176,22 @@ class SelectionCountTests(unittest.TestCase):
             _, limited = demo.select(fake.root, options(limit=2))
             self.assertEqual(limited["selected"], 2)
 
+    def test_visible_builds_only_the_visible_set_and_is_bounded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = FakeRoot(pathlib.Path(folder))
+            for _ in range(6):
+                fake.add(clip="stub")
+            _, counts = demo.select(fake.root, options(visible=4))
+            self.assertEqual(counts["selected"], 4)
+            out = pathlib.Path(folder) / "public"
+            code, stdout, _ = run(fake.root, out, "--dry-run", "--visible", "4")
+            self.assertEqual(code, 0)
+            self.assertEqual((json.loads(stdout)["selected"], json.loads(stdout)["visible"]), (4, 4))
+            for extra in (("--visible", "13"), ("--visible", "-2"), ("--visible", "4", "--limit", "2")):
+                with self.assertRaises(SystemExit):
+                    demo.main(["--root", str(fake.root), "--out", str(out), "--dry-run", *extra])
+            self.assertFalse(out.exists())
+
     def test_dry_run_prints_counts_only_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             fake = FakeRoot(pathlib.Path(folder))

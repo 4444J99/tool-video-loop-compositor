@@ -1406,7 +1406,8 @@ class StudioBrowserTests(unittest.TestCase):
                 for name in ('Shuffle', 'Fewer panels', 'More panels', 'Tap for sound', 'Add your own videos',
                              'About this page'):
                     self.assertEqual(page.get_by_role('button', name=name, exact=True).count(), 1, name)
-                self.assertEqual(page.get_by_role('slider', name='Volume').count(), 1)
+                self.assertEqual(page.get_by_role('slider', name='Volume', exact=True).count(), 1)
+                self.assertEqual(page.get_by_role('slider', name='Panel 1 volume', exact=True).count(), 1)
                 self.assertEqual(page.get_by_role('toolbar', name='Controls').count(), 1)
         self.tap(page, '#help')
         self.assertTrue(page.is_visible('#about'))

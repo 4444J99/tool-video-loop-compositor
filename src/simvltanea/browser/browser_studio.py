@@ -91,9 +91,11 @@ button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6
 .lab-link{color:var(--fg);text-decoration:none;font-size:12px;padding:10px 12px;border-radius:999px;white-space:nowrap}
 .lab-link:hover{background:rgba(255,255,255,.1);color:#fff}
 #sound{display:flex;align-items:center}
-#volume{width:0;opacity:0;margin:0;height:44px;accent-color:#fff;cursor:pointer;
+#volume,#panel-volume{width:0;opacity:0;margin:0;height:44px;accent-color:#fff;cursor:pointer;
 transition:width 200ms var(--ease),opacity 200ms var(--ease),margin 200ms var(--ease)}
-#sound:hover #volume,#sound:focus-within #volume{width:84px;opacity:1;margin:0 8px 0 2px}
+#panel-volume{accent-color:#bbb}
+#sound:hover #volume,#sound:focus-within #volume,#sound:hover #panel-volume,#sound:focus-within #panel-volume
+{width:84px;opacity:1;margin:0 8px 0 2px}
 [data-sound=on] .s-off,[data-sound=on] .s-lock,[data-sound=off] .s-on,[data-sound=off] .s-lock,
 [data-sound=locked] .s-on,[data-sound=locked] .s-off{display:none}
 [data-sound=locked] #speaker::after{content:"";position:absolute;inset:6px;border-radius:999px;
@@ -171,8 +173,18 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 .dragging #drop{display:flex}
 @media (max-width:480px){button{width:40px;height:40px}#bar{padding:4px;gap:0}.sep{margin:0 2px}
 #corner{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100vw - 24px);border-radius:24px}
-#families button[aria-checked=false]{display:none}#sound:hover #volume{width:0;opacity:0;margin:0}
-#sound:focus-within #volume{width:72px;opacity:1;margin:0 6px 0 0}}
+#families button[aria-checked=false]{display:none}
+#sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
+#sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
+#safety{position:fixed;z-index:3;left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top));
+width:min(calc(100vw - 28px),21rem);margin:0;padding:12px 14px;border-radius:14px;background:rgba(16,16,18,.88);
+border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);font-size:13px}
+#safety h2{font-size:14px;margin:0 0 4px}.safety-text{margin:0 0 10px}
+.safety-row{display:flex;gap:6px;flex-wrap:wrap}
+.safety-row button,#about-calm{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#calm[aria-pressed=true],#about-calm[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
+.calm [data-sound=locked] #speaker::after,.calm #speaker::after{animation:none}
+@media (max-width:820px){#safety{top:calc(70px + env(safe-area-inset-top));width:auto;right:calc(14px + env(safe-area-inset-right))}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -246,6 +258,8 @@ INDEX_HTML = '''<!doctype html>
 <div id="sound">
 <button id="speaker" type="button" aria-label="Tap for sound" aria-keyshortcuts="M">''' + ICONS['speaker'] + '''</button>
 <input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume">
+<input id="panel-volume" type="range" min="0" max="100" step="10" value="100" aria-label="Panel 1 volume"
+title="Panel 1 volume" aria-keyshortcuts="J K">
 </div>
 <button id="add" type="button" aria-label="Add your own videos">''' + ICONS['add'] + '''</button>
 <input id="files" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
@@ -265,6 +279,13 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
+<aside id="safety" aria-labelledby="safety-title">
+<h2 id="safety-title">Flashing</h2>
+<div class="safety-text">Several fast loops at once can flash. This page measures the picture and softens it to stay under three
+flashes a second. Calm mode makes no automatic changes, crossfades slowly and allows at most one.</div>
+<div class="safety-row"><button id="calm" type="button" aria-pressed="false" aria-keyshortcuts="C">Calm mode</button>
+<button id="safety-ok" type="button">OK</button></div>
+</aside>
 <dialog id="filter-settings" aria-labelledby="filter-title">
 <header><h2 id="filter-title">Clip filters</h2><button id="fx-close" type="button" aria-label="Close filter settings">×</button></header>
 <p>Each clip rises and recedes on its own. Set any effect to zero to bypass it.</p>
@@ -325,7 +346,9 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.mkv">
 <ul id="lib-clips" aria-label="Clips in your library"></ul>
 </dialog>
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
-<p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.</p>
+<p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.
+Flashing is held under three flashes a second; calm mode (C) makes no automatic changes and allows at most one.
+<button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
 <p>Your videos never leave this device. Nothing is uploaded.</p>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
@@ -363,7 +386,8 @@ def studio_files() -> dict[str, bytes]:
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in
-                                ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.live.js')),
+                                ('browser.audio.js', 'browser.presence.js', 'browser.ecosystem.js', 'browser.safety.js',
+                                 'browser.live.js')),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
         'studio.js': (HERE / 'browser.studio.js').read_bytes(),
         'layouts.json': layouts.encode(),

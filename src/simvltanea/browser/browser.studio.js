@@ -1222,20 +1222,33 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     corner: $('#corner'), activity: $('#activity'), effects: $('#effects'), loopMode: $('#loop-mode'),
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
-    families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), add: $('#add'), files: $('#files'),
+    families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
     fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     library: $('#library-open'), libraryDialog: $('#library'),
+    safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
   let loopMode = new URLSearchParams(search).get('loop') === 'forward' ? 'forward' : 'boomerang';
   let evolving = new URLSearchParams(search).get('evolve') !== '0';
   let manualPopulation = new URLSearchParams(search).has('mix');
-  const reduced = Boolean(root.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  let filtersEnabled = !reduced && new URLSearchParams(search).get('fx') !== '0';
+  /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
+   * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
+   * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
+   * visitor's own choice in this browser, override the system setting. */
+  const reducedQuery = root.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const CALM_KEY = 'simvltanea.calm', SAFETY_NOTICE_KEY = 'simvltanea.safety-notice';
+  const storedChoice = key => { try { return root.localStorage ? localStorage.getItem(key) : null; } catch (error) { return null; } };
+  const storeChoice = (key, value) => { try { if (root.localStorage) localStorage.setItem(key, value); } catch (error) { /* private mode */ } };
+  const calmParam = new URLSearchParams(search).get('calm');
+  const calmChoice = () => (calmParam === '1' || calmParam === '0' ? calmParam : storedChoice(CALM_KEY));
+  let calm = calmChoice() === '1' || (calmChoice() !== '0' && Boolean(reducedQuery?.matches));
+  let filtersEnabled = !calm && new URLSearchParams(search).get('fx') !== '0';
+  let filtersBeforeCalm = new URLSearchParams(search).get('fx') !== '0';
   let effectSettings = effectSettingsFromSearch(search);
-  const FADE_MS = reduced ? 0 : 220, IDLE_MS = 3000, TOAST_MS = 4200;
+  const IDLE_MS = 3000, TOAST_MS = 4200;
+  const fadeMs = () => (calm ? 0 : 220);
   const compiler = () => root.SimvltaneaCompiler;
   const runtime = () => root.compositionRuntime;
   const hex = buffer => Array.from(new Uint8Array(buffer), value => value.toString(16).padStart(2, '0')).join('');
@@ -1261,7 +1274,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const sound = {unlocked: false, muted: false, volume: parseVolume(new URLSearchParams(search).get('vol')) / 100, mixer: null};
   // The composition's name, carried in ?name so a shared link keeps it.
   let compositionTitle = compositionName(new URLSearchParams(search).get('name') || '');
-  let selection = null, session = null, exportFailure = null, waiting = [], launches = 0, hold = reduced, paused = false;
+  let selection = null, session = null, exportFailure = null, waiting = [], launches = 0, hold = calm, paused = false;
   let lastRefusals = [], busy = 0, recordMode = 'pending', builtinRecording = null, previewClock = null;
   const liveVoices = new Map();
   let liveVoiceClock = null;
@@ -1275,9 +1288,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const residentModels = new WeakMap(), residents = [];
   let ecologicalRequest = null, lastSpaceTime = -1;
   let previousLogicalIds = new Set(), currentLogicalIds = new Set();
+  // Viewer safety: measures the composed picture, holds flashing under the threshold, softens cuts.
+  const guard = root.SimvltaneaSafety ? new root.SimvltaneaSafety.StageGuard(ui.frame,
+    {layers: [stage, ui.preview], calm, onChange: () => renderSafety()}) : null;
   const live = root.compositionRuntime = new root.SimvltaneaLive.Session(stage, {
-    crossfadeSec: reduced ? 0 : 1.2,
-    effects: filtersEnabled, reducedMotion: reduced, effectSettings,
+    crossfadeSec: 1.2, cutSeconds: requested => (guard ? guard.cutSeconds(requested) : requested),
+    effects: filtersEnabled, reducedMotion: calm, effectSettings,
     onAudioNode: attachLiveVoice,
     onDeckAudio: attachDeckVoice,
     onDeckUnload: detachLiveVoice,
@@ -1287,7 +1303,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   live.clock.subscribe(ecologyTick);
 
   const usingLibrary = () => library.active && !own.length;
-  const filtersAvailable = () => !reduced && (recordMode !== 'canvas' || own.length > 0 || library.active);
+  const filtersAvailable = () => !calm && (recordMode !== 'canvas' || own.length > 0 || library.active);
   const pool = () => (own.length ? own : library.active ? library.items : builtins);
   // How many loops a roll may use: the library's clips minus any that failed to load.
   const available = () => (usingLibrary() ? library.items.length - library.broken.size : pool().length);
@@ -2107,7 +2123,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (!showing) {
       if (ui.preview.childElementCount) {
         ui.preview.classList.remove('on');
-        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, FADE_MS + 60);
+        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, fadeMs() + 60);
       }
       previewClock = null;
       return;
@@ -2150,7 +2166,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const box = canvas.parentElement, pan = context.createStereoPanner(), gain = context.createGain();
       pan.pan.value = landscape ? 2 * (box.offsetLeft + box.offsetWidth / 2) / ui.preview.clientWidth - 1 : 0;
-      gain.gain.value = mutedPanels.has(index) ? 0 : fraction(loopGain(selection.loops.length));
+      gain.gain.value = mutedPanels.has(index) ? 0 : fraction(loopGain(selection.loops.length)) * panelLevel(index);
       pan.connect(gain); gain.connect(mix.input);
       return {period: item.quantized.seconds, events: VOICES[item.name], input: pan, until: 0, index};
     });
@@ -2176,7 +2192,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     for (const job of drawing) {
       VISUALS[job.name](job.context, job.canvas.width, phase((now - job.start) / 1000, job.period), job.period);
     }
-    const still = hold || paused || reduced;
+    const still = hold || paused || calm;
     for (const canvas of ui.preview.querySelectorAll('canvas')) {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const elapsed = still ? 0 : (now - (previewClock ? previewClock.start : 0)) / 1000;
@@ -3067,8 +3083,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const eligible = automaticSources && pool().some((item, index) => !selection.loops.includes(index) &&
       (!published || !library.broken.has(index)) && succession.eligible(item.clip?.id || item.sha256, time));
     const out = ecosystem.step(time, dt, residents, {
-      enabled: evolving && !hold && !reduced && automaticSources, manualCount: manualPopulation,
-      effects: filtersEnabled, effectSettings,
+      enabled: evolving && !hold && !calm && automaticSources, manualCount: manualPopulation,
+      effects: filtersEnabled && !calm, effectSettings,
       // Admission grows the local pool before its final selection is ready.
       canReplace: eligible && !ecologicalRequest && !pendingSelection && busy === 0,
       canRest: !ecologicalRequest && busy === 0,
@@ -3086,7 +3102,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       live.setTargetGain(node.id, out.gains[i]);
       live.setPresence(node.id, out.presence[i], spectralPriority);
     }
-    if (selection.family === 'strips' && !reduced && time - lastSpaceTime >= .05 &&
+    if (selection.family === 'strips' && !calm && time - lastSpaceTime >= .05 &&
         residents.length === selection.loops.length && !live.draining) {
       live.applyTerritory?.(out.space.subarray(0, residents.length));
       lastSpaceTime = time;
@@ -3122,7 +3138,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.effects.setAttribute('aria-pressed', String(filtersEnabled && filtersAvailable()));
     ui.effects.disabled = !filtersAvailable();
     ui.filterTune.disabled = !filtersAvailable();
-    ui.effects.title = reduced ? 'Filters paused for reduced motion' : !filtersAvailable() ?
+    ui.effects.title = calm ? 'Filters paused in calm mode' : !filtersAvailable() ?
       'Filters unavailable for this preview' : filtersEnabled ? 'Filters on' : 'Filters off';
     ui.activity.setAttribute('aria-label', evolving ? 'Hold changes' : 'Let it evolve');
     ui.activity.setAttribute('aria-pressed', String(!evolving));
@@ -3316,6 +3332,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * disappears at the next pointer press, so nothing changes for mouse and touch visitors. */
   // Panels muted from a link (?mute=1.3, numbered from one); renderPanelMarks drops any beyond the count.
   const mutedPanels = new Set(compositionFromSearch(search).muted_panels.map(panel => panel - 1));
+  /* Each panel's own volume, 0 to 1 in steps of PANEL_LEVEL_STEP; a panel not listed plays at 1.
+   * Like mute, a level belongs to the slot and outlives the clips that pass through it. */
+  const panelLevels = new Map(), PANEL_LEVEL_STEP = 0.1;
+  const panelLevel = slot => panelLevels.has(slot) ? panelLevels.get(slot) : 1;
   let chosenPanel = 0;
   function panelBoxes() { return ui.frame.querySelectorAll('.loop[data-loop-id]'); }
   function renderPanelMarks() {
@@ -3323,8 +3343,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     let dropped = false;
     for (const slot of [...mutedPanels]) if (slot >= count && count) { mutedPanels.delete(slot); dropped = true; }
     if (dropped) writeLevels();
+    for (const slot of [...panelLevels.keys()]) if (slot >= count && count) panelLevels.delete(slot);
     if (chosenPanel >= count) chosenPanel = Math.max(0, count - 1);
-    for (const node of live.slots.values()) live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
+    for (const node of live.slots.values()) {
+      live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
+      live.setLevel(node.id, panelLevel(node.ordinal - 1));
+    }
+    renderPanelVolume();
     const keyboard = studio.dataset.keyboard === 'true';
     for (const box of panelBoxes()) {
       const slot = Number(String(box.dataset.loopId).replace('loop-', '')) - 1;
@@ -3355,6 +3380,32 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     writeLevels();
     if (recordMode === 'canvas') fallbackAudio();
     toast(`Panel ${index + 1} ${mutedPanels.has(index) ? 'muted' : 'unmuted'}.`);
+  }
+  function renderPanelVolume() {
+    if (!ui.panelVolume) return;
+    const label = `Panel ${chosenPanel + 1} volume`, value = String(Math.round(panelLevel(chosenPanel) * 100));
+    if (ui.panelVolume.getAttribute('aria-label') !== label) ui.panelVolume.setAttribute('aria-label', label);
+    if (ui.panelVolume.title !== label) ui.panelVolume.title = label;
+    if (document.activeElement !== ui.panelVolume && ui.panelVolume.value !== value) ui.panelVolume.value = value;
+  }
+  // Levels are kept on the 0.1 grid, so repeated steps never drift and the same keys give the same mix.
+  function setPanelLevel(index, level, announce = true) {
+    if (!selection || index < 0 || index >= selection.loops.length) return;
+    const value = Math.round(Math.max(0, Math.min(1, level)) * 100) / 100;
+    if (value === 1) panelLevels.delete(index); else panelLevels.set(index, value);
+    renderPanelMarks();
+    if (recordMode === 'canvas') fallbackAudio();
+    if (announce) toast(`Panel ${index + 1} volume ${Math.round(value * 100)}%${mutedPanels.has(index) ? ' (muted)' : ''}.`);
+  }
+  function stepPanelLevel(direction) {
+    if (!selection) return;
+    studio.dataset.keyboard = 'true';
+    const steps = Math.round(panelLevel(chosenPanel) / PANEL_LEVEL_STEP) + direction;
+    setPanelLevel(chosenPanel, steps * PANEL_LEVEL_STEP);
+  }
+  if (ui.panelVolume) {
+    ui.panelVolume.addEventListener('input', () => setPanelLevel(chosenPanel, Number(ui.panelVolume.value) / 100, false));
+    ui.panelVolume.addEventListener('change', () => setPanelLevel(chosenPanel, Number(ui.panelVolume.value) / 100));
   }
   function panelClip(direction) {
     if (!selection) return;
@@ -3391,10 +3442,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['N or .', 'Next clip in the chosen panel', ['n', '.'], () => panelClip(1)],
     ['P or ,', 'Previous clip in the chosen panel', ['p', ','], () => panelClip(-1)],
     ['X', 'Mute or unmute the chosen panel', ['x'], () => toggleMutePanel()],
+    ['J K', 'Chosen panel quieter or louder', ['j', 'k'], key => stepPanelLevel(key === 'j' ? -1 : 1)],
     ['M', 'All sound on or off', ['m'], toggleSound],
     ['O', 'Your library: play a folder of your own clips', ['o'], press(ui.library)],
     ['S', 'Save, open or share this composition', ['s'], press(ui.compositions)],
     ['F', 'Full screen', ['f'], toggleFullscreen],
+    ['C', 'Calm mode on or off', ['c'], () => setCalm(!calm)],
     ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden, true)],
     ['Esc', 'Close this list'],
   ];
@@ -3408,7 +3461,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     '-': () => selection && setCount(selection.loops.length - 1),
   };
   for (const [, , keys, action] of KEYS) for (const key of keys || []) keyActions[key] = () => action(key);
-  const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']']);
+  const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']', 'j', 'k']);
   const keyList = $('#key-list');
   if (keyList) {
     keyList.replaceChildren(...KEYS.flatMap(([keys, label]) => {
@@ -3472,7 +3525,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const count = selection.loops.length;
     return normalizeComposition({...base, name: compositionTitle,
       seed: base.seed ?? selection.seed, roll: base.seed === null ? rollVersion : base.roll,
-      evolve: evolving, filters: reduced ? base.filters : filtersEnabled, loop: loopMode,
+      evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
       muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1)});
   }
@@ -3660,9 +3713,44 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     restoreLocal();
   });
 
+  // ---- Viewer safety: the flashing warning, calm mode and the guard's state -------------------
+
+  function renderSafety() {
+    for (const button of [ui.calm, ui.aboutCalm]) if (button) button.setAttribute('aria-pressed', String(calm));
+    studio.classList.toggle('calm', calm);
+    const state = guard ? guard.state() : null;
+    studio.dataset.safety = !state ? 'off' : !state.measurable ? 'unmeasured' : state.contrast < 1 ? 'limiting' : 'clear';
+  }
+  function setCalm(on, store = true) {
+    on = Boolean(on);
+    if (store) storeChoice(CALM_KEY, on ? '1' : '0');
+    if (on === calm) { renderSafety(); return; }
+    calm = on;
+    if (calm) { filtersBeforeCalm = filtersEnabled; filtersEnabled = false; } else filtersEnabled = filtersBeforeCalm;
+    live.options.reducedMotion = calm;
+    live.setEffects(filtersEnabled);
+    guard?.setCalm(calm);
+    renderActivity(); renderSafety();
+    toast(calm ? 'Calm mode on: no automatic changes, slow crossfades, at most one flash a second.'
+      : 'Calm mode off. Flashing is still held under three a second.');
+  }
+  ui.calm?.addEventListener('click', () => setCalm(!calm));
+  ui.aboutCalm?.addEventListener('click', event => { event.stopPropagation(); setCalm(!calm); });
+  ui.safetyOk?.addEventListener('click', () => {
+    storeChoice(SAFETY_NOTICE_KEY, 'seen');
+    const inside = ui.safety.contains(document.activeElement);
+    ui.safety.hidden = true;
+    if (inside) ui.help.focus();
+  });
+  if (ui.safety) ui.safety.hidden = storedChoice(SAFETY_NOTICE_KEY) === 'seen';
+  // With no choice made here, calm mode follows the system setting as it changes.
+  reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });
+  renderSafety();
+  guard?.start();
+
   renderSound();
   wake();
-  if (reduced) studio.classList.add('held');
+  if (hold) studio.classList.add('held');
 
   root.SimvltaneaStudio = Object.assign({}, api, {
     snapshot: () => ({
@@ -3679,9 +3767,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       builtinsReady: builtins.filter(item => item.sha256).length,
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
+      panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       keyboard: studio.dataset.keyboard === 'true',
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
+      calm, safety: guard ? guard.state() : null, safetyNotice: Boolean(ui.safety && !ui.safety.hidden),
       ecosystem: ecosystem.snapshot(), refusals: lastRefusals.slice(), toast: ui.toast.textContent,
       toastShown: ui.toast.classList.contains('on'), phase: studio.dataset.phase || 'preview',
       layoutFile: layout.own ? {name: layout.own.name, kind: layout.own.info.kind, layout: layout.own.info.name} : null,

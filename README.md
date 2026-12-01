@@ -160,6 +160,9 @@ governance commands.
 # Run the full unit, media, browser, provenance, and governance suite
 python3 -m unittest discover -s tests
 
+# Only the end-to-end Studio journey (build, serve, drive in headless Chromium; 240 s budget)
+python3 -m unittest tests.test_studio_e2e -v
+
 # Or run with pytest
 pytest
 

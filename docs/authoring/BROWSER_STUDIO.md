@@ -19,8 +19,13 @@ Each load rolls one composition:
 Every panel plays a real, distinct loop. The compiler's rule holds: nothing is
 padded, repeated, or duplicated to fill a count.
 
-With `prefers-reduced-motion: reduce`, the page shows the first frame of the
-composition, paused, behind a single large play button.
+With `prefers-reduced-motion: reduce`, the page starts in calm mode: it shows
+the first frame of the composition, paused, behind a single large play button,
+and makes no automatic changes once playing.
+
+The first screen carries a plain warning that fast loops can flash, with the
+calm mode switch beside it. Flashing is measured and held under three flashes a
+second; see [Viewer safety](VIEWER_SAFETY.md).
 
 ## Controls
 
@@ -46,6 +51,7 @@ pixels (44 on wider screens).
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file; see [Studio compositions](STUDIO_COMPOSITIONS.md) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
+| Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
 | A panel | N or . | Swaps that panel's loop for one not on screen |
 
@@ -368,3 +374,29 @@ assembled by `stage_library_site`. They prove the following:
 - the clips' own audio plays after the first click;
 - an invalid manifest falls back to the built-in loops;
 - `?gen=1` forces the built-in loops.
+
+### End-to-end journey
+
+`tests/test_studio_e2e.py` proves the launched site as a visitor meets it. It
+builds the Pages tree the way the deploy does: synthetic FFmpeg clips with a
+tone, verified boomerang variants from `tools.media.build_boomerangs`, the staged
+Studio, and `stage_library_site`. A second build from nothing must give the
+same bytes. It serves that tree locally and drives `watch.html` in headless
+Chromium through one journey:
+
+- the manifest is fetched once and four library panels play before any gesture;
+- the first click turns sound on and every panel decodes audio;
+- M mutes and unmutes all sound, X mutes and unmutes one chosen panel;
+- every play mode switches and back: play and pause (every clock stops and
+  resumes together), hold, presence filters, loop direction, layout family
+  and shuffle;
+- the clocking relationships change: each panel keeps its own period, the loop
+  direction changes every period and so the ratios between them, and swapping
+  one panel's clip leaves the other panels' clocks running unrestarted;
+- the address saves the session, and a fresh browser that opens it gets the
+  same family, panels, clips and play modes.
+
+Any console error, page error, failed request, HTTP error or request outside
+the staged site fails it. The build and the journey together must finish within
+`BUDGET_SECONDS` (240 s; about 15 s on a four-core Linux container), so it runs
+in the ordinary `python3 -m unittest discover -s tests` gate.

@@ -126,6 +126,54 @@ through `compositionRuntime`. Unsupported Web Audio, integrity failures, media
 decode failures, and audio-context interruptions stop playback visibly through
 the runtime error state; they are never represented as successful silent audio.
 
+### Studio live mix
+
+The Studio ([`browser.live.js`](../../src/simvltanea/browser/browser.live.js),
+[`browser.audio.js`](../../src/simvltanea/browser/browser.audio.js),
+[`browser.studio.js`](../../src/simvltanea/browser/browser.studio.js)) gives every
+panel its own Web Audio chain:
+
+```text
+video → MediaElementAudioSource → filter → StereoPanner → panel gain ─┐
+                                                                      ├→ master volume → compressor → soft clip → sample guard → speakers
+               (one chain per panel, two during a crossfade) ─────────┘
+```
+
+Each panel's gain is the product of:
+
+| Factor | Source | Range |
+| --- | --- | --- |
+| Mix gain | ecosystem prominence, about 1/√N for N panels | 0 to 1 |
+| Panel volume | visitor: J / K keys or the panel slider, steps of 10% | 0 to 1 |
+| Panel mute | visitor: X key | 0 or 1 |
+| Loudness match | the clip's manifest `lufs_integrated` and `peak_dbfs` | −24 dB to +12 dB |
+| Presence | the filter's rise and fall, when filters are on | 0 to 1 |
+
+Loudness matching (`SimvltaneaLiveAudio.loudnessGain`) turns each clip toward
+−20 LUFS: a cut of at most 24 dB, a boost of at most 12 dB, and never a boost
+that lifts the clip's measured sample peak above −1 dBFS. Clips with no
+measurement (your own files, the generated loops, silent or unmeasured clips)
+play at unity. The gain is a pure function of the two manifest fields, rounded
+to six decimals, so the same manifest always gives the same mix.
+
+The master bus is the soft limiter: an 8:1 compressor from −12 dBFS, a tanh soft
+clip above −3 dBFS and a hard sample guard at −1 dBFS. It bounds rendered sample
+peaks; it is not a true-peak or lookahead limiter. The master volume slider and
+the M key act on this bus.
+
+No audio context exists until the first click, tap or key press. Every video
+stays muted before it, and the context is created and resumed on that gesture,
+which is the browser's autoplay rule. A suspended context is resumed by the next
+gesture; a failure to start shows “Tap the speaker to enable sound”.
+
+[`test_browser_studio_sound.py`](../../src/simvltanea/browser/test_browser_studio_sound.py)
+plays four library clips recorded 18 dB apart in headless Chromium. It checks
+that sound is locked before the first click, that every panel's chain reaches
+the destination through the compressor and soft clip, and that every panel
+carries signal. The four clips arrive within 1.5 dB of each other after
+matching. Panel volume, panel mute and the master level each act only where
+they should.
+
 ## 4. Version and source contract
 
 | Surface | Existing silent contract | Explicit audio contract |

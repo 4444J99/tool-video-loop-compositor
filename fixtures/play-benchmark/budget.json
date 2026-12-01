@@ -1,0 +1,167 @@
+{
+  "about": "Times are in calibration units (milliseconds divided by the reference workload's milliseconds on the same machine); peak_kib is the tracemalloc peak. Regenerate with python3 -m tools.media.play_benchmark --size 20000 --duration 20 --write-budget fixtures/play-benchmark/budget.json; see docs/architecture/PLAY_PERFORMANCE.md.",
+  "margins": {
+    "memory": 1.25,
+    "time": 2.0,
+    "time_floor_units": 0.05
+  },
+  "modes": {
+    "calm_to_intense": {
+      "peak_kib": 72640,
+      "time_units": {
+        "first_frame_ms": 39.002,
+        "startup_ms": 38.998,
+        "switch_median_ms": 0.05,
+        "total_ms": 47.328
+      }
+    },
+    "chronological": {
+      "peak_kib": 45568,
+      "time_units": {
+        "first_frame_ms": 35.154,
+        "startup_ms": 35.15,
+        "switch_median_ms": 0.05,
+        "total_ms": 35.579
+      }
+    },
+    "city_vs_nature": {
+      "peak_kib": 79808,
+      "time_units": {
+        "first_frame_ms": 44.086,
+        "startup_ms": 33.471,
+        "switch_median_ms": 1.45,
+        "total_ms": 62.089
+      }
+    },
+    "dark_to_light": {
+      "peak_kib": 72704,
+      "time_units": {
+        "first_frame_ms": 36.101,
+        "startup_ms": 36.097,
+        "switch_median_ms": 0.05,
+        "total_ms": 43.813
+      }
+    },
+    "drift": {
+      "peak_kib": 79808,
+      "time_units": {
+        "first_frame_ms": 45.318,
+        "startup_ms": 33.424,
+        "switch_median_ms": 1.94,
+        "total_ms": 69.664
+      }
+    },
+    "magnetic": {
+      "peak_kib": 79872,
+      "time_units": {
+        "first_frame_ms": 43.881,
+        "startup_ms": 32.404,
+        "switch_median_ms": 1.858,
+        "total_ms": 66.872
+      }
+    },
+    "near_vs_far": {
+      "peak_kib": 79552,
+      "time_units": {
+        "first_frame_ms": 39.795,
+        "startup_ms": 32.075,
+        "switch_median_ms": 0.25,
+        "total_ms": 43.357
+      }
+    },
+    "newest_meets_oldest": {
+      "peak_kib": 45568,
+      "time_units": {
+        "first_frame_ms": 34.612,
+        "startup_ms": 34.607,
+        "switch_median_ms": 0.05,
+        "total_ms": 35.052
+      }
+    },
+    "oldest_meets_newest": {
+      "peak_kib": 45568,
+      "time_units": {
+        "first_frame_ms": 34.691,
+        "startup_ms": 34.687,
+        "switch_median_ms": 0.05,
+        "total_ms": 35.137
+      }
+    },
+    "opposites": {
+      "peak_kib": 79872,
+      "time_units": {
+        "first_frame_ms": 43.857,
+        "startup_ms": 32.156,
+        "switch_median_ms": 1.948,
+        "total_ms": 67.862
+      }
+    },
+    "rainbow": {
+      "peak_kib": 45568,
+      "time_units": {
+        "first_frame_ms": 37.552,
+        "startup_ms": 37.548,
+        "switch_median_ms": 0.05,
+        "total_ms": 37.987
+      }
+    },
+    "random": {
+      "peak_kib": 45504,
+      "time_units": {
+        "first_frame_ms": 33.005,
+        "startup_ms": 32.741,
+        "switch_median_ms": 0.05,
+        "total_ms": 33.882
+      }
+    },
+    "reverse_chronological": {
+      "peak_kib": 45568,
+      "time_units": {
+        "first_frame_ms": 33.723,
+        "startup_ms": 33.719,
+        "switch_median_ms": 0.05,
+        "total_ms": 34.152
+      }
+    },
+    "round_clips": {
+      "peak_kib": 45568,
+      "time_units": {
+        "first_frame_ms": 36.352,
+        "startup_ms": 36.344,
+        "switch_median_ms": 0.05,
+        "total_ms": 36.778
+      }
+    },
+    "round_tags": {
+      "peak_kib": 85760,
+      "time_units": {
+        "first_frame_ms": 50.677,
+        "startup_ms": 38.104,
+        "switch_median_ms": 1.951,
+        "total_ms": 95.264
+      }
+    },
+    "sticky": {
+      "peak_kib": 79808,
+      "time_units": {
+        "first_frame_ms": 45.27,
+        "startup_ms": 33.422,
+        "switch_median_ms": 1.95,
+        "total_ms": 69.372
+      }
+    }
+  },
+  "parameters": {
+    "duration_seconds": 20.0,
+    "fps": 24,
+    "library_seed": 1,
+    "n": 5,
+    "seed": 7,
+    "size": 20000
+  },
+  "recorded_with": {
+    "calibration_ms": 25.459,
+    "python": "3.12.3"
+  },
+  "schema": "simvltanea.play-benchmark-budget/1"
+}

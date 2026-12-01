@@ -23,6 +23,7 @@ import hashlib
 import json
 import math
 import sys
+from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
 from typing import Any, Callable
@@ -166,6 +167,16 @@ def check_point(point: dict, view: dict) -> list[str]:
     elif kind == 'shared':
         if not all(rule['palette'] in tag['palette'] and rule['mood'] in tag['mood'] for tag in tags):
             problems.append(f"{label}: not every clip is {rule['palette']} and {rule['mood']}")
+    elif kind == 'canon':
+        clocking = record.get('clocking') or {}
+        cycle = Fraction(clocking.get('cycle_seconds', '0')) * FPS
+        if len(set(lengths)) != 1 or len(lengths) < 2:
+            problems.append(f'{label}: lengths {lengths} are not all the same')
+        elif (clocking.get('mode'), clocking.get('master_rate'), clocking.get('ratios'), clocking.get('phases')) != \
+                ('sync', '1', ['1'], 'even') or cycle != lengths[0]:
+            problems.append(f'{label}: the clocking is not a sync canon over one {lengths[0]}-frame cycle')
+        elif piece % lengths[0]:
+            problems.append(f'{label}: the piece ({piece} frames) is not a whole number of cycles')
     else:
         problems.append(f'{label}: unknown rule {kind}')
     return problems

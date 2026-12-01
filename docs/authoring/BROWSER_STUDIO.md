@@ -92,8 +92,10 @@ pixels wide or less, both rows move into one dock at the bottom; see
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
+| ◷ Clocking | G; Esc closes | Sets each panel's rate as a ratio of a master clock and where in its cycle it starts; see [Clocking](#clocking) |
+| Cycle display | D | Shows or hides where each panel's loop is in its cycle |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file, and opens the [starting points](STARTING_POINTS.md); see [Studio compositions](STUDIO_COMPOSITIONS.md) |
-| ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one WebM file (see [Export a video](#export-a-video)) |
+| ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one MP4 or WebM file (see [Export a video](#export-a-video)) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
 | Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
@@ -204,6 +206,8 @@ it pages with one fault each so every check is shown to fail when it should.
 | `&evolve=0` | Holds the loops instead of letting the field evolve |
 | `&vol=<0-100>` | Master level (default 70); written when the volume changes |
 | `&mute=1.3` | Panels muted on their own, numbered from 1; written when a panel is muted or unmuted |
+| `&listen=<1-100>` | How strongly the panels listen to each other; written when it is set |
+| `&clock=sync` / `&clock=free` | Clocking on; with `cr`, `cycle`, `ratios`, `phases` and `drift` (see [Clocking](#clocking)), each left out at its default |
 | `&name=<text>` | The composition's name; written when it is named in the Compositions dialog |
 
 The address is always a composition: [Studio compositions](STUDIO_COMPOSITIONS.md)
@@ -211,6 +215,46 @@ describes its canonical form, the matching file and links from older versions.
 
 See [continuous Studio playback](STUDIO_PLAYBACK.md#clip-presence-filters) for
 the current resident lifecycle, filter envelope, and device verification boundaries.
+
+## Clocking
+
+Every loop keeps its own clock. Clocking (#238, **◷** or **G**) makes the
+relationship between those clocks a control, with the same model as play states'
+[clocking](../architecture/PLAY_MODES.md#clocking-tempo-relationships-between-loops):
+
+| Setting | Meaning | Range | Default |
+| --- | --- | --- | --- |
+| Mode | Off: every loop plays at its own length, as without clocking. Sync: each panel plays at exactly master rate × ratio. Free: master rate × ratio × (1 + drift), so loops slide apart | off, sync, free | off |
+| Master rate | The rate of a panel whose ratio is 1 | 1/16 to 8 | 1 |
+| Master cycle | One master cycle, in seconds | 1/4 to 3600 | 4 |
+| Ratios | Cycles each panel completes per master cycle, panel by panel, like `1, 3/2, 2` | 1/16 to 8 each | 1 |
+| Phases | Where each panel starts in its cycle, like `0, 1/4`, or `even` (panel k of n at k/n) | 0 up to 1 each | 0 |
+| Drift | Free only: a small change of each panel's rate, like `0, 1/200` | -1/50 to 1/50 each | 0 |
+
+Lists repeat over the panels when they are shorter. Values are exact rationals with
+a denominator of at most 1000. A panel's cycle is master cycle × master rate seconds
+of its own clock, and its phase starts it that fraction of a cycle in. **Apply**
+checks everything the way a composition file is checked and says what is wrong,
+including a panel whose rate would leave 1/16 to 8, the range a browser plays.
+
+When the clocking is applied, and when a composition opens with one, every panel
+starts its clock at the same moment, once every panel shows a frame: each plays at
+its rate from its phase. A clip that comes into a panel later (a shuffle, a panel
+key, evolve) joins that panel's clock where it stands, at the panel's rate. A
+panel's clock wraps at the end of its clip, as its loop does. Sound plays at the
+same rate, with its pitch kept.
+
+**D** (or the switch in the dialog) shows the cycle display: one row per panel with
+a bar of where its clock is in its cycle, its ratio and the cycles completed, and in
+sync mode how long until every panel is back at its starting phase (play_clock's
+realignment interval). The display follows the clocks, computed exactly as
+`tools.media.clock_display` computes them for a play state; it does not read the
+video.
+
+The clocking is saved with the composition and carried by its link (`clock`, `cr`,
+`cycle`, `ratios`, `phases`, `drift`). The export plays each panel from its phase
+at its rate. The Studio does not offer play states' `seeded` phases and drift;
+every value is written out.
 
 ## Sound
 
@@ -233,7 +277,7 @@ runtime's per-loop pan and gain.
 ## Export a video
 
 The ⤓ button, or V, opens the export dialog. It renders the composition on
-screen, with its mixed sound, into one WebM file on this device. Nothing is
+screen, with its mixed sound, into one video file on this device. Nothing is
 uploaded and the page keeps playing while it works.
 
 | Setting | Choices |
@@ -244,9 +288,9 @@ uploaded and the page keeps playing while it works.
 
 A progress bar and a line of status follow the render: the sound first, then
 "Frame n of total (p%)", then the file. Cancel stops it. When it finishes, a
-**Save** link offers `simvltanea-<seed>-<width>x<height>-<seconds>s.webm` and
-its size. Closing the dialog does not stop an export; reopening it shows the
-progress again.
+**Save** link offers `simvltanea-<seed>-<width>x<height>-<seconds>s.mp4` (or
+`.webm`, see below) and its size. Closing the dialog does not stop an export;
+reopening it shows the progress again.
 
 The export renders the composition rather than recording the screen:
 
@@ -260,8 +304,8 @@ The export renders the composition rather than recording the screen:
   bleed and rounded corners as live playback (`rasterLayout`), so a layout
   file's presentation carries into the file. Built-in loops are drawn directly from their
   drawings at that time; the in-page recordings are not used. Frames are
-  encoded as VP8 (VP9 where VP8 is missing) with WebCodecs, with a key frame
-  every two seconds.
+  encoded with WebCodecs as H.264 for an MP4 file, or VP8 (VP9 where VP8 is
+  missing) for a WebM file, with a key frame every two seconds.
 - **Sound.** Each panel's own audio plays for exactly the plan's spans in an
   `OfflineAudioContext`, at about 1/√N per loop, panned by panel position in
   landscape and centred in portrait. Built-in loops schedule their generated
@@ -270,9 +314,32 @@ The export renders the composition rather than recording the screen:
   is already sounding in the first second. A panel muted with X stays silent, and each panel keeps its
   own level (J, K) and its clip's loudness match. The mix passes through the
   same master bus as live playback, at the volume slider's level. The result is
-  encoded as 48 kHz stereo Opus.
-- **File.** Both streams are written into a WebM file by `browser.export.js`,
-  with cues for seeking and no clock, random identifier or library version.
+  encoded as 48 kHz stereo AAC for an MP4 file, or Opus for a WebM file.
+- **File.** Both streams are written by `browser.export.js` itself, with no
+  library: an MP4 with its index (`moov`) before the media, so the file starts
+  playing before it has all arrived, and an edit list that trims the AAC
+  encoder's priming; or a WebM with cues for seeking. Neither holds a clock (an
+  MP4's creation and modification times are zero), random identifier or library
+  version.
+
+### Which file a browser writes
+
+When the dialog opens, and whenever the size changes, the export asks the
+browser's encoders (`VideoEncoder.isConfigSupported` and
+`AudioEncoder.isConfigSupported`) whether they take H.264 at the chosen size
+(Baseline profile, at the smallest level that holds it) and AAC-LC sound
+(`mp4a.40.2`). When both are taken it writes **MP4 (H.264 + AAC)**, which
+opens in QuickTime Player, Photos and iMovie on a Mac and in Photos on an
+iPhone. Otherwise it writes **WebM (VP8 or VP9 + Opus)**, which plays in
+Chrome, Edge, Firefox and VLC but not in QuickTime or Photos. Above the
+Export button, the dialog says which file it will write and, for WebM, which
+encoder is missing. The file name ends in `.mp4` or `.webm` to match.
+
+| Browser | Writes | Why |
+| --- | --- | --- |
+| Chrome or Edge on macOS or Windows | MP4 | They encode H.264 and AAC with the system's encoders. Expected; this repository's CI does not run them. |
+| Chrome or Chromium on Linux | WebM | It encodes H.264 but has no AAC encoder. Measured here with Chromium 158. |
+| Firefox, Safari, other browsers | Whatever their encoders report | The dialog names the file and, for WebM, the missing encoder. |
 
 The same composition and seed give the same file, byte for byte, in the same
 browser: nothing in the chain reads the clock or a random source, and every
@@ -285,23 +352,38 @@ the whole length. Calm mode and the flash guard also act only on live playback
 
 A browser that lacks a piece is told which, in one sentence, and the Export
 button stays disabled: `VideoEncoder`, `VideoFrame`, `AudioEncoder`,
-`AudioData`, `OfflineAudioContext`, a VP8 or VP9 encoder for the chosen size,
-or an Opus encoder. Current Chrome, Edge and Firefox can export. Loops so short
+`AudioData`, `OfflineAudioContext`, or, when MP4 cannot be written, a VP8 or
+VP9 encoder for the chosen size or an Opus encoder. Current Chrome, Edge and Firefox can export. Loops so short
 that the plan would need more than 1,024 spans per panel are refused with a
 request for a shorter length. `SimvltaneaStudio.exportComposition({seconds,
 width, height})` runs the same export from script and resolves to the blob,
-its name and its SHA-256.
+its name, its container (`mp4` or `webm`) and its SHA-256.
 
 `src/simvltanea/browser/test_browser_export.py` checks the pure helpers under
 Node (limits, seeded phases, plan sampling, cell framing with the live bleed
-and corners, panning, voices sounding at the starting phase, the summing ladder
-and the WebM writer's structure). A dropped layout file with rounded, bleeding
-cells also exports. It then exports headless at 160 × 90,
-90 × 160 and 640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus
-at the requested size, length and frame count, with audible sound. The same
-seed must give the same bytes in the same page and after a reload. The dialog
-must show progress and offer the file, Cancel must stop an export, and a
-browser without WebCodecs must be told so.
+and corners, panning, voices sounding at the starting phase, the summing ladder,
+the WebM writer's structure, and which container the encoders' answers choose).
+The MP4 writer's output from synthetic chunks is read back box by box: the
+index before the media, sample counts, durations and sizes, key frames, the
+interleaved chunks, the edit lists for priming and late starts, and the `avcC`
+and `esds` contents; its bytes are pinned by a digest.
+
+In headless Chromium, the WebM tests stub the probe to report no H.264 and no
+AAC, so they check the fallback wherever they run. A dropped layout file with
+rounded, bleeding cells also exports. They export at 160 × 90, 90 × 160 and
+640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus at the
+requested size, length and frame count, with audible sound. The same seed must
+give the same bytes in the same page and after a reload. The dialog must show
+progress, say it writes WebM and offer the file, Cancel must stop an export,
+and a browser without WebCodecs must be told so.
+
+The MP4 tests export the built-in loops and three of your own videos, and use
+the dialog. FFmpeg must read exactly one H.264 and one AAC stream of the
+requested size, frame count and length from the MP4, with audible sound, and
+decode it without errors (`ffmpeg -v error -i out.mp4 -f null -`). The same
+seed must give the same bytes. Chromium on Linux has no AAC encoder, so there
+the tests stand in one with the same WebCodecs surface, backed by FFmpeg; with
+a browser that has its own AAC encoder, they use it.
 
 ## Built-in loops
 
@@ -325,8 +407,10 @@ A deployment can put a public clip library beside the page:
 `library/manifest.json` (schema `simvltanea.public-demo/1`, written by
 `tools/media/build_public_demo.py`, see `PUBLIC_DEMO.md`) and
 `library/clips/<id>.mp4`. On load the page requests the manifest once. When it
-validates, its clips replace the built-in loops. When it is absent, unreadable,
-or invalid, the built-in loops play as before. `?gen=1` forces the built-in
+validates, its clips replace the built-in loops. When it is absent (HTTP 404),
+the built-in loops play as before and nothing is said. When it is unreachable,
+unreadable, or invalid, the built-in loops play and one notice says why; see
+[When things go wrong](#when-things-go-wrong). `?gen=1` forces the built-in
 loops without the request.
 
 The manifest validates only if every one of these holds:
@@ -347,7 +431,8 @@ clip then goes through the same checks as a dropped file:
 3. Its codec, a decoded frame, and its whole-frame duration are checked as
    for your own videos.
 
-A clip that fails is left out and its panel gets another. At most about 24
+A clip that fails is left out and its panel gets another, with one short
+notice. At most about 24
 checked clips stay in memory, so rerolls are quick. While the page is idle,
 it fetches the next shuffle's clips, unless the browser asks to save data. A
 reroll cancels fetches it no longer needs.
@@ -392,6 +477,39 @@ everything before it writes, and it refuses each of these:
 - a file in `clips/` that the manifest does not name;
 - a listed clip that is missing, or whose size or digest differs;
 - any other file in the library, including hidden files and symlinks.
+
+## When things go wrong
+
+Every failure a visitor can meet is said plainly and the page recovers. No
+panel is left black without a word.
+
+| What goes wrong | What the visitor sees |
+| --- | --- |
+| A library clip will not load (HTTP error, network failure) | It is skipped and another clip plays in its panel. A notice says so: "A clip could not be loaded (HTTP 404) and was skipped. Another plays in its place." |
+| A library clip arrives damaged (size or digest differs from the manifest) | The same, with "arrived damaged" and the reason |
+| This browser cannot play a library clip's codec | The clip is skipped. The notice names the codec and the fix, for example Safari or Chrome on a Mac for HEVC. When no library clip can play, the built-in loops play and the notice says why |
+| No clip can replace a skipped one | The composition plays with fewer panels and the notice says so |
+| A slow network | After 0.4 s of waiting, a line above the controls counts the panel clips that are ready and the megabytes received. After 2.5 s, the first composition starts with the clips that have arrived (the largest count its family offers, else strips), and the rest join when they arrive. The address keeps naming the whole roll. A shuffle or edit meanwhile wins |
+| The library is unreachable or its manifest is invalid | The built-in loops play, with one notice giving the reason. A library that is absent (404) stays silent |
+| One of your own videos uses a codec this browser cannot play | It is refused by name. The refusal names the codec and the fix: HEVC needs Safari or Chrome on a Mac, and anything else converts to an 8-bit H.264 MP4 (HandBrake, or `ffmpeg -c:v libx264 -pix_fmt yuv420p`) |
+| An insecure address (plain HTTP, not localhost) | The built-in loops play. One notice says the library and your own videos need HTTPS or localhost |
+| The layouts cannot load | Nothing can play, so a panel explains why and offers **Try again**, which reloads the page |
+| A browser without what the page needs | One plain explanation names what is missing and suggests a current Chrome, Edge, Firefox or Safari. Nothing starts behind it. JavaScript turned off shows the same kind of message |
+
+The browser check is `support.js`. It is written in plain ES5 and loads
+before every other script, so even a browser too old to read the rest of
+the page runs it. It needs a current JavaScript engine (`structuredClone`),
+`fetch` with `AbortController`, video playback, and `ResizeObserver` with
+`MutationObserver`. Sound, recording, and a secure context are optional. The
+page explains them where they matter.
+
+`src/simvltanea/browser/test_browser_studio_failures.py` simulates each
+failure against the staged Studio and its synthetic library in headless
+Chromium. It holds back clip requests to make a slow network, answers 404 or
+damaged bytes for a clip, refuses H.264 in `canPlayType`, fails or corrupts
+the manifest and the layouts, removes `structuredClone`, and marks the
+context insecure. It also checks the notices, the loading line, the early
+start, and the feature check as pure functions in Node.
 
 ## Privacy
 
@@ -515,8 +633,8 @@ gesture it presents that same plan as plan v2 `spatial_loops`, with
 
 ## Run it locally
 
-`stage_studio(output)` writes twelve flat files with relative URLs:
-`index.html`, `runtime.js`, `compiler.js`, `studio.js`, `layouts.json`,
+`stage_studio(output)` writes flat files with relative URLs, among them
+`index.html`, `support.js`, `runtime.js`, `compiler.js`, `studio.js`, `layouts.json`,
 `lab.html`, `lab_model.js`, `lab_engine.js`, `lab_ui.js`, `lab_audio.js`,
 `lab_compiler.js`, and `lab_layouts.js`. It
 refuses a directory that holds anything else, and staging twice yields
@@ -544,7 +662,8 @@ subpath in headless Chrome. It proves the following:
 - the first click turns sound on and M mutes;
 - a panel tap rerolls only that panel;
 - the picker and a drop replace the loops;
-- refusals (ProRes, over the cap, a duplicate) show a toast;
+- refusals (ProRes, over the cap, a duplicate) show a toast, and a codec
+  refusal says how to convert the file;
 - a chosen folder becomes your library, with thumbnails and durations, and
   plays with every play-mode control
   (`test_browser_studio_own_library.py`, which also covers remembering with and

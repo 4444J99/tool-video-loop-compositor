@@ -5,7 +5,7 @@
 writes ``manifest.json`` and ``clips/<id>.mp4``. This deploy helper copies both
 into one fresh directory, so the studio finds its library on the same origin::
 
-    <site>/index.html  runtime.js  compiler.js  studio.js  layouts.json
+    <site>/index.html  support.js  runtime.js  compiler.js  studio.js  layouts.json
     <site>/lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
     <site>/lab_compiler.js  lab_layouts.js
     <site>/library/manifest.json

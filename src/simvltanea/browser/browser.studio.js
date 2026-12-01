@@ -523,6 +523,77 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return {seed: seed >>> 0, family, panels, loops, style};
   }
 
+  // ---- When things go wrong: plain notices, loading progress and an early start ----------
+
+  /* What to do about a video this browser cannot play, by its sniffed codec label (null when the
+   * file was not recognised as video at all). */
+  const HEVC_ADVICE = 'HEVC needs a browser with HEVC decoding (for example Safari, or Chrome on a Mac); ' +
+    'an H.264 ("Most Compatible") export plays almost everywhere.';
+  function codecAdvice(label) {
+    if (label === 'HEVC') return HEVC_ADVICE;
+    if (!label) return 'It may be damaged or not a video; an H.264 MP4 plays in every browser.';
+    return 'Convert it to an 8-bit H.264 MP4 (for example with HandBrake, or ffmpeg -c:v libx264 -pix_fmt yuv420p), ' +
+      'which plays in every browser.';
+  }
+
+  /* A library clip that failed, as a plain category: it never arrived ('network'), it arrived but
+   * differs from the manifest ('damaged'), or this browser cannot decode its codec ('codec'). */
+  function clipFailure(error) {
+    if (error && error.kind) return {kind: error.kind, detail: error.detail || null, codec: error.codec || null};
+    if (error && error.name === 'TypeError') return {kind: 'network', detail: 'the network failed', codec: null};
+    return {kind: 'network', detail: String((error && error.message) || error || 'unknown error'), codec: null};
+  }
+
+  // One short notice for library clips that were skipped. `replaced` says whether others took their panels.
+  function clipFailureNotice(failures, replaced = true) {
+    const list = (failures || []).filter(Boolean);
+    if (!list.length) return '';
+    const n = list.length, first = list[0], one = n === 1;
+    const subject = one ? 'A clip' : `${n} clips`, was = one ? 'was' : 'were';
+    const tail = replaced ? (one ? ' Another plays in its place.' : ' Others play in their place.') :
+      ' Fewer panels play.';
+    if (first.kind === 'codec') {
+      const label = first.codec || 'its';
+      const advice = first.codec === 'HEVC' ? ' Safari, or Chrome on a Mac, plays HEVC.' :
+        ' An H.264 copy would play everywhere.';
+      return `${subject} ${was} skipped: this browser cannot play ${label} video.${advice}${tail}`;
+    }
+    if (first.kind === 'damaged') return `${subject} arrived damaged (${first.detail}) and ${was} skipped.${tail}`;
+    return `${subject} could not be loaded (${first.detail}) and ${was} skipped.${tail}`;
+  }
+
+  // The notice when no library clip can play at all, so the built-in loops take over.
+  function libraryFailureNotice(failure) {
+    if (failure && failure.kind === 'codec') {
+      const what = failure.codec ? `${failure.codec} video` : 'video';
+      const advice = failure.codec === 'HEVC' ? ' Safari, or Chrome on a Mac, plays them.' : '';
+      return `This browser cannot play the clip library's ${what}, so the built-in loops play instead.${advice}`;
+    }
+    const why = failure && failure.detail ? ` (${failure.detail})` : '';
+    return `The clip library could not be loaded${why}, so the built-in loops play instead.`;
+  }
+
+  const megabytes = bytes => (Math.max(0, bytes) / 1e6).toFixed(1);
+  /* The loading line for panel clips: how many are ready, and the bytes received when known. */
+  function loadingText({ready, total, received = 0, bytes = 0}) {
+    const clips = `${ready} of ${total} clip${total === 1 ? '' : 's'} ready`;
+    return bytes > 0 ? `Loading: ${clips} · ${megabytes(Math.min(received, bytes))} of ${megabytes(bytes)} MB` :
+      `Loading: ${clips}`;
+  }
+
+  /* On a slow network the first composition starts with the clips that have arrived: the largest
+   * count the requested family offers within them, else strips. The rest join when they arrive. */
+  function earlySelection(requested, readyLoops, families) {
+    if (!requested || !readyLoops.length || readyLoops.length >= requested.loops.length) return null;
+    for (const family of [requested.family, 'strips']) {
+      const fit = (families[family] || []).filter(count => count <= readyLoops.length);
+      if (!fit.length) continue;
+      const count = Math.max(...fit);
+      return {...requested, family, panels: count, loops: readyLoops.slice(0, count), retained: new Map()};
+    }
+    return null;
+  }
+
   // ---- Built-in loops: twelve generative pictures, each with its own voice --------------
 
   const TAU = Math.PI * 2;
@@ -793,7 +864,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
   // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
-  const COMPOSITION_VERSION = 1;
+  const COMPOSITION_VERSION = 2;
   const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
   /* What an omitted field means in a version 1 file, fixed when that version shipped (#186). These are
@@ -808,13 +879,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     tail: [.05, .5], gainDepth: [0, 1], lowpassDepth: [0, 1], brightnessDepth: [0, 1], saturationDepth: [0, 1], blurPx: [0, 2]})});
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
+  // Version 2 (#238) adds `clocking`; every other field means what it meant in version 1.
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction'];
+    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking'];
+  const COMPOSITION_V1_KEYS = COMPOSITION_KEYS.filter(key => key !== 'clocking');
   /* How strongly the panels listen to each other (browser.mix.js): 0, off, by default. The file
    * leaves the field out at 0, so every record made before it existed keeps its exact bytes and a
    * composition without interaction still opens in a Studio that predates it. */
   const mixApi = () => root.SimvltaneaMix ||
     (typeof module === 'object' && module.exports ? require('./browser.mix.js') : null);
+  /* Clocking (browser.clocking.js): the panels' rates and phases as ratios of a master clock. null, off,
+   * by default; the file leaves the field out then, so an unclocked composition reads as it always did. */
+  const clockingApi = () => root.SimvltaneaClocking ||
+    (typeof module === 'object' && module.exports ? require('./browser.clocking.js') : null);
   const MIX_PATTERN = /^([sa])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
 
   // A name is one line of at most 80 characters; control characters and runs of spaces become one space.
@@ -845,7 +922,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
       seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
       filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: [],
-      interaction: mixApi().INTERACTION_DEFAULT};
+      interaction: mixApi().INTERACTION_DEFAULT, clocking: null};
   }
   // The filter settings in their fixed key order, normalized into the presence bounds.
   function orderedSettings(settings) {
@@ -872,6 +949,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const panels = record.mix ? record.mix.split('.').length : MAX_PANELS;
     record.muted_panels = parseMuted(params.get('mute')).filter(panel => panel <= panels);
     record.interaction = mixApi().parseInteraction(params.get('listen'));
+    record.clocking = clockingApi().clockingFromSearch(search, record.mix ? panels : MAX_PANELS);
     return record;
   }
 
@@ -893,6 +971,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (record.volume !== DEFAULT_VOLUME) params.set('vol', String(record.volume));
     if (record.muted_panels.length) params.set('mute', record.muted_panels.join('.'));
     if (record.interaction !== mixApi().INTERACTION_DEFAULT) params.set('listen', String(record.interaction));
+    for (const [key, value] of clockingApi().clockingSearchEntries(record.clocking)) params.set(key, value);
     if (record.name) params.set('name', record.name);
     return params.toString();
   }
@@ -918,16 +997,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function normalizeComposition(input, options = {}) {
     return COMPOSITION_READERS[compositionVersion(input)](input, options);
   }
-  // Version 1 (#186): the first file version. Missing optional fields take COMPOSITION_V1_DEFAULTS; anything
-  // present must be exactly right, and unknown fields are refused.
-  function readCompositionV1(input, {seedOptional = false} = {}) {
+  /* The fields versions 1 and 2 share, read the version 1 way: missing optional fields take
+   * COMPOSITION_V1_DEFAULTS; anything present must be exactly right, and fields outside `keys` are refused.
+   * The result is a current (version 2) record, unclocked. */
+  function readCompositionFields(input, keys, {seedOptional = false} = {}) {
     const fail = compositionFailure;
-    const unknown = Object.keys(input).filter(key => !COMPOSITION_KEYS.includes(key)).sort();
+    const unknown = Object.keys(input).filter(key => !keys.includes(key)).sort();
     if (unknown.length) fail(`unknown field ${unknown.map(key => JSON.stringify(key).slice(0, 40)).join(', ')}`);
     const V1 = COMPOSITION_V1_DEFAULTS;
     const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
       builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
-      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction};
+      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction,
+      clocking: null};
     const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
@@ -1002,13 +1083,34 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     return record;
   }
+  // Version 1 (#186): the first file version. It has no clocking, so it reads as unclocked.
+  function readCompositionV1(input, options = {}) {
+    return readCompositionFields(input, COMPOSITION_V1_KEYS, options);
+  }
+  /* Version 2 (#238): version 1 and `clocking`. An omitted clocking, or one whose mode is off, is null.
+   * Clocking is checked against the composition's panel count when `mix` names it, else every count to 12. */
+  function readCompositionV2(input, options = {}) {
+    const record = readCompositionFields(input, COMPOSITION_KEYS, options);
+    // null, like an omitted clocking, is no clocking: an in-memory record carries it so.
+    if (Object.prototype.hasOwnProperty.call(input, 'clocking') && input.clocking !== null) {
+      try {
+        record.clocking = clockingApi().normalizeClocking(input.clocking,
+          record.mix ? record.mix.split('.').length : MAX_PANELS);
+      } catch (error) {
+        if (error instanceof clockingApi().ClockingError) compositionFailure(error.message);
+        throw error;
+      }
+    }
+    return record;
+  }
 
-  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1});
+  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1, 2: readCompositionV2});
 
   // The canonical file bytes: fixed key order, two-space indentation and a final newline.
   function compositionFile(input) {
     const record = normalizeComposition(input);
-    const keys = COMPOSITION_KEYS.filter(key => key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction);
+    const keys = COMPOSITION_KEYS.filter(key => (key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction) &&
+      (key !== 'clocking' || record.clocking !== null));
     return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {
@@ -1371,11 +1473,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ROLL_VERSION, rollCounts, parseRollVersion,
     libraryClips, chooseClips, rollLibrary, LIBRARY_CACHE, createFetchQueue,
     effectSettingsFromSearch, effectSettingsSearch,
+    codecAdvice, clipFailure, clipFailureNotice, libraryFailureNotice, loadingText, earlySelection,
     BUILTINS: BUILTINS.map(item => ({name: item.name, frames: item.frames})),
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.SimvltaneaStudio = api;
   if (typeof document === 'undefined' || !document.querySelector('#studio')) return;
+  // support.js has already explained a browser that lacks what the page needs; start nothing behind it.
+  if (root.SimvltaneaSupport && root.SimvltaneaSupport.ok === false) return;
 
   // ---- Page controller -----------------------------------------------------
 
@@ -1398,7 +1503,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     library: $('#library-open'), libraryDialog: $('#library'),
+    clockingOpen: $('#clocking-open'), clockingDialog: $('#clocking-settings'), cycles: $('#cycles'),
     safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
+    loading: $('#loading'), loadingText: $('#loading-text'), loadingFill: $('#loading-fill'),
+    trouble: $('#trouble'), troubleText: $('#trouble-text'), troubleRetry: $('#trouble-retry'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
@@ -1410,6 +1518,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let interaction = mixApi().parseInteraction(new URLSearchParams(search).get('listen'));
   const ducker = mixApi().createDucker();
   let lastDucking = [];
+  /* Clocking (browser.clocking.js): null, off, plays every loop at rate 1 from where its clip starts, as the
+   * Studio always has. With a clocking, each panel plays at its rate, and its clock starts `offset` seconds
+   * in when the clocks are set (the first frame every panel shows, and every change of the clocking). A clip
+   * that comes into a panel later joins that panel's clock where it stands. The link carries it. */
+  let clocking = clockingApi().clockingFromSearch(search);
+  let clockEpoch = null, clockToken = 0, cyclesShown = false, cyclesDrawnAt = -1;
+  const clockAligned = new WeakMap();
   /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
    * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
    * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
@@ -1439,14 +1554,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     })();
   });
 
-  const layout = {bundle: null, families: {}, own: null, loading: true};
+  const layout = {bundle: null, families: {}, own: null, loading: true, failure: null};
   // The loops on offer: the twelve built-ins until the visitor adds their own.
   const builtins = BUILTINS.map((item, index) => ({...item, index, ready: null, quantized: quantizeDuration(item.frames / FPS)}));
   const own = [];
   /* Library mode: library/manifest.json beside the page lists published clips, which replace the
    * built-ins. Only the clips a roll uses are fetched; a small LRU keeps recent ones for rerolls. */
   const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
-    requested: 0, next: null, prefetch: [], probe: null, local: null};
+    requested: 0, next: null, prefetch: [], probe: null, local: null,
+    // Why each skipped clip failed (by id), and the bytes expected and received for each fetch in flight.
+    failures: new Map(), expected: new Map(), received: new Map()};
   const digests = new WeakMap();
   const sound = {unlocked: false, muted: false, volume: parseVolume(new URLSearchParams(search).get('vol')) / 100, mixer: null};
   // The composition's name, carried in ?name so a shared link keeps it.
@@ -1511,6 +1628,56 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     toastTimer = setTimeout(() => ui.toast.classList.remove('on'), TOAST_MS);
   }
 
+  /* Loading line: while a launch waits for library clips, a small line above the controls counts the
+   * panel clips that are ready and the bytes received. It appears only once a wait outlasts
+   * LOADING_DELAY_MS, so a fast network never sees it. */
+  const LOADING_DELAY_MS = 400, LOADING_TICK_MS = 200;
+  const loading = {items: null, since: 0, timer: null};
+  function loadingState(items) {
+    let received = 0, bytes = 0;
+    for (const item of items) {
+      if (item.sha256) { received += item.size; bytes += item.size; continue; }
+      const expected = library.expected.get(item.name) ?? (item.clip.bytes || 0);
+      bytes += expected;
+      received += Math.min(library.received.get(item.name) || 0, expected);
+    }
+    return {ready: items.filter(item => item.sha256).length, total: items.length, received, bytes};
+  }
+  function renderLoading() {
+    const items = loading.items;
+    const show = Boolean(items) && performance.now() - loading.since >= LOADING_DELAY_MS;
+    if (show) {
+      const state = loadingState(items);
+      ui.loadingText.textContent = loadingText(state);
+      ui.loadingFill.style.width = `${state.bytes ? Math.round(100 * Math.min(state.received, state.bytes) / state.bytes) : 0}%`;
+    }
+    if (ui.loading.hidden === show) ui.loading.hidden = !show;
+    studio.classList.toggle('loading-shown', show);
+  }
+  function startLoading(items) {
+    loading.items = items;
+    loading.since = performance.now();
+    clearInterval(loading.timer);
+    loading.timer = setInterval(renderLoading, LOADING_TICK_MS);
+    renderLoading();
+  }
+  // Stops the line for these items (or for any, without an argument); a newer wait keeps its own.
+  function stopLoading(items = null) {
+    if (items && loading.items !== items) return;
+    loading.items = null;
+    clearInterval(loading.timer); loading.timer = null;
+    renderLoading();
+  }
+
+  /* A failure that leaves nothing to play: one plain explanation with a way to try again. */
+  function showTrouble(text, retry = true) {
+    ui.troubleText.textContent = text;
+    ui.troubleRetry.hidden = !retry;
+    ui.trouble.hidden = false;
+    if (retry) ui.troubleRetry.focus();
+  }
+  ui.troubleRetry.addEventListener('click', () => root.location.reload());
+
   /* A change the visitor makes that shows no toast (play, pause, shuffle, panels, layout, hold, filters, sound,
    * loop direction, a panel's clip) is said politely through a visually hidden status. The region is emptied
    * first, so the same words said twice are heard twice; a toast in the same moment speaks instead. */
@@ -1530,7 +1697,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const active = document.activeElement;
       const focused = active && active !== document.body && (ui.bar.contains(active) || ui.corner.contains(active));
       const exporting = document.querySelector('#export-settings')?.open;
-      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !exporting && !hold && ui.welcome.hidden) studio.classList.add('idle');
+      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !ui.clockingDialog.open &&
+        !exporting && !hold && ui.welcome.hidden) studio.classList.add('idle');
     }, IDLE_MS);
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
@@ -1990,7 +2158,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   /* Compile layout/export metadata, then reconcile residents in place. The live
    * session owns native loops; editing metadata never restarts its global clock. */
-  async function launch({atLoopBoundary = false, shareMix, repair = null} = {}) {
+  // How long the first composition waits for every panel clip before starting with those that arrived.
+  const EARLY_START_MS = 2500;
+  const EARLY = Symbol('early');
+  async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false} = {}) {
     // A playback-only relaunch (resume, an evolve replacement) that lands while an
     // earlier launch still owns the retry budget inherits it; edits clear it.
     if (repair) loopRepair = repair; else repair = loopRepair;
@@ -1998,6 +2169,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (bounded !== selection) { selection = bounded; renderControls(); }
     const token = ++launches, r = runtime(), requested = selection, sourcePool = pool();
     const items = selectedItems(requested, sourcePool);
+    // A roll whose clips are all here needs no loading line; a provisional start keeps the full roll's.
+    // An automatic relaunch during a provisional start (evolve) leaves the full roll's line up.
+    if (itemsReady(items) && !provisional && !(earlyWait && earlyWait.edits === userEdits)) stopLoading();
     const ownsIntent = () => token === launches && selection === requested && pool() === sourcePool;
     let published = false, attempted = false, settledCohort = null;
     const ownsCohort = value => value && r.revision === value.revision && r.plan === value.plan &&
@@ -2054,7 +2228,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         if (!ownsIntent()) return false;
         if (itemsReady(items)) return launch({atLoopBoundary, shareMix, repair});
       } else if (usingLibrary() && items.length) {
-        const ok = await loadClips(items);
+        const pending = loadClips(items);
+        startLoading(items);
+        pending.then(() => stopLoading(items));
+        let ok = !session && items.length > 1 ?
+          await Promise.race([pending, new Promise(resolve => setTimeout(resolve, EARLY_START_MS, EARLY))]) :
+          await pending;
+        if (ok === EARLY) {
+          if (token !== launches) return false;
+          if (pool() !== sourcePool) { finish(); return false; }
+          const early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
+          if (!early) ok = await pending;
+          else return startEarly(requested, early, pending, sourcePool);
+        }
         if (token !== launches) return false;
         // A local import can change pools while this library fetch is pending.
         // Its completed batch owns the next launch, never the partial pool.
@@ -2113,13 +2299,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection = acceptedSelection;
       if (pendingRollVersion) { rollVersion = pendingRollVersion; pendingRollVersion = null; }
       promoteAudioPlan(); refreshVoiceClock();
-      if (shareMix !== undefined || changed || reordered)
+      if (!provisional && (shareMix !== undefined || changed || reordered))
         writeUrl(shareMix || changed || reordered ? formatMix(selection.family, selection.loops) : null);
       session.mix = new URLSearchParams(root.location.search).get('mix');
       published = true;
       renderControls();
       if (r.ready) studio.dataset.phase = 'playing';
-      if (usingLibrary()) prefetchNext();
+      if (usingLibrary() && !provisional) prefetchNext();
       // Remember which retained entries are readiness deferrals (transient), as
       // opposed to a decode or playback failure (not retried): the next edit
       // replaces the former in its own launch. A resident from another source
@@ -2141,6 +2327,28 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       finish();
     }
   }
+  /* Slow network, first composition: play the clips that have arrived now, provisionally (the address
+   * keeps naming the whole roll), and bring in the full roll once the rest arrive. Anything the visitor
+   * does meanwhile (shuffle, panel count, family, their own files) owns the field instead. */
+  let earlyWait = null;
+  async function startEarly(requested, early, pending, sourcePool) {
+    const editsBefore = userEdits, wait = earlyWait = {edits: editsBefore};
+    selection = early;
+    renderControls();
+    await launch({provisional: true});
+    const ok = await pending;
+    if (earlyWait === wait) earlyWait = null;
+    const current = selection;
+    const untouched = current && pool() === sourcePool && usingLibrary() && current.seed === requested.seed &&
+      current.family === early.family && current.loops.length === early.loops.length;
+    if (!untouched || userEdits !== editsBefore) return false;
+    selection = {...requested, retained: new Map()};
+    renderControls();
+    if (ok) return launch();
+    repairSelection();
+    return false;
+  }
+
   // The toggle's own handoff can be deferred when the incoming clip never
   // presented fresh frames in time (a starved page). The studio then describes
   // the exact mixed field, which is correct, but nothing would revisit it.
@@ -2239,7 +2447,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // A shuffle (no seed given) is a fresh draw and therefore a current roll; an explicit seed replays
   // under the version its link named.
+  // Counts the visitor's edits (shuffles, panel and family changes), so a provisional start knows it was overtaken.
+  let userEdits = 0;
   function roll(seed) {
+    userEdits += 1;
     const fresh = seed === undefined, version = fresh ? ROLL_VERSION : rollVersion;
     if (fresh) seed = nextSeed();
     let rolled = rollFor(seed, version);
@@ -2258,6 +2469,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     launch({shareMix: manualPopulation});
   }
   function edited() {
+    userEdits += 1;
     clearTimeout(repairTimer); repairTimer = null; loopRepair = null;
     // The edit's own launch replaces a readiness-deferred panel that keeps its slot.
     dropDeferredRetention();
@@ -2535,14 +2747,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const type = blobType(name, declared, sniff);
     const described = sniff.codec ? `${type}, ${sniff.codec.label}${sniff.codec.string &&
       sniff.codec.string !== sniff.codec.label ? ` ${sniff.codec.string}` : ''}` : type;
-    const cannot = `This browser cannot play ${name} (${described}).` +
-      (sniff.codec && sniff.codec.label === 'HEVC' ? ' HEVC needs a browser with HEVC decoding (for example ' +
-        'Safari, or Chrome on a Mac); an H.264 ("Most Compatible") export plays almost everywhere.' : '');
+    const cannot = `This browser cannot play ${name} (${described}). ${codecAdvice(sniff.codec ? sniff.codec.label : null)}`;
+    const codec = sniff.codec ? sniff.codec.label : null;
     const {decisive, queries} = playbackQueries(type, sniff);
     const answers = queries.map(query => probe.canPlayType(query));
-    if (decisive ? answers[0] === '' : answers.every(answer => answer === '')) return {refusal: cannot};
+    if (decisive ? answers[0] === '' : answers.every(answer => answer === '')) return {refusal: cannot, codec};
     const facts = publishedFacts || await metadata(file, type);
-    if (!facts) return {refusal: cannot};
+    if (!facts) return {refusal: cannot, codec};
     let quantized = null;
     try { quantized = quantizeDuration(facts.duration, FPS); } catch (_) { /* shorter than one frame */ }
     if (!quantized || quantized.frames < MIN_FRAMES) {
@@ -2729,27 +2940,57 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const requestUrl = new URL(`library/${asset.file}`, document.baseURI).href;
     const recordAbort = () => live.record('asset-request-aborted', null, {url: requestUrl});
     if (live.proof) controller.signal.addEventListener('abort', recordAbort, {once: true});
+    const failure = (kind, detail, codec = null) => Object.assign(new Error(detail), {kind, detail, codec});
     let buffer;
+    library.expected.set(item.name, asset.bytes);
+    library.received.set(item.name, 0);
     try {
-      const response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'});
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      buffer = await response.arrayBuffer();
+      let response;
+      try { response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'}); } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw failure('network', 'the network failed');
+      }
+      if (!response.ok) throw failure('network', `HTTP ${response.status}`);
+      buffer = await readCounted(response, item.name);
     } finally {
       if (live.proof) controller.signal.removeEventListener('abort', recordAbort);
+      library.expected.delete(item.name);
+      library.received.delete(item.name);
     }
-    if (buffer.byteLength !== asset.bytes) throw new Error('size differs from the manifest');
+    if (buffer.byteLength !== asset.bytes) throw failure('damaged', 'its size differs from the library\'s list');
     const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer));
-    if (!sha256.startsWith(asset.id)) throw new Error('digest differs from the manifest');
+    if (!sha256.startsWith(asset.id)) throw failure('damaged', 'its contents differ from the library\'s list');
     const file = new Blob([buffer], {type: 'video/mp4'});
     if (!library.probe) library.probe = document.createElement('video');
     const checked = await inspect(file, buffer, `${item.name}.mp4`, 'video/mp4', library.probe,
       {width: asset.width, height: asset.height, duration: asset.duration_seconds});
-    if (checked.refusal) throw new Error('not playable');
+    if (checked.refusal) throw failure('codec', 'not playable here', checked.codec);
     if (controller.signal.aborted) return false;
     Object.assign(item, {file, type: checked.type, suffix: 'mp4', size: buffer.byteLength, sha256,
       audioStream: audioStream(buffer), asset, ...checked.facts, quantized: checked.quantized});
     remember(item);
     return true;
+  }
+  /* The response body, read in chunks so the loading line can count bytes as they arrive. */
+  async function readCounted(response, name) {
+    if (!response.body || typeof response.body.getReader !== 'function') return response.arrayBuffer();
+    const reader = response.body.getReader(), chunks = [];
+    let received = 0;
+    for (;;) {
+      let step;
+      try { step = await reader.read(); } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw Object.assign(new Error('the network failed'), {kind: 'network', detail: 'the network failed'});
+      }
+      if (step.done) break;
+      chunks.push(step.value);
+      received += step.value.byteLength;
+      if (library.received.has(name)) library.received.set(name, received);
+    }
+    const bytes = new Uint8Array(received);
+    let at = 0;
+    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+    return bytes.buffer;
   }
   function loadClip(item, priority = 'panel') {
     if (item.sha256) { remember(item); return Promise.resolve(true); }
@@ -2769,8 +3010,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         library.failedAssets.add(asset.id);
         return fetchAsset(item, item.clip, controller);
       }
-    }, priority).catch(() => {
-      if (!controller.signal.aborted) library.broken.add(item.index);
+    }, priority).catch(error => {
+      if (!controller.signal.aborted) {
+        library.broken.add(item.index);
+        library.failures.set(item.name, clipFailure(error));
+      }
       return false;
     }).finally(() => { if (library.inflight.get(item.name) === job) library.inflight.delete(item.name); });
     library.inflight.set(item.name, job);
@@ -2784,23 +3028,30 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   // A clip that failed is left out from now on: its panels get other clips, or the built-ins return.
+  // Either way one short notice says what was skipped and why.
   function repairSelection() {
     if (!selection || !usingLibrary()) return;
     const bad = selection.loops.filter(index => library.broken.has(index));
     if (!bad.length) { launch({fade: false}); return; }
+    const failures = bad.map(index => library.failures.get(library.items[index].name)).filter(Boolean);
     const counts = familyCounts()[selection.family].filter(count => count <= available());
-    if (!counts.length || available() < 1) { fallbackToGenerated(); return; }
+    if (!counts.length || available() < 1) { fallbackToGenerated(failures[0]); return; }
     let kept = selection.loops.map((index, slot) => ({index, retained: selection.retained?.get(slot)}))
       .filter(({index}) => !library.broken.has(index));
     const count = counts.includes(selection.loops.length) ? selection.loops.length : nearestCount(counts, selection.loops.length);
     if (kept.length > count) kept = kept.slice(0, count);
     const loops = kept.map(({index}) => index);
+    const wanted = selection.loops.length;
     selection = {...selection, loops: loops.concat(moreLoops(loops, count - loops.length, selection.family)),
       retained: new Map(kept.flatMap(({retained}, slot) => retained ? [[slot, retained]] : []))};
+    if (failures.length) toast(clipFailureNotice(failures, selection.loops.length >= wanted));
     edited();
   }
 
-  function fallbackToGenerated() {
+  function fallbackToGenerated(failure = null) {
+    stopLoading();
+    // A folder of your own clips says why in Your library; the published library says why here.
+    if (!library.local) toast(libraryFailureNotice(failure));
     for (const job of library.inflight.values()) job.controller.abort();
     library.active = false;
     if (library.local) {
@@ -3293,6 +3544,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   function ecologyTick(time, dt) {
     renderPanelMarks();
+    tickClocks(time);
     if (!live.ready || !selection) return;
     const published = usingLibrary(), automaticSources = published || own.length > 0;
     residents.length = 0; currentLogicalIds.clear();
@@ -3461,6 +3713,175 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     renderInteraction();
   }
   $('#fx-reset').addEventListener('click', () => applyFilterSettings(root.SimvltaneaPresence.DEFAULT_SETTINGS));
+
+  // ---- Clocking: each panel's rate as a ratio of a master, its phase, and a display of the cycles ----
+
+  const CLOCK_PARAMS = ['clock', 'cr', 'cycle', 'ratios', 'phases', 'drift'];
+  // The clocks of the panels now on screen, in panel order, or null when clocking is off.
+  function currentClocks() {
+    return clocking && selection ? clockingApi().resolveClocks(clocking, selection.loops.length) : null;
+  }
+  const rationalNumber = value => { const [num, den = '1'] = String(value).split('/'); return Number(num) / Number(den); };
+  const clockSeconds = () => (clockEpoch === null ? 0 : Math.max(0, live.clock.simTime - clockEpoch));
+  /* Bring every panel onto its clock. A deck is set once per clock (its rate, and its position on the
+   * panel's clock: offset + elapsed * rate, wrapped at the clip's end); a new clocking starts a new clock
+   * for every panel at once, so their phases stand exactly as written. Off returns every deck to rate 1. */
+  function tickClocks(time) {
+    const clocks = currentClocks();
+    if (!clocks) {
+      if (clockEpoch !== null) {
+        clockEpoch = null; clockToken++;
+        for (const node of live.nodes.values()) for (const deck of node.decks) {
+          deck.media.defaultPlaybackRate = 1; deck.media.playbackRate = 1;
+          const voice = liveVoices.get(deck);
+          if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds,
+            offset: live.clock.simTime - deck.media.currentTime});
+        }
+      }
+      renderCycles(time);
+      return;
+    }
+    if (clockEpoch === null) {
+      // The clock starts once every panel shows a frame, so panels that loaded at different moments still
+      // start together.
+      if (!live.ready || !live.nodes.size || [...live.nodes.values()].some(node => !node.active || node.active.media.readyState < 1)) {
+        renderCycles(time); return;
+      }
+      clockEpoch = live.clock.simTime; clockToken++;
+    }
+    const elapsed = clockSeconds();
+    for (const node of live.nodes.values()) {
+      const index = Number(String(node.id).replace('loop-', '')) - 1, clock = clocks[index], deck = node.active;
+      if (!clock || !deck || !deck.media || !deck.url) continue;
+      const mark = clockAligned.get(deck);
+      if (mark && mark.token === clockToken && mark.url === deck.url) continue;
+      const media = deck.media, duration = media.duration;
+      if (media.readyState < 1 || !Number.isFinite(duration) || duration <= 0) continue;
+      const rate = rationalNumber(clock.rate), local = rationalNumber(clock.offset) + elapsed * rate;
+      media.defaultPlaybackRate = rate; media.playbackRate = rate;
+      media.currentTime = ((local % duration) + duration) % duration;
+      clockAligned.set(deck, {token: clockToken, url: deck.url});
+      // A built-in loop's voice follows its picture: its period shrinks with the rate.
+      const voice = liveVoices.get(deck);
+      if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds / rate,
+        offset: live.clock.simTime - media.currentTime / rate});
+    }
+    renderCycles(time);
+  }
+  function clockingSnapshot() {
+    const clocks = currentClocks();
+    return {record: clocking, shown: cyclesShown, epoch: clockEpoch, seconds: clocks ? clockSeconds() : null,
+      clocks, rates: [...live.nodes.values()].map(node => (node.active ? node.active.media.playbackRate : null))};
+  }
+  // The address follows the clocking, so a link always reproduces it.
+  function writeClockingUrl() {
+    if (!root.history || !history.replaceState) return;
+    const params = new URLSearchParams(root.location.search);
+    for (const key of CLOCK_PARAMS) params.delete(key);
+    for (const [key, value] of clockingApi().clockingSearchEntries(clocking)) params.set(key, value);
+    const query = params.toString();
+    history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
+  }
+  function setClocking(record) {
+    clocking = record;
+    // A new clocking starts a new clock for every panel; off returns every deck to rate 1 at once.
+    if (clocking) { clockEpoch = null; clockToken++; } else tickClocks(live.clock.simTime);
+    writeClockingUrl(); renderClockingSettings();
+    toast(clocking ? `Clocking ${clocking.mode}.` : 'Clocking off.');
+  }
+
+  /* The cycle display: one row per panel with a bar of where its clock is in its cycle, the cycles it has
+   * completed and its ratio; in sync mode, how long until every loop is back at its starting phase. */
+  const cyclesList = $('#cycles-list'), cyclesHead = $('#cycles-head');
+  function setCyclesShown(on) {
+    cyclesShown = Boolean(on);
+    ui.cycles.hidden = !cyclesShown;
+    const box = $('#clk-show');
+    if (box) box.checked = cyclesShown;
+    cyclesDrawnAt = -1;
+    renderCycles(live.clock.simTime);
+    toast(cyclesShown ? 'Cycle display on.' : 'Cycle display off.');
+  }
+  function renderCycles(time) {
+    if (!cyclesShown) return;
+    if (cyclesDrawnAt >= 0 && Math.abs(time - cyclesDrawnAt) < 0.1) return;
+    cyclesDrawnAt = time;
+    const clocks = currentClocks();
+    if (!clocks) {
+      cyclesHead.textContent = 'Clocking off: each loop plays at its own length. Press G to set the clocks.';
+      cyclesList.replaceChildren();
+      return;
+    }
+    const API = clockingApi(), length = API.cycleLocal(clocking);
+    const realign = clocking.mode === 'sync' ? API.realignmentSeconds(clocks.map(clock => clock.rate), length) : null;
+    const seconds = rationalNumber;
+    cyclesHead.textContent = `${clocking.mode === 'sync' ? 'Sync' : 'Free'}: master cycle ${seconds(clocking.cycle_seconds)} s` +
+      (realign ? `; every loop is back at its start every ${Number(seconds(realign).toFixed(3))} s` : '; free clocks need not meet again') +
+      (clockEpoch === null ? '; waiting for every panel' : '');
+    const positions = API.displayPositions(clocks, length, clockSeconds());
+    const rows = cyclesList.children;
+    while (rows.length > positions.length) rows[rows.length - 1].remove();
+    positions.forEach((position, index) => {
+      let row = rows[index];
+      if (!row) {
+        row = document.createElement('li');
+        row.innerHTML = '<span class="cyc-name"></span><span class="cyc-bar"><span class="cyc-fill"></span></span><span class="cyc-text"></span>';
+        cyclesList.append(row);
+      }
+      row.querySelector('.cyc-name').textContent = `${index + 1}`;
+      row.querySelector('.cyc-fill').style.width = `${(position.phase * 100).toFixed(1)}%`;
+      row.querySelector('.cyc-text').textContent = `×${clocks[index].ratio}` +
+        (clocks[index].drift !== '0' ? ` (${clocks[index].drift} drift)` : '') + ` · cycle ${position.cycle}`;
+      row.setAttribute('aria-label', `Panel ${index + 1}: ${Math.floor(position.phase * 100)}% through cycle ${position.cycle}, ratio ${clocks[index].ratio}`);
+    });
+  }
+
+  // The settings dialog: what a person types is checked exactly as a composition file's clocking is.
+  const clk = {mode: $('#clk-mode'), master: $('#clk-master'), cycle: $('#clk-cycle'), ratios: $('#clk-ratios'),
+    phases: $('#clk-phases'), drift: $('#clk-drift'), driftRow: $('#clk-drift-row'), status: $('#clk-status'),
+    apply: $('#clk-apply'), off: $('#clk-off'), show: $('#clk-show'), close: $('#clk-close')};
+  function renderClockingSettings() {
+    const value = clocking || {...clockingApi().DEFAULTS, mode: 'sync'};
+    clk.mode.value = clocking ? clocking.mode : 'off';
+    clk.master.value = value.master_rate; clk.cycle.value = value.cycle_seconds;
+    clk.ratios.value = value.ratios.join(', ');
+    clk.phases.value = value.phases === 'even' ? 'even' : value.phases.join(', ');
+    clk.drift.value = value.drift.join(', ');
+    clk.driftRow.hidden = clk.mode.value !== 'free';
+    clk.show.checked = cyclesShown;
+  }
+  function readClockingSettings() {
+    const API = clockingApi(), mode = clk.mode.value;
+    if (mode === 'off') return null;
+    const list = (input, key) => {
+      const value = API.parseListText(input.value, key);
+      if (value === null) throw new API.ClockingError(`the clocking setting ${key} is out of range`);
+      return value;
+    };
+    const input = {mode, master_rate: clk.master.value.trim(), cycle_seconds: clk.cycle.value.trim(),
+      ratios: list(clk.ratios, 'ratios'), phases: list(clk.phases, 'phases')};
+    if (mode === 'free') input.drift = list(clk.drift, 'drift');
+    return API.normalizeClocking(input);
+  }
+  clk.mode.addEventListener('change', () => { clk.driftRow.hidden = clk.mode.value !== 'free'; clk.status.textContent = ''; });
+  clk.apply.addEventListener('click', () => {
+    let record;
+    try { record = readClockingSettings(); } catch (error) {
+      clk.status.textContent = `Not applied: ${error.message}.`; return;
+    }
+    setClocking(record);
+    clk.status.textContent = record ? 'Applied. Every panel starts its clock now.' : 'Clocking is off.';
+  });
+  clk.off.addEventListener('click', () => { setClocking(null); clk.status.textContent = 'Clocking is off.'; });
+  clk.show.addEventListener('change', () => setCyclesShown(clk.show.checked));
+  clk.close.addEventListener('click', () => ui.clockingDialog.close());
+  ui.clockingOpen.addEventListener('click', () => {
+    setAbout(false); renderClockingSettings(); clk.status.textContent = '';
+    ui.clockingDialog.showModal(); ui.clockingOpen.setAttribute('aria-expanded', 'true'); wake();
+  });
+  ui.clockingDialog.addEventListener('close', () => {
+    ui.clockingOpen.setAttribute('aria-expanded', 'false'); ui.clockingOpen.focus(); wake();
+  });
   $('#fx-close').addEventListener('click', () => ui.filterDialog.close());
   ui.filterTune.addEventListener('click', () => {
     if (!filtersAvailable()) return;
@@ -3589,12 +4010,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'pointerdown' && event.pointerType && event.pointerType !== 'mouse') return;
     if (event.type === 'pointerup' && (!event.pointerType || event.pointerType === 'mouse')) return;
     if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune, ' +
-      '#compositions, #compositions-open, #library, #library-open')) return;
+      '#compositions, #compositions-open, #library, #library-open, #clocking-settings, #clocking-open, #cycles')) return;
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
       event.key === 'Shift' || event.key === 'Escape')) return;
     if (event.type === 'keydown' && (event.key === 'm' || event.key === 'M')) return;  // M itself turns sound on
     if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
-      event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O')) return;  // help, panel mute, compositions and your library stay silent
+      event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O' || event.key === 'g' || event.key === 'G' ||
+      event.key === 'd' || event.key === 'D')) return;  // help, panel mute, compositions, your library and clocking stay silent
     if (unlock()) announce('Sound on.');
     if ((event.type === 'pointerdown' || event.type === 'pointerup') && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
@@ -3630,7 +4052,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * is compiled for the export's length from the composition and its seed: the seed sets each loop's
    * phase and the strips' slice windows, so the same composition and seed give the same cut. */
   const Export = root.SimvltaneaExport;
-  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', file: null, controller: null, url: null};
+  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', format: '', container: null, file: null, controller: null, url: null,
+    safety: null};
   async function builtinDigest(item) {
     if (!item.exportSha) item.exportSha = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`simvltanea-builtin:${item.name}`)));
     return item.exportSha;
@@ -3657,7 +4080,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       }
     };
   }
-  async function exportComposition({seconds, width, height, onProgress = () => {}, signal = null} = {}) {
+  /* The file is held to the same flash limit as the screen, calm mode's when calm mode is on
+   * (browser.safety.js). `limitFlashes: false` is a switch for tests only: it shows that the same
+   * composition flashes in a file written without the limit. */
+  async function exportComposition({seconds, width, height, onProgress = () => {}, signal = null, limitFlashes = true} = {}) {
     const request = Export.exportRequest({seconds, width, height});
     // The composition as it is now: an evolving field may move on while the export renders.
     const sel = selection;
@@ -3674,9 +4100,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const entry = arrangement(sel);
     const named = new Set(entry.layouts.portrait.cells.map(cell => cell.loop));
     const layouts = named.size === ids.length && ids.every(id => named.has(id)) ? entry.layouts : C.bindLayouts(entry.layouts, ids);
-    const offsets = Export.exportOffsets(seed, items.map(item => item.quantized.frames));
+    // Clocked, every panel starts its clock at its phase and runs at its rate, as on screen; unclocked, the
+    // export's own seeded offsets spread the loops.
+    const clocks = clocking ? clockingApi().resolveClocks(clocking, items.length) : null;
+    const offsets = clocks ? clocks.map(clock => clock.offset) : Export.exportOffsets(seed, items.map(item => item.quantized.frames));
     const input = {sources: sourcesIn, frames: request.frames, fps: FPS, seed, layouts,
-      loops: sourcesIn.map((source, index) => ({id: ids[index], source: source.id, offset: offsets[index]}))};
+      loops: sourcesIn.map((source, index) => ({id: ids[index], source: source.id, offset: offsets[index],
+        ...(clocks ? {rate: clocks[index].rate} : {})}))};
     if (entry.slice) input.slice = entry.slice;
     let plan;
     try { plan = C.compile(input); }
@@ -3700,13 +4130,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         segments: Export.trackSegments(plan, track), muted: mutedPanels.has(index)})), interaction, request.seconds);
       mix.automationHz = mixApi().ENVELOPE_HZ;
     }
-    const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal});
+    const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal, calm, limitFlashes});
     const sha256 = hex(await crypto.subtle.digest('SHA-256', await result.blob.arrayBuffer()));
     return {...result, sha256, seed, plan: {state_sha256: plan.state_sha256, frames: plan.frames}};
   }
 
   const exportUi = {dialog: $('#export-settings'), seconds: $('#export-seconds'), shape: $('#export-shape'), size: $('#export-size'),
-    seed: $('#export-seed'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
+    seed: $('#export-seed'), format: $('#export-format'), progress: $('#export-progress'), status: $('#export-status'),
+    flashes: $('#export-flashes'), start: $('#export-start'),
     cancel: $('#export-cancel'), save: $('#export-save'), close: $('#export-close')};
   const exportRequestFromDialog = () => ({seconds: Number(exportUi.seconds.value),
     ...Export.sizeFor(exportUi.shape.value, Number(exportUi.size.value))});
@@ -3717,6 +4148,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     exportUi.progress.hidden = !running && exportState.phase !== 'done';
     exportUi.progress.value = exportState.total ? exportState.done / exportState.total : 0;
     exportUi.status.textContent = exportState.message;
+    if (exportUi.flashes) {
+      exportUi.flashes.textContent = exportState.safety ? Export.flashSummaryLine(exportState.safety) : '';
+      exportUi.flashes.hidden = !exportState.safety;
+    }
+    if (exportUi.format) exportUi.format.textContent = exportState.format;
     exportUi.save.hidden = !exportState.file;
     if (exportState.file) { exportUi.save.href = exportState.url; exportUi.save.download = exportState.file.name;
       exportUi.save.textContent = `Save ${exportState.file.name} (${formatMiB(exportState.file.blob.size)})`; }
@@ -3737,10 +4173,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   async function checkExportSupport() {
     let request;
     try { request = Export.exportRequest(exportRequestFromDialog()); }
-    catch (error) { exportState.message = error.message; exportUi.start.disabled = true; renderExport(); return false; }
+    catch (error) { Object.assign(exportState, {message: error.message, format: '', container: null}); exportUi.start.disabled = true; renderExport(); return false; }
     const support = await Export.exportSupport(request.width, request.height);
     if (exportState.running) return support.ok;
-    exportState.message = support.ok ? '' : support.message;
+    // Which file this browser writes at this size, and why, stays in view next to the Export button.
+    Object.assign(exportState, {message: support.ok ? '' : support.message, format: support.ok ? support.note : '',
+      container: support.ok ? support.container : null});
     renderExport();
     exportUi.start.disabled = !support.ok;
     return support.ok;
@@ -3749,7 +4187,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (exportState.running) return;
     clearExportFile();
     const controller = new AbortController();
-    Object.assign(exportState, {running: true, phase: 'sound', done: 0, total: 0, message: 'Rendering the sound…', controller});
+    Object.assign(exportState, {running: true, phase: 'sound', done: 0, total: 0, message: 'Rendering the sound…', controller,
+      safety: null});
     renderExport();
     try {
       const request = exportRequestFromDialog();
@@ -3758,7 +4197,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           phase === 'file' ? 'Writing the file…' : `Frame ${done} of ${total} (${Math.floor(100 * done / total)}%)`});
         renderExport();
       }});
-      exportState.file = result; exportState.url = URL.createObjectURL(result.blob);
+      exportState.file = result; exportState.url = URL.createObjectURL(result.blob); exportState.safety = result.safety;
       Object.assign(exportState, {phase: 'done', message: `Done: ${request.seconds} seconds at ${request.width} × ${request.height}.`});
     } catch (error) {
       const cancelled = error && error.name === 'AbortError';
@@ -3906,6 +4345,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['H', 'Hold changes or let it evolve', ['h'], press(ui.activity)],
     ['E', 'Filters on or off', ['e'], press(ui.effects)],
     ['T', 'Filter settings', ['t'], press(ui.filterTune)],
+    ['G', 'Clocking: rates and phases of the panels', ['g'], press(ui.clockingOpen)],
+    ['D', 'Show or hide where each loop is in its cycle', ['d'], () => setCyclesShown(!cyclesShown)],
     ['1–9, 0', 'Choose panel 1 to 10', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
       key => choosePanel(key === '0' ? 9 : Number(key) - 1)],
     ['[ ]', 'Previous or next panel', ['[', ']'], key => movePanel(key === '[' ? -1 : 1)],
@@ -3943,7 +4384,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   document.addEventListener('keydown', event => {
-    if (ui.filterDialog.open || ui.compositionDialog.open || ui.libraryDialog.open ||
+    if (ui.filterDialog.open || ui.compositionDialog.open || ui.libraryDialog.open || ui.clockingDialog.open ||
       (exportUi.dialog && exportUi.dialog.open)) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const inControl = event.target.closest && event.target.closest(INTERACTIVE);
@@ -4097,7 +4538,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
       muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1),
-      interaction});
+      interaction, clocking});
   }
   // The page that owns the address: the application shell when the Studio is embedded in it.
   function addressOwner() {
@@ -4129,7 +4570,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     saved: $('#cmp-saved'), empty: $('#cmp-empty'), unavailable: $('#cmp-unavailable'), close: $('#cmp-close'),
     start: $('#cmp-start'), startNote: $('#cmp-start-note')};
   function compositionStatus(text) { cmp.status.textContent = text; }
-  /* Starting points: ten saved compositions of the public library, fetched the first time the dialog
+  /* Starting points: eleven saved compositions of the public library, fetched the first time the dialog
    * opens. Each opens with one click, exactly as a shared link does; its link is the address itself. */
   let startingState = 'idle', startingData = null;
   function loadStartingPoints() {
@@ -4275,8 +4716,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Start ----------------------------------------------------------------------
 
-  const layoutsLoaded = fetch('layouts.json').then(response => {
-    if (!response.ok) throw new Error(`layouts.json: HTTP ${response.status}`);
+  const layoutsLoaded = fetch('layouts.json').catch(() => {
+    throw new Error('the network failed');
+  }).then(response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   }).then(bundle => {
     const described = compiler().layoutFamilies(bundle);
@@ -4286,18 +4729,38 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (counts.length) layout.families[name] = {counts, sourceCounts: family.counts, label: familyLabel(name)};
     }
   }).catch(error => {
-    toast(oneLine(`The layouts could not be loaded (${error.message || error}).`));
+    layout.failure = String(error.message || error);
   });
-  // The library is optional and silent: absent, unreadable or invalid, the generated loops play.
-  // ?gen=1 skips it without a request; clips are checked with crypto.subtle, so it needs a secure context.
+  /* The library is optional: absent (404) it is silent and the generated loops play. Present but
+   * unreachable, unreadable or invalid, the generated loops play and one notice says why. ?gen=1 skips
+   * it without a request; clips are checked with crypto.subtle, so it needs a secure context. */
   const forceGenerated = new URLSearchParams(search).get('gen') === '1';
-  const manifestLoaded = forceGenerated || !root.isSecureContext || !(root.crypto && crypto.subtle) ? Promise.resolve(null) :
-    fetch('library/manifest.json', {redirect: 'error'})
-      .then(response => (response.ok ? response.json() : null)).then(libraryClips).catch(() => null);
+  const secure = Boolean(root.isSecureContext && root.crypto && crypto.subtle);
+  let libraryNotice = null;
+  const manifestLoaded = forceGenerated || !secure ? Promise.resolve(null) :
+    fetch('library/manifest.json', {redirect: 'error'}).then(response => {
+      if (response.status === 404) return null;
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), {kind: 'network', detail: `HTTP ${response.status}`});
+      return response.json().catch(() => null).then(data => {
+        const clips = libraryClips(data);
+        if (!clips) throw Object.assign(new Error('invalid'), {kind: 'damaged', detail: 'its list of clips is not valid'});
+        return clips;
+      });
+    }).catch(error => { libraryNotice = libraryFailureNotice(clipFailure(error)); return null; });
 
   const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
     layout.loading = false;
-    if (!Object.keys(layout.families).length) return;
+    if (!Object.keys(layout.families).length) {
+      showTrouble(layout.failure ?
+        `The page could not load its layouts (${layout.failure}), so nothing can play. Check the connection and try again.` :
+        `This device cannot show any of the page's layouts, so nothing can play.`, Boolean(layout.failure));
+      return;
+    }
+    if (libraryNotice) toast(libraryNotice);
+    else if (!secure && !forceGenerated) {
+      toast('This address is not secure, so the clip library and your own videos are off; the built-in loops play. ' +
+        'Open it over HTTPS, or on localhost, for both.');
+    }
     if (clips && Object.values(familyCounts()).some(counts => counts.some(count => count <= clips.length))) useLibrary(clips);
     let seed = parseSeed(search) ?? freshSeed();
     selection = rollFor(seed);
@@ -4394,10 +4857,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       // How strongly the panels listen to each other, and each panel's ducking factor at the last tick.
       interaction, ducking: lastDucking.slice(),
+      clocking: clockingSnapshot(),
       keyboard: studio.dataset.keyboard === 'true', gesture: lastGesture, orientation: studio.dataset.orientation || null,
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
-        message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,
-          sha256: exportState.file.sha256} : null},
+        message: exportState.message, format: exportState.format, container: exportState.container,
+        file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size, container: exportState.file.container,
+          sha256: exportState.file.sha256} : null, safety: exportState.safety ? {...exportState.safety} : null,
+        flashes: exportUi.flashes ? exportUi.flashes.textContent : ''},
       welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       startingPoints: [...cmp.start.querySelectorAll('a')].map(link => link.dataset.slug), startingState,

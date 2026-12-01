@@ -1,9 +1,9 @@
-"""Starting points: ten named compositions of the public library that ship with the Studio.
+"""Starting points: eleven named compositions of the public library that ship with the Studio.
 
 Every point is loaded the way the Studio loads it. Its file is read by the Studio's own strict reader
 (Node, browser.studio.js) and written back byte for byte; its link reads as the same record; and the
 staged gallery is resolved by the Studio's startingPoints() against the pinned public manifest
-(fixtures/public-library-pin.json), which must give all ten, in order. The checker then confirms each
+(fixtures/public-library-pin.json), which must give all eleven, in order. The checker then confirms each
 point's clips stand in the relationship its name describes. In headless Chrome the Compositions dialog
 lists the points that match the library on the page, and one click plays exactly the recorded clips.
 """
@@ -35,10 +35,10 @@ process.stdout.write(JSON.stringify({out, points}));'''
 
 
 class StartingPointTableTests(unittest.TestCase):
-    """The ten points as data: names, panels and the files that ship."""
+    """The eleven points as data: names, panels and the files that ship."""
 
-    def test_ten_points_with_plain_distinct_names(self):
-        self.assertEqual(len(STARTING_POINTS), 10)
+    def test_eleven_points_with_plain_distinct_names(self):
+        self.assertEqual(len(STARTING_POINTS), 11)
         slugs = [point['slug'] for point in STARTING_POINTS]
         names = [point['name'] for point in STARTING_POINTS]
         relationships = [point['relationship'] for point in STARTING_POINTS]
@@ -56,6 +56,11 @@ class StartingPointTableTests(unittest.TestCase):
             self.assertEqual((record['evolve'], record['builtin'], record['loop'], record['roll']),
                              (False, False, 'boomerang', 2))
             self.assertTrue(1 <= record['seconds'] <= 600)
+        # Only the canon is clocked: its loops share one length, each phase a quarter turn behind the last.
+        clocked = {point['slug']: sp.composition_record(point).get('clocking') for point in STARTING_POINTS}
+        self.assertEqual([slug for slug, value in clocked.items() if value], ['canon'])
+        self.assertEqual((clocked['canon']['mode'], clocked['canon']['phases'], clocked['canon']['cycle_seconds']),
+                         ('sync', 'even', '67/12'))
 
     def test_outputs_are_deterministic_and_the_shipped_files_match(self):
         first, second = sp.composition_files(), sp.composition_files()
@@ -105,7 +110,7 @@ class StartingPointsResolveTests(unittest.TestCase):
         gallery = json.loads(sp.gallery_bytes())
         shifted = PIN['ids'][1:]  # one clip withdrawn: every later pool number names another clip
         moved = list(PIN['ids'])
-        moved[59], moved[60] = moved[60], moved[59]  # only the unison point uses number 59
+        moved[59], moved[60] = moved[60], moved[59]  # only the unison point and the canon use number 59
         bad = json.loads(json.dumps(gallery))
         bad['points'][1]['clips'][0] = '000000000000'
         bad['points'][2]['composition']['builtin'] = True
@@ -126,7 +131,7 @@ process.stdout.write(JSON.stringify({
                           {'gallery': gallery, 'bad': bad, 'shifted': shifted, 'moved': moved, 'ids': PIN['ids']})
         all_slugs = [point['slug'] for point in STARTING_POINTS]
         self.assertEqual(result['shifted'], [])
-        self.assertEqual(result['moved'], all_slugs[1:])
+        self.assertEqual(result['moved'], [slug for slug in all_slugs if slug not in ('unison', 'canon')])
         self.assertEqual(result['bad'], [all_slugs[0], *all_slugs[7:]])
         self.assertEqual(result['malformed'], [[], [], [], [], []])
         self.assertEqual(result['noLibrary'], [])

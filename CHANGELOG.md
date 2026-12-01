@@ -25,8 +25,9 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 [#149](https://github.com/4444J99/tool-video-loop-compositor/pull/149),
 [#152](https://github.com/4444J99/tool-video-loop-compositor/pull/152),
 [#183](https://github.com/4444J99/tool-video-loop-compositor/pull/183),
-[#191](https://github.com/4444J99/tool-video-loop-compositor/pull/191) and
-[#205](https://github.com/4444J99/tool-video-loop-compositor/pull/205).
+[#191](https://github.com/4444J99/tool-video-loop-compositor/pull/191),
+[#205](https://github.com/4444J99/tool-video-loop-compositor/pull/205) and
+[#253](https://github.com/4444J99/tool-video-loop-compositor/pull/253).
 
 ### Studio
 
@@ -52,6 +53,8 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Composition files: a written format, a version-aware reader, and every earlier shape still opens; the reader carries the mix interaction setting ([#233](https://github.com/4444J99/tool-video-loop-compositor/pull/233), [#234](https://github.com/4444J99/tool-video-loop-compositor/pull/234))
 - Accessibility: screen-reader names, focus order and contrast, with an automated check in headless Chromium ([#237](https://github.com/4444J99/tool-video-loop-compositor/pull/237))
 - Touch and small screens: a wrapping thumb dock, 44 px targets, gestures and first-touch sound ([#235](https://github.com/4444J99/tool-video-loop-compositor/pull/235))
+- When things go wrong the Studio says so plainly and recovers: a clip that will not load or decode is skipped, and a polite trouble panel explains ([#248](https://github.com/4444J99/tool-video-loop-compositor/pull/248), [#258](https://github.com/4444J99/tool-video-loop-compositor/pull/258))
+- Clocking in the Studio: per-panel ratio, phase and drift, a cycle display, composition format 2 and a canon starting point ([#260](https://github.com/4444J99/tool-video-loop-compositor/pull/260))
 
 ### Play modes
 
@@ -79,6 +82,8 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Rate-changed loops hold the floor source frame instead of running up to one frame ahead ([#70](https://github.com/4444J99/tool-video-loop-compositor/pull/70))
 - The Studio exports the playing composition as one video with its mixed sound, at a chosen length and size, deterministic under a seed ([#206](https://github.com/4444J99/tool-video-loop-compositor/pull/206))
 - Exported voices already sound at the seeded starting phase, and the export paints live bleed and rounded corners ([#216](https://github.com/4444J99/tool-video-loop-compositor/pull/216))
+- Export writes MP4 (H.264 + AAC) where the browser can encode it, so it opens in QuickTime, Photos and on iPhone, and WebM otherwise ([#255](https://github.com/4444J99/tool-video-loop-compositor/pull/255))
+- Exported videos hold the same flash limit as the screen ([#263](https://github.com/4444J99/tool-video-loop-compositor/pull/263))
 
 ### Own library
 
@@ -136,6 +141,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - The Python tools run on Windows as well as macOS, with UTF-8 text I/O throughout ([#73](https://github.com/4444J99/tool-video-loop-compositor/pull/73), [#78](https://github.com/4444J99/tool-video-loop-compositor/pull/78))
 - The audio screen, lab dataset builder and speech-model fetcher move into the repository ([#74](https://github.com/4444J99/tool-video-loop-compositor/pull/74))
 - The staged Studio deploys with the existing clip library ([#87](https://github.com/4444J99/tool-video-loop-compositor/pull/87))
+- The public site gets security headers, a 404 page, `robots.txt` and link previews ([#262](https://github.com/4444J99/tool-video-loop-compositor/pull/262))
 
 ### Tooling
 
@@ -159,6 +165,9 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - An end-to-end Studio journey in headless Chromium, in the gate with a time budget ([#199](https://github.com/4444J99/tool-video-loop-compositor/pull/199))
 - A launch checklist of every owner ask, its proof, and what only the owner can do ([#204](https://github.com/4444J99/tool-video-loop-compositor/pull/204))
 - README launch captures made by a script from the running Studio over a generated library ([#249](https://github.com/4444J99/tool-video-loop-compositor/pull/249))
+- Every guide is linked from the docs index, and relative links and anchors are checked in the gate ([#254](https://github.com/4444J99/tool-video-loop-compositor/pull/254))
+- The launch checklist records proofs for asks merged since #204 and lists only open work in flight ([#251](https://github.com/4444J99/tool-video-loop-compositor/pull/251))
+- One command runs the Windows checks and writes a verifiable receipt ([#256](https://github.com/4444J99/tool-video-loop-compositor/pull/256))
 
 ## 0.1.0
 

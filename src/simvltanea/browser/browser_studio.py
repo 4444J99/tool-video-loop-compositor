@@ -166,7 +166,7 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #safety{position:fixed;z-index:3;left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top));
 width:min(calc(100vw - 28px),21rem);margin:0;padding:12px 14px;border-radius:14px;background:rgba(16,16,18,.88);
 border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);font-size:13px}
-#safety h2{font-size:14px;margin:0 0 4px}#safety p{margin:0 0 10px}
+#safety h2{font-size:14px;margin:0 0 4px}.safety-text{margin:0 0 10px}
 .safety-row{display:flex;gap:6px;flex-wrap:wrap}
 .safety-row button,#about-calm{width:auto;padding:0 14px;border:1px solid var(--edge)}
 #calm[aria-pressed=true],#about-calm[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
@@ -264,8 +264,8 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 </div>
 <aside id="safety" aria-labelledby="safety-title">
 <h2 id="safety-title">Flashing</h2>
-<p>Several fast loops at once can flash. This page measures the picture and softens it to stay under three
-flashes a second. Calm mode makes no automatic changes, crossfades slowly and allows at most one.</p>
+<div class="safety-text">Several fast loops at once can flash. This page measures the picture and softens it to stay under three
+flashes a second. Calm mode makes no automatic changes, crossfades slowly and allows at most one.</div>
 <div class="safety-row"><button id="calm" type="button" aria-pressed="false" aria-keyshortcuts="C">Calm mode</button>
 <button id="safety-ok" type="button">OK</button></div>
 </aside>
@@ -314,9 +314,9 @@ flashes a second. Calm mode makes no automatic changes, crossfades slowly and al
 <p id="cmp-empty">Nothing saved yet.</p>
 </dialog>
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
-<p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.</p>
-<p>Flashing is measured and held under three flashes a second. Calm mode (C) makes no automatic changes,
-crossfades slowly and allows at most one. <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
+<p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.
+Flashing is held under three flashes a second; calm mode (C) makes no automatic changes and allows at most one.
+<button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
 <p>Your videos never leave this device. Nothing is uploaded.</p>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>

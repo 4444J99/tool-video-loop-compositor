@@ -283,13 +283,16 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Save, name, reopen and share a composition by link
 
-- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186)
-- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link.
+- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186), [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239)
+- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link, including one made from a person's own folder of clips, named by fingerprint only and reopened where the same clips are present.
 - **Status:** Proven by tests
-- **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md)
+- **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests`
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests`
+  - `src/simvltanea/browser/test_browser_composition_format.py::OwnClipsTests`
+  - `src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests::test_a_composition_of_own_clips_is_saved_named_and_reopened_by_fingerprint`
+  - `src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests::test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself`
 
 <a id="panels-listen"></a>
 

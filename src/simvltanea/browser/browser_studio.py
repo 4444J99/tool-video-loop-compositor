@@ -405,6 +405,7 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 <header><h2 id="compositions-title">Compositions</h2><button id="cmp-close" type="button" aria-label="Close compositions">×</button></header>
 <p>Which loops play in which panels, the seed, the play mode, filters and levels. The link and the file carry everything; nothing is stored anywhere else.</p>
 <p id="cmp-unavailable" hidden>Your own videos stay on this device, so a composition of them cannot be saved or shared.</p>
+<p id="cmp-own" hidden>These clips come from your own folder. Save, the link and the file name each clip only by a fingerprint of its bytes, never by its name, so the composition opens only where the same clips are present: choose the folder that holds them when it opens.</p>
 <label for="cmp-name">Name</label>
 <div class="cmp-row"><input id="cmp-name" type="text" maxlength="80" autocomplete="off" spellcheck="false">
 <button id="cmp-save" class="cmp-wide" type="button">Save</button></div>

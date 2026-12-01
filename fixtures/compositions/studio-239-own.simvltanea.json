@@ -1,0 +1,32 @@
+{
+  "format": "simvltanea.composition/2",
+  "name": "Kitchen window",
+  "seed": 20261201,
+  "roll": 2,
+  "mix": "s0.1.2",
+  "builtin": false,
+  "seconds": 60,
+  "loop": "forward",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 55,
+  "muted_panels": [
+    2
+  ],
+  "interaction": 25,
+  "own_clips": [
+    "3232153dd27a4287f52a7e997e457d2c3e9697c39b5477178d4045ae23892056",
+    "79ad279475686bbb4e7fb11d032586970cc0c2adef94dfb679daa54c694c6d31",
+    "d7565aa8e0cd03b2cc7f1beba320fd69976405cfd04897515e8313dc7c59131b"
+  ]
+}

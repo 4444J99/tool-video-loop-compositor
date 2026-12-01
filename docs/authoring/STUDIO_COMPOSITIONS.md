@@ -27,10 +27,48 @@ Saved compositions live in this browser's storage only. In a private window, or
 when site data is blocked, they are kept for the current visit. The dialog then
 says so, and the link and the file still carry the whole composition.
 
-Your own videos, your library and layout files never leave the device, so a
-composition made from them cannot be saved or shared. The dialog says so and turns off Save, Copy
-link and Download file. Compositions use the built-in loops or the deployed
-public library.
+Compositions use the built-in loops, the deployed public library, or clips
+from [your own library](BROWSER_STUDIO.md#your-own-library): a folder or files
+chosen with **Your library**. Clips from your own library are named only by a
+fingerprint of their bytes (see [Your own clips](#your-own-clips)).
+
+Videos dropped on the page one by one and layout files are not part of any
+library, so a composition made from them cannot be saved or shared. The dialog
+says so and turns off Save, Copy link and Download file.
+
+## Your own clips
+
+A composition of clips from your own library saves, names and reopens like any
+other. The dialog says plainly that these clips come from your own folder and
+that the composition opens only where the same clips are present.
+
+Each clip is named by its fingerprint: the SHA-256 of the file's bytes, which
+the Studio computes anyway when a panel first plays the clip. The saved entry,
+the link and the file carry the fingerprints and nothing else about the clips:
+no file name, folder name, path, size or date. Nothing is uploaded. The clips
+themselves stay on the device.
+
+Opening such a composition, from the saved list, a link or a file, loads its
+address. The page then waits for the folder that holds the clips:
+
+- In a browser that can reopen a remembered folder (Chrome, Edge) and still has
+  permission to read it, the folder opens by itself.
+- Otherwise the page says how many of your own clips the composition plays.
+  Press **O** and choose the folder (or reopen it). Until then the address keeps
+  naming the composition, and the page plays as it would without it.
+
+The Studio then finds each fingerprint among the folder's clips. It checks the
+fingerprints it remembers from earlier visits first, then reads and hashes the
+other clips in path order until every clip is found. The same clips play in the
+same panels, with the composition's seed, layout family and levels. A renamed
+or moved file is still found, because only its bytes count.
+
+When clips are not there, the page says so: for example **1 of 4 clips are
+missing from “Clips”: its panel is left out, and no other clip takes its place.**
+The remaining clips keep their order, and a muted panel stays muted. As with
+starting points over a changed public library, a missing clip is never replaced
+by another one. When none of the clips is in the folder, the composition cannot
+play there: the page says so and the folder plays as usual.
 
 ## What a composition records
 
@@ -47,13 +85,16 @@ public library.
 | `volume` | `vol` | Master level, 0 to 100 (default 70) |
 | `muted_panels` | `mute` | Panels muted on their own, numbered from 1 (for example `mute=1.3`) |
 | `interaction` | `listen` | How strongly the panels listen to each other, 0 to 100 (default 0, off). See [panels that listen](../architecture/AUDIO_ARCHITECTURE.md#panels-that-listen-to-each-other) |
+| `own_clips` | `own` | Clips from your own library, panel by panel, by fingerprint (fingerprints joined by `.`). `mix` then numbers the panels from 0, for example `s0.1.2`. See [Your own clips](#your-own-clips) |
 
-The canonical link writes the parameters in this order and leaves out every
-default. Equal compositions therefore give equal links.
+The canonical link writes the parameters in this order, with `own` right
+after `mix`, and leaves out every default. Equal compositions therefore give equal links.
 
 The loops are named by their number in the Studio's own pool. That pool is the
 twelve built-in loops, or the library's clips in id order. A link therefore
 reproduces the composition wherever the same Studio and library are deployed.
+Clips from your own library are named by fingerprint instead, so their link
+reproduces the composition wherever the same clips are chosen.
 Each loop keeps its own clock, at its own length. The Studio has no tempo
 control beyond the length of the piece, so a composition records none.
 
@@ -62,9 +103,11 @@ apply from that moment.
 
 ## The file
 
-The file is the record as JSON, schema `simvltanea.composition/1`. Every field,
-its limits, the version rule and how older files open are defined in
-[Composition format](../COMPOSITION_FORMAT.md).
+The file is the record as JSON. A composition of the built-in loops or the
+public library is schema `simvltanea.composition/1`, exactly as before. A
+composition of your own clips is `simvltanea.composition/2`, which adds
+`own_clips`. Every field, its limits, the version rule and how older files open
+are defined in [Composition format](../COMPOSITION_FORMAT.md).
 
 ```json
 {
@@ -111,7 +154,9 @@ as it was:
 - a `mix` with repeated loops;
 - muted panels that are unsorted, repeated, or beyond the panel count;
 - a file over 64 KiB;
-- a newer format, such as `simvltanea.composition/2`. The message says that a newer Studio made it.
+- `own_clips` that are not 1 to 12 distinct fingerprints, or beside a `mix` that
+  does not number the panels from 0, or beside `builtin`;
+- a newer format, such as `simvltanea.composition/3`. The message says that a newer Studio made it.
 
 ## Links from older versions
 
@@ -132,5 +177,6 @@ turns into a different roll.
 | Piece | Location |
 | --- | --- |
 | Record, link, file and saved list (pure helpers) | `src/simvltanea/browser/browser.studio.js` (`compositionFromSearch`, `compositionSearch`, `compositionFile`, `parseCompositionFile`, `createCompositionShelf`) |
+| Finding own clips by fingerprint | `src/simvltanea/browser/browser.studio.js` (`findOwnClips`, `ownSelection`) |
 | Dialog markup | `src/simvltanea/browser/browser_studio.py` |
-| Tests | `src/simvltanea/browser/test_browser_studio_compositions.py` |
+| Tests | `src/simvltanea/browser/test_browser_studio_compositions.py`, `test_browser_composition_format.py` and, for own clips, `test_browser_studio_own_library.py` |

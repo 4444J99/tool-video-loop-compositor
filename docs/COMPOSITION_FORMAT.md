@@ -15,15 +15,19 @@ The reader and writer are in
 
 The `format` field names the format and its version:
 `simvltanea.composition/N`, where `N` is a whole number from 1. The current
-version is **1**.
+version is **2**.
 
 | Version | First written by | Shape |
 | --- | --- | --- |
-| 1 | The Studio at `7374e95` (#186, 1 December 2026) | This page |
+| 1 | The Studio at `7374e95` (#186, 1 December 2026) | Every field below except `own_clips` |
+| 2 | The Studio of #239 | Version 1 plus `own_clips`: clips from your own folder, named by fingerprint |
 
 Rules:
 
-- A Studio writes only the current version.
+- A Studio writes each record in the earliest version that holds it. A
+  composition of [own clips](#own-clips) is written as version 2. Every other
+  composition is written as version 1, byte for byte as before, so it still
+  opens in a Studio that predates version 2.
 - A Studio reads its own version and every earlier one. Each version has its own
   reader, which checks that version's fields and returns a current record.
 - A later version adds a reader for itself. The earlier readers stay, each changed
@@ -34,14 +38,15 @@ Rules:
   follow the Studio's own defaults, so a later Studio with a new roll version or
   piece length never changes what an existing file plays.
 
-## Fields (version 1)
+## Fields (version 2)
 
 A file is one JSON object. Only `format` and `seed` are required. An omitted
-field takes the default below.
+field takes the default below. Version 1 has every field except `own_clips`,
+with the same meanings, limits and defaults.
 
 | Field | Type | Meaning | Limits | Default |
 | --- | --- | --- | --- | --- |
-| `format` | text | Format and version | Exactly `simvltanea.composition/1` | required |
+| `format` | text | Format and version | `simvltanea.composition/1`, or `simvltanea.composition/2` (needed for `own_clips`) | required |
 | `name` | text | The composition's name | One line in Unicode NFC, at most 80 characters, no control characters, no leading, trailing or repeated spaces | `""` |
 | `seed` | whole number | The roll: family, panel count, loops and strips framing | 0 to 4294967295 | required |
 | `roll` | whole number | Which version of the roll the seed names | 1 or 2 | 2 |
@@ -55,6 +60,7 @@ field takes the default below.
 | `volume` | whole number | Master level | 0 to 100 | 70 |
 | `muted_panels` | list of whole numbers | Panels muted on their own, numbered from 1 | Distinct, ascending, 1 to 12, and within the panel count when `mix` names it | `[]` |
 | `interaction` | whole number | How strongly the panels listen to each other: a louder panel makes the others yield (#219) | 0 to 100 | 0 (off) |
+| `own_clips` | list of text, or `null` | Clips from your own folder, panel by panel, each named by the SHA-256 of its bytes (#239) | 1 to 12 distinct fingerprints of 64 lowercase hex digits. `mix` must then number the panels from 0, one per clip (like `s0.1.2`), and `builtin` must be `false` | `null`: the built-in loops or the public library |
 
 `filter_settings`:
 
@@ -70,14 +76,42 @@ field takes the default below.
 | `blurPx` | number | Blur, in CSS pixels | 0 to 2 | 2 |
 
 The loops in `mix` are numbers in the Studio's own pool: the twelve built-in loops,
-or the deployed library's clips in id order. A file names no media, paths,
-digests or tags.
+or the deployed library's clips in id order. With `own_clips`, `mix` keeps only the
+family and the panel count, and the fingerprints name the clips. A file names no
+media, file names, paths, sizes, dates or tags.
+
+## Own clips
+
+`own_clips` (version 2, #239) names clips from a folder chosen in
+[Your library](authoring/BROWSER_STUDIO.md#your-own-library). Each clip is named by
+its **fingerprint**: the SHA-256 of the clip file's bytes, as 64 lowercase hex
+digits. This is the digest the Studio already computes when a panel first needs
+the clip, so a saved composition never makes the page read anything new.
+
+Two other ids exist, and neither is used:
+
+- The local library's 12-digit clip id hashes the file's path, size and
+  modification time. It would put a path-derived name in the file, and it
+  changes when the folder is moved or a file is renamed.
+- The [manifest builder](authoring/MANIFEST_BUILDER.md#stable-ids)'s id (#196)
+  is the first 12 digits of the SHA-256 of an encoded proxy, not of the clip you
+  chose. It applies to a built library, not to a folder read in the browser.
+
+The fingerprint names content only: the same bytes give the same fingerprint
+under any name, in any folder, on any device. A file, link or saved entry with
+`own_clips` therefore holds no file name, folder name, path, size or date. It
+opens only where the same clips are present. Opening it asks for the folder
+that holds them; the Studio then finds each fingerprint among the folder's clips.
+A clip that is not found is reported as missing and its panel is left out. No
+other clip takes its place. [Studio compositions](authoring/STUDIO_COMPOSITIONS.md#your-own-clips)
+describes what the visitor sees.
 
 ## Canonical bytes
 
-The Studio writes every field, in the order of the table above (except
-`interaction` at 0, which it leaves out so files from before #219 keep their bytes), as JSON with
-two-space indentation and a final newline. `filter_settings` keys follow their
+The Studio writes every field, in the order of the table above, as JSON with
+two-space indentation and a final newline. It leaves out `interaction` at 0, so
+files from before #219 keep their bytes, and `own_clips` when it is `null`, so
+files from before #239 keep theirs. `filter_settings` keys follow their
 table's order. The same composition always gives the same bytes, and a written
 file read and written again gives the same bytes. A hand-written file may leave
 fields out or order them freely; saving it again writes the canonical form.
@@ -97,7 +131,7 @@ is refused. The page stays as it was and says why. Every message begins
 | it is not a SIMVLTANEA composition. | `format` missing or not `simvltanea.composition/…` |
 | unknown format "…". | `format` with a version that is not a whole number from 1, such as `/0` or `/1.0` |
 | it was made by a newer Studio (…). | A later version than this Studio reads |
-| unknown field "…". | Any field not in the table; all are named |
+| unknown field "…". | Any field not in the table; all are named. Also `own_clips` in a version 1 file |
 | the name must be text. | |
 | the name must be one line of at most 80 characters. | |
 | the seed must be a whole number from 0 to 4294967295. | Also when `seed` is missing |
@@ -115,6 +149,9 @@ is refused. The page stays as it was and says why. Every message begins
 | the muted panels must be distinct panel numbers from 1 to 12, in ascending order. | |
 | a muted panel is beyond the panel count. | A muted panel past the panels `mix` names |
 | the interaction must be a whole number from 0 to 100. | |
+| the own clips must be 1 to 12 distinct fingerprints of 64 hex digits. | `own_clips` not a list, empty, too long, repeated, or with a malformed fingerprint |
+| the panels of own clips must be numbered from 0, one per clip, like s0.1.2. | `mix` missing, or not numbering the panels from 0 to one fewer than the clips |
+| a composition of own clips cannot play the built-in loops. | `own_clips` with `builtin` set to `true` |
 
 ## Earlier shapes, and how they open
 
@@ -127,9 +164,10 @@ save it again.
 | --- | --- | --- | --- |
 | Version 1 file, every field | **Download file**, Studio `7374e95` (#186) onward | Version 1 reader; saving again gives the same bytes | `studio-186-minimal`, `studio-186-full`, `studio-186-authored` |
 | Version 1 file with `interaction` | **Download file**, Studio `4f5b10a` (#219) onward | Version 1 reader; a file without it means 0 | `studio-219-interaction` |
+| Version 2 file with `own_clips` | **Download file** of a composition of own clips, Studio of #239 onward | Version 2 reader; saving again gives the same bytes | `studio-239-own` |
 | Version 1 file, fields left out | By hand, as the #186 documentation allows | Version 1 reader with the version 1 defaults; saving again writes the canonical form | `studio-186-sparse` |
 | Starting points | `examples/starting-points/` (#197) | Version 1 reader; each file saves again to the same bytes | the files themselves |
-| Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of version 1 records | Each entry through the version 1 reader; an entry that fails is left out, never repaired | `studio-186-shelf.json` |
+| Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of records, each in the version that holds it (version 2 for own clips, from #239) | Each entry through its version's reader; an entry that fails is left out, never repaired. A Studio before #239 leaves out version 2 entries | `studio-186-shelf.json` |
 | A Studio address | Every Studio: the page's own link (`?seed=…&rv=…&mix=…`) | `compositionFromSearch`, then saved as a file | `studio-links.json`, `studio-219-links.json` |
 
 An address is how Studios before #186 kept a composition. It has its own history:
@@ -140,6 +178,9 @@ An address is how Studios before #186 kept a composition. It has its own history
   written by the Studio at `9c4edf4`, the oldest commit in this repository.
 - `vol`, `mute` and `name` arrived with #186.
 - `listen`, which carries `interaction`, arrived with #219.
+- `own`, which carries `own_clips` as the fingerprints joined by `.`, arrived
+  with #239. It counts only beside a `mix` that numbers the panels from 0, one
+  per clip, and without `gen=1`. Otherwise the page reads it as no own clips.
 
 Parameters may come in any order, and values the page would ignore read as their
 defaults. The canonical link is described in
@@ -163,5 +204,10 @@ written through `createCompositionShelf(...).save`. Each link goes through
 `compositionFromSearch` and `compositionSearch`. The fixtures are kept byte for
 byte and must never be regenerated by a later Studio.
 
-Version 1 is the first file version, so no file needs converting yet. The
-version 1 reader is where the next version's conversion will go.
+`studio-239-own.simvltanea.json` was made by `compositionFile` of the #239
+Studio, with three example fingerprints (the SHA-256 of the texts `clip one`,
+`clip two` and `clip three`), not of any real clip.
+
+Version 2 needs no conversion of earlier files. The version 1 reader returns
+the version 2 shape with `own_clips` set to `null`, which means what every
+version 1 file meant: the built-in loops or the public library.

@@ -113,7 +113,8 @@ process.stdout.write(JSON.stringify({file, other: S.compositionFile(b), again: S
         self.assertEqual(out['again'], expected)
         # In memory a record always carries the interaction (0, off, here) and own_clips (null: no own clips);
         # the file leaves both out, so it keeps its version 1 bytes.
-        self.assertEqual(out['parsed'], {**record, 'interaction': 0, 'own_clips': None})
+        # It is read into the current shape (version 2); the file is still written as version 1.
+        self.assertEqual(out['parsed'], {**record, 'format': 'simvltanea.composition/2', 'interaction': 0, 'own_clips': None})
         self.assertEqual(out['link'], 'seed=4242&rv=2&mix=s5.3.11&gen=1&seconds=90&loop=forward&evolve=0&'
                                       'fx_attack=2.5&fx_curve=smooth&fx_tail=0.3&vol=35&mute=1.3&name=Night+window')
         self.assertEqual(out['viaLink'], expected, 'the link and the file carry the same record')

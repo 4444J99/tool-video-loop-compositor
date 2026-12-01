@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES
+from tools.publishing.launch_files import LAUNCH_FILES
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -93,7 +94,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         files = {path.relative_to(self.output).as_posix()
                  for path in self.output.rglob('*') if path.is_file()}
-        self.assertEqual({name for name in files if '/' not in name}, set(STUDIO_FILES))
+        self.assertEqual({name for name in files if '/' not in name}, {*STUDIO_FILES, *LAUNCH_FILES})
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
         self.assertTrue(all('/' not in name or name.startswith(('library/', 'iterations/')) for name in files))

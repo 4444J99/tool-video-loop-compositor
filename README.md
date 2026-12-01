@@ -24,6 +24,8 @@ python -m independent_loop_compositor render --help
 # After installation, the equivalent command is independent-loop-compositor.
 ```
 
+New here? The [quick start](docs/authoring/QUICK_START.md) gets your own clips playing in about ten minutes on a Mac or Windows PC.
+
 On Windows or macOS, see [Windows and macOS](docs/authoring/WINDOWS_AND_MAC.md) for FFmpeg setup, PowerShell commands and what is macOS-only.
 
 ## Mac app

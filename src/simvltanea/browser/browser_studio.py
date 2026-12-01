@@ -91,9 +91,11 @@ button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6
 .lab-link{color:var(--fg);text-decoration:none;font-size:12px;padding:10px 12px;border-radius:999px;white-space:nowrap}
 .lab-link:hover{background:rgba(255,255,255,.1);color:#fff}
 #sound{display:flex;align-items:center}
-#volume{width:0;opacity:0;margin:0;height:44px;accent-color:#fff;cursor:pointer;
+#volume,#panel-volume{width:0;opacity:0;margin:0;height:44px;accent-color:#fff;cursor:pointer;
 transition:width 200ms var(--ease),opacity 200ms var(--ease),margin 200ms var(--ease)}
-#sound:hover #volume,#sound:focus-within #volume{width:84px;opacity:1;margin:0 8px 0 2px}
+#panel-volume{accent-color:#bbb}
+#sound:hover #volume,#sound:focus-within #volume,#sound:hover #panel-volume,#sound:focus-within #panel-volume
+{width:84px;opacity:1;margin:0 8px 0 2px}
 [data-sound=on] .s-off,[data-sound=on] .s-lock,[data-sound=off] .s-on,[data-sound=off] .s-lock,
 [data-sound=locked] .s-on,[data-sound=locked] .s-off{display:none}
 [data-sound=locked] #speaker::after{content:"";position:absolute;inset:6px;border-radius:999px;
@@ -137,13 +139,30 @@ box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #fx-curve{background:#222;color:var(--fg);border:1px solid var(--edge);border-radius:8px;
 font:inherit;padding:7px;width:100%;margin-top:4px}
 #fx-reset{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#compositions{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
+border-radius:18px;padding:18px;width:min(92vw,26rem);max-height:82vh;overflow:auto;
+box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#compositions::backdrop{background:rgba(0,0,0,.35)}
+#compositions header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#compositions h2{font-size:18px;margin:0}#compositions h3{font-size:14px;margin:14px 0 6px}
+#compositions p{font-size:13px;color:var(--dim);margin:4px 0 10px}
+#compositions label{display:block;font-weight:600;margin:10px 0 4px}
+.cmp-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cmp-row input{flex:1 1 10rem;min-width:0;min-height:40px;background:#222;color:var(--fg);
+border:1px solid var(--edge);border-radius:8px;font:inherit;padding:7px}
+.cmp-wide{width:auto;padding:0 14px;border:1px solid var(--edge)}
+#cmp-saved{list-style:none;margin:0;padding:0}
+#cmp-saved li{display:flex;align-items:center;gap:4px}
+#cmp-saved .cmp-open{flex:1;width:auto;justify-content:flex-start;padding:0 12px;border-radius:10px;
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #drop{position:fixed;inset:12px;border:1.5px dashed rgba(255,255,255,.6);border-radius:22px;display:none;
 align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-events:none}
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
 .dragging #drop{display:flex}
 @media (max-width:480px){button{width:40px;height:40px}#bar{padding:4px;gap:0}.sep{margin:0 2px}
-#families button[aria-checked=false]{display:none}#sound:hover #volume{width:0;opacity:0;margin:0}
-#sound:focus-within #volume{width:72px;opacity:1;margin:0 6px 0 0}}
+#families button[aria-checked=false]{display:none}
+#sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
+#sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -176,6 +195,7 @@ ICONS = {
                  '<path d="M9.5 9.5v5M7 12h5"/>'),
     'fullscreen': _icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
     'drop': _icon('<path d="M12 5v14M5 12h14"/>'),
+    'compositions': _icon('<path d="M6.5 3.5h11a.5.5 0 0 1 .5.5v16.5l-6-4-6 4V4a.5.5 0 0 1 .5-.5z"/>'),
 }
 
 INDEX_HTML = '''<!doctype html>
@@ -214,6 +234,8 @@ INDEX_HTML = '''<!doctype html>
 <div id="sound">
 <button id="speaker" type="button" aria-label="Tap for sound" aria-keyshortcuts="M">''' + ICONS['speaker'] + '''</button>
 <input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume">
+<input id="panel-volume" type="range" min="0" max="100" step="10" value="100" aria-label="Panel 1 volume"
+title="Panel 1 volume" aria-keyshortcuts="J K">
 </div>
 <button id="add" type="button" aria-label="Add your own videos">''' + ICONS['add'] + '''</button>
 <input id="files" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
@@ -226,6 +248,8 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 <button id="filter-tune" type="button" aria-label="Filter settings" aria-haspopup="dialog"
 aria-controls="filter-settings" aria-expanded="false" title="Filter settings" aria-keyshortcuts="T">☷</button>
 <button id="loop-mode" type="button" aria-label="Play forward loops" title="Boomerang loops" aria-keyshortcuts="B" hidden>↔</button>
+<button id="compositions-open" type="button" aria-label="Compositions" aria-haspopup="dialog"
+aria-controls="compositions" aria-expanded="false" title="Save, open or share" aria-keyshortcuts="S">''' + ICONS['compositions'] + '''</button>
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
@@ -254,6 +278,24 @@ aria-controls="filter-settings" aria-expanded="false" title="Filter settings" ar
 <input id="fx-blur" type="range" min="0" max="2" step="0.1" value="2"></div>
 </fieldset>
 <button id="fx-reset" type="button">Reset filters</button>
+</dialog>
+<dialog id="compositions" aria-labelledby="compositions-title">
+<header><h2 id="compositions-title">Compositions</h2><button id="cmp-close" type="button" aria-label="Close compositions">×</button></header>
+<p>Which loops play in which panels, the seed, the play mode, filters and levels. The link and the file carry everything; nothing is stored anywhere else.</p>
+<p id="cmp-unavailable" hidden>Your own videos stay on this device, so a composition of them cannot be saved or shared.</p>
+<label for="cmp-name">Name</label>
+<div class="cmp-row"><input id="cmp-name" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+<button id="cmp-save" class="cmp-wide" type="button">Save</button></div>
+<label for="cmp-link">Link</label>
+<div class="cmp-row"><input id="cmp-link" type="text" readonly>
+<button id="cmp-copy" class="cmp-wide" type="button">Copy link</button></div>
+<div class="cmp-row"><button id="cmp-download" class="cmp-wide" type="button">Download file</button>
+<button id="cmp-open-file" class="cmp-wide" type="button">Open file</button>
+<input id="cmp-file" class="visually-hidden" type="file" tabindex="-1" aria-hidden="true" accept=".json,application/json"></div>
+<p id="cmp-status" role="status" aria-live="polite"></p>
+<h3 id="cmp-saved-title">Saved in this browser</h3>
+<ul id="cmp-saved" aria-labelledby="cmp-saved-title"></ul>
+<p id="cmp-empty">Nothing saved yet.</p>
 </dialog>
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.</p>

@@ -43,6 +43,7 @@ pixels (44 on wider screens).
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
+| Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file; see [Studio compositions](STUDIO_COMPOSITIONS.md) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
 | A panel | N or . | Swaps that panel's loop for one not on screen |
@@ -76,8 +77,14 @@ Messages appear as one short toast that dismisses itself, for example
 | `?seconds=<n>` | Length of one pass of the piece, in seconds (default 120). At the end it starts again |
 | `?gen=1` | Plays the built-in loops even when a library is deployed, without requesting it |
 | `&fx=0` / `&fx=1` | Bypasses / enables clip presence filters; reduced motion keeps them disabled |
-| `&loop=forward` / `&loop=boomerang` | Forward or boomerang loops in a library with boomerang variants; written when B changes it |
-| `&evolve=0` | Holds the loops on screen; written when H holds them and removed when the field evolves again |
+| `&loop=forward` | Forward loops instead of boomerang loops, for a library with boomerang variants |
+| `&evolve=0` | Holds the loops instead of letting the field evolve |
+| `&vol=<0-100>` | Master level (default 70); written when the volume changes |
+| `&mute=1.3` | Panels muted on their own, numbered from 1; written when a panel is muted or unmuted |
+| `&name=<text>` | The composition's name; written when it is named in the Compositions dialog |
+
+The address is always a composition: [Studio compositions](STUDIO_COMPOSITIONS.md)
+describes its canonical form, the matching file and links from older versions.
 
 See [continuous Studio playback](STUDIO_PLAYBACK.md#clip-presence-filters) for
 the current resident lifecycle, filter envelope, and device verification boundaries.

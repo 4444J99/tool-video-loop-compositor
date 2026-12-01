@@ -39,6 +39,37 @@ def test_p_enters_with_no_chrome_and_escape_leaves(lab):
     assert lab.errors == []
 
 
+FAKE_FULLSCREEN = """() => {
+  // Full screen as the browser reports it, without a user gesture: the page is already full screen.
+  window.__fs = {element: document.documentElement, exits: 0};
+  Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => window.__fs.element});
+  document.exitFullscreen = () => { window.__fs.exits += 1; window.__fs.element = null;
+    document.dispatchEvent(new Event('fullscreenchange')); return Promise.resolve(); };
+}"""
+
+
+def test_entering_while_already_full_screen_still_leaves_with_escape(lab):
+    lab.js(FAKE_FULLSCREEN)
+    enter(lab)
+    assert state(lab)["fullscreen"], "an existing full screen counts as performance mode's own"
+    # The browser's Escape leaves full screen (fullscreenchange, no element): performance mode follows.
+    lab.js("() => { window.__fs.element = null; document.dispatchEvent(new Event('fullscreenchange')); }")
+    lab.page.wait_for_function("!__lab.perform.state().active")
+    assert not state(lab)["fullscreen"]
+    assert visible(lab, "#rack")
+    assert lab.errors == []
+
+
+def test_leaving_with_p_keeps_a_full_screen_it_did_not_ask_for(lab):
+    lab.js(FAKE_FULLSCREEN)
+    enter(lab)
+    lab.page.keyboard.press("p")
+    lab.page.wait_for_function("!__lab.perform.state().active")
+    assert lab.js("window.__fs.exits") == 0
+    assert lab.js("Boolean(document.fullscreenElement)")
+    assert lab.errors == []
+
+
 def test_every_keyboard_action(lab):
     enter(lab)
     before = lab.js("__lab.engine()")

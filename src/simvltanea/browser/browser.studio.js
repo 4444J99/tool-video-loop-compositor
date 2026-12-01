@@ -38,6 +38,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
  * prefetched when idle and only while no panel clip is loading. Real decoding is verified at standby admission.
  * The clips' own audio plays in the spatial mix.
  *
+ * Your library: a folder or files the visitor chooses (or a dropped folder) become a local library
+ * (simvltanea.local-library/1) read only in this browser: listed, named by a digest of path, size and
+ * modification time, probed once for a thumbnail and duration, then rolled and played like library clips,
+ * each read and hashed only when a panel needs it. IndexedDB remembers the choice as far as the browser
+ * allows (folder handles where it keeps them) and each clip's thumbnail and duration.
+ *
  * A visitor's own files are optional. Each one is gated before it becomes a loop:
  * a total-size cap, a container/codec sniff checked with video.canPlayType(), a
  * real metadata load that must yield a decoded frame, a duration quantized down to
@@ -484,10 +490,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const order = shuffled(clips.map((_, index) => index).filter(index => !picked.includes(index) &&
       !exclude.includes(index)), random);
     for (let step = 0; step < count && order.length; step++) {
-      const looks = new Set(picked.map(index => clips[index].look).filter(look => look !== null));
-      const moods = new Set(picked.flatMap(index => clips[index].mood));
-      const portraits = picked.filter(index => clips[index].orientation === 'portrait').length;
-      const needs = {portrait: portraits < want, landscape: picked.length - portraits < total - want};
+      // A kept panel can hold a resident from outside this pool (a retained outgoing clip after a library switch,
+      // with no index here): it occupies its panel but says nothing about looks, moods or orientation.
+      const shown = picked.filter(index => Number.isInteger(index) && clips[index]);
+      const looks = new Set(shown.map(index => clips[index].look).filter(look => look !== null));
+      const moods = new Set(shown.flatMap(index => clips[index].mood));
+      const portraits = shown.filter(index => clips[index].orientation === 'portrait').length;
+      const needs = {portrait: portraits < want, landscape: shown.length - portraits < total - want};
       let best = 0, bestScore = -1;
       order.forEach((index, at) => {
         const clip = clips[index];
@@ -854,12 +863,29 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * string; the file is the same record as canonical JSON. Both are deterministic: the same record
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
-  const COMPOSITION_FORMAT = 'simvltanea.composition/1';
+  // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
+  const COMPOSITION_VERSION = 1;
+  const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
+  /* What an omitted field means in a version 1 file, fixed when that version shipped (#186). These are
+   * deliberately not the live constants: a later Studio with a new roll version, piece length or filter
+   * default must not change what an existing file plays. */
+  const COMPOSITION_V1_DEFAULTS = Object.freeze({name: '', roll: 2, mix: null, builtin: false, seconds: 120,
+    loop: 'boomerang', evolve: true, filters: true, volume: 70, muted_panels: Object.freeze([]), interaction: 0,
+    filter_settings: Object.freeze({attackSeconds: 1.2, curve: 'linear', tail: .12, gainDepth: 1, lowpassDepth: 1,
+      brightnessDepth: 1, saturationDepth: 1, blurPx: 2})});
+  // The version 1 limits, fixed likewise: the longest piece and each filter setting's range.
+  const COMPOSITION_V1_LIMITS = Object.freeze({seconds: 600, interaction: 100, filter_settings: Object.freeze({attackSeconds: [.1, 5],
+    tail: [.05, .5], gainDepth: [0, 1], lowpassDepth: [0, 1], brightnessDepth: [0, 1], saturationDepth: [0, 1], blurPx: [0, 2]})});
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-    'filters', 'filter_settings', 'volume', 'muted_panels'];
+    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction'];
+  /* How strongly the panels listen to each other (browser.mix.js): 0, off, by default. The file
+   * leaves the field out at 0, so every record made before it existed keeps its exact bytes and a
+   * composition without interaction still opens in a Studio that predates it. */
+  const mixApi = () => root.SimvltaneaMix ||
+    (typeof module === 'object' && module.exports ? require('./browser.mix.js') : null);
   const MIX_PATTERN = /^([sa])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
 
   // A name is one line of at most 80 characters; control characters and runs of spaces become one space.
@@ -889,7 +915,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function defaultComposition() {
     return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
       seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
-      filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: []};
+      filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: [],
+      interaction: mixApi().INTERACTION_DEFAULT};
   }
   // The filter settings in their fixed key order, normalized into the presence bounds.
   function orderedSettings(settings) {
@@ -915,6 +942,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // The page drops mutes beyond the panel count; a link with hand edits names that count.
     const panels = record.mix ? record.mix.split('.').length : MAX_PANELS;
     record.muted_panels = parseMuted(params.get('mute')).filter(panel => panel <= panels);
+    record.interaction = mixApi().parseInteraction(params.get('listen'));
     return record;
   }
 
@@ -935,24 +963,43 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     for (const [key, value] of new URLSearchParams(effectSettingsSearch('', record.filter_settings))) params.set(key, value);
     if (record.volume !== DEFAULT_VOLUME) params.set('vol', String(record.volume));
     if (record.muted_panels.length) params.set('mute', record.muted_panels.join('.'));
+    if (record.interaction !== mixApi().INTERACTION_DEFAULT) params.set('listen', String(record.interaction));
     if (record.name) params.set('name', record.name);
     return params.toString();
   }
 
-  /* Strict validation of a record (from a file or the saved list). Missing optional fields take
-   * their defaults; anything present must be exactly right, and unknown fields are refused. */
-  function normalizeComposition(input, {seedOptional = false} = {}) {
-    const fail = message => { throw new Error(`This composition cannot be opened: ${message}.`); };
+  const compositionFailure = message => { throw new Error(`This composition cannot be opened: ${message}.`); };
+  /* The format version a record declares: the integer after simvltanea.composition/. Anything else is
+   * refused here, with a reason, before any field is read. */
+  function compositionVersion(input) {
+    const fail = compositionFailure;
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail('it is not a composition record');
     const format = input.format;
     if (typeof format !== 'string' || !format.startsWith(COMPOSITION_FORMAT_PREFIX)) fail('it is not a SIMVLTANEA composition');
-    if (format !== COMPOSITION_FORMAT) {
-      fail(/^simvltanea\.composition\/\d+$/.test(format) ? `it was made by a newer Studio (${format})` :
-        `unknown format ${JSON.stringify(format).slice(0, 60)}`);
-    }
+    const match = /^simvltanea\.composition\/([1-9]\d{0,5})$/.exec(format);
+    if (!match) fail(`unknown format ${JSON.stringify(format).slice(0, 60)}`);
+    const version = Number(match[1]);
+    if (version > COMPOSITION_VERSION) fail(`it was made by a newer Studio (${format})`);
+    return version;
+  }
+  /* Strict validation of a record (from a file, the saved list or a starting point), whatever version
+   * wrote it: each version has its own reader, which validates that version's fields and brings the
+   * record up to the current version. A version 2 would add a reader for 2 and keep this one for 1,
+   * changed only to return the version 2 shape. The result is always a current record. */
+  function normalizeComposition(input, options = {}) {
+    return COMPOSITION_READERS[compositionVersion(input)](input, options);
+  }
+  // Version 1 (#186): the first file version. Missing optional fields take COMPOSITION_V1_DEFAULTS; anything
+  // present must be exactly right, and unknown fields are refused.
+  function readCompositionV1(input, {seedOptional = false} = {}) {
+    const fail = compositionFailure;
     const unknown = Object.keys(input).filter(key => !COMPOSITION_KEYS.includes(key)).sort();
     if (unknown.length) fail(`unknown field ${unknown.map(key => JSON.stringify(key).slice(0, 40)).join(', ')}`);
-    const record = defaultComposition(), has = key => Object.prototype.hasOwnProperty.call(input, key);
+    const V1 = COMPOSITION_V1_DEFAULTS;
+    const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
+      builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
+      filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction};
+    const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
       record.name = compositionName(input.name);
@@ -981,8 +1028,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     flag('evolve', 'evolve');
     flag('filters', 'filters');
     if (has('seconds')) {
-      if (!Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds * FPS > MAX_FRAMES) {
-        fail(`the length must be a whole number of seconds from 1 to ${MAX_FRAMES / FPS}`);
+      if (!Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds > COMPOSITION_V1_LIMITS.seconds) {
+        fail(`the length must be a whole number of seconds from 1 to ${COMPOSITION_V1_LIMITS.seconds}`);
       }
       record.seconds = input.seconds;
     }
@@ -991,18 +1038,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       record.loop = input.loop;
     }
     if (has('filter_settings')) {
-      const settings = input.filter_settings, P = presenceApi();
+      const settings = input.filter_settings;
       if (!settings || typeof settings !== 'object' || Array.isArray(settings)) fail('the filter settings must be a record');
       for (const key of Object.keys(settings)) if (!(key in EFFECT_PARAMS)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
       for (const key of Object.keys(EFFECT_PARAMS)) {
         if (!(key in settings)) continue;
         const value = settings[key];
+        const [low, high] = COMPOSITION_V1_LIMITS.filter_settings[key] || [];
         if (key === 'curve' ? value !== 'linear' && value !== 'smooth' :
-          !Number.isFinite(value) || P.normalizeSettings({[key]: value})[key] !== value) {
+          !Number.isFinite(value) || value < low || value > high) {
           fail(`the filter setting ${key} is out of range`);
         }
       }
-      record.filter_settings = orderedSettings(settings);
+      record.filter_settings = orderedSettings({...V1.filter_settings, ...settings});
     }
     if (has('volume')) {
       if (!Number.isInteger(input.volume) || input.volume < 0 || input.volume > 100) fail('the volume must be a whole number from 0 to 100');
@@ -1017,13 +1065,22 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (record.mix && panels.some(panel => panel > record.mix.split('.').length)) fail('a muted panel is beyond the panel count');
       record.muted_panels = panels.slice();
     }
+    if (has('interaction')) {
+      if (!Number.isInteger(input.interaction) || input.interaction < 0 || input.interaction > COMPOSITION_V1_LIMITS.interaction) {
+        fail(`the interaction must be a whole number from 0 to ${COMPOSITION_V1_LIMITS.interaction}`);
+      }
+      record.interaction = input.interaction;
+    }
     return record;
   }
+
+  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1});
 
   // The canonical file bytes: fixed key order, two-space indentation and a final newline.
   function compositionFile(input) {
     const record = normalizeComposition(input);
-    return `${JSON.stringify(Object.fromEntries(COMPOSITION_KEYS.map(key => [key, record[key]])), null, 2)}\n`;
+    const keys = COMPOSITION_KEYS.filter(key => key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction);
+    return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {
     if (typeof text !== 'string') throw new Error('This composition cannot be opened: it is not text.');
@@ -1091,6 +1148,256 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     };
   }
 
+  // ---- Own library: a folder or files read in this browser, never uploaded ---------------
+
+  /* A person's own clips become a library like the published one, but every byte stays on the
+   * device. Choosing a folder or files lists the candidates (localCandidates), names each by a
+   * digest of its relative path, size and modification time (localClipId), probes its picture
+   * once for a thumbnail and a duration, and builds a manifest (localManifest) whose clips then
+   * roll, load on demand and play exactly as library clips do. The same files always give the
+   * same manifest bytes (localManifestText), whatever order the browser lists them in. */
+  const LOCAL_SCHEMA = 'simvltanea.local-library/1';
+  const LOCAL_MAX_CLIPS = 5000, LOCAL_MAX_BYTES = 1024 * MIB, LOCAL_MAX_SIDE = 8192, LOCAL_MAX_SECONDS = 6 * 3600;
+  const LOCAL_NAME_MAX = 120;
+  const LOCAL_SKIP_KEYS = ['hidden', 'other', 'empty', 'large', 'repeated', 'extra', 'deep', 'unread'];
+  // How far a chosen folder is read: folders nested at most LOCAL_WALK_DEPTH deep are taken, and at most
+  // LOCAL_WALK_ENTRIES files are listed. Files past either cap are still counted (by name, never opened),
+  // up to LOCAL_WALK_NAMES names in all; a folder larger than that is said to be read only in part.
+  const LOCAL_WALK_DEPTH = 16, LOCAL_WALK_ENTRIES = LOCAL_MAX_CLIPS * 4, LOCAL_WALK_NAMES = LOCAL_MAX_CLIPS * 40;
+  const LOCAL_WALK_HARD_DEPTH = 64;
+  const byCodePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+  // Forward slashes, no leading ./ or /, no empty segments: the same file has one spelling on every system.
+  function localPath(value) {
+    return String(value || '').replace(/\\/g, '/').split('/').filter(part => part && part !== '.').join('/');
+  }
+  function localName(value) {
+    const text = String(value || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return Array.from(text).slice(0, LOCAL_NAME_MAX).join('') || 'Your clips';
+  }
+  const localExtension = path => {
+    const match = /\.([^./]+)$/.exec(path);
+    return match ? match[1].toLowerCase() : '';
+  };
+  // Hidden files and folders (.DS_Store, ._clip.mov, .Trash) and macOS archive debris are never clips.
+  const hiddenPath = path => path.split('/').some(part => part.startsWith('.') || part === '__MACOSX');
+
+  /* The video files among `entries` ({path, size, lastModified, type?}), sorted by path in code-point
+   * order (never the locale's), each path once, at most LOCAL_MAX_CLIPS. `skipped` counts what was
+   * left out and why. `strip` drops the chosen folder's own name from the front of every path, so a
+   * folder read through an <input> and the same folder read through a directory handle agree. `cut`
+   * (from localWalk) adds the files a folder walk counted past its caps, and whether it stopped early. */
+  function localCandidates(entries, {strip = false, cut = null} = {}) {
+    const skipped = Object.fromEntries(LOCAL_SKIP_KEYS.map(key => [key, 0]));
+    if (cut) {
+      skipped.deep = cut.deep; skipped.unread = cut.unread;
+      if (cut.unfinished) skipped.unfinished = true;
+    }
+    const rows = [];
+    for (const entry of Array.from(entries || [])) {
+      let path = localPath(entry && entry.path);
+      if (strip && path.includes('/')) path = path.slice(path.indexOf('/') + 1);
+      const size = entry ? entry.size : undefined;
+      const lastModified = entry && Number.isSafeInteger(entry.lastModified) ? entry.lastModified : 0;
+      if (!path || hiddenPath(path)) { skipped.hidden += 1; continue; }
+      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, localExtension(path))) { skipped.other += 1; continue; }
+      if (!Number.isSafeInteger(size) || size < 1) { skipped.empty += 1; continue; }
+      if (size > LOCAL_MAX_BYTES) { skipped.large += 1; continue; }
+      rows.push({path, size, lastModified, type: typeof entry.type === 'string' ? entry.type : '', source: entry});
+    }
+    rows.sort((a, b) => byCodePoint(a.path, b.path) || a.size - b.size || a.lastModified - b.lastModified);
+    const files = [];
+    for (const row of rows) {
+      if (files.length && files[files.length - 1].path === row.path) { skipped.repeated += 1; continue; }
+      files.push(row);
+    }
+    if (files.length > LOCAL_MAX_CLIPS) { skipped.extra = files.length - LOCAL_MAX_CLIPS; files.length = LOCAL_MAX_CLIPS; }
+    return {files, skipped};
+  }
+
+  // What the visitor is told about files that were not taken, or '' when every file was a clip.
+  function localSkippedText(skipped) {
+    const parts = [];
+    const add = (count, text) => { if (count) parts.push(`${count} ${text}`); };
+    add(skipped.other, skipped.other === 1 ? 'file is not a video' : 'files are not videos');
+    add(skipped.hidden, skipped.hidden === 1 ? 'hidden file was skipped' : 'hidden files were skipped');
+    add(skipped.empty, skipped.empty === 1 ? 'file is empty' : 'files are empty');
+    add(skipped.large, `${skipped.large === 1 ? 'file is' : 'files are'} over ${formatMiB(LOCAL_MAX_BYTES)}`);
+    add(skipped.repeated, skipped.repeated === 1 ? 'file was listed twice' : 'files were listed twice');
+    add(skipped.extra, `${skipped.extra === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_MAX_CLIPS}`);
+    add(skipped.deep, `${skipped.deep === 1 ? 'file is' : 'files are'} in folders nested more than ${LOCAL_WALK_DEPTH} deep`);
+    add(skipped.unread, `${skipped.unread === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_WALK_ENTRIES} in the folder`);
+    if (skipped.unfinished) parts.push(`the folder holds more than ${LOCAL_WALK_NAMES} entries and was read only in part`);
+    return parts.length ? `${parts.join('; ')}.` : '';
+  }
+  // How many files were left out, for the one-line summary (the in-part flag is not a file).
+  const localSkippedCount = skipped => LOCAL_SKIP_KEYS.reduce((sum, key) => sum + (skipped[key] || 0), 0);
+
+  /* What a folder walk counts past its caps: files in folders nested too deep (`deep`), files past
+   * the listing cap (`unread`), and whether it stopped before the end (`unfinished`). */
+  function localWalk({depth = LOCAL_WALK_DEPTH, entries = LOCAL_WALK_ENTRIES, names = LOCAL_WALK_NAMES,
+    hardDepth = LOCAL_WALK_HARD_DEPTH} = {}) {
+    return {limits: {depth, entries, names, hardDepth}, seen: 0, deep: 0, unread: 0, unfinished: false};
+  }
+  // One name met by a walk: false once the walk must stop. Hidden names are listed only while files are.
+  function walkName(cut) {
+    cut.seen += 1;
+    if (cut.seen > cut.limits.names) cut.unfinished = true;
+    return !cut.unfinished;
+  }
+  // Where a file at `depth` goes: listed ('take'), or counted past a cap ('deep' or 'unread').
+  function walkPlace(cut, out, depth) {
+    if (depth > cut.limits.depth) return 'deep';
+    return out.length >= cut.limits.entries ? 'unread' : 'take';
+  }
+  const hiddenName = name => name.startsWith('.') || name === '__MACOSX';
+
+  /* The files of a directory handle, recursively, with paths relative to it, in code-point order.
+   * Hidden entries are listed by name only (to be counted and skipped); only video files are opened.
+   * Files past the depth or listing caps are counted in `cut`, never silently dropped. */
+  async function walkDirectory(handle, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    const children = [];
+    for await (const [name, child] of handle.entries()) children.push([name, child]);
+    children.sort(([a], [b]) => byCodePoint(a, b));
+    for (const [name, child] of children) {
+      if (!walkName(cut)) return out;
+      const path = `${prefix}${name}`;
+      if (child.kind === 'directory') {
+        if (!hiddenName(name)) await walkDirectory(child, `${path}/`, out, depth + 1, cut);
+        else if (walkPlace(cut, out, depth) === 'take') out.push({path});
+        continue;
+      }
+      const place = walkPlace(cut, out, depth);
+      if (place !== 'take') { if (!hiddenName(name)) cut[place] += 1; continue; }
+      if (hiddenName(name)) { out.push({path}); continue; }
+      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, extensionOf(name))) { out.push({path, size: 1}); continue; }
+      try {
+        const file = await child.getFile();
+        out.push({path, size: file.size, lastModified: file.lastModified, type: file.type, file});
+      } catch (error) { out.push({path, size: 0}); }
+    }
+    return out;
+  }
+  // The entries of a dropped folder (DataTransfer webkitGetAsEntry, in every current browser), counted
+  // past the caps the same way.
+  async function walkEntry(entry, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (!entry || cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    if (!walkName(cut)) return out;
+    const path = `${prefix}${entry.name}`;
+    // The top entry is the dropped folder itself, at depth 0; its files are at depth 1.
+    const place = walkPlace(cut, out, Math.max(0, depth - 1));
+    if (hiddenName(entry.name)) { if (place === 'take') out.push({path}); return out; }
+    if (entry.isFile) {
+      if (place !== 'take') { cut[place] += 1; return out; }
+      const file = await new Promise(resolve => entry.file(resolve, () => resolve(null)));
+      out.push(file ? {path, size: file.size, lastModified: file.lastModified, type: file.type, file} : {path, size: 0});
+      return out;
+    }
+    const reader = entry.createReader(), children = [];
+    for (;;) {
+      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
+      if (!batch.length) break;
+      children.push(...batch);
+    }
+    children.sort((a, b) => byCodePoint(a.name, b.name));
+    for (const child of children) await walkEntry(child, `${path}/`, out, depth + 1, cut);
+    return out;
+  }
+
+  /* A clip's id: the first 12 hex digits of SHA-256 over its relative path, size and modification
+   * time. It needs no read of the media, so a large folder lists at once, and it stays the same
+   * from visit to visit, which lets remembered thumbnails and durations be found again. */
+  async function localClipId(file, subtle = (typeof crypto === 'object' && crypto ? crypto.subtle : null)) {
+    if (!subtle) throw new Error('This page needs HTTPS or localhost to read your clips.');
+    const text = `${LOCAL_SCHEMA}\n${localPath(file.path)}\n${file.size}\n${file.lastModified || 0}`;
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('').slice(0, 12);
+  }
+
+  /* The manifest of a chosen library from its probed files. Each entry of `probed` is either
+   * {id, path, size, width, height, duration} for a clip whose picture decoded, or {path, refusal}.
+   * Clips and refusals are sorted by path; durations are floored to whole frames at 24 fps, so the
+   * manifest is the same bytes for the same files. A clip shorter than a quarter second, too large
+   * or with a repeated id is refused with the reason, never padded or duplicated. */
+  function localManifest(name, probed) {
+    const clips = [], refused = [], ids = new Set();
+    const rows = Array.from(probed || []).map(row => ({...row, path: localPath(row && row.path)}))
+      .sort((a, b) => byCodePoint(a.path, b.path));
+    for (const row of rows) {
+      const refuse = reason => refused.push({path: row.path, reason});
+      if (typeof row.refusal === 'string') { refuse(row.refusal); continue; }
+      const {id, size, width, height, duration} = row;
+      if (typeof id !== 'string' || !/^[0-9a-f]{12}$/.test(id) || ids.has(id)) { refuse('its name repeats another clip'); continue; }
+      const whole = (value, max) => Number.isSafeInteger(value) && value >= 1 && value <= max;
+      if (!whole(width, LOCAL_MAX_SIDE) || !whole(height, LOCAL_MAX_SIDE)) { refuse('its picture size is out of range'); continue; }
+      if (!whole(size, LOCAL_MAX_BYTES)) { refuse(`it is over ${formatMiB(LOCAL_MAX_BYTES)}`); continue; }
+      let quantized = null;
+      try { quantized = quantizeDuration(duration, FPS); } catch (_) { /* refused below */ }
+      if (!quantized || quantized.frames < MIN_FRAMES) {
+        refuse(`it lasts under ${(MIN_FRAMES / FPS).toFixed(2)} s`); continue;
+      }
+      if (quantized.seconds > LOCAL_MAX_SECONDS) { refuse('it lasts over six hours'); continue; }
+      ids.add(id);
+      clips.push({id, path: row.path, bytes: size, width, height,
+        orientation: height > width ? 'portrait' : 'landscape', frames: quantized.frames,
+        duration: quantized.duration, duration_seconds: quantized.seconds});
+    }
+    return {schema: LOCAL_SCHEMA, name: localName(name), fps: FPS, clips, refused};
+  }
+  const localManifestText = manifest => `${JSON.stringify(manifest, null, 2)}\n`;
+
+  /* The clips of a local manifest in the shape the library roll uses, or null when it is not one.
+   * Local clips carry no tags, so the roll varies them by orientation alone. */
+  function localLibraryClips(manifest) {
+    if (!manifest || typeof manifest !== 'object' || manifest.schema !== LOCAL_SCHEMA || manifest.fps !== FPS) return null;
+    if (!Array.isArray(manifest.clips) || !manifest.clips.length || manifest.clips.length > LOCAL_MAX_CLIPS) return null;
+    const ids = new Set();
+    const clips = [];
+    for (const clip of manifest.clips) {
+      if (!clip || typeof clip !== 'object' || typeof clip.id !== 'string' || !/^[0-9a-f]{12}$/.test(clip.id) ||
+          ids.has(clip.id) || typeof clip.path !== 'string' || !clip.path) return null;
+      const whole = (value, max) => Number.isSafeInteger(value) && value >= 1 && value <= max;
+      if (!whole(clip.width, LOCAL_MAX_SIDE) || !whole(clip.height, LOCAL_MAX_SIDE) || !whole(clip.bytes, LOCAL_MAX_BYTES) ||
+          clip.orientation !== (clip.height > clip.width ? 'portrait' : 'landscape') ||
+          !whole(clip.frames, LOCAL_MAX_SECONDS * FPS) || clip.frames < MIN_FRAMES ||
+          clip.duration_seconds !== clip.frames / FPS) return null;
+      ids.add(clip.id);
+      clips.push({id: clip.id, path: clip.path, bytes: clip.bytes, width: clip.width, height: clip.height,
+        orientation: clip.orientation, duration_seconds: clip.duration_seconds, look: null, mood: [], local: true});
+    }
+    return clips;
+  }
+
+  // A duration as a person reads it: 0:07, 1:05, 1:02:03 (whole seconds, rounded down).
+  function formatClock(seconds) {
+    const whole = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+    const h = Math.floor(whole / 3600), m = Math.floor((whole % 3600) / 60), s = whole % 60;
+    const two = value => String(value).padStart(2, '0');
+    return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+  }
+
+  /* How this browser can remember a chosen library, and the plain words that say so. `handles`:
+   * the page can keep the folder or files themselves (Chrome and Edge) and reopen them, after the
+   * browser's own permission question. `list`: only what was chosen and its thumbnails and
+   * durations can be kept (Safari and Firefox), so the folder is chosen again next time. `none`:
+   * this browser keeps no site data at all. */
+  function localMemory({handles = false, storage = true} = {}) {
+    if (!storage) {
+      return {mode: 'none', text: 'This browser keeps no site data here (for example in a private window), so ' +
+        'next time choose your folder again. It is still read only on this device.'};
+    }
+    if (handles) {
+      return {mode: 'handles', text: 'This browser can reopen your choice next time. It may ask once for permission to ' +
+        'read it again; choose to allow on every visit to skip that question.'};
+    }
+    return {mode: 'list', text: 'This browser does not let a web page reopen a folder or files on its own (Safari and ' +
+      'Firefox work this way). Next time, choose the same folder again: its thumbnails and durations are remembered, so ' +
+      'it opens quickly.'};
+  }
+
   /* The starting points (simvltanea.starting-points/1, staged as starting-points.json) that resolve
    * against the library on this page: each one's panels must name, by pool number, exactly the public
    * clips it records, so a changed library hides a point instead of playing other clips. Every point
@@ -1120,7 +1427,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   const api = {
-    COMPOSITION_FORMAT, compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
+    LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
+    LOCAL_WALK_DEPTH, LOCAL_WALK_ENTRIES, LOCAL_WALK_NAMES, localWalk, walkDirectory, walkEntry, localSkippedCount,
+    localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
+    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS, compositionVersion,
+    compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
     compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
     STARTING_POINTS_FORMAT, startingPoints,
     repairDelayMs, sameIntent,
@@ -1157,9 +1468,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
     families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
-    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'),
+    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), announcer: $('#announcer'), exportButton: $('#export'),
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
+    library: $('#library-open'), libraryDialog: $('#library'),
     safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
     loading: $('#loading'), loadingText: $('#loading-text'), loadingFill: $('#loading-fill'),
     trouble: $('#trouble'), troubleText: $('#trouble-text'), troubleRetry: $('#trouble-retry'),
@@ -1169,6 +1481,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let loopMode = new URLSearchParams(search).get('loop') === 'forward' ? 'forward' : 'boomerang';
   let evolving = new URLSearchParams(search).get('evolve') !== '0';
   let manualPopulation = new URLSearchParams(search).has('mix');
+  /* Panels that listen to each other (browser.mix.js): 0, the default, leaves every panel on its own;
+   * above 0 a panel yields when another peaks, by up to 12 dB at 100. ?listen carries it on the link. */
+  let interaction = mixApi().parseInteraction(new URLSearchParams(search).get('listen'));
+  const ducker = mixApi().createDucker();
+  let lastDucking = [];
   /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
    * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
    * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
@@ -1183,7 +1500,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let filtersEnabled = !calm && new URLSearchParams(search).get('fx') !== '0';
   let filtersBeforeCalm = new URLSearchParams(search).get('fx') !== '0';
   let effectSettings = effectSettingsFromSearch(search);
-  const IDLE_MS = 3000, TOAST_MS = 4200;
+  const IDLE_MS = 3000, TOAST_MS = 4200, ANNOUNCE_MS = 120;
   const fadeMs = () => (calm ? 0 : 220);
   const compiler = () => root.SimvltaneaCompiler;
   const runtime = () => root.compositionRuntime;
@@ -1205,7 +1522,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* Library mode: library/manifest.json beside the page lists published clips, which replace the
    * built-ins. Only the clips a roll uses are fetched; a small LRU keeps recent ones for rerolls. */
   const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
-    requested: 0, next: null, prefetch: [], probe: null,
+    requested: 0, next: null, prefetch: [], probe: null, local: null,
     // Why each skipped clip failed (by id), and the bytes expected and received for each fetch in flight.
     failures: new Map(), expected: new Map(), received: new Map()};
   const digests = new WeakMap();
@@ -1264,6 +1581,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let toastTimer = null;
   function toast(text) {
     clearTimeout(toastTimer);
+    // The toast is itself a polite status: a change it reports is not spoken a second time.
+    clearTimeout(announceTimer); announceTimer = null;
+    if (ui.announcer) ui.announcer.textContent = '';
     ui.toast.textContent = text;
     ui.toast.classList.add('on');
     toastTimer = setTimeout(() => ui.toast.classList.remove('on'), TOAST_MS);
@@ -1319,6 +1639,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   ui.troubleRetry.addEventListener('click', () => root.location.reload());
 
+  /* A change the visitor makes that shows no toast (play, pause, shuffle, panels, layout, hold, filters, sound,
+   * loop direction, a panel's clip) is said politely through a visually hidden status. The region is emptied
+   * first, so the same words said twice are heard twice; a toast in the same moment speaks instead. */
+  let announceTimer = null;
+  function announce(text) {
+    if (!ui.announcer) return;
+    clearTimeout(announceTimer);
+    ui.announcer.textContent = '';
+    announceTimer = setTimeout(() => { announceTimer = null; ui.announcer.textContent = text; }, ANNOUNCE_MS);
+  }
+
   let idleTimer = null;
   function wake() {
     studio.classList.remove('idle');
@@ -1326,7 +1657,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     idleTimer = setTimeout(() => {
       const active = document.activeElement;
       const focused = active && active !== document.body && (ui.bar.contains(active) || ui.corner.contains(active));
-      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !hold && ui.welcome.hidden) studio.classList.add('idle');
+      const exporting = document.querySelector('#export-settings')?.open;
+      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !exporting && !hold && ui.welcome.hidden) studio.classList.add('idle');
     }, IDLE_MS);
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
@@ -1464,11 +1796,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return true;
   }
   function toggleSound() {
-    if (unlock()) return;
+    if (unlock()) { announce('Sound on.'); return; }
     sound.muted = !sound.muted;
     renderSound();
     applyVolume();
     if (recordMode === 'canvas') fallbackAudio();
+    announce(sound.muted ? 'Sound off.' : 'Sound on.');
   }
   ui.speaker.addEventListener('click', toggleSound);
   ui.volume.addEventListener('input', () => {
@@ -1508,7 +1841,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'pad') {
       const length = period * 1.3, low = filter('lowpass', event.cutoff);
       low.connect(env);
-      for (const note of event.notes) for (const cents of [-5, 5]) osc(cents < 0 ? 'triangle' : 'sine', hz(note), cents).connect(low);
+      // Each oscillator joins through its own node of a ladder, so no node sums more than two inputs: the
+      // export renders voices offline, where only two-input sums are the same to the last bit every time.
+      let open = low;
+      for (const note of event.notes) for (const cents of [-5, 5]) {
+        const rung = context.createGain(); rung.connect(open); open = rung;
+        osc(cents < 0 ? 'triangle' : 'sine', hz(note), cents).connect(rung);
+      }
       param.linearRampToValueAtTime(event.level, when + length * 0.35);
       param.setValueAtTime(event.level, when + length * 0.6);
       param.linearRampToValueAtTime(0, when + length);
@@ -1541,7 +1880,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       end = when + event.decay + 0.05;
     }
     for (const node of stop) { node.start(when); node.stop(end); }
-    stop[stop.length - 1].onended = () => env.disconnect();
+    // An offline render (the export) runs ahead of this thread, so a disconnect there would land at an arbitrary
+    // point of the render; its graph is discarded whole when the render ends.
+    if (!(root.OfflineAudioContext && context instanceof root.OfflineAudioContext)) stop[stop.length - 1].onended = () => env.disconnect();
   }
 
   /* The built-in loops' voices, aligned to each loop's own clock: a loop at rate 1 from offset 0
@@ -2028,7 +2369,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search);
     params.set('seed', String(selection.seed));
     params.delete('rv');
-    if (mix && !own.length && selection.loops.every(Number.isInteger) &&
+    if (mix && !own.length && !library.local && selection.loops.every(Number.isInteger) &&
         new Set(selection.loops).size === selection.loops.length) params.set('mix', mix);
     else params.delete('mix');
     // ?rv sits right after ?seed: the two together name a roll.
@@ -2118,6 +2459,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, selection.family)) :
       selection.loops.slice(0, count), retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
     edited();
+    announce(`${plural(count, 'panel')}.`);
   }
 
   function setFamily(family) {
@@ -2125,7 +2467,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const counts = layout.families[family].counts.filter(count => count <= available());
     if (!counts.length) { toast(`${familyLabel(family)} needs ${layout.families[family].counts[0]} loops.`); return; }
     const count = nearestCount(counts, selection.loops.length);
-    if (count !== selection.loops.length) toast(`${familyLabel(family, layout.own && layout.own.name)}: ${count} panels.`);
+    const label = familyLabel(family, layout.own && layout.own.name);
+    if (count !== selection.loops.length) toast(`${label}: ${count} panels.`);
+    else announce(`Layout: ${label}.`);
     selection = {...selection, family, loops: count <= selection.loops.length ? selection.loops.slice(0, count) :
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, family)),
       retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
@@ -2141,6 +2485,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     rememberPanelClip(index, selection.loops[index]);
     selection = replaceSelectionItem(selection, index, fresh);
     edited();
+    announce(`Panel ${index + 1}: new clip.`);
   }
 
   /* Per-panel clip history: each slot remembers the clips it showed, so the keyboard can step a panel
@@ -2177,6 +2522,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     (direction < 0 ? entry.forward : entry.back).push(current);
     selection = replaceSelectionItem(selection, index, clip);
     edited();
+    announce(`Panel ${index + 1}: ${direction < 0 ? 'earlier' : 'next'} clip.`);
   }
 
   // ---- Preview: the built-in pictures drawn live until their recordings are ready ----
@@ -2313,10 +2659,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const results = await Promise.all(todo.map(item => recordOne(item, type).catch(() => false)));
       todo = todo.filter((_, index) => !results[index]);
       if (todo.length && results.every(ok => !ok) && !document.hidden) {
-        recordMode = 'canvas'; renderActivity(); renderPreview(); return;
+        if (!library.active) { recordMode = 'canvas'; renderActivity(); renderPreview(); }
+        return;
       }
     }
-    recordMode = 'recorded';
+    // A library chosen while the built-ins were recording keeps its own mode.
+    if (!library.active) recordMode = 'recorded';
   }
 
   // ---- The visitor's own files ----------------------------------------------------
@@ -2480,6 +2828,23 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   document.addEventListener('drop', event => {
     event.preventDefault();
     dragDepth = 0; studio.classList.remove('dragging');
+    // A dropped folder becomes your library; dropped files are added as loops.
+    const entries = Array.from((event.dataTransfer && event.dataTransfer.items) || [], item =>
+      (item.kind === 'file' && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null));
+    const folders = entries.filter(entry => entry && entry.isDirectory);
+    if (folders.length) {
+      // The drop is the newest choice from now: a choice made while these folders are read supersedes it.
+      const token = ++localOpening;
+      // One walk over all of them, so the caps (and what they leave out) count the whole drop.
+      const cut = localWalk();
+      (async () => {
+        const out = [];
+        for (const folder of folders) await walkEntry(folder, '', out, 0, cut);
+        return openLocal(out, {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders',
+          strip: folders.length === 1}, token, cut);
+      })();
+      return;
+    }
     addFiles(event.dataTransfer && event.dataTransfer.files);
   });
 
@@ -2530,6 +2895,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const fetchQueue = createFetchQueue(2);
   async function fetchAsset(item, asset, controller) {
     if (controller.signal.aborted) return false;
+    if (item.clip.local) return readLocal(item, controller);
     library.requested += 1;
     const requestUrl = new URL(`library/${asset.file}`, document.baseURI).href;
     const recordAbort = () => live.record('asset-request-aborted', null, {url: requestUrl});
@@ -2647,6 +3013,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     toast(libraryFailureNotice(failure));
     for (const job of library.inflight.values()) job.controller.abort();
     library.active = false;
+    if (library.local) {
+      // Not one of your clips could play: the built-ins return, and Your library says why.
+      for (const url of library.local.thumbs.values()) URL.revokeObjectURL(url);
+      localStatus(`None of the clips in “${library.local.name}” could play here.`);
+      library.local = null;
+    }
     library.prefetch = [];
     library.next = null;
     recordMode = 'pending';
@@ -2680,6 +3052,429 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       items.forEach(item => { loadClip(item, 'spare'); });
     });
   }
+
+  // ---- Your own library: a folder or files, read in this browser, never uploaded ----------
+
+  /* The chosen clips become library.local and roll, load and play exactly as published library clips
+   * do: shuffle, the panel keys, the counts and layouts, hold and evolve, and the filters all apply.
+   * Nothing is fetched: each clip is read from its File when a panel first needs it, hashed once,
+   * and checked like a dropped video. What the browser allows is remembered in IndexedDB: the
+   * folder or file handles where the browser can keep them, and each clip's thumbnail and duration. */
+  const LOCAL_DB = 'simvltanea-local-library', THUMB_SIDE = 192;
+  const lib = {close: $('#lib-close'), folder: $('#lib-folder'), files: $('#lib-files'),
+    folderInput: $('#lib-folder-input'), filesInput: $('#lib-files-input'), remembered: $('#lib-remembered'),
+    rememberedText: $('#lib-remembered-text'), reopen: $('#lib-reopen'), forget: $('#lib-forget'),
+    memory: $('#lib-memory'), status: $('#lib-status'), clips: $('#lib-clips')};
+  const handlesAllowed = () => typeof root.showDirectoryPicker === 'function' && root.isSecureContext;
+  let localOpening = 0, rememberedChoice = null, storageWorks = Boolean(root.indexedDB);
+  // Forget bumps this: an import that began before it writes nothing to IndexedDB afterwards.
+  let memoryEpoch = 0;
+  let localProgress = {phase: 'idle', done: 0, total: 0};
+
+  let databasePromise = null;
+  function database() {
+    if (databasePromise) return databasePromise;
+    databasePromise = new Promise(resolve => {
+      let request;
+      try { request = root.indexedDB.open(LOCAL_DB, 1); } catch (error) { resolve(null); return; }
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('choice');
+        request.result.createObjectStore('facts');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = request.onblocked = () => resolve(null);
+    }).then(result => { storageWorks = Boolean(result); return result; }, () => { storageWorks = false; return null; });
+    if (!root.indexedDB) { storageWorks = false; databasePromise = Promise.resolve(null); }
+    return databasePromise;
+  }
+  // One request in its own transaction; any refusal (private mode, quota, an uncloneable handle) is null.
+  async function stored(store, mode, action) {
+    const db = await database();
+    if (!db) return null;
+    return new Promise(resolve => {
+      try {
+        const transaction = db.transaction(store, mode), request = action(transaction.objectStore(store));
+        transaction.oncomplete = () => resolve(request.result === undefined ? null : request.result);
+        transaction.onerror = transaction.onabort = () => resolve(null);
+      } catch (error) { resolve(null); }
+    });
+  }
+  const readStored = (store, key) => stored(store, 'readonly', objects => objects.get(key));
+  const writeStored = (store, key, value) => stored(store, 'readwrite', objects => objects.put(value, key));
+  const validFacts = facts => facts && typeof facts === 'object' && Number.isSafeInteger(facts.width) &&
+    Number.isSafeInteger(facts.height) && Number.isFinite(facts.duration) && facts.duration > 0;
+
+  /* Loads a chosen file into a muted video once: its picture size, its duration and a small JPEG
+   * thumbnail from early in the clip (past a black first frame). Null when this browser cannot
+   * decode it. The file is played from a blob: URL; nothing leaves the device. */
+  function probeLocal(file, type) {
+    return live.withPreparation(() => new Promise(resolve => {
+      const video = document.createElement('video');
+      const url = URL.createObjectURL(type ? file.slice(0, file.size, type) : file);
+      let timer = null, facts = null, done = false;
+      const finish = thumb => {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        video.onloadeddata = video.onseeked = video.onerror = null;
+        video.pause(); video.removeAttribute('src'); video.load();
+        URL.revokeObjectURL(url);
+        resolve(facts ? {...facts, thumb: thumb || null} : null);
+      };
+      const draw = () => {
+        try {
+          const scale = THUMB_SIDE / Math.max(facts.width, facts.height);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(facts.width * scale));
+          canvas.height = Math.max(1, Math.round(facts.height * scale));
+          canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(blob => finish(blob), 'image/jpeg', 0.72);
+        } catch (error) { finish(null); }
+      };
+      video.muted = true; video.defaultMuted = true; video.playsInline = true; video.preload = 'auto';
+      video.onloadeddata = () => {
+        if (!(video.videoWidth > 0 && video.videoHeight > 0 && Number.isFinite(video.duration) && video.duration > 0)) {
+          finish(null); return;
+        }
+        facts = {width: video.videoWidth, height: video.videoHeight, duration: video.duration};
+        video.onloadeddata = null;
+        video.pause();
+        const at = Math.min(video.duration / 4, 1);
+        if (at < 0.05) { draw(); return; }
+        video.onseeked = draw;
+        try { video.currentTime = at; } catch (error) { draw(); }
+      };
+      video.onerror = () => finish(null);
+      timer = setTimeout(() => finish(null), METADATA_TIMEOUT_MS);
+      video.src = url;
+      // Some mobile preload policies defer loadeddata until a muted play request.
+      video.play().catch(() => {});
+    }));
+  }
+
+  /* A panel needs a local clip: it is read from its File, hashed once and checked like a dropped
+   * video. Two files with the same bytes are never both played: the second is left out. */
+  async function readLocal(item, controller) {
+    const local = library.local, clip = item.clip, source = local && local.files.get(clip.id);
+    if (!source) throw new Error('not in the chosen library');
+    let known = local.checked.get(clip.id);
+    if (!known) {
+      if (source.file.size !== clip.bytes) throw new Error('the file changed since it was chosen');
+      const buffer = await source.file.arrayBuffer();
+      if (controller.signal.aborted || library.local !== local) return false;
+      const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer));
+      const twin = local.owners.get(sha256);
+      if (twin !== undefined && twin !== clip.id) throw new Error('the same video as another clip');
+      // Reserved before the next await: a second clip with these bytes, read at the same time, now
+      // finds this one as its twin instead of also passing the check. The reservation stays even if
+      // this clip proves unplayable, since the same bytes could not play under another name either.
+      local.owners.set(sha256, clip.id);
+      if (!library.probe) library.probe = document.createElement('video');
+      const checked = await inspect(source.file, buffer, clip.path, source.type, library.probe,
+        {width: clip.width, height: clip.height, duration: clip.duration_seconds});
+      if (checked.refusal) throw new Error('not playable');
+      known = {sha256, type: checked.type, suffix: mediaSuffix(clip.path, checked.sniff), audioStream: audioStream(buffer),
+        codec: checked.sniff.codec ? checked.sniff.codec.label : null, facts: checked.facts, quantized: checked.quantized};
+      local.checked.set(clip.id, known);
+    }
+    if (controller.signal.aborted || library.local !== local) return false;
+    Object.assign(item, {file: source.file.slice(0, source.file.size, known.type), type: known.type, suffix: known.suffix,
+      size: clip.bytes, sha256: known.sha256, audioStream: known.audioStream, codec: known.codec, asset: null,
+      ...known.facts, quantized: known.quantized});
+    remember(item);
+    return true;
+  }
+
+  // ---- Choosing ----
+
+  const inputEntries = list => Array.from(list || [], file => ({path: file.webkitRelativePath || file.name,
+    size: file.size, lastModified: file.lastModified, type: file.type, file}));
+  const folderOf = list => {
+    const first = Array.from(list || []).find(file => file.webkitRelativePath);
+    return first ? first.webkitRelativePath.split('/')[0] : 'Your folder';
+  };
+
+  async function chooseFolder() {
+    if (!handlesAllowed()) { lib.folderInput.click(); return; }
+    let handle;
+    try { handle = await root.showDirectoryPicker({id: 'simvltanea-library', mode: 'read'}); } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      // A picker refused by policy: the ordinary folder input works everywhere.
+      lib.folderInput.click(); return;
+    }
+    await openHandles({kind: 'folder', name: handle.name, handle});
+  }
+  async function chooseFiles() {
+    if (!handlesAllowed() || typeof root.showOpenFilePicker !== 'function') { lib.filesInput.click(); return; }
+    let handles;
+    try {
+      handles = await root.showOpenFilePicker({id: 'simvltanea-library', multiple: true, types: [{description: 'Videos',
+        accept: {'video/*': ['.mp4', '.m4v', '.mov', '.qt', '.webm', '.mkv']}}]});
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      lib.filesInput.click(); return;
+    }
+    await openHandles({kind: 'files', name: 'Chosen files', handles});
+  }
+  async function openHandles(choice) {
+    // Ordered by when the choice was made, not by when its (possibly slow) traversal finishes.
+    const token = ++localOpening;
+    localStatus(`Reading “${choice.name}”…`);
+    let entries;
+    const cut = localWalk();
+    try {
+      if (choice.kind === 'folder') entries = await walkDirectory(choice.handle, '', [], 0, cut);
+      else {
+        entries = [];
+        for (const handle of choice.handles) {
+          const file = await handle.getFile();
+          entries.push({path: file.name, size: file.size, lastModified: file.lastModified, type: file.type, file});
+        }
+      }
+    } catch (error) {
+      if (token === localOpening) {
+        localStatus(oneLine(`“${choice.name}” could not be read (${error.message || error.name || error}). Choose it again.`));
+      }
+      return false;
+    }
+    return token === localOpening ? openLocal(entries, choice, token, cut) : false;
+  }
+
+  /* Lists, names and probes the chosen files, builds the manifest and, when any clip can play,
+   * puts it on screen. A later choice supersedes an earlier one still being read; `token` is taken
+   * when the choice was made, before any folder traversal. */
+  async function openLocal(entries, choice, token = ++localOpening, cut = null) {
+    if (token !== localOpening) return false;
+    const epoch = memoryEpoch;
+    if (!root.isSecureContext || !(root.crypto && crypto.subtle)) {
+      localStatus('This page needs HTTPS or localhost to read your clips.'); return false;
+    }
+    const name = localName(choice.name);
+    const {files, skipped} = localCandidates(entries, {strip: Boolean(choice.strip), cut});
+    const skippedText = localSkippedText(skipped);
+    if (!files.length) {
+      const message = `No videos found in “${name}”.${skippedText ? ` ${skippedText}` : ''}`;
+      localStatus(message); toast(oneLine(message)); return false;
+    }
+    busy += 1; renderControls();
+    try {
+      const probed = [], sources = new Map(), fresh = new Map();
+      let reused = 0, read = 0;
+      localProgress = {phase: 'reading', done: 0, total: files.length};
+      for (const row of files) {
+        if (token !== localOpening) return false;
+        localStatus(`Reading ${localProgress.done + 1} of ${files.length}: ${row.path}`);
+        const id = await localClipId(row), file = row.source.file;
+        const type = blobType(row.path, row.type, null);
+        let facts = await readStored('facts', id);
+        if (validFacts(facts)) reused += 1;
+        else {
+          facts = file ? await probeLocal(file, type) : null;
+          read += 1;
+          // Kept only once the library is accepted, so a refused choice leaves nothing behind.
+          if (facts) fresh.set(id, facts);
+        }
+        localProgress.done += 1;
+        if (!facts) { probed.push({path: row.path, refusal: 'this browser cannot play it'}); continue; }
+        probed.push({id, path: row.path, size: row.size, width: facts.width, height: facts.height, duration: facts.duration});
+        sources.set(id, {file, type, thumb: facts.thumb instanceof Blob ? facts.thumb : null});
+      }
+      if (token !== localOpening) return false;
+      localProgress.phase = 'idle';
+      const manifest = localManifest(name, probed), clips = localLibraryClips(manifest);
+      if (!clips) {
+        const first = manifest.refused[0];
+        const message = `None of the ${plural(files.length, 'video')} in “${name}” can play in this browser` +
+          (first ? ` (${first.path}: ${first.reason}).` : '.');
+        localStatus(message); toast(oneLine(message)); return false;
+      }
+      // The page's own start (layouts, and a public library that would replace the field) finishes first.
+      await startup.catch(() => {});
+      if (token !== localOpening) return false;
+      if (!Object.values(familyCounts()).some(counts => counts.length)) { localStatus('The layouts could not be loaded.'); return false; }
+      useLocalLibrary(manifest, clips, sources, choice, {skipped, reused, read});
+      if (epoch === memoryEpoch) {
+        for (const [id, facts] of fresh) if (epoch === memoryEpoch) await writeStored('facts', id, facts);
+        if (epoch === memoryEpoch) await rememberChoice(choice, manifest, epoch);
+      }
+      return true;
+    } finally {
+      if (token === localOpening) localProgress.phase = 'idle';
+      busy -= 1; renderControls();
+    }
+  }
+
+  function useLocalLibrary(manifest, clips, sources, choice, counts) {
+    for (const job of library.inflight.values()) job.controller.abort();
+    if (library.local) for (const url of library.local.thumbs.values()) URL.revokeObjectURL(url);
+    const thumbs = new Map();
+    for (const [id, source] of sources) if (source.thumb) thumbs.set(id, URL.createObjectURL(source.thumb));
+    own.length = 0;
+    Object.assign(library, {broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
+      next: null, prefetch: [], local: {name: manifest.name, kind: choice.kind, manifest, files: sources, thumbs,
+        checked: new Map(), owners: new Map(), ...counts}});
+    useLibrary(clips);
+    manualPopulation = false;
+    // A modest first field, as on load: four strips when the library has them.
+    let seed = freshSeed(), rolled = rollFor(seed, ROLL_VERSION);
+    const wanted = Math.min(4, available());
+    for (let attempt = 0; attempt < 256 && rolled && (rolled.loops.length !== wanted || rolled.family !== 'strips'); attempt++) {
+      seed = (seed + 1) >>> 0; rolled = rollFor(seed, ROLL_VERSION);
+    }
+    selection = rolled;
+    pendingRollVersion = ROLL_VERSION;
+    writeUrl(null);
+    renderControls(); renderPreview(); renderLocal();
+    launch();
+    const left = manifest.refused.length + localSkippedCount(counts.skipped);
+    const message = `${plural(clips.length, 'clip')} from “${manifest.name}”. Nothing was uploaded.` +
+      (left ? ` ${plural(left, 'file')} left out; see Your library.` : '');
+    toast(message);
+    localStatus(message + (localSkippedText(counts.skipped) ? ` ${localSkippedText(counts.skipped)}` : ''));
+  }
+
+  // ---- Remembering ----
+
+  async function rememberChoice(choice, manifest, epoch) {
+    const record = {kind: choice.kind, name: manifest.name, count: manifest.clips.length};
+    if (handlesAllowed() && choice.handle) record.handle = choice.handle;
+    if (handlesAllowed() && choice.handles) record.handles = choice.handles;
+    let kept = await writeStored('choice', 'last', record);
+    // A browser that cannot store handles still keeps the name, so it can say what to choose again.
+    if (kept === null && (record.handle || record.handles) && epoch === memoryEpoch) {
+      kept = await writeStored('choice', 'last', {kind: record.kind, name: record.name, count: record.count});
+    }
+    if (epoch !== memoryEpoch) {
+      // Forget ran while this was being written: it must not survive.
+      await stored('choice', 'readwrite', objects => objects.delete('last'));
+      return;
+    }
+    rememberedChoice = kept === null ? null : record;
+    renderLocal();
+  }
+  async function permitted(record, ask) {
+    const handles = record.handle ? [record.handle] : record.handles || [];
+    if (!handles.length) return false;
+    for (const handle of handles) {
+      try {
+        let state = handle.queryPermission ? await handle.queryPermission({mode: 'read'}) : 'granted';
+        if (state === 'prompt' && ask && handle.requestPermission) state = await handle.requestPermission({mode: 'read'});
+        if (state !== 'granted') return false;
+      } catch (error) { return false; }
+    }
+    return true;
+  }
+  /* On load: a remembered choice the browser still lets the page read opens by itself, unless the
+   * address names a composition or the built-ins; otherwise Your library offers to reopen it. */
+  async function restoreLocal() {
+    const record = await readStored('choice', 'last');
+    rememberedChoice = record && typeof record === 'object' && typeof record.name === 'string' ? record : null;
+    renderLocal();
+    if (!rememberedChoice || library.local || own.length || localOpening) return;
+    const params = new URLSearchParams(search);
+    const named = params.has('seed') || params.has('mix') || params.get('gen') === '1';
+    if (!named && handlesAllowed() && await permitted(rememberedChoice, false)) {
+      if (!library.local && !own.length && !localOpening) await openHandles(rememberedChoice);
+      return;
+    }
+    toast(`Your library “${rememberedChoice.name}” is remembered: press O to ${
+      handlesAllowed() && (rememberedChoice.handle || rememberedChoice.handles) ? 'reopen' : 'choose'} it again.`);
+  }
+
+  // ---- The dialog ----
+
+  function localStatus(text) { lib.status.textContent = text; }
+  function renderLocal() {
+    const handles = handlesAllowed() && Boolean(rememberedChoice && (rememberedChoice.handle || rememberedChoice.handles));
+    lib.memory.textContent = localMemory({handles: handlesAllowed(), storage: storageWorks}).text;
+    lib.remembered.hidden = !rememberedChoice;
+    lib.reopen.hidden = !handles;
+    if (rememberedChoice) {
+      const what = `“${rememberedChoice.name}” (${plural(rememberedChoice.count || 0, 'clip')})`;
+      const open = library.local && library.local.name === rememberedChoice.name;
+      lib.rememberedText.textContent = open ? `Remembered: ${what}.` : handles ?
+        `Remembered: ${what}. Reopen it, or choose another folder.` :
+        `Last time: ${what}. Choose it again to play it; its thumbnails and durations are remembered.`;
+    }
+    const local = library.local;
+    if (!local) { lib.clips.replaceChildren(); return; }
+    const playing = new Set(usingLibrary() && selection ? selection.loops.map(index => library.clips[index] && library.clips[index].id) : []);
+    lib.clips.replaceChildren(...library.clips.map((clip, index) => {
+      const item = document.createElement('li'), label = document.createElement('span');
+      const url = local.thumbs.get(clip.id);
+      let picture;
+      if (url) {
+        picture = document.createElement('img');
+        picture.src = url; picture.alt = ''; picture.loading = 'lazy'; picture.decoding = 'async';
+      } else {
+        picture = document.createElement('span'); picture.className = 'lib-blank';
+      }
+      label.className = 'lib-name'; label.textContent = clip.path;
+      item.title = clip.path;
+      item.append(picture, label, document.createTextNode(formatClock(clip.duration_seconds) +
+        (library.broken.has(index) ? ' · left out' : '')));
+      if (playing.has(clip.id)) item.dataset.playing = 'true';
+      return item;
+    }));
+  }
+  // Outlines the clips on screen in an open list, without rebuilding it.
+  function markLocal() {
+    const playing = new Set(usingLibrary() && selection ? selection.loops : []);
+    Array.from(lib.clips.children).forEach((item, index) => {
+      if (playing.has(index)) item.dataset.playing = 'true'; else delete item.dataset.playing;
+    });
+  }
+  function localSnapshot() {
+    const local = library.local;
+    return {name: local.name, kind: local.kind, clips: library.clips.length, refused: local.manifest.refused.slice(),
+      skipped: {...local.skipped}, reused: local.reused, read: local.read, thumbnails: local.thumbs.size,
+      checked: local.checked.size, manifest: localManifestText(local.manifest),
+      paths: library.clips.map(clip => clip.path), durations: library.clips.map(clip => clip.duration_seconds),
+      remembered: rememberedChoice ? {kind: rememberedChoice.kind, name: rememberedChoice.name, count: rememberedChoice.count,
+        handles: Boolean(rememberedChoice.handle || rememberedChoice.handles)} : null,
+      memory: localMemory({handles: handlesAllowed(), storage: storageWorks}).mode, progress: {...localProgress}};
+  }
+
+  lib.folder.addEventListener('click', () => { chooseFolder(); });
+  lib.files.addEventListener('click', () => { chooseFiles(); });
+  lib.folderInput.addEventListener('change', () => {
+    const chosen = Array.from(lib.folderInput.files);
+    lib.folderInput.value = '';
+    if (chosen.length) openLocal(inputEntries(chosen), {kind: 'folder', name: folderOf(chosen), strip: true});
+  });
+  lib.filesInput.addEventListener('change', () => {
+    const chosen = Array.from(lib.filesInput.files);
+    lib.filesInput.value = '';
+    if (chosen.length) openLocal(inputEntries(chosen), {kind: 'files', name: 'Chosen files'});
+  });
+  lib.reopen.addEventListener('click', async () => {
+    const record = rememberedChoice;
+    if (!record) return;
+    if (!await permitted(record, true)) {
+      localStatus(`This browser did not allow reading “${record.name}” again. Choose it again instead.`); return;
+    }
+    await openHandles(record);
+  });
+  lib.forget.addEventListener('click', async () => {
+    memoryEpoch += 1;
+    await stored('choice', 'readwrite', objects => objects.delete('last'));
+    await stored('facts', 'readwrite', objects => objects.clear());
+    rememberedChoice = null;
+    renderLocal();
+    localStatus('Forgotten. Nothing about your clips is kept in this browser now.');
+    lib.folder.focus();
+  });
+  lib.close.addEventListener('click', () => ui.libraryDialog.close());
+  ui.library.addEventListener('click', () => {
+    setAbout(false);
+    database().then(renderLocal);
+    renderLocal();
+    if (!localOpening || localProgress.phase === 'idle') localStatus(library.local ? `Playing “${library.local.name}”.` : '');
+    ui.libraryDialog.showModal();
+    ui.library.setAttribute('aria-expanded', 'true'); wake();
+  });
+  ui.libraryDialog.addEventListener('close', () => {
+    ui.library.setAttribute('aria-expanded', 'false'); ui.library.focus(); wake();
+  });
 
   // ---- Finite lives and ecological competition ------------------------------------
 
@@ -2747,12 +3542,21 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (residents[i].hasAudio && !residents[i].resting)
         leadingProminence = Math.max(leadingProminence, out.prominence[i]);
     }
+    // Each panel's loudness now, from its clip's envelope; a muted or resting panel takes no part.
+    const Mix = mixApi(), levels = residents.map(model => {
+      const node = live.nodes.get(model.id);
+      return model.resting || mutedPanels.has(model.index) || !node?.media ? null :
+        Mix.levelDb(node.item.asset, node.media.currentTime);
+    });
+    const ducking = ducker.step(residents.map(model => model.index), levels, interaction, dt);
+    lastDucking = new Array(residents.length).fill(1);
+    residents.forEach((model, i) => { if (model.index >= 0 && model.index < lastDucking.length) lastDucking[model.index] = ducking[i]; });
     for (let i = 0; i < residents.length; i++) {
       const node = live.nodes.get(residents[i].id);
       // Solo/tied leaders stay open; quieter rivals yield spectral space.
       const spectralPriority = !residents[i].hasAudio || residents[i].resting ? 0
         : leadingProminence > 0 ? out.prominence[i] / leadingProminence : 1;
-      live.setTargetGain(node.id, out.gains[i]);
+      live.setTargetGain(node.id, out.gains[i] * ducking[i]);
       live.setPresence(node.id, out.presence[i], spectralPriority);
     }
     if (selection.family === 'strips' && !calm && time - lastSpaceTime >= .05 &&
@@ -2809,6 +3613,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const query = params.toString();
     history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
     renderActivity();
+    announce(evolving ? 'Changes allowed: the field evolves.' : 'Changes held.');
   });
   ui.effects.addEventListener('click', () => {
     if (!filtersAvailable()) return;
@@ -2817,6 +3622,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('fx', filtersEnabled ? '1' : '0');
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity();
+    announce(filtersEnabled ? 'Filters on.' : 'Filters off.');
   });
   const filterControls = [
     ['attackSeconds', 'fx-attack', 1, ' s'], ['tail', 'fx-tail', 100, '%'],
@@ -2841,11 +3647,34 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     $(`#${id}`).addEventListener('input', event => applyFilterSettings({[key]: Number(event.target.value) / scale}));
   }
   $('#fx-curve').addEventListener('change', event => applyFilterSettings({curve: event.target.value}));
+  // How strongly the panels listen to each other: the slider, its readout and ?listen follow one value.
+  function renderInteraction() {
+    const slider = $('#mix-listen'), readout = $('#mix-listen-value');
+    if (!slider || !readout) return;
+    if (document.activeElement !== slider) slider.value = String(interaction);
+    readout.textContent = interaction === mixApi().INTERACTION_DEFAULT ? 'Off' : `${interaction}%`;
+  }
+  function setInteraction(value) {
+    const next = mixApi().normalizeInteraction(value);
+    if (next === null || next === interaction) { renderInteraction(); return; }
+    interaction = next;
+    if (root.history && history.replaceState) {
+      const params = new URLSearchParams(root.location.search);
+      if (interaction === mixApi().INTERACTION_DEFAULT) params.delete('listen'); else params.set('listen', String(interaction));
+      const query = params.toString();
+      history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
+    }
+    renderInteraction();
+  }
+  if ($('#mix-listen')) {
+    $('#mix-listen').addEventListener('input', event => setInteraction(Number(event.target.value)));
+    renderInteraction();
+  }
   $('#fx-reset').addEventListener('click', () => applyFilterSettings(root.SimvltaneaPresence.DEFAULT_SETTINGS));
   $('#fx-close').addEventListener('click', () => ui.filterDialog.close());
   ui.filterTune.addEventListener('click', () => {
     if (!filtersAvailable()) return;
-    setAbout(false); renderFilterSettings(); ui.filterDialog.showModal();
+    setAbout(false); renderFilterSettings(); renderInteraction(); ui.filterDialog.showModal();
     ui.filterTune.setAttribute('aria-expanded', 'true'); wake();
   });
   ui.filterDialog.addEventListener('close', () => {
@@ -2861,6 +3690,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('loop', loopMode);
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity(); launch({shareMix: true, repair: {attempts: LOOP_MODE_REPAIR_ATTEMPTS}});
+    announce(loopMode === 'boomerang' ? 'Boomerang loops.' : 'Forward loops.');
   });
 
   // ---- Controls -------------------------------------------------------------------
@@ -2892,6 +3722,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     studio.dataset.family = selection ? selection.family : '';
     studio.dataset.panels = String(count);
     studio.dataset.busy = busy > 0 ? 'true' : 'false';
+    if (library.local && ui.libraryDialog.open) markLocal();
   }
   ui.families.addEventListener('click', event => {
     const button = event.target.closest('button[data-family]');
@@ -2908,7 +3739,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const next = buttons[(at + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length];
     setFamily(next.dataset.family); next.focus();
   });
-  ui.shuffle.addEventListener('click', () => roll());
+  // A shuffle the visitor asks for says what it rolled; a refused one has already said why in a toast.
+  function shuffle() {
+    const before = selection;
+    roll();
+    if (selection && selection !== before) {
+      announce(`Shuffled: ${plural(selection.loops.length, 'panel')}, ${familyLabel(selection.family, layout.own && layout.own.name)} layout.`);
+    }
+  }
+  ui.shuffle.addEventListener('click', shuffle);
   ui.fewer.addEventListener('click', () => selection && setCount(selection.loops.length - 1));
   ui.more.addEventListener('click', () => selection && setCount(selection.loops.length + 1));
   ui.fullscreen.hidden = !document.fullscreenEnabled;
@@ -2923,6 +3762,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
 
   function togglePlay() {
+    togglePlayState();
+    announce(!paused && !hold ? 'Playing.' : 'Paused.');
+  }
+  function togglePlayState() {
     const r = runtime();
     if (hold) { hold = false; paused = false; studio.classList.remove('held'); unlock(); launch({fade: false}); sync(); return; }
     if (!r || !r.ready) {
@@ -2948,29 +3791,36 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     dismissWelcome();
   });
 
-  // Every first gesture turns the sound on; the page itself never needs one to play.
+  /* Every first gesture turns the sound on; the page itself never needs one to play. A mouse button or a
+   * key grants the page its user activation as it goes down, a finger or a pen only as it lifts, so a
+   * touch unlocks on pointerup: an AudioContext resumed on a touch pointerdown stays suspended. */
   const firstGesture = event => {
     if (sound.unlocked && (!live.audio.context || live.audio.context.state === 'running')) return;
+    if (event.type === 'pointerdown' && event.pointerType && event.pointerType !== 'mouse') return;
+    if (event.type === 'pointerup' && (!event.pointerType || event.pointerType === 'mouse')) return;
     if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune, ' +
-      '#compositions, #compositions-open')) return;
+      '#compositions, #compositions-open, #library, #library-open')) return;
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
       event.key === 'Shift' || event.key === 'Escape')) return;
     if (event.type === 'keydown' && (event.key === 'm' || event.key === 'M')) return;  // M itself turns sound on
     if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
-      event.key === 's' || event.key === 'S')) return;  // help, panel mute and compositions stay silent
-    unlock();
-    if (event.type === 'pointerdown' && ui.frame.contains(event.target)) consumeClick = true;
+      event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O')) return;  // help, panel mute, compositions and your library stay silent
+    if (unlock()) announce('Sound on.');
+    if ((event.type === 'pointerdown' || event.type === 'pointerup') && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
     if (event.type === 'keydown' && event.code === 'Space' && !hold &&
       !(event.target.closest && event.target.closest(INTERACTIVE))) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
-  let consumeClick = false;
+  let consumeClick = false, touchTapTaken = false;
   window.addEventListener('pointerdown', firstGesture, true);
+  window.addEventListener('pointerup', firstGesture, true);
   window.addEventListener('keydown', firstGesture, true);
 
   // A tap on a panel rerolls that panel; the runtime's own stage click (play/pause) never fires.
   ui.frame.addEventListener('click', event => {
     event.stopPropagation();
+    // A finger's swipe, hold or waking tap has already been handled; its trailing click does nothing more.
+    if (touchTapTaken) { touchTapTaken = false; consumeClick = false; return; }
     if (hold) { consumeClick = false; togglePlay(); return; }
     if (consumeClick) { consumeClick = false; return; }
     // The preview layer ignores the pointer, so its panels are found by position.
@@ -2982,6 +3832,180 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // The tapped panel becomes the one the panel keys act on.
     if (index >= 0) { chosenPanel = index; rerollPanel(index); }
   }, true);
+
+  // ---- Export: the composition on screen, as one video file with its sound --------------------
+
+  /* Built-in loops export as their drawings and generated voices (never the in-page recordings, which
+   * differ from load to load); a library clip or your own video exports from its admitted bytes. The plan
+   * is compiled for the export's length from the composition and its seed: the seed sets each loop's
+   * phase and the strips' slice windows, so the same composition and seed give the same cut. */
+  const Export = root.SimvltaneaExport;
+  const exportState = {running: false, phase: 'idle', done: 0, total: 0, message: '', format: '', container: null, file: null, controller: null, url: null};
+  async function builtinDigest(item) {
+    if (!item.exportSha) item.exportSha = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`simvltanea-builtin:${item.name}`)));
+    return item.exportSha;
+  }
+  // The longest any of a built-in loop's voice events sounds, as sing() shapes them (a pad lasts 1.3 periods).
+  function voiceLength(item) {
+    const period = item.quantized.seconds;
+    return Math.max(0, ...(VOICES[item.name] || []).map(event => (event.type === 'pad' ? period * 1.3 :
+      event.type === 'breath' ? period : event.type === 'swell' ? period * 0.9 : event.type === 'tick' ? 0.09 :
+        (event.decay || 0) + 0.05)));
+  }
+  function builtinVoice(item) {
+    const period = item.quantized.seconds, events = VOICES[item.name] || [];
+    /* Events whose onset falls in the segment, and, for a loop's first segment, those in the `lead` seconds
+     * before it: a voice that began before the export's starting phase is still sounding when it starts. */
+    return (context, out, segment) => {
+      const from = segment.offset, until = from + (segment.end - segment.start) * segment.rate;
+      const earliest = from - (segment.lead || 0) * segment.rate;
+      for (let cycle = Math.floor(earliest / period); cycle * period < until; cycle++) {
+        for (const event of events) {
+          const at = (cycle + event.at) * period;
+          if (at >= earliest && at < until) sing(context, out(), event, segment.start + (at - from) / segment.rate, period);
+        }
+      }
+    };
+  }
+  async function exportComposition({seconds, width, height, onProgress = () => {}, signal = null} = {}) {
+    const request = Export.exportRequest({seconds, width, height});
+    // The composition as it is now: an evolving field may move on while the export renders.
+    const sel = selection;
+    if (!sel) throw new Export.ExportError('There is no composition to export yet.');
+    const items = selectedItems(sel);
+    if (!items.length || items.some(item => !builtins.includes(item) && !(item.file && item.sha256)))
+      throw new Export.ExportError('Wait until every panel is playing, then export.');
+    const C = compiler(), seed = sel.seed >>> 0;
+    const digests = await Promise.all(items.map(item => (builtins.includes(item) ? builtinDigest(item) : item.sha256)));
+    const sourcesIn = items.map((item, index) => ({id: `source-${index + 1}`,
+      path: `media/${digests[index]}.${builtins.includes(item) ? 'webm' : item.suffix}`, sha256: digests[index], kind: 'video',
+      duration: item.quantized.duration}));
+    const ids = items.map((_, index) => `loop-${index + 1}`);
+    const entry = arrangement(sel);
+    const named = new Set(entry.layouts.portrait.cells.map(cell => cell.loop));
+    const layouts = named.size === ids.length && ids.every(id => named.has(id)) ? entry.layouts : C.bindLayouts(entry.layouts, ids);
+    const offsets = Export.exportOffsets(seed, items.map(item => item.quantized.frames));
+    const input = {sources: sourcesIn, frames: request.frames, fps: FPS, seed, layouts,
+      loops: sourcesIn.map((source, index) => ({id: ids[index], source: source.id, offset: offsets[index]}))};
+    if (entry.slice) input.slice = entry.slice;
+    let plan;
+    try { plan = C.compile(input); }
+    catch (error) {
+      throw new Export.ExportError(/span resource guard/.test(error.message || '') ?
+        `These loops are too short to export ${seconds} seconds at once; choose a shorter length.` :
+        oneLine(`This composition could not be prepared for export (${error.message || error}).`));
+    }
+    const sources = new Map(items.map((item, index) => [`source-${index + 1}`, builtins.includes(item) ?
+      {draw: VISUALS[item.name], period: item.quantized.seconds, voice: builtinVoice(item),
+        preroll: voiceLength(item)} : {blob: item.file}]));
+    // Each panel as live: about 1/sqrt(N), its own level (J K), its clip's loudness match; a muted panel is silent.
+    const match = root.SimvltaneaLiveAudio && root.SimvltaneaLiveAudio.loudnessGain;
+    const mix = {volume: sound.volume, gains: items.map((item, index) => (mutedPanels.has(index) ? 0 :
+      fraction(loopGain(items.length)) * panelLevel(index) * (match && item.asset ? match(item.asset) : 1)))};
+    // Panels that listen to each other yield in the file exactly as computed from their envelopes over
+    // the export's own timeline (its seed sets where each loop starts), so the same composition and
+    // seed give the same ducking.
+    if (interaction !== mixApi().INTERACTION_DEFAULT) {
+      mix.automation = mixApi().duckingTrack(plan.tracks.map((track, index) => ({asset: items[index].asset || null,
+        segments: Export.trackSegments(plan, track), muted: mutedPanels.has(index)})), interaction, request.seconds);
+      mix.automationHz = mixApi().ENVELOPE_HZ;
+    }
+    const result = await Export.renderExport({plan, sources, request, mix, seed, onProgress, signal});
+    const sha256 = hex(await crypto.subtle.digest('SHA-256', await result.blob.arrayBuffer()));
+    return {...result, sha256, seed, plan: {state_sha256: plan.state_sha256, frames: plan.frames}};
+  }
+
+  const exportUi = {dialog: $('#export-settings'), seconds: $('#export-seconds'), shape: $('#export-shape'), size: $('#export-size'),
+    seed: $('#export-seed'), format: $('#export-format'), progress: $('#export-progress'), status: $('#export-status'), start: $('#export-start'),
+    cancel: $('#export-cancel'), save: $('#export-save'), close: $('#export-close')};
+  const exportRequestFromDialog = () => ({seconds: Number(exportUi.seconds.value),
+    ...Export.sizeFor(exportUi.shape.value, Number(exportUi.size.value))});
+  function renderExport() {
+    const running = exportState.running;
+    for (const control of [exportUi.seconds, exportUi.shape, exportUi.size, exportUi.start]) control.disabled = running;
+    exportUi.cancel.hidden = !running;
+    exportUi.progress.hidden = !running && exportState.phase !== 'done';
+    exportUi.progress.value = exportState.total ? exportState.done / exportState.total : 0;
+    exportUi.status.textContent = exportState.message;
+    if (exportUi.format) exportUi.format.textContent = exportState.format;
+    exportUi.save.hidden = !exportState.file;
+    if (exportState.file) { exportUi.save.href = exportState.url; exportUi.save.download = exportState.file.name;
+      exportUi.save.textContent = `Save ${exportState.file.name} (${formatMiB(exportState.file.blob.size)})`; }
+    exportUi.seed.textContent = selection ? `Seed ${selection.seed >>> 0}: the same composition and seed give the same file.` : '';
+  }
+  function renderSizes() {
+    const shape = exportUi.shape.value, chosen = exportUi.size.value || '720';
+    exportUi.size.replaceChildren(...Export.sizeChoices(shape).map(choice => {
+      const option = document.createElement('option'); option.value = String(choice.short); option.textContent = choice.label;
+      return option;
+    }));
+    exportUi.size.value = chosen;
+  }
+  function clearExportFile() {
+    if (exportState.url) URL.revokeObjectURL(exportState.url);
+    exportState.url = null; exportState.file = null;
+  }
+  async function checkExportSupport() {
+    let request;
+    try { request = Export.exportRequest(exportRequestFromDialog()); }
+    catch (error) { Object.assign(exportState, {message: error.message, format: '', container: null}); exportUi.start.disabled = true; renderExport(); return false; }
+    const support = await Export.exportSupport(request.width, request.height);
+    if (exportState.running) return support.ok;
+    // Which file this browser writes at this size, and why, stays in view next to the Export button.
+    Object.assign(exportState, {message: support.ok ? '' : support.message, format: support.ok ? support.note : '',
+      container: support.ok ? support.container : null});
+    renderExport();
+    exportUi.start.disabled = !support.ok;
+    return support.ok;
+  }
+  async function startExport() {
+    if (exportState.running) return;
+    clearExportFile();
+    const controller = new AbortController();
+    Object.assign(exportState, {running: true, phase: 'sound', done: 0, total: 0, message: 'Rendering the sound…', controller});
+    renderExport();
+    try {
+      const request = exportRequestFromDialog();
+      const result = await exportComposition({...request, signal: controller.signal, onProgress: ({phase, done, total}) => {
+        Object.assign(exportState, {phase, done, total, message: phase === 'sound' ? 'Rendering the sound…' :
+          phase === 'file' ? 'Writing the file…' : `Frame ${done} of ${total} (${Math.floor(100 * done / total)}%)`});
+        renderExport();
+      }});
+      exportState.file = result; exportState.url = URL.createObjectURL(result.blob);
+      Object.assign(exportState, {phase: 'done', message: `Done: ${request.seconds} seconds at ${request.width} × ${request.height}.`});
+    } catch (error) {
+      const cancelled = error && error.name === 'AbortError';
+      Object.assign(exportState, {phase: cancelled ? 'cancelled' : 'failed', done: 0,
+        message: cancelled ? 'Export cancelled.' : oneLine(error && error.message || String(error))});
+      if (!cancelled) toast(exportState.message);
+    } finally {
+      exportState.running = false; exportState.controller = null;
+      renderExport();
+      if (exportState.file) exportUi.save.focus();
+    }
+  }
+  function openExport() {
+    if (!exportUi.dialog || exportUi.dialog.open) return;
+    setAbout(false);
+    if (!exportState.running && !exportState.file) exportUi.shape.value = orientationNow();
+    renderSizes(); renderExport();
+    exportUi.dialog.showModal();
+    ui.exportButton.setAttribute('aria-expanded', 'true'); wake();
+    if (!exportState.running) checkExportSupport();
+  }
+  if (exportUi.dialog) {
+    ui.exportButton.addEventListener('click', openExport);
+    exportUi.close.addEventListener('click', () => exportUi.dialog.close());
+    exportUi.shape.addEventListener('change', () => { renderSizes(); checkExportSupport(); });
+    exportUi.size.addEventListener('change', checkExportSupport);
+    exportUi.seconds.addEventListener('input', checkExportSupport);
+    exportUi.start.addEventListener('click', startExport);
+    exportUi.cancel.addEventListener('click', () => exportState.controller && exportState.controller.abort());
+    // The export keeps running behind a closed dialog; reopening shows its progress.
+    exportUi.dialog.addEventListener('close', () => {
+      ui.exportButton.setAttribute('aria-expanded', 'false'); ui.exportButton.focus(); wake();
+    });
+  }
 
   const INTERACTIVE = 'button,input,select,textarea,a[href],[role="radio"],[role="slider"]';
 
@@ -3031,9 +4055,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const count = selection.loops.length;
     choosePanel(studio.dataset.keyboard === 'true' ? (chosenPanel + step + count) % count : chosenPanel);
   }
-  function toggleMutePanel(index = chosenPanel) {
+  function toggleMutePanel(index = chosenPanel, byKey = true) {
     if (!selection || index < 0 || index >= selection.loops.length) return;
-    studio.dataset.keyboard = 'true';
+    if (byKey) studio.dataset.keyboard = 'true';
     if (mutedPanels.has(index)) mutedPanels.delete(index); else mutedPanels.add(index);
     renderPanelMarks();
     writeLevels();
@@ -3071,11 +4095,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     studio.dataset.keyboard = 'true'; renderPanelMarks();
     stepPanelClip(chosenPanel, direction);
   }
-  function cycleFamily() {
+  function cycleFamily(step = 1) {
     if (!selection) return;
     const names = Object.keys(layout.families);
-    if (names.length < 2) return;
-    const next = names[(names.indexOf(selection.family) + 1) % names.length];
+    if (names.length < 2) { toast(`Layout: ${familyLabel(selection.family, layout.own && layout.own.name)} is the only one.`); return; }
+    const next = names[(names.indexOf(selection.family) + step + names.length) % names.length];
     setFamily(next);
     toast(`Layout: ${familyLabel(next, layout.own && layout.own.name)}.`);
   }
@@ -3088,9 +4112,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The help overlay lists these, in this order; each entry is [keys shown, what they do, keys handled, action].
   const KEYS = [
     ['Space', 'Play or pause'],
-    ['R', 'Shuffle', ['r'], () => roll()],
+    ['R', 'Shuffle', ['r'], shuffle],
     ['↑ ↓ ← → or + −', 'More or fewer panels'],
-    ['L', 'Next layout (strips, authored)', ['l'], cycleFamily],
+    ['L', 'Next layout (strips, authored)', ['l'], () => cycleFamily()],
     ['B', 'Boomerang or forward loops, when offered', ['b'], press(ui.loopMode)],
     ['H', 'Hold changes or let it evolve', ['h'], press(ui.activity)],
     ['E', 'Filters on or off', ['e'], press(ui.effects)],
@@ -3103,7 +4127,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['X', 'Mute or unmute the chosen panel', ['x'], () => toggleMutePanel()],
     ['J K', 'Chosen panel quieter or louder', ['j', 'k'], key => stepPanelLevel(key === 'j' ? -1 : 1)],
     ['M', 'All sound on or off', ['m'], toggleSound],
+    ['O', 'Your library: play a folder of your own clips', ['o'], press(ui.library)],
     ['S', 'Save, open or share this composition', ['s'], press(ui.compositions)],
+    ['V', 'Export this composition as a video with sound', ['v'], press(ui.exportButton)],
     ['F', 'Full screen', ['f'], toggleFullscreen],
     ['C', 'Calm mode on or off', ['c'], () => setCalm(!calm)],
     ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden, true)],
@@ -3130,7 +4156,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   document.addEventListener('keydown', event => {
-    if (ui.filterDialog.open || ui.compositionDialog.open) return;
+    if (ui.filterDialog.open || ui.compositionDialog.open || ui.libraryDialog.open ||
+      (exportUi.dialog && exportUi.dialog.open)) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const inControl = event.target.closest && event.target.closest(INTERACTIVE);
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -3149,6 +4176,102 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     event.preventDefault();
     keyActions[key]();
   }, true);
+
+  // ---- Touch: a finger on a panel taps, holds or swipes (browser.touch.js reads the gesture) ----
+
+  /* Only fingers and pens go through the tracker; a mouse keeps its click. A tap still reaches the panel's
+   * click (a new clip), except the tap that wakes faded controls, which only shows them, as a mouse
+   * movement would. A swipe sideways swaps the panel's clip (next, or back to the previous one), a hold
+   * mutes or unmutes the panel and a swipe up or down changes the layout mode. */
+  const touchGestures = root.SimvltaneaTouch;
+  let idleAtTouch = false, lastGesture = null, touchPointer = false;
+  function panelIndexAt(x, y) {
+    const boxes = [...ui.frame.querySelectorAll('#stage .loop[data-loop-id]'), ...ui.preview.children];
+    const box = boxes.find(item => {
+      const rect = item.getBoundingClientRect();
+      return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+    });
+    return box ? Number(String(box.dataset.loopId || '').replace('loop-', '')) - 1 : -1;
+  }
+  function onGesture(gesture) {
+    const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);
+    lastGesture = action;
+    if (action === 'reroll') { if (idleAtTouch) touchTapTaken = true; return; }
+    touchTapTaken = true;
+    if (!selection || action === null) return;
+    if (action === 'next-layout' || action === 'previous-layout') { cycleFamily(action === 'next-layout' ? 1 : -1); return; }
+    if (index < 0 || index >= selection.loops.length) return;
+    chosenPanel = index;
+    if (action === 'mute') { toggleMutePanel(index, false); return; }
+    const direction = action === 'next-clip' ? 1 : -1;
+    renderPanelMarks();
+    stepPanelClip(index, direction);
+    toast(`Panel ${index + 1}: ${direction > 0 ? 'next' : 'previous'} clip.`);
+  }
+  const gestureTracker = touchGestures ? touchGestures.createTracker({onGesture}) : null;
+  const fingered = event => event.pointerType && event.pointerType !== 'mouse';
+  // Window capture runs before the document's wake(), so the idle state is read as it was before the touch.
+  window.addEventListener('pointerdown', event => {
+    touchPointer = fingered(event);
+    if (!touchPointer) return;
+    touchTapTaken = false;
+    idleAtTouch = studio.classList.contains('idle');
+  }, true);
+  if (gestureTracker) {
+    ui.frame.addEventListener('pointerdown', event => {
+      if (fingered(event)) gestureTracker.down(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointermove', event => {
+      if (fingered(event)) gestureTracker.move(event.pointerId, event.clientX, event.clientY);
+    });
+    ui.frame.addEventListener('pointerup', event => {
+      if (fingered(event)) gestureTracker.up(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointercancel', () => gestureTracker.cancel());
+  }
+  // A long press would otherwise open the browser's menu for the video under the finger.
+  ui.frame.addEventListener('contextmenu', event => { if (touchPointer) event.preventDefault(); });
+
+  /* Turning the device: the runtime picks the other authored layout by itself and keeps every loop. Here
+   * a press in progress is dropped (its coordinates no longer mean the same panel), the controls are
+   * shown, and the space the bottom controls take is measured again for the first-screen cards. */
+  function measureDock() {
+    const bar = `${Math.ceil(ui.bar.getBoundingClientRect().height)}px`;
+    if (studio.style.getPropertyValue('--bar') !== bar) studio.style.setProperty('--bar', bar);
+    const tops = [ui.bar, ui.corner].filter(node => node && !node.hidden)
+      .map(node => node.getBoundingClientRect().top).filter(top => top > root.innerHeight / 2);
+    const dock = tops.length ? Math.max(0, Math.ceil(root.innerHeight - Math.min(...tops))) : 0;
+    const value = `${dock}px`;
+    if (studio.style.getPropertyValue('--dock') !== value) studio.style.setProperty('--dock', value);
+  }
+  function turned() {
+    // The press is dropped, and so is the click its lift would bring.
+    if (gestureTracker && gestureTracker.active()) { gestureTracker.cancel(); touchTapTaken = true; }
+    studio.dataset.orientation = orientationNow();
+    measureDock();
+    wake();
+  }
+  studio.dataset.orientation = orientationNow();
+  if (root.ResizeObserver) {
+    const dockWatch = new ResizeObserver(measureDock);
+    dockWatch.observe(ui.bar); dockWatch.observe(ui.corner);
+  }
+  root.addEventListener('resize', measureDock);
+  root.addEventListener('orientationchange', turned);
+  const portraitQuery = root.matchMedia ? matchMedia('(orientation: portrait)') : null;
+  portraitQuery?.addEventListener?.('change', turned);
+  measureDock();
+
+  const gestureList = $('#gesture-list'), welcomeTouch = $('#welcome-touch');
+  for (const list of [gestureList, welcomeTouch]) {
+    if (!list || !touchGestures) continue;
+    const rows = list === welcomeTouch ? touchGestures.GESTURES.slice(0, 4) : touchGestures.GESTURES;
+    list.replaceChildren(...rows.flatMap(([gesture, label]) => {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = gesture; detail.textContent = label;
+      return [term, detail];
+    }));
+  }
 
   // ---- Compositions: save under a name, reopen, share as a link or a small file -----
 
@@ -3171,7 +4294,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // Why the field on screen cannot be a composition, or null when it can.
   function unshareable() {
-    if (own.length || (selection && selection.family === OWN_FAMILY)) {
+    if (own.length || library.local || (selection && selection.family === OWN_FAMILY)) {
       return 'Your own videos and layout files stay on this device, so a composition of them cannot be saved or shared.';
     }
     if (!selection || layout.loading) return 'The composition is still starting. Try again in a moment.';
@@ -3186,7 +4309,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       seed: base.seed ?? selection.seed, roll: base.seed === null ? rollVersion : base.roll,
       evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
-      muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1)});
+      muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1),
+      interaction});
   }
   // The page that owns the address: the application shell when the Studio is embedded in it.
   function addressOwner() {
@@ -3258,7 +4382,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function renderCompositions() {
     renderStartingPoints();
     const refusal = unshareable();
-    cmp.unavailable.hidden = !(own.length || (selection && selection.family === OWN_FAMILY));
+    cmp.unavailable.hidden = !(own.length || library.local || (selection && selection.family === OWN_FAMILY));
     for (const control of [cmp.save, cmp.copy, cmp.download]) control.disabled = Boolean(refusal);
     cmp.name.disabled = Boolean(refusal);
     cmp.link.value = refusal ? '' : compositionLink(currentComposition());
@@ -3396,7 +4520,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       });
     }).catch(error => { libraryNotice = libraryFailureNotice(clipFailure(error)); return null; });
 
-  Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
+  const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
     layout.loading = false;
     if (!Object.keys(layout.families).length) {
       showTrouble(layout.failure ?
@@ -3431,6 +4555,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     sync();
     if (library.active) launch();
     else { builtinRecording = recordBuiltins(); launch(); }
+    restoreLocal();
   });
 
   // ---- Viewer safety: the flashing warning, calm mode and the guard's state -------------------
@@ -3465,22 +4590,35 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
   if (ui.safety) ui.safety.hidden = storedChoice(SAFETY_NOTICE_KEY) === 'seen';
   renderFirstScreen();
+  // Like the welcome card, a press anywhere else puts the notice away so it never covers a panel; only OK
+  // remembers that, so it shows again on the next visit until the visitor has acknowledged it.
+  window.addEventListener('pointerdown', event => {
+    if (!ui.safety || ui.safety.hidden || ui.safety.contains(event.target)) return;
+    ui.safety.hidden = true;
+    renderFirstScreen();
+  }, true);
   // With no choice made here, calm mode follows the system setting as it changes.
   reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });
   renderSafety();
   guard?.start();
 
+  // On a phone too narrow for every page control, the corner scrolls sideways; it starts at its end, with help in view.
+  const showCornerEnd = () => { if (ui.corner.scrollWidth > ui.corner.clientWidth) ui.corner.scrollLeft = ui.corner.scrollWidth; };
+  showCornerEnd();
+  new ResizeObserver(showCornerEnd).observe(ui.corner);
   renderSound();
   wake();
   if (hold) studio.classList.add('held');
 
   root.SimvltaneaStudio = Object.assign({}, api, {
+    exportComposition,
     snapshot: () => ({
       busy: busy > 0, frames, loading: layout.loading, seed: selection ? selection.seed : null,
       family: selection ? selection.family : null, panels: selection ? selection.loops.length : null,
       counts: selection ? layout.families[selection.family].counts.slice() : [],
       families: Object.entries(layout.families).map(([name, family]) => ({name, label: family.label, counts: family.counts.slice()})),
-      source: own.length ? 'own' : library.active ? 'library' : 'builtin', record: recordMode, held: hold, paused,
+      source: own.length ? 'own' : library.local ? 'local' : library.active ? 'library' : 'builtin', record: recordMode, held: hold, paused,
+      local: library.local ? localSnapshot() : null,
       // Clip ids and counts only; the clips' tags are never exposed.
       library: library.active ? {clips: library.items.length, broken: library.broken.size,
         cached: [...library.cache.keys()], inflight: [...library.inflight.keys()], prefetch: library.prefetch.slice(),
@@ -3489,7 +4627,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
-      keyboard: studio.dataset.keyboard === 'true',
+      // How strongly the panels listen to each other, and each panel's ducking factor at the last tick.
+      interaction, ducking: lastDucking.slice(),
+      keyboard: studio.dataset.keyboard === 'true', gesture: lastGesture, orientation: studio.dataset.orientation || null,
+      export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
+        message: exportState.message, format: exportState.format, container: exportState.container,
+        file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size, container: exportState.file.container,
+          sha256: exportState.file.sha256} : null},
       welcome: !ui.welcome.hidden,
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       startingPoints: [...cmp.start.querySelectorAll('a')].map(link => link.dataset.slug), startingState,

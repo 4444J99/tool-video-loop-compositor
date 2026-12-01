@@ -267,7 +267,8 @@ class StageStudioTests(unittest.TestCase):
         self.assertIn(b'SimvltaneaLive', runtime_bytes)
         self.assertNotEqual(runtime_bytes, (HERE / 'browser.runtime.js').read_bytes())
         self.assertEqual((output / 'compiler.js').read_bytes(), (HERE / 'browser.compiler.js').read_bytes())
-        self.assertEqual((output / 'studio.js').read_bytes(), STUDIO_JS.read_bytes())
+        # The export engine is prepended to the controller, so SimvltaneaExport exists when the studio starts.
+        self.assertEqual((output / 'studio.js').read_bytes(), (HERE / 'browser.export.js').read_bytes() + b'\n' + STUDIO_JS.read_bytes())
         self.assertEqual(json.loads((output / 'layouts.json').read_text()), layout_bundle_v2())
         html = (output / 'watch.html').read_text()
         self.assertEqual((output / 'watch.html').read_text(), INDEX_HTML)
@@ -379,6 +380,16 @@ class StageStudioTests(unittest.TestCase):
                          ['welcome-play', 'welcome-own', 'welcome-close'])
         # The card precedes the central play button, so it is reached first and hides it while shown.
         self.assertLess(html.index('<section id="welcome"'), html.index('<button id="start"'))
+
+    def test_markup_reads_in_screen_order_and_speaks_politely(self):
+        html = studio_files()['watch.html'].decode()
+        # Focus follows the screen: the first-visit column, the page toolbar at the top, then the control bar.
+        self.assertLess(html.index('<div id="first-screen">'), html.index('<div id="corner"'))
+        self.assertLess(html.index('<div id="corner"'), html.index('<div id="bar"'))
+        # Changes without a toast are said by an unseen polite status; the bare panel number is not spoken.
+        self.assertEqual(html.count('<div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>'), 1)
+        self.assertIn('<output id="panel-count" aria-live="off"></output>', html)
+        self.assertNotIn('assertive', html)
 
     def test_module_entry_stages_the_studio(self):
         src = Path(__file__).resolve().parents[2]
@@ -1565,6 +1576,7 @@ class StudioBrowserTests(unittest.TestCase):
                 self.assertLessEqual(geometry['bar'][2], width)
                 self.assertLessEqual(geometry['bar'][3], height)
                 self.assertLessEqual(geometry['corner'][2], width)
+                self.assertGreaterEqual(geometry['corner'][0], 0)
                 self.assertLessEqual(geometry['scroll'], [width, height])
                 self.assertTrue(all(geometry['labels']), geometry['labels'])
                 self.assertTrue(all(w >= 40 and h >= 40 for w, h in geometry['sizes']), geometry['sizes'])

@@ -21,7 +21,7 @@ only ``manifest.json``, ``clips/*.mp4`` and optionally ``thumbs/*.jpg``
 (``tools.media.build_library_manifest`` writes them), with a valid
 ``simvltanea.public-demo/1`` manifest; every clip must be listed, every listed
 forward/variant clip present, and each file's size and SHA-256 prefix must match
-its entry. Every thumbnail must be listed, present and a plain JPEG without EXIF. No clip may carry location, capture-time or device metadata (the
+its entry. Every thumbnail must be listed, present and a whole plain JPEG (start and end markers, a frame header) without EXIF. No clip may carry location, capture-time or device metadata (the
 byte markers ``build_public_demo`` already refuses). No symlinks or hidden files are accepted. ``--site`` must be absent or empty.
 Output is counts only. Standard library only.
 """
@@ -289,13 +289,68 @@ def check_thumbnails(library: Path, clips: list[dict]) -> None:
         path = present[name]
         if not _plain_file(path):
             raise LibrarySiteError('library thumbnails must be regular files, not links or directories')
-        data = path.read_bytes()
-        if len(data) > MAX_THUMB_BYTES or not data.startswith(b'\xff\xd8\xff'):
-            raise LibrarySiteError('library thumbnail is not a JPEG of at most 1 MiB')
-        # Metadata segments precede the scan data (SOS, FF DA); compressed bytes after it are not searched.
-        header = data[:data.find(b'\xff\xda')] if b'\xff\xda' in data else data
-        if b'Exif' in header or any(marker in header for marker in FORBIDDEN_METADATA):
-            raise LibrarySiteError('library thumbnail carries EXIF or device metadata')
+        problem = thumbnail_problem(path.read_bytes())
+        if problem:
+            raise LibrarySiteError(f'library thumbnail {problem}')
+
+
+# Start-of-frame markers (SOF0..SOF15 without DHT C4, JPG C8 and DAC CC): the segment that gives the
+# image its size and components, without which no decoder can draw it.
+SOF_MARKERS = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+# Markers that stand alone, with no length field: TEM and RST0..RST7.
+STANDALONE_MARKERS = frozenset({0x01, *range(0xD0, 0xD8)})
+
+
+def thumbnail_problem(data: bytes) -> str | None:
+    """Why ``data`` is not a whole, small, plain JPEG, or None when it is.
+
+    Requires the start (FF D8) and end (FF D9) markers, a well-formed run of segments up to the scan
+    (SOS, FF DA), a start-of-frame segment there with a non-zero size and 1 to 4 components, and no EXIF
+    or device metadata before the scan. The manifest builder applies the same check to what it writes
+    and to what it reuses from its cache."""
+    if not 4 <= len(data) <= MAX_THUMB_BYTES or not data.startswith(b'\xff\xd8\xff'):
+        return 'is not a JPEG of at most 1 MiB'
+    if not data.endswith(b'\xff\xd9'):
+        return 'is cut short: it has no JPEG end marker'
+    position, frame = 2, False
+    while True:
+        if position + 2 > len(data) or data[position] != 0xFF:
+            return 'has a malformed JPEG segment'
+        while position + 1 < len(data) and data[position + 1] == 0xFF:  # fill bytes before a marker
+            position += 1
+        if position + 2 > len(data):
+            return 'has a malformed JPEG segment'
+        marker = data[position + 1]
+        if marker in STANDALONE_MARKERS:
+            position += 2
+            continue
+        if marker in (0x00, 0xD8, 0xD9):
+            return 'has a malformed JPEG segment'
+        if position + 4 > len(data):
+            return 'has a malformed JPEG segment'
+        length = int.from_bytes(data[position + 2:position + 4], 'big')
+        end = position + 2 + length
+        if length < 2 or end > len(data):
+            return 'has a malformed JPEG segment'
+        if marker in SOF_MARKERS:
+            if length < 8:
+                return 'has a malformed JPEG frame header'
+            height = int.from_bytes(data[position + 5:position + 7], 'big')
+            width = int.from_bytes(data[position + 7:position + 9], 'big')
+            components = data[position + 9]
+            if not width or not height or not 1 <= components <= 4 or length != 8 + 3 * components:
+                return 'has a malformed JPEG frame header'
+            frame = True
+        if marker == 0xDA:
+            break
+        position = end
+    if not frame:
+        return 'has no JPEG frame header before its image data'
+    # Metadata segments precede the scan data (SOS, FF DA); compressed bytes after it are not searched.
+    header = data[:position]
+    if b'Exif' in header or any(marker in header for marker in FORBIDDEN_METADATA):
+        return 'carries EXIF or device metadata'
+    return None
 
 
 

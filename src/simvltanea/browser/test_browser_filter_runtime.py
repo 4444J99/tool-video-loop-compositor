@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from simvltanea import subprocess_retry as retry
 import unittest
@@ -127,8 +128,9 @@ console.log(JSON.stringify({supported,p:incoming.presence,weight:incoming.weight
 """)
         self.assertTrue(result['supported'], 'adjustable runtime settings are missing')
         self.assertAlmostEqual(result['p'], .15625)
-        self.assertAlmostEqual(result['weight'], .25)
-        self.assertAlmostEqual(result['gain'], .8 * .25 * result['expected']['gain'])
+        # A quarter of the way through the change, the incoming sound is at its equal-power weight.
+        self.assertAlmostEqual(result['weight'], math.sin(math.pi / 8))
+        self.assertAlmostEqual(result['gain'], .8 * math.sin(math.pi / 8) * result['expected']['gain'])
         self.assertAlmostEqual(result['cutoff'], result['expected']['cutoffHz'])
         self.assertIn('blur(1.688px)', result['filter'])
         self.assertEqual(result['sibling'], result['oldSibling'])

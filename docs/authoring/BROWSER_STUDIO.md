@@ -56,10 +56,13 @@ dismissal is stored on this device as `simvltanea.welcome` in `localStorage`.
 every visit and still dismisses.
 
 The card shares one top-left column with the flashing notice, which sits
-below it. On narrow screens the column sits below the top controls. When both
-show on a short narrow screen, the card drops its key list. On short landscape
-screens the two sit side by side and the card also drops its privacy note,
-which the **?** overlay keeps. Neither overlaps the control bar or the top
+below it. On screens up to 900 pixels wide the column is centred below the top
+controls. On touch screens, and on screens up to 600 pixels wide, it sits at
+the top, above the bottom dock. When both
+show on a short narrow screen, the card drops its key list. When both show on
+a screen up to 600 pixels wide and 900 tall, it also drops its privacy note,
+which the **?** overlay keeps. On short landscape screens the two sit side by
+side and the card drops that note too. Neither overlaps the control bar or the top
 controls, and the page never scrolls. Its text
 keeps at least 4.5:1 contrast over a white or a black picture. The control
 bar's icons keep at least 3:1. The card has no motion, so reduced motion
@@ -70,8 +73,10 @@ changes nothing about it.
 A small floating bar sits at the bottom of the screen, with full screen and
 **?** in the top corner. Both fade after about three seconds without pointer
 movement, never while the first-visit card is up, and come back on movement, a touch, or keyboard focus. Every icon has
-an accessible name and a visible focus ring, and every target is at least 40
-pixels (44 on wider screens).
+an accessible name and a visible focus ring, and every target is at least 44
+pixels square at every screen size. On phones, tablets and any screen 600
+pixels wide or less, both rows move into one dock at the bottom; see
+[Touch and small screens](#touch-and-small-screens).
 
 | Control | Key | Effect |
 | --- | --- | --- |
@@ -80,13 +85,15 @@ pixels (44 on wider screens).
 | Fewer / more panels | ← → (also ↓ ↑, − +) | Removes the last loop, or adds an unused one |
 | Strips / authored | L | Switches family; the nearest count it offers is kept. Inside the layout group, arrows move between families |
 | Speaker | M | Three states: tap for sound, sound on, muted by you |
-| Volume | none | Master level; appears when the speaker is hovered or focused |
+| Volume | none | Master level; appears when the speaker is hovered or focused, and always shows on a touch screen |
 | Add yours | none | Opens the file picker for your own videos |
+| Your library | O; Esc closes | Plays a folder or files of your own clips, read in this browser; see [Your own library](#your-own-library) |
 | ∞ Hold changes | H | Holds the current loops, or lets the field evolve again |
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
 | Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file, and opens the [starting points](STARTING_POINTS.md); see [Studio compositions](STUDIO_COMPOSITIONS.md) |
+| ⤓ Export video | V; Esc closes | Renders the composition on screen, with its sound, into one MP4 or WebM file (see [Export a video](#export-a-video)) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
 | Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
@@ -109,9 +116,80 @@ outline disappears at the next pointer press, so mouse and touch visitors see
 no change. Per-panel mutes stay with their panel through clip changes and are
 dropped when that panel is removed.
 
+## Touch and small screens
+
+The Studio composes with a finger on a phone or a tablet. The gestures are read
+by `browser.touch.js`, which ships inside `runtime.js`. Only a finger or a pen
+goes through it; a mouse keeps its clicks.
+
+| Gesture | Effect |
+| --- | --- |
+| Tap a panel | A new clip in that panel |
+| Swipe a panel left or right | Swaps its clip: left for the next clip, right back to the previous one (the N and P keys) |
+| Hold a panel (about half a second) | Mutes or unmutes that panel (the X key); the "muted" label marks it |
+| Swipe up or down, anywhere on the field | Changes mode: the next or previous layout (the L key) |
+| Tap the speaker | All sound on or off |
+
+A press that stays within 10 pixels is a tap, or a hold once 550 ms have
+passed. The hold acts while the finger is still down. A swipe travels at
+least 40 pixels within 800 ms, along an axis that is 1.5 times the other.
+Anything else, including a diagonal, a slow drag or a second finger, does
+nothing. The same touches always give the same gesture. The welcome card on a
+touch screen lists the gestures instead of keys. The **?** overlay lists them
+above the keys.
+
+- **Reflow.** On a touch screen, or a screen 600 pixels wide or less, the
+  control bar and the top controls stack into one dock at the bottom. Each row
+  wraps, so every control stays on screen within reach of a thumb. The welcome
+  card and the flashing notice move to the top and stop above the dock.
+- **Targets.** Every button, link, slider and field, including those in the
+  filter and composition dialogs, is at least 44 by 44 pixels.
+- **No hover.** Hover styles apply only where a pointer can hover. The volume
+  sliders always show on a touch screen. When controls have faded, the first
+  tap only brings them back; it does not change a clip.
+- **Sound.** A finger grants the page permission to play sound as it lifts,
+  not as it lands, so the first touch turns the sound on at the lift. Like the
+  first click, it changes nothing else.
+- **Turning the device.** The runtime switches to the other orientation's
+  layout and keeps every loop, its clip and its sound. A press in progress is
+  dropped, its trailing tap is ignored, and the dock is measured again.
+
+`test_browser_studio_touch.py` proves this in headless Chromium as a touch
+device at three sizes: a phone (390 by 844), the same phone turned (844 by
+390) and a tablet (820 by 1180). It also runs the gesture classifier in Node.
+
 Messages appear as one short toast that dismisses itself, for example
 "Authored: 7 panels." or a file refusal. Apart from the first-visit card,
 nothing stays on screen as text.
+
+## Keyboard and screen readers
+
+Every control has an accessible name and, where it toggles, a state: the
+layout radios are checked or not, hold, filters and calm mode are pressed or
+not, and the buttons that open a dialog say whether it is open. Tab follows
+the screen: the first-visit card, then the page toolbar at the top, then the
+control bar below, each toolbar left to right. Every stop shows a white focus
+ring, and the faded controls come back when one of them takes focus.
+
+Each change a visitor makes is announced politely, without interrupting: play
+or pause, shuffle, the panel count, the layout, hold, filters, sound, loop
+direction, calm mode, and a panel's new clip after a tap or N and P. A change
+that shows a toast is spoken once, by the toast; the others are spoken by a
+status that is not seen. Clips the field swaps on its own are not announced,
+so the field can evolve without a running commentary.
+
+Nothing traps focus. The dialogs (keys, filter settings, your library,
+compositions and export) take focus when they open from the keyboard and return it to the
+button that opened them when Esc closes them. Text keeps at least 4.5:1
+contrast and icons 3:1, measured over a white and a black picture wherever
+the picture shows through the controls.
+
+`python3 -m tools.verification.verify_studio_accessibility` checks all of this
+in headless Chromium, reading the browser's own accessibility tree, at
+1280 × 720 and on a 390 × 844 phone. It is part of the test suite
+(`tools/verification/test_verify_studio_accessibility.py`), which also feeds
+it pages with one fault each so every check is shown to fail when it should.
+`--json` prints the report; the same Studio gives the same bytes.
 
 ## URL parameters
 
@@ -151,6 +229,117 @@ its own register and figure: soft pads, filtered-noise swells, plucks, bells,
 and quiet granular ticks. Each voice is scheduled on its loop's clock, so it
 repeats with the picture. Web Audio produces the voices, which feed the
 runtime's per-loop pan and gain.
+
+## Export a video
+
+The ⤓ button, or V, opens the export dialog. It renders the composition on
+screen, with its mixed sound, into one video file on this device. Nothing is
+uploaded and the page keeps playing while it works.
+
+| Setting | Choices |
+| --- | --- |
+| Length | 1 to 300 whole seconds (default 30) |
+| Shape | Landscape or portrait; the dialog opens on the screen's shape |
+| Size | 360p, 720p or 1080p at 16:9 (640 × 360 to 1920 × 1080, or the portrait sizes) |
+
+A progress bar and a line of status follow the render: the sound first, then
+"Frame n of total (p%)", then the file. Cancel stops it. When it finishes, a
+**Save** link offers `simvltanea-<seed>-<width>x<height>-<seconds>s.mp4` (or
+`.webm`, see below) and its size. Closing the dialog does not stop an export;
+reopening it shows the progress again.
+
+The export renders the composition rather than recording the screen:
+
+- The studio compiles a plan for the chosen length with `compiler.js`, from the
+  panels on screen, their layout family and the composition's seed. The seed
+  sets each loop's starting phase (a whole frame within the loop) and the
+  strips' slice windows.
+- **Picture.** For every frame at 24 fps, each panel's video is seeked to the
+  plan's time and drawn into its cell with the cell's fit, focal point, slice
+  window and lateral jitter. Cells are painted in layout order with the same
+  bleed and rounded corners as live playback (`rasterLayout`), so a layout
+  file's presentation carries into the file. Built-in loops are drawn directly from their
+  drawings at that time; the in-page recordings are not used. Frames are
+  encoded with WebCodecs as H.264 for an MP4 file, or VP8 (VP9 where VP8 is
+  missing) for a WebM file, with a key frame every two seconds.
+- **Sound.** Each panel's own audio plays for exactly the plan's spans in an
+  `OfflineAudioContext`, at about 1/√N per loop, panned by panel position in
+  landscape and centred in portrait. Built-in loops schedule their generated
+  voices instead. The sound is rendered from a short lead-in before the start
+  and that lead-in is cut, so a voice that began before a loop's starting phase
+  is already sounding in the first second. A panel muted with X stays silent, and each panel keeps its
+  own level (J, K) and its clip's loudness match. The mix passes through the
+  same master bus as live playback, at the volume slider's level. The result is
+  encoded as 48 kHz stereo AAC for an MP4 file, or Opus for a WebM file.
+- **File.** Both streams are written by `browser.export.js` itself, with no
+  library: an MP4 with its index (`moov`) before the media, so the file starts
+  playing before it has all arrived, and an edit list that trims the AAC
+  encoder's priming; or a WebM with cues for seeking. Neither holds a clock (an
+  MP4's creation and modification times are zero), random identifier or library
+  version.
+
+### Which file a browser writes
+
+When the dialog opens, and whenever the size changes, the export asks the
+browser's encoders (`VideoEncoder.isConfigSupported` and
+`AudioEncoder.isConfigSupported`) whether they take H.264 at the chosen size
+(Baseline profile, at the smallest level that holds it) and AAC-LC sound
+(`mp4a.40.2`). When both are taken it writes **MP4 (H.264 + AAC)**, which
+opens in QuickTime Player, Photos and iMovie on a Mac and in Photos on an
+iPhone. Otherwise it writes **WebM (VP8 or VP9 + Opus)**, which plays in
+Chrome, Edge, Firefox and VLC but not in QuickTime or Photos. Above the
+Export button, the dialog says which file it will write and, for WebM, which
+encoder is missing. The file name ends in `.mp4` or `.webm` to match.
+
+| Browser | Writes | Why |
+| --- | --- | --- |
+| Chrome or Edge on macOS or Windows | MP4 | They encode H.264 and AAC with the system's encoders. Expected; this repository's CI does not run them. |
+| Chrome or Chromium on Linux | WebM | It encodes H.264 but has no AAC encoder. Measured here with Chromium 158. |
+| Firefox, Safari, other browsers | Whatever their encoders report | The dialog names the file and, for WebM, the missing encoder. |
+
+The same composition and seed give the same file, byte for byte, in the same
+browser: nothing in the chain reads the clock or a random source, and every
+mixing node in the offline sound sums at most two inputs, whose floating-point
+sum does not depend on order. A different browser or version may encode
+different bytes. The clip presence filters (ƒx) and the evolving field are
+live behaviour and are not part of the export: each panel keeps its clip for
+the whole length. Calm mode and the flash guard also act only on live playback
+(see [Viewer safety](VIEWER_SAFETY.md)).
+
+A browser that lacks a piece is told which, in one sentence, and the Export
+button stays disabled: `VideoEncoder`, `VideoFrame`, `AudioEncoder`,
+`AudioData`, `OfflineAudioContext`, or, when MP4 cannot be written, a VP8 or
+VP9 encoder for the chosen size or an Opus encoder. Current Chrome, Edge and Firefox can export. Loops so short
+that the plan would need more than 1,024 spans per panel are refused with a
+request for a shorter length. `SimvltaneaStudio.exportComposition({seconds,
+width, height})` runs the same export from script and resolves to the blob,
+its name, its container (`mp4` or `webm`) and its SHA-256.
+
+`src/simvltanea/browser/test_browser_export.py` checks the pure helpers under
+Node (limits, seeded phases, plan sampling, cell framing with the live bleed
+and corners, panning, voices sounding at the starting phase, the summing ladder,
+the WebM writer's structure, and which container the encoders' answers choose).
+The MP4 writer's output from synthetic chunks is read back box by box: the
+index before the media, sample counts, durations and sizes, key frames, the
+interleaved chunks, the edit lists for priming and late starts, and the `avcC`
+and `esds` contents; its bytes are pinned by a digest.
+
+In headless Chromium, the WebM tests stub the probe to report no H.264 and no
+AAC, so they check the fallback wherever they run. A dropped layout file with
+rounded, bleeding cells also exports. They export at 160 × 90, 90 × 160 and
+640 × 360, for one to three seconds. FFmpeg must read VP8 and Opus at the
+requested size, length and frame count, with audible sound. The same seed must
+give the same bytes in the same page and after a reload. The dialog must show
+progress, say it writes WebM and offer the file, Cancel must stop an export,
+and a browser without WebCodecs must be told so.
+
+The MP4 tests export the built-in loops and three of your own videos, and use
+the dialog. FFmpeg must read exactly one H.264 and one AAC stream of the
+requested size, frame count and length from the MP4, with audible sound, and
+decode it without errors (`ffmpeg -v error -i out.mp4 -f null -`). The same
+seed must give the same bytes. Chromium on Linux has no AAC encoder, so there
+the tests stand in one with the same WebCodecs surface, backed by FFmpeg; with
+a browser that has its own AAC encoder, they use it.
 
 ## Built-in loops
 
@@ -287,6 +476,66 @@ optional `library/` from its own origin. Built-in loops, library clips, and your
 own videos play from local `blob:` URLs. The page uses no analytics, fonts,
 CDNs, or other network requests. Its one typeface is the system UI stack.
 
+## Your own library
+
+**Your library** (the folder icon in the top corner, or O) plays a folder of
+your own clips with nothing installed and nothing uploaded. Choose a folder,
+choose files, or drop a folder anywhere on the page. Subfolders are included.
+The clips then replace the built-in loops or the public library and play
+exactly as library clips do.
+
+When you choose, the page:
+
+1. Lists the video files (`.mp4`, `.m4v`, `.mov`, `.qt`, `.webm`, `.mkv`),
+   sorted by their path inside the folder. Hidden files and folders, such as
+   `.DS_Store`, `._clip.mov` and `__MACOSX`, are skipped. Empty files, files
+   over 1024 MiB, and files beyond the first 5,000 are left out, and the
+   dialog says how many and why. A folder is read at most 16 folders deep
+   and to its first 20,000 files; files past either limit are counted and
+   named in the same message, never dropped without a word.
+2. Names each clip by the first 12 hex digits of a SHA-256 over its relative
+   path, size and modification time. Naming reads none of the media, so the
+   same file has the same name on every visit.
+3. Loads each clip once into a muted video, without reading the whole file.
+   This records its picture size and duration and draws a small thumbnail
+   from early in the clip. A clip this browser cannot decode is refused by
+   name.
+4. Builds the library's manifest (`simvltanea.local-library/1`). Durations are
+   floored to whole frames at 24 fps. A clip shorter than a quarter of a
+   second or longer than six hours is refused. The same files give the same
+   manifest bytes, whatever order the browser lists them in.
+
+The dialog lists every clip with its thumbnail, path and duration. The clips
+on screen are outlined.
+
+A clip is read in full only when a panel first needs it. It is then hashed
+once and checked like a dropped video: container, codec and a decoded frame. A
+clip with the same bytes as another one already playing is left out, and its
+panel gets a different clip. Shuffle, the panel keys, the panel count, the
+layouts, hold and evolve, the filters and their settings, sound and the
+per-panel mutes all work as with the public library. Loop direction (↔) needs
+prepared boomerang variants, which only a published library has, so your own
+clips play forward and the button stays hidden.
+
+The clips stay on this device, so a composition of them cannot be saved or
+shared, and the address carries no `&mix=`.
+
+### Remembering the choice
+
+What the page can remember depends on the browser:
+
+| Browser | What is remembered | Next visit |
+| --- | --- | --- |
+| Chrome, Edge | The folder or files themselves, plus each clip's thumbnail and duration | The library reopens by itself when the browser still allows reading it (for example after **Allow on every visit**). Otherwise **Reopen** asks once |
+| Safari, Firefox | Which folder was chosen and how many clips it held, plus each clip's thumbnail and duration | These browsers do not let a page reopen a folder. The dialog says so: choose the same folder again, and it opens without probing the clips again |
+| A private window, or site data blocked | Nothing | The dialog says the folder must be chosen again |
+
+An address that names a composition (`?seed=`, `&mix=`, `?gen=1`) keeps that
+composition. A remembered library is then only offered, never opened by
+itself. **Forget** deletes the remembered choice and every remembered
+thumbnail and duration. Everything is kept in this site's IndexedDB
+(`simvltanea-local-library`) and is never sent anywhere.
+
 ## Your own videos
 
 Drop video files anywhere on the page, or use the add-yours icon. They replace
@@ -345,7 +594,8 @@ gesture it presents that same plan as plan v2 `spatial_loops`, with
 `lab.html`, `lab_model.js`, `lab_engine.js`, `lab_ui.js`, `lab_audio.js`,
 `lab_compiler.js`, and `lab_layouts.js`. It
 refuses a directory that holds anything else, and staging twice yields
-identical bytes.
+identical bytes. `studio.js` is `browser.export.js` followed by
+`browser.studio.js`, so the export engine is present before the studio starts.
 
 The **Effects Lab** link opens an editing workspace for spatial panels with
 overlapping visual layers, swept comb and pass filters, and independently evolving sound
@@ -370,6 +620,11 @@ subpath in headless Chrome. It proves the following:
 - the picker and a drop replace the loops;
 - refusals (ProRes, over the cap, a duplicate) show a toast, and a codec
   refusal says how to convert the file;
+- a chosen folder becomes your library, with thumbnails and durations, and
+  plays with every play-mode control
+  (`test_browser_studio_own_library.py`, which also covers remembering with and
+  without folder handles, a dropped folder, chosen files, and the reading and
+  manifest helpers under Node);
 - reduced motion starts paused;
 - the control bar fits from 360 pixels to 1440;
 - nothing is requested beyond the staged files and the library manifest.

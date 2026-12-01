@@ -41,7 +41,7 @@ from tools import paths as _paths  # noqa: F401  (bootstraps src/ for the standa
 from tools.media import build_public_demo as demo
 from tools.media.build_boomerangs import BuildError, audio_facts
 from tools.publishing.stage_library_site import (
-    MAX_CLIP_BYTES, MAX_SECONDS, MAX_THUMB_BYTES, MIN_SECONDS, SCHEMA, THUMBS, LibrarySiteError, check_library,
+    MAX_CLIP_BYTES, MAX_SECONDS, MIN_SECONDS, SCHEMA, THUMBS, LibrarySiteError, check_library, thumbnail_problem,
 )
 
 CACHE_SCHEMA = "simvltanea.library-cache/1"
@@ -104,13 +104,21 @@ def sha256_file(path: Path) -> str:
 # -- cache ---------------------------------------------------------------------------
 
 def tool_fingerprint() -> str:
-    """What decides the output bytes besides the source: the recipe version and the FFmpeg build."""
+    """What decides the output bytes besides the source: the recipe version and the FFmpeg build.
+
+    The whole ``ffmpeg -version`` output counts, not only its first line: two builds that share a
+    version number can differ in configure flags and codec libraries (libx264, libmp3lame, ...), and
+    those change the encoded bytes. The first line stays readable; the rest enters as a digest."""
     try:
-        version = subprocess.run(["ffmpeg", "-hide_banner", "-version"], capture_output=True, text=True,
-                                 timeout=60, check=False).stdout.splitlines()[:1]
+        output = subprocess.run(["ffmpeg", "-hide_banner", "-version"], capture_output=True, text=True,
+                                timeout=60, check=False).stdout
     except (OSError, subprocess.SubprocessError):
-        version = []
-    return f"pipeline {PIPELINE_VERSION}; {version[0] if version else 'ffmpeg unknown'}"
+        output = ""
+    lines = output.strip().splitlines()
+    if not lines:
+        return f"pipeline {PIPELINE_VERSION}; ffmpeg unknown"
+    build = hashlib.sha256("\n".join(line.rstrip() for line in lines).encode("utf-8")).hexdigest()[:16]
+    return f"pipeline {PIPELINE_VERSION}; {lines[0].strip()}; build {build}"
 
 
 def root_key(source: Path) -> str:
@@ -186,8 +194,7 @@ def make_thumbnail(proxy: Path, destination: Path, duration: float, width: int, 
             "-c:v", "mjpeg", "-q:v", str(THUMB_QUALITY), "-threads", "1",
             "-fflags", "+bitexact", "-flags:v", "+bitexact", "-f", "image2", str(destination)])
     data = destination.read_bytes() if destination.is_file() else b""
-    header = data[:data.find(b"\xff\xda")] if b"\xff\xda" in data else data
-    if not thumbnail_ok(data) or b"Exif" in header:
+    if not thumbnail_ok(data):
         raise ClipFailure("thumbnail_failed")
 
 
@@ -224,19 +231,28 @@ def build_clip(source: Path, work: Path, audio: str) -> tuple[dict, Path, Path]:
 
 
 def thumbnail_ok(data: bytes) -> bool:
-    """A whole JPEG (start and end markers) small enough to publish."""
-    return 4 <= len(data) <= MAX_THUMB_BYTES and data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9")
+    """A whole, small, plain JPEG: the check ``stage_library_site`` applies before it publishes one."""
+    return thumbnail_problem(data) is None
 
 
-def outputs_intact(out: Path, entry: dict) -> bool:
-    """A cached entry is reused only while its proxy and thumbnail are still on disk, unchanged."""
-    clip, thumb = out / entry.get("file", "-"), out / entry.get("thumbnail", "-")
+def outputs_intact(out: Path, record: dict) -> bool:
+    """A cached result is reused only while its proxy and thumbnail are still on disk, unchanged.
+
+    The proxy must still hash to its id. The thumbnail must still hash to the digest recorded when it
+    was written (a record without one predates the check and is redone) and still pass the JPEG check."""
+    entry, thumb_digest = record.get("clip"), record.get("thumbnail_sha256")
+    if not isinstance(entry, dict) or not isinstance(thumb_digest, str):
+        return False
+    clip, thumb = out / str(entry.get("file", "-")), out / str(entry.get("thumbnail", "-"))
     try:
-        return (clip.is_file() and not clip.is_symlink() and clip.stat().st_size == entry.get("bytes")
+        if not (clip.is_file() and not clip.is_symlink() and clip.stat().st_size == entry.get("bytes")
                 and sha256_file(clip)[:demo.ID_LENGTH] == entry.get("id")
-                and thumb.is_file() and not thumb.is_symlink() and thumbnail_ok(thumb.read_bytes()))
+                and thumb.is_file() and not thumb.is_symlink()):
+            return False
+        data = thumb.read_bytes()
     except OSError:
         return False
+    return hashlib.sha256(data).hexdigest() == thumb_digest and thumbnail_ok(data)
 
 
 # -- driver ----------------------------------------------------------------------------
@@ -327,7 +343,7 @@ def build(source: Path, out: Path, *, cache_path: Path | None = None, recursive:
             counts["failed"] += 1
             counts["failed_by_reason"][known["failed"]] = counts["failed_by_reason"].get(known["failed"], 0) + 1
             failed_files += [relative for relative, _ in named]
-        elif isinstance(known, dict) and isinstance(known.get("clip"), dict) and outputs_intact(out, known["clip"]):
+        elif isinstance(known, dict) and outputs_intact(out, known):
             counts["reused"] += 1
             entries.setdefault(known["clip"]["id"], known["clip"])
         else:
@@ -357,9 +373,10 @@ def build(source: Path, out: Path, *, cache_path: Path | None = None, recursive:
                 existing = sha256_file(final)
                 if existing[:demo.ID_LENGTH] == entry["id"] and existing != sha256_file(proxy):
                     raise LibrarySiteError("content id collision with different bytes")
+            thumb_digest = sha256_file(thumb)
             os.replace(proxy, final)
             os.replace(thumb, out / entry["thumbnail"])
-            cache["sources"][digest] = {"clip": entry}
+            cache["sources"][digest] = {"clip": entry, "thumbnail_sha256": thumb_digest}
             counts["encoded"] += 1
             entries.setdefault(entry["id"], entry)
     finally:

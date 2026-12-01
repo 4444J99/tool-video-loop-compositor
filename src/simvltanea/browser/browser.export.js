@@ -365,6 +365,12 @@
         await ready;
         const target = Math.max(0, Math.min(seconds, media.duration - 1e-3));
         if (time === target) return media;
+        /* 'seeked' can fire before the new frame reaches drawImage; the video frame callback fires when it
+         * has. A seek that lands on the frame already shown presents nothing new, so that wait is bounded. */
+        const presented = typeof media.requestVideoFrameCallback === 'function' ? new Promise(resolve => {
+          const timer = setTimeout(resolve, 1000);
+          media.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(); });
+        }) : Promise.resolve();
         await new Promise((resolve, reject) => {
           const done = () => { media.removeEventListener('error', fail); resolve(); };
           const fail = () => { media.removeEventListener('seeked', done); reject(new ExportError('A loop could not be seeked for the export.')); };
@@ -372,6 +378,7 @@
           media.addEventListener('error', fail, {once: true});
           media.currentTime = target;
         });
+        await presented;
         time = target;
         return media;
       },

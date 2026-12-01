@@ -29,8 +29,8 @@ import threading
 import time
 from pathlib import Path
 
-from simvltanea.browser import silent_launch, stage_studio
 from tools.paths import PROOFS_DIR, require_in_var
+from simvltanea.browser import silent_launch, stage_studio
 from tools.publishing.build_studio_site import BUILD_RECORD, build_record, source_commit
 from tools.publishing.stage_library_site import stage_library_site
 from tools.verification.verify_library_playback import Unprepared, browser_executable, build_fixture_library

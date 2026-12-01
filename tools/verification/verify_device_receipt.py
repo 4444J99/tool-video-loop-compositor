@@ -25,8 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from simvltanea import subprocess_retry as retry
 from tools.paths import REPO_ROOT
+from simvltanea import subprocess_retry as retry
 
 SCHEMA = 'simvltanea.device-check/1'
 RUN_SECONDS = 60

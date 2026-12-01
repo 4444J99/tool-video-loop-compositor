@@ -24,8 +24,8 @@ import tempfile
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from simvltanea import subprocess_retry as retry
 from tools.paths import REPO_ROOT, SITE_DIR
+from simvltanea import subprocess_retry as retry
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, stage_studio
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files

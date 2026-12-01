@@ -54,6 +54,7 @@ field takes the default below.
 | `filter_settings` | object | The filters' settings (below); any setting left out takes its default | Only the keys below | all defaults |
 | `volume` | whole number | Master level | 0 to 100 | 70 |
 | `muted_panels` | list of whole numbers | Panels muted on their own, numbered from 1 | Distinct, ascending, 1 to 12, and within the panel count when `mix` names it | `[]` |
+| `interaction` | whole number | How strongly the panels listen to each other: a louder panel makes the others yield (#219) | 0 to 100 | 0 (off) |
 
 `filter_settings`:
 
@@ -74,7 +75,8 @@ digests or tags.
 
 ## Canonical bytes
 
-The Studio writes every field, in the order of the table above, as JSON with
+The Studio writes every field, in the order of the table above (except
+`interaction` at 0, which it leaves out so files from before #219 keep their bytes), as JSON with
 two-space indentation and a final newline. `filter_settings` keys follow their
 table's order. The same composition always gives the same bytes, and a written
 file read and written again gives the same bytes. A hand-written file may leave
@@ -112,6 +114,7 @@ is refused. The page stays as it was and says why. Every message begins
 | the volume must be a whole number from 0 to 100. | |
 | the muted panels must be distinct panel numbers from 1 to 12, in ascending order. | |
 | a muted panel is beyond the panel count. | A muted panel past the panels `mix` names |
+| the interaction must be a whole number from 0 to 100. | |
 
 ## Earlier shapes, and how they open
 
@@ -123,10 +126,11 @@ save it again.
 | Shape | Written by | How it opens | Fixture |
 | --- | --- | --- | --- |
 | Version 1 file, every field | **Download file**, Studio `7374e95` (#186) onward | Version 1 reader; saving again gives the same bytes | `studio-186-minimal`, `studio-186-full`, `studio-186-authored` |
+| Version 1 file with `interaction` | **Download file**, Studio `4f5b10a` (#219) onward | Version 1 reader; a file without it means 0 | `studio-219-interaction` |
 | Version 1 file, fields left out | By hand, as the #186 documentation allows | Version 1 reader with the version 1 defaults; saving again writes the canonical form | `studio-186-sparse` |
 | Starting points | `examples/starting-points/` (#197) | Version 1 reader; each file saves again to the same bytes | the files themselves |
 | Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of version 1 records | Each entry through the version 1 reader; an entry that fails is left out, never repaired | `studio-186-shelf.json` |
-| A Studio address | Every Studio: the page's own link (`?seed=…&rv=…&mix=…`) | `compositionFromSearch`, then saved as a file | `studio-links.json` |
+| A Studio address | Every Studio: the page's own link (`?seed=…&rv=…&mix=…`) | `compositionFromSearch`, then saved as a file | `studio-links.json`, `studio-219-links.json` |
 
 An address is how Studios before #186 kept a composition. It has its own history:
 
@@ -135,6 +139,7 @@ An address is how Studios before #186 kept a composition. It has its own history
 - `mix`, `gen`, `seconds`, `loop`, `evolve`, `fx` and the `fx_…` settings were
   written by the Studio at `9c4edf4`, the oldest commit in this repository.
 - `vol`, `mute` and `name` arrived with #186.
+- `listen`, which carries `interaction`, arrived with #219.
 
 Parameters may come in any order, and values the page would ignore read as their
 defaults. The canonical link is described in
@@ -145,7 +150,8 @@ defaults. The canonical link is described in
 Apart from the hand-written `studio-186-sparse.simvltanea.json`, the
 `studio-186-*` files and the records in `studio-links.json` were made by running
 `browser.studio.js` and `browser.presence.js` in Node as they were at `7374e95`
-(#186), the first Studio that saved files:
+(#186), the first Studio that saved files. The `studio-219-*` fixtures were made
+the same way at `4f5b10a` (#219), with `browser.mix.js` as well:
 
 ```bash
 git show 7374e95:src/simvltanea/browser/browser.studio.js > old/browser.studio.js

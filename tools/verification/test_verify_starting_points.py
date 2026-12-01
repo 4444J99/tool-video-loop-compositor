@@ -11,7 +11,17 @@ from pathlib import Path
 from simvltanea.browser import STARTING_POINTS
 from tools.verification import verify_starting_points as checker
 
-PIN = json.loads(checker.PIN_PATH.read_text(encoding='utf-8'))
+
+
+def load_pin() -> dict:
+    return json.loads(checker.PIN_PATH.read_text(encoding='utf-8'))
+
+
+PIN: dict = {}
+
+
+def setUpModule():
+    PIN.update(load_pin())
 
 
 def manifest_from_pin(pin: dict) -> dict:

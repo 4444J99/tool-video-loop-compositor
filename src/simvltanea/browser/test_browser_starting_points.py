@@ -12,17 +12,16 @@ from __future__ import annotations
 import json
 import unittest
 import unicodedata
-from pathlib import Path
 
 import simvltanea.browser.test_browser_studio as harness
 from simvltanea.browser import STARTING_POINTS, browser_starting_points as sp
 from simvltanea.browser.browser_studio import studio_files
 from simvltanea.browser.test_browser_studio_compositions import run_node
+from simvltanea.paths import EXAMPLES_DIR, FIXTURES_DIR, LAYOUT
 from tools.verification import verify_starting_points as checker
 
-REPO = Path(__file__).resolve().parents[3]
-EXAMPLES = REPO / 'examples' / 'starting-points'
-PIN = json.loads((REPO / 'fixtures' / 'public-library-pin.json').read_text(encoding='utf-8'))
+EXAMPLES = EXAMPLES_DIR / 'starting-points'
+PIN = json.loads((FIXTURES_DIR / 'public-library-pin.json').read_text(encoding='utf-8'))
 
 LOAD = r'''
 const out = data.files.map(([name, text]) => {
@@ -92,7 +91,7 @@ class StartingPointsResolveTests(unittest.TestCase):
         self.assertEqual(checker.check(checker.view_from_pin(PIN)), [])
 
     def test_the_guide_links_every_point_by_its_canonical_address_and_file(self):
-        guide = (REPO / 'docs' / 'authoring' / 'STARTING_POINTS.md').read_text(encoding='utf-8')
+        guide = (LAYOUT.path('docs') / 'authoring' / 'STARTING_POINTS.md').read_text(encoding='utf-8')
         searches = run_node('process.stdout.write(JSON.stringify(data.map(S.compositionSearch)));',
                             [sp.composition_record(point) for point in STARTING_POINTS])
         for point, search in zip(STARTING_POINTS, searches):

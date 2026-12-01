@@ -29,11 +29,11 @@ from typing import Any, Callable
 from urllib.request import Request, urlopen
 
 from simvltanea.browser import STARTING_POINTS, composition_record
-from tools.paths import REPO_ROOT
+from tools.paths import LAYOUT
 
 PIN_FORMAT = 'simvltanea.public-library-pin/1'
 LIBRARY_SCHEMA = 'simvltanea.public-demo/1'
-PIN_PATH = REPO_ROOT / 'fixtures' / 'public-library-pin.json'
+PIN_PATH = LAYOUT.path('fixtures') / 'public-library-pin.json'
 LIVE_MANIFEST = 'https://loop-compositor-studio.pages.dev/library/manifest.json'
 USER_AGENT = 'simvltanea-pages-build/1'  # the public library rejects Python-urllib (Cloudflare 1010)
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024

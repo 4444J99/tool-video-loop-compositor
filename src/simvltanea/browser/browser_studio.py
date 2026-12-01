@@ -445,8 +445,8 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.mkv">
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.
 Flashing is held under three flashes a second; calm mode (C) makes no automatic changes and allows at most one.
 <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
-<p>Your videos never leave this device. Nothing is uploaded.</p>
-<p><a id="about-check" href="check.html" target="_top">Check this device</a>: one minute of four panels, with a receipt.</p>
+<p>Your videos never leave this device. Nothing is uploaded.
+<a id="about-check" href="check.html" target="_top">Check this device</a>: one minute of four panels, with a receipt.</p>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
 <p>Press ? for these keys at any time; Esc closes.</p>

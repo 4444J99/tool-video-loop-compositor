@@ -19,10 +19,10 @@ import http.server
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import threading
 import unittest
+from simvltanea import subprocess_retry as retry
 from pathlib import Path, PureWindowsPath
 
 from simvltanea.browser import stage_studio
@@ -55,7 +55,7 @@ def make_clip(folder: Path, name: str, seconds: float, hue: int, channels: int |
     target = folder / name
     sound = ["-f", "lavfi", "-i", f"sine=frequency={330 + hue}:sample_rate=48000"] if channels else []
     audio = ["-c:a", "aac", "-ac", str(channels), "-b:a", "64k", "-shortest"] if channels else ["-an"]
-    subprocess.run([tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i",
+    retry.run([tool("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i",
                     f"testsrc2=size=192x144:rate=30,hue=h={hue}", *sound, "-t", str(seconds),
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", *audio,
                     "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(target)],
@@ -64,7 +64,7 @@ def make_clip(folder: Path, name: str, seconds: float, hue: int, channels: int |
 
 
 def probe(path: Path) -> dict:
-    done = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries",
+    done = retry.run([tool("ffprobe"), "-v", "error", "-show_entries",
                            "stream=codec_type,codec_name,channels:stream_tags:format_tags", "-of", "json",
                            str(path)], check=True, capture_output=True, text=True, encoding="utf-8", timeout=60)
     return json.loads(done.stdout)

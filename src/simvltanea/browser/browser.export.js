@@ -10,8 +10,7 @@
  *     slice window and lateral overscan, on a software 2D canvas; built-in drawings are drawn directly
  *     at that time. Each canvas frame is encoded with WebCodecs (VP8, else VP9).
  *   - sound: an OfflineAudioContext plays each track's decoded audio for exactly the plan's spans
- *     (built-in loops schedule their generated voices instead), at the plan's per-loop gain and the
- *     panel's pan, through the studio's master bus (compressor, soft clip and peak guard). The rendered
+ *     (built-in loops schedule their generated voices instead), at each panel's level and pan, through the studio's master bus (compressor, soft clip and peak guard). The rendered
  *     buffer is encoded with WebCodecs Opus.
  *   - file: both streams are written into a WebM (Matroska) file here, with no clock, random id or
  *     library version in it.
@@ -433,9 +432,9 @@
     }
     const panels = ladder(context, bus.input);
     plan.tracks.forEach((track, index) => {
-      if (mix.muted.has(index)) return;
+      if (!(mix.gains[index] > 0)) return;
       const gain = context.createGain(), pan = context.createStereoPanner();
-      gain.gain.value = mix.gain;
+      gain.gain.value = mix.gains[index];
       pan.pan.value = panFor(cellOf.get(track.id), request.orientation);
       gain.connect(pan); pan.connect(panels());
       const branch = ladder(context, gain);
@@ -486,7 +485,7 @@
 
   /* Render `plan` at request.width x request.height for request.seconds. `sources` maps each plan
    * source id to {blob} (a video loop) or {draw, period, voice} (a built-in drawing and its voice).
-   * `mix` is {gain, volume, muted: Set of panel indexes}. onProgress receives {phase, done, total}.
+   * `mix` is {gains: one level per panel (0 for a muted panel), volume}. onProgress receives {phase, done, total}.
    * Resolves {blob, name}; rejects ExportError (or an AbortError when `signal` aborts). */
   async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null}) {
     const support = await exportSupport(request.width, request.height);

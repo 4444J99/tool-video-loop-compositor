@@ -15,8 +15,10 @@ How the four dials combine at every change of a loop:
 """
 from __future__ import annotations
 
+from bisect import insort
 from fractions import Fraction
-from typing import Any, Callable, Iterable, Mapping
+from itertools import islice
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from .composition import MAX_FRAMES, MAX_SEGMENTS, StateError, validate_state
 from .gravity_affinity import AffinityModel, build_affinity_model, round_half_up_div, weight_milli
@@ -70,6 +72,37 @@ def _milli(value: float) -> int:
     return -magnitude if value < 0 else magnitude
 
 
+class _Without(Sequence):
+    """``items`` minus the positions in ``skip`` (ascending), in order, without copying the rest.
+
+    A change on a large library leaves almost every clip free: only the few on screen or cooling down are
+    not. Building that list anew at every change cost time proportional to the library; this view costs
+    time proportional to the few skipped clips, and reads exactly as the copied list would (same length,
+    same element at every index, same iteration order).
+    """
+    __slots__ = ("items", "skip")
+
+    def __init__(self, items: list[str], skip: list[int]) -> None:
+        self.items, self.skip = items, skip
+
+    def __len__(self) -> int:
+        return len(self.items) - len(self.skip)
+
+    def __getitem__(self, k: int) -> str:            # type: ignore[override]
+        if not isinstance(k, int) or not 0 <= k < len(self):
+            raise IndexError(k)
+        pos = k
+        for s in self.skip:                          # the k-th item not skipped
+            if s > pos:
+                break
+            pos += 1
+        return self.items[pos]
+
+    def __iter__(self) -> Iterator[str]:
+        skipped = set(self.skip)
+        return (c for i, c in enumerate(self.items) if i not in skipped)
+
+
 class Engine:
     def __init__(self, model: AffinityModel, eligible: list[str], seq: list[str], loop_ids: list[str],
                  adjacency: dict[tuple[str, str], int], cfg: Mapping[str, Any], frames: int, fps: int, seed: Any):
@@ -101,6 +134,9 @@ class Engine:
         self.current: dict[str, str] = {}
         self.shows = {c: 0 for c in eligible}
         self.last_left: dict[str, int] = {}
+        self.departures: list[tuple[int, str]] = []          # (frame, clip) as clips leave a loop
+        self.departures_ordered = True                       # frames never went backwards (always, in run)
+        self.positions: dict[int, tuple[list[str], dict[str, int]]] = {}   # id(list) -> (list, clip -> index)
         self.total_shows = 0
         self.schedule = Schedule(frames=frames, fps=fps, loop_ids=list(loop_ids), initial={})
         self.walkers: dict[str, Walker] = {}
@@ -134,7 +170,7 @@ class Engine:
             logit -= q["recency"] * rec
         return round_half_up_div(16 * BITS_PER_UNIT * logit, 1000 * q["temperature"])
 
-    def pick_among(self, loop: str, frame: int, step: Any, cands: list[str]) -> str:
+    def pick_among(self, loop: str, frame: int, step: Any, cands: Sequence[str]) -> str:
         if len(cands) > self.max_cands:                      # bounded work: seeded, deterministic sample
             idx = sample_indices(draw64(self.seed, "cand", loop, step), len(cands), self.max_cands)
             cands = [cands[i] for i in idx]
@@ -159,6 +195,9 @@ class Engine:
     def show(self, loop: str, clip: str, frame: int) -> None:
         if loop in self.current:
             self.last_left[self.current[loop]] = frame
+            if self.departures and frame < self.departures[-1][0]:
+                self.departures_ordered = False
+            self.departures.append((frame, self.current[loop]))
         self.current[loop] = clip
         self.shows[clip] += 1
         self.total_shows += 1
@@ -166,11 +205,41 @@ class Engine:
     def _cooled(self, clip: str, frame: int) -> bool:
         return clip not in self.last_left or frame - self.last_left[clip] >= self.cooldown
 
-    def free(self, frame: int) -> list[str]:
-        busy = set(self.current.values())
-        cands = [c for c in self.eligible if c not in busy]
-        cool = [c for c in cands if self._cooled(c, frame)]
-        return cool or cands                                 # relax cooldown rather than invent filler
+    def _uncooled(self, frame: int) -> set[str]:
+        """The clips that are still cooling down at ``frame`` (exactly those ``_cooled`` refuses)."""
+        if self.cooldown <= 0:
+            return set()
+        if not self.departures_ordered:
+            return {c for c, left in self.last_left.items() if frame - left < self.cooldown}
+        out = set()
+        for left, clip in reversed(self.departures):         # newest first: stop at the first cooled one
+            if frame - left >= self.cooldown:
+                break
+            out.add(clip)
+        return out
+
+    def available(self, items: list[str], frame: int) -> Sequence[str]:
+        """``items`` not on screen, preferring those cooled down; the cooldown is relaxed rather than filler invented.
+
+        Equal, element for element, to the list ``[c for c in items if c not in busy and cooled] or [c for c in
+        items if c not in busy]``; a large result is returned as a view so the cost does not grow with the library.
+        """
+        known = self.positions.get(id(items))
+        if known is None or known[0] is not items:           # indexed once per candidate list (they never change)
+            known = self.positions[id(items)] = (items, {c: i for i, c in enumerate(items)})
+        index = known[1]
+        busy = sorted(index[c] for c in set(self.current.values()) if c in index)
+        warm = sorted(index[c] for c in self._uncooled(frame) if c in index)
+        skip = list(busy)
+        for i in warm:
+            if i not in busy:
+                insort(skip, i)
+        cool = _Without(items, skip)
+        result = cool if len(cool) else _Without(items, busy)
+        return result if len(result) > self.max_cands else list(result)
+
+    def free(self, frame: int) -> Sequence[str]:
+        return self.available(self.eligible, frame)
 
     # ---------------------------------------------------------------- shape: choosers
     def choose(self, loop: str, frame: int, step: Any) -> str | None:
@@ -188,7 +257,7 @@ class Engine:
             shuf = shuffled(self.eligible, self.seed, "deck", self.decks_dealt)
             self.decks_dealt += 1
             self.deck = [c for c in shuf if c not in busy] + [c for c in shuf if c in busy]
-        free = [c for c in self.deck if c not in busy][: self.window + 1]
+        free = list(islice((c for c in self.deck if c not in busy), self.window + 1))
         if not free:
             return None
         clip = free[0] if len(free) == 1 else self.pick_among(loop, frame, step, free)
@@ -358,11 +427,7 @@ class Engine:
             i = index(k, t)
             if path["voice"] == "clips":
                 return values[i]
-            cands = by_value[values[i]]
-            busy = set(self.current.values())
-            free = [c for c in cands if c not in busy]
-            cool = [c for c in free if self._cooled(c, t)]
-            return self.pick_among(loops[k], t, ["round", t], cool or free)
+            return self.pick_among(loops[k], t, ["round", t], self.available(by_value[values[i]], t))
 
         for k, loop in enumerate(loops):
             self.show(loop, clip_for(k, 0), 0)
@@ -445,6 +510,10 @@ def schedule_play(pool: list[dict[str, Any]], n: int, config: Mapping[str, Any] 
     eligible, excluded = eligible_pool(pool, cfg["exclusion"], extra_excluded_shas)
     unmatched, unmatched_near = unmatched_exclude_ids(cfg["exclusion"]["exclude_ids"], [*known, *extra_known_ids])
     records = {str(r["id"]): r for r in eligible}
+    if len(records) < n:
+        # Every mode refuses a library that is too small the same way, before the order is built, so an empty
+        # library or one of untagged clips is not blamed on order.axis. Reasons are counts only, never ids.
+        raise PlayError(_too_few_refusal(n, len(records), excluded))
     shape = cfg["path"]["shape"]
     if shape in CURSOR_SHAPES or shape == "round":
         seq, dropped = build_order(eligible, cfg["order"], seed)
@@ -494,6 +563,20 @@ def schedule_play(pool: list[dict[str, Any]], n: int, config: Mapping[str, Any] 
               "config_sha256": config_digest(cfg), "seed": seed}
     return {"state": state, "schedule": schedule, "model": model, "adjacency": adjacency, "order": seq,
             "excluded": excluded, "config": cfg, "report": report}
+
+
+def _too_few_refusal(n: int, have: int, excluded: Mapping[str, str]) -> str:
+    """The refusal for a library with fewer eligible clips than loops, naming exclusion reasons as counts only."""
+    message = f"need {n} eligible distinct clips, have {have}; no filler is created"
+    if excluded:
+        reasons: dict[str, int] = {}
+        for reason in excluded.values():
+            reasons[reason] = reasons.get(reason, 0) + 1
+        listed = ", ".join(f"{reason} {count}" for reason, count in sorted(reasons.items()))
+        message += f" ({len(excluded)} excluded: {listed})"
+        if "untagged" in reasons:
+            message += "; a clip with no safety verdict is never shown: tag it first (tools.media.tag_clips)"
+    return message
 
 
 def _span_refusal(schedule: Schedule, state: dict[str, Any], loops: int) -> str:

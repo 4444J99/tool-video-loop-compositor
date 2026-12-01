@@ -1,0 +1,126 @@
+# Studio compositions
+
+A composition is an arrangement in the Studio that you can name, save, reopen and
+share. It records which loops play in which panels, the seed, the play mode, the
+filters and the levels. There is no account and nothing is stored on a server.
+The link carries everything, and so does a small file.
+
+## Save, open and share
+
+Press **S**, or the bookmark icon in the top corner, to open **Compositions**.
+
+| Control | Effect |
+| --- | --- |
+| Name and **Save** | Saves the composition under that name in this browser. Saving the same name again replaces it |
+| Link and **Copy link** | The address that reproduces the composition for anyone who opens the public Studio |
+| **Download file** | Saves the same record as `<name>.simvltanea.json` |
+| **Open file** | Opens a composition file. A dropped file, or one picked with the add-yours icon, opens the same way |
+| Saved list | Opens a saved composition, or deletes it with × |
+
+Opening a composition, whether from the list, a file or a link, loads the page at
+that composition's address. This is the same path a shared link takes, so it
+plays identically for everyone. The page's own address always describes what is
+playing. The link in the dialog is that address in its canonical form.
+
+Saved compositions live in this browser's storage only. In a private window, or
+when site data is blocked, they are kept for the current visit. The dialog then
+says so, and the link and the file still carry the whole composition.
+
+Your own videos and layout files never leave the device, so a composition made
+from them cannot be saved or shared. The dialog says so and turns off Save, Copy
+link and Download file. Compositions use the built-in loops or the deployed
+public library.
+
+## What a composition records
+
+| Field | Link parameter | Meaning |
+| --- | --- | --- |
+| `name` | `name` | One line, at most 80 characters |
+| `seed`, `roll` | `seed`, `rv` | The roll: family, panel count, loops and strips framing. A seed without `rv` is a version 1 roll |
+| `mix` | `mix` | Hand edits: the family's initial and the loops by number, panel by panel (for example `s3.7.1`) |
+| `builtin` | `gen=1` | Play the built-in loops even where a library is deployed |
+| `seconds` | `seconds` | Length of one pass of the piece, 1 to 600 |
+| `loop` | `loop` | `boomerang` or `forward` loops |
+| `evolve` | `evolve=0` | `false` holds the loops; `true` lets the field evolve |
+| `filters`, `filter_settings` | `fx`, `fx_attack`, `fx_curve`, `fx_tail`, `fx_gain`, `fx_lowpass`, `fx_brightness`, `fx_saturation`, `fx_blur` | Clip presence filters and their settings |
+| `volume` | `vol` | Master level, 0 to 100 (default 70) |
+| `muted_panels` | `mute` | Panels muted on their own, numbered from 1 (for example `mute=1.3`) |
+
+The canonical link writes the parameters in this order and leaves out every
+default. Equal compositions therefore give equal links.
+
+The loops are named by their number in the Studio's own pool. That pool is the
+twelve built-in loops, or the library's clips in id order. A link therefore
+reproduces the composition wherever the same Studio and library are deployed.
+Each loop keeps its own clock, at its own length. The Studio has no tempo
+control beyond the length of the piece, so a composition records none.
+
+Sound still starts at the first gesture, as browsers require. The saved levels
+apply from that moment.
+
+## The file
+
+The file is the record as JSON, schema `simvltanea.composition/1`:
+
+```json
+{
+  "format": "simvltanea.composition/1",
+  "name": "Night window",
+  "seed": 4242,
+  "roll": 2,
+  "mix": "s5.3.11",
+  "builtin": true,
+  "seconds": 90,
+  "loop": "forward",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 2.5,
+    "curve": "smooth",
+    "tail": 0.3,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 35,
+  "muted_panels": [1, 3]
+}
+```
+
+The bytes are canonical: fields in this order, two-space indentation and a final
+newline. The same composition always gives the same file. Only `format` and
+`seed` are required. Any other field left out takes its default.
+
+The reader is strict. It refuses each of these with a reason and leaves the page
+as it was:
+
+- an unknown field;
+- a value of the wrong type or out of range;
+- a name longer than one line of 80 characters;
+- a `mix` with repeated loops;
+- muted panels that are unsorted, repeated, or beyond the panel count;
+- a file over 64 KiB;
+- a newer format, such as `simvltanea.composition/2`. The message says that a newer Studio made it.
+
+## Links from older versions
+
+Every link an earlier Studio wrote still opens as it did:
+
+- `?seed=` alone replays the version 1 roll it named.
+- `?seed=&rv=2` replays the current roll.
+- `?mix=` keeps its panels.
+- `fx`, `loop` and the filter parameters keep their meaning.
+
+A link without levels or a name opens at the default volume with no panel muted.
+Saving or sharing such a link keeps its roll version, so a version 1 link never
+turns into a different roll.
+
+## Where it lives
+
+| Piece | Location |
+| --- | --- |
+| Record, link, file and saved list (pure helpers) | `src/simvltanea/browser/browser.studio.js` (`compositionFromSearch`, `compositionSearch`, `compositionFile`, `parseCompositionFile`, `createCompositionShelf`) |
+| Dialog markup | `src/simvltanea/browser/browser_studio.py` |
+| Tests | `src/simvltanea/browser/test_browser_studio_compositions.py` |

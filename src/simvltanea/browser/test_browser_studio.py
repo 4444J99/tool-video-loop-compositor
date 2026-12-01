@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 import simvltanea.authoring.composition as c
 from simvltanea.browser import stage_studio, StudioStagingError
 from simvltanea.browser.browser_runtime import HERE
-from simvltanea.browser.browser_studio import INDEX_HTML, STUDIO_FILES, studio_files
+from simvltanea.browser.browser_studio import INDEX_HTML, STUDIO_FILES, WELCOME_LINE, studio_files
 from simvltanea.browser.layout_bundle import authored_layout_bundle, layout_bundle_v2
 from simvltanea.browser.test_browser_runtime import browser_executable
 from simvltanea.paths import WORK_DIR
@@ -51,6 +51,7 @@ ROOT = WORK_DIR / 'browser-studio'
 FIXTURES = ROOT / 'fixtures'
 SITE = ROOT / 'site'
 SUBPATH = 'simvltanea/studio'
+README = Path(__file__).resolve().parents[3] / 'README.md'
 FPS = 24
 MIB = 1024 * 1024
 MEDIA_BUDGET_PROBE = r'''(() => {
@@ -364,6 +365,18 @@ class StageStudioTests(unittest.TestCase):
         html = (output / 'index.html').read_text()
         self.assertIn("default-src 'none'", html)
         self.assertIn("script-src 'self'", html)
+
+    def test_welcome_line_is_the_readmes_own_description(self):
+        # The one sentence a first-time visitor reads is the README's description, word for word, and nothing more.
+        paragraph = README.read_text(encoding='utf-8').split('\n\n')[1]
+        self.assertEqual(' '.join(paragraph.split()).split('. ')[0] + '.', WELCOME_LINE)
+        self.assertEqual(INDEX_HTML.count(WELCOME_LINE), 1)
+        html = studio_files()['watch.html'].decode()
+        card = html[html.index('<section id="welcome"'):html.index('</section>')]
+        self.assertEqual(re.findall(r'<button id="([a-z-]+)" type="button"', card),
+                         ['welcome-play', 'welcome-own', 'welcome-close'])
+        # The card precedes the central play button, so it is reached first and hides it while shown.
+        self.assertLess(html.index('<section id="welcome"'), html.index('<button id="start"'))
 
     def test_module_entry_stages_the_studio(self):
         src = Path(__file__).resolve().parents[2]
@@ -726,7 +739,12 @@ class StudioBrowserTests(unittest.TestCase):
         self.advancing(page)
         self.assertRegex(page.evaluate('location.search'), r'^\?seed=\d+&rv=2$')
         self.assertEqual(self.allowed(page), [])
-        self.assertEqual(page.evaluate("[...document.querySelectorAll('p')].filter(p => p.offsetParent).length"), 0)
+        # The only text on screen is the first-visit card; once it is dismissed, nothing stays as text.
+        visible_text = "[...document.querySelectorAll('p')].filter(p => p.offsetParent).map(p => p.id)"
+        self.assertEqual(page.evaluate(visible_text), ['welcome-line', 'welcome-note'])
+        page.keyboard.press('Escape')
+        self.assertEqual(page.evaluate(visible_text), [])
+        self.assertEqual(self.snapshot(page)['sound'], 'locked')
 
     def test_seed_reproduces_a_roll_and_shuffle_rerolls(self):
         families = {'authored': list(range(2, 8)), 'strips': list(range(1, 13))}
@@ -1368,6 +1386,10 @@ class StudioBrowserTests(unittest.TestCase):
         page = self.open(width=360, height=740, reduced_motion='reduce')
         page.wait_for_function('() => compositionRuntime.ready', timeout=45000)
         self.assertTrue(self.snapshot(page)['held'])
+        # The welcome card's play button stands in for the central one, which it would otherwise cover.
+        self.assertTrue(page.is_visible('#welcome'))
+        self.assertTrue(page.is_hidden('#start'))
+        page.keyboard.press('Escape')
         self.assertTrue(page.is_visible('#start'))
         self.assertFalse(page.evaluate('compositionRuntime.running'))
         self.assertTrue(page.is_disabled('#effects'))
@@ -1380,6 +1402,146 @@ class StudioBrowserTests(unittest.TestCase):
                                timeout=30000)
         self.assertFalse(page.is_visible('#start'))
         self.assertEqual(self.snapshot(page)['sound'], 'on')
+
+    def test_reduced_motion_welcome_play_starts_the_held_field_with_sound(self):
+        page = self.open(width=360, height=640, reduced_motion='reduce')
+        page.wait_for_function('() => compositionRuntime.ready', timeout=45000)
+        self.assertTrue(self.snapshot(page)['held'])
+        self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#welcome')).transitionDuration"), '0s')
+        page.click('#welcome-play')
+        page.wait_for_function('() => compositionRuntime.running && compositionRuntime.plan.plan_version === 2',
+                               timeout=30000)
+        snapshot = self.snapshot(page)
+        self.assertEqual((snapshot['held'], snapshot['welcome'], snapshot['sound']), (False, False, 'on'))
+        self.assertTrue(page.is_hidden('#start'))
+
+    def test_first_visit_says_what_this_is_and_gets_a_person_playing(self):
+        page = self.open('?seed=5')
+        self.assertTrue(self.snapshot(page)['welcome'])
+        self.assertEqual(page.inner_text('#welcome-line'), WELCOME_LINE)
+        self.assertEqual(page.get_by_role('region', name=WELCOME_LINE).count(), 1)
+        terms = page.evaluate("[...document.querySelectorAll('#welcome-keys dt')].map(term => term.textContent)")
+        self.assertEqual(terms, ['Shuffle', 'Fewer or more panels', 'Sound on or off', 'Every key'])
+        for name in ('Play with sound', 'Use your own videos', 'Close welcome'):
+            self.assertEqual(page.get_by_role('button', name=name, exact=True).count(), 1, name)
+        self.assertEqual(page.get_attribute('#welcome-own', 'aria-describedby'), 'welcome-note')
+        # While the card is up the field plays and the controls do not fade.
+        self.playing(page)
+        page.wait_for_timeout(3600)
+        self.assertFalse(page.evaluate("document.querySelector('#studio').classList.contains('idle')"))
+        self.assertTrue(page.is_visible('#bar'))
+
+        # Keyboard: the card is the first stop, with a visible ring; Tab alone leaves it up.
+        page.evaluate('document.activeElement.blur()')
+        page.keyboard.press('Tab')
+        focused = page.evaluate("""() => { const el = document.activeElement;
+          return [el.id, el.matches(':focus-visible'), getComputedStyle(el).outlineStyle]; }""")
+        self.assertEqual(focused, ['welcome-play', True, 'solid'])
+        for _ in range(3):
+            page.keyboard.press('Tab')
+        self.assertTrue(self.snapshot(page)['welcome'])
+
+        # Text contrast holds over the brightest picture (white behind the card) and the darkest.
+        contrast = page.evaluate("""() => {
+          const rgba = text => text.match(/[\\d.]+/g).map(Number);
+          const over = (top, under) => { const a = top.length > 3 ? top[3] : 1;
+            return [0, 1, 2].map(i => top[i] * a + under[i] * (1 - a)); };
+          const lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+          const ratio = (x, y) => { const [hi, lo] = [lum(x), lum(y)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
+          const card = rgba(getComputedStyle(document.querySelector('#welcome')).backgroundColor);
+          const glass = rgba(getComputedStyle(document.querySelector('#bar')).backgroundColor);
+          const out = {};
+          for (const backdrop of [[255, 255, 255], [0, 0, 0]]) {
+            for (const selector of ['#welcome-line', '#welcome-keys dt', '#welcome-note', '#welcome-own', '#welcome-close', 'kbd']) {
+              const ground = over(card, backdrop), color = over(rgba(getComputedStyle(document.querySelector(selector)).color), ground);
+              out[selector + ' ' + backdrop[0]] = ratio(color, ground);
+            }
+            const play = document.querySelector('#welcome-play');
+            out['#welcome-play ' + backdrop[0]] = ratio(rgba(getComputedStyle(play).color), rgba(getComputedStyle(play).backgroundColor));
+            const bar = over(glass, backdrop);
+            out['#shuffle ' + backdrop[0]] = ratio(over(rgba(getComputedStyle(document.querySelector('#shuffle')).color), bar), bar);
+          }
+          return out; }""")
+        for name, value in contrast.items():
+            # 4.5:1 for text; 3:1 for the icons of the control bar (non-text contrast).
+            self.assertGreaterEqual(value, 3 if name.startswith('#shuffle') else 4.5, (name, contrast))
+
+        # A control key dismisses the card and does its job; the dismissal is remembered on this device.
+        selection = self.snapshot(page)['selection']
+        page.evaluate('document.activeElement.blur()')
+        page.keyboard.press('r')
+        page.wait_for_function('s => SimvltaneaStudio.snapshot().selection.join() !== s.join()', arg=selection)
+        self.assertFalse(self.snapshot(page)['welcome'])
+        self.assertTrue(page.is_hidden('#welcome'))
+        page.reload()
+        page.wait_for_function('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot && '
+                               'SimvltaneaStudio.snapshot().seed !== null')
+        self.assertFalse(self.snapshot(page)['welcome'])
+        page.goto(self.url + '?seed=5&welcome=1')
+        page.wait_for_function('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot && '
+                               'SimvltaneaStudio.snapshot().seed !== null')
+        self.assertTrue(self.snapshot(page)['welcome'])
+
+    def test_welcome_play_turns_sound_on_and_hands_focus_to_the_controls(self):
+        page = self.open('?seed=5')
+        self.playing(page)
+        page.focus('#welcome-play')
+        page.keyboard.press('Enter')
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().sound === 'on' && compositionRuntime.audio.enabled",
+                               timeout=30000)
+        snapshot = self.snapshot(page)
+        self.assertEqual((snapshot['welcome'], snapshot['paused']), (False, False))
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'play')
+        self.advancing(page)
+
+    def test_welcome_leads_to_the_visitors_own_videos(self):
+        page = self.open('?seconds=30')
+        with page.expect_file_chooser() as chooser:
+            page.click('#welcome-own')
+        self.assertTrue(chooser.value.is_multiple())
+        self.assertFalse(self.snapshot(page)['welcome'])
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'add')
+        chooser.value.set_files([str(path) for path in self.loops[:2]])
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'own' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=60000)
+        self.assertEqual(self.snapshot(page)['panels'], 2)
+        self.playing(page, 2)
+        self.assertEqual(self.allowed(page), [])
+
+    def test_welcome_fits_phones_beside_the_controls_and_survives_blocked_storage(self):
+        blocked = """Object.defineProperty(window, 'localStorage', {get() { throw new DOMException('blocked', 'SecurityError'); }});"""
+        for width, height in ((360, 640), (390, 844), (740, 360), (1440, 900)):
+            with self.subTest(width=width, height=height):
+                page = self.open(width=width, height=height, init_script=blocked if width == 390 else None)
+                geometry = page.evaluate("""() => {
+                  const box = selector => { const r = document.querySelector(selector).getBoundingClientRect();
+                    return [r.left, r.top, r.right, r.bottom]; };
+                  const column = document.querySelector('#first-screen');
+                  return {welcome: box('#welcome'), safety: box('#safety'), bar: box('#bar'), corner: box('#corner'),
+                    column: [column.scrollHeight, column.clientHeight],
+                    scroll: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+                    buttons: [...document.querySelectorAll('#welcome button')].map(b => [b.offsetWidth, b.offsetHeight])}; }""")
+                left, top, right, bottom = geometry['welcome']
+                self.assertGreaterEqual(left, 0)
+                self.assertGreaterEqual(top, 0)
+                self.assertLessEqual(right, width)
+                self.assertLessEqual(bottom, height)
+                def apart(a, b):
+                    return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+                for other in ('bar', 'corner', 'safety'):
+                    self.assertTrue(apart(geometry['welcome'], geometry[other]), (other, geometry))
+                # The flashing notice shares the first-screen column (below the card, or beside it on a short
+                # landscape screen): both fit whole, unscrolled, clear of the controls.
+                self.assertEqual(geometry['column'][0], geometry['column'][1], geometry)
+                for other in ('bar', 'corner'):
+                    self.assertTrue(apart(geometry['safety'], geometry[other]), (other, geometry))
+                self.assertLessEqual(geometry['scroll'], [width, height])
+                self.assertTrue(all(w >= 40 and h >= 40 for w, h in geometry['buttons']), geometry['buttons'])
+                # Without storage the card still shows and still dismisses, with no error.
+                self.assertTrue(self.snapshot(page)['welcome'])
+                page.click('#welcome-close')
+                self.assertFalse(self.snapshot(page)['welcome'])
 
     def test_chrome_is_small_labelled_and_fits_phones_to_wide_screens(self):
         for width, height in ((360, 740), (390, 844), (1440, 900)):
@@ -1406,7 +1568,8 @@ class StudioBrowserTests(unittest.TestCase):
                 for name in ('Shuffle', 'Fewer panels', 'More panels', 'Tap for sound', 'Add your own videos',
                              'About this page'):
                     self.assertEqual(page.get_by_role('button', name=name, exact=True).count(), 1, name)
-                self.assertEqual(page.get_by_role('slider', name='Volume').count(), 1)
+                self.assertEqual(page.get_by_role('slider', name='Volume', exact=True).count(), 1)
+                self.assertEqual(page.get_by_role('slider', name='Panel 1 volume', exact=True).count(), 1)
                 self.assertEqual(page.get_by_role('toolbar', name='Controls').count(), 1)
         self.tap(page, '#help')
         self.assertTrue(page.is_visible('#about'))

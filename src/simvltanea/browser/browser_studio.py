@@ -185,6 +185,8 @@ border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:
 #calm[aria-pressed=true],#about-calm[aria-pressed=true]{background:rgba(255,255,255,.17);color:#fff}
 .calm [data-sound=locked] #speaker::after,.calm #speaker::after{animation:none}
 @media (max-width:820px){#safety{top:calc(70px + env(safe-area-inset-top));width:auto;right:calc(14px + env(safe-area-inset-right))}}
+/* Below 480px the page controls wrap onto two rows: the notice starts under them. */
+@media (max-width:480px){#safety{top:calc(120px + env(safe-area-inset-top))}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()

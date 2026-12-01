@@ -35,11 +35,12 @@ from pathlib import Path
 from simvltanea.browser.layout_bundle import layout_bundle_v2
 from simvltanea.browser.browser_lab import LAB_FILES, lab_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
+from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, share_meta
 
 HERE = Path(__file__).resolve().parent
-STUDIO_TITLE = 'SIMVLTANEA studio: loops on their own clocks'
-# The one line a first-time visitor reads: README.md's own description, verbatim (a test holds them equal).
-WELCOME_LINE = 'Reusable software for independently clocked simultaneous audiovisual compositions.'
+STUDIO_TITLE = SHARE_TITLE
+# WELCOME_LINE, the one line a first-time visitor reads, is README.md's own description, verbatim (a test holds
+# them equal); browser_share_meta keeps it so link previews describe the page with the same words.
 STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES)
@@ -315,7 +316,7 @@ INDEX_HTML = '''<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="''' + CONTENT_SECURITY_POLICY + '''">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0b">
-<meta name="description" content="Loops on their own clocks, colliding by accident. Add your own videos; they never leave this device.">
+''' + share_meta('watch.html') + '''
 <title>''' + STUDIO_TITLE + '''</title>
 <style>''' + STYLE + '''</style>
 </head>

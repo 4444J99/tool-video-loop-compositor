@@ -6,6 +6,8 @@ Only staged browser assets and manifest-listed public clips enter ``var/site/dep
 The immutable deployment URL and manifest digest preserve the published library
 without copying private source media or repository archives into the build.
 Use ``--library PATH`` to stage a validated local public library with variants.
+``build.json`` records the commit the site was built from (``--commit``, default the checkout's
+``HEAD``); the device check page (``check.html``) puts it in its receipt.
 """
 from __future__ import annotations
 
@@ -13,13 +15,17 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
+import re
+import subprocess
 import sys
 import tempfile
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from tools.paths import SITE_DIR
+from simvltanea import subprocess_retry as retry
+from tools.paths import REPO_ROOT, SITE_DIR
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, stage_studio
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.iteration_replays import historical_replay_files
@@ -30,10 +36,40 @@ from tools.publishing.stage_library_site import (LibrarySiteError, check_library
 LIBRARY_URL = 'https://75cafe28.loop-compositor-studio.pages.dev/library/'
 MANIFEST_SHA256 = '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401'
 PAGES_MAX_BYTES = 25 * 1024 * 1024
+BUILD_RECORD = 'build.json'
+COMMIT = re.compile(r'^[0-9a-f]{40}$')
 
 
-def assemble_release(output: Path, library: Path) -> int:
+# Hosted builds name the commit they check out even where the clone carries no usable .git.
+COMMIT_ENVIRONMENT = ('CF_PAGES_COMMIT_SHA', 'GITHUB_SHA')
+
+
+def source_commit(root: Path = REPO_ROOT) -> str:
+    """The full SHA-1 of the checkout's ``HEAD`` (or the hosted build's commit); a site cannot name its build
+    without one."""
+    try:
+        done = retry.run(['git', 'rev-parse', '--verify', 'HEAD^{commit}'], cwd=root, capture_output=True,
+                         text=True, timeout=30)
+        commit = done.stdout.strip() if done.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        commit = ''
+    for name in COMMIT_ENVIRONMENT:
+        commit = commit or os.environ.get(name, '').strip().lower()
+    if not COMMIT.match(commit):
+        raise LibrarySiteError('the source commit could not be read (build from a git checkout or pass --commit)')
+    return commit
+
+
+def build_record(commit: str) -> bytes:
+    """The bytes of ``build.json``: the commit only, so the same commit always gives the same bytes."""
+    if not isinstance(commit, str) or not COMMIT.match(commit):
+        raise LibrarySiteError('the build commit must be a full 40-character lowercase SHA-1')
+    return (json.dumps({'commit': commit}, sort_keys=True) + '\n').encode()
+
+
+def assemble_release(output: Path, library: Path, commit: str) -> int:
     """Build every advertised local iteration before publishing one complete tree."""
+    record = build_record(commit)
     clips = check_library(library)
     historical = preserved_iteration_files(clips)
     early = historical_replay_files(clips)
@@ -65,6 +101,7 @@ def assemble_release(output: Path, library: Path) -> int:
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
+        (release / BUILD_RECORD).write_bytes(record)
         if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
             raise LibrarySiteError('output must still be absent or an empty directory')
         release.replace(output)
@@ -82,9 +119,12 @@ def download(url: str, limit: int) -> bytes:
 
 
 def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
-                      manifest_sha256: str = MANIFEST_SHA256, *, library: Path | None = None) -> int:
+                      manifest_sha256: str = MANIFEST_SHA256, *, library: Path | None = None,
+                      commit: str | None = None) -> int:
     """Validate and assemble a complete site; leave existing content untouched."""
     output = Path(output)
+    commit = source_commit() if commit is None else commit
+    build_record(commit)
     if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
         raise LibrarySiteError('output must be absent or an empty directory')
     if library is not None:
@@ -94,7 +134,7 @@ def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
             raise LibrarySiteError('library clip exceeds the Pages 25 MiB file limit')
         if (library / 'manifest.json').stat().st_size > PAGES_MAX_BYTES:
             raise LibrarySiteError('library manifest exceeds the Pages 25 MiB file limit')
-        return assemble_release(output, library)
+        return assemble_release(output, library, commit)
     library_url = library_url.rstrip('/') + '/'
     manifest = download(library_url + 'manifest.json', PAGES_MAX_BYTES)
     if hashlib.sha256(manifest).hexdigest() != manifest_sha256:
@@ -119,7 +159,7 @@ def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
         with ThreadPoolExecutor(max_workers=4) as executor:
             list(executor.map(fetch_clip, assets))
         # Existing staging checks every content hash before creating the output.
-        return assemble_release(output, library)
+        return assemble_release(output, library, commit)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -129,9 +169,11 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument('--library-url', default=LIBRARY_URL)
     source.add_argument('--library', type=Path, help='already admitted public library with optional variants')
     parser.add_argument('--manifest-sha256', default=MANIFEST_SHA256)
+    parser.add_argument('--commit', help='the source commit to record in build.json (default: HEAD)')
     args = parser.parse_args(argv)
     try:
-        count = build_studio_site(args.output, args.library_url, args.manifest_sha256, library=args.library)
+        count = build_studio_site(args.output, args.library_url, args.manifest_sha256, library=args.library,
+                                  commit=args.commit)
     except (LibrarySiteError, OSError, URLError, ValueError) as error:
         print(f'refused: {error}', file=sys.stderr)
         return 2

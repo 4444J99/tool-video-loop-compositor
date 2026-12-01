@@ -445,6 +445,10 @@ refuses a directory that holds anything else, and staging twice yields
 identical bytes. `studio.js` is `browser.export.js` followed by
 `browser.studio.js`, so the export engine is present before the studio starts.
 
+`check.html` and `check.js` are staged with the Studio too: the device check
+page that plays four panels on a phone for a minute and ends with a receipt.
+See [WebKit verification](WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page).
+
 The **Effects Lab** link opens an editing workspace for spatial panels with
 overlapping visual layers, swept comb and pass filters, and independently evolving sound
 and picture clocks. See [Effects Lab](EFFECTS_LAB.md) for its controls and limits.

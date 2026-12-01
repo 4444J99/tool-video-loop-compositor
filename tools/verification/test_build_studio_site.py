@@ -93,7 +93,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         files = {path.relative_to(self.output).as_posix()
                  for path in self.output.rglob('*') if path.is_file()}
-        self.assertEqual({name for name in files if '/' not in name}, set(STUDIO_FILES))
+        self.assertEqual({name for name in files if '/' not in name}, {*STUDIO_FILES, 'build.json'})
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
         self.assertTrue(all('/' not in name or name.startswith(('library/', 'iterations/')) for name in files))
@@ -106,6 +106,37 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)
         self.assertIn('3 library clips', result.stdout)
+
+    def test_build_record_names_the_source_commit(self):
+        # check.html reads build.json and puts the commit in its receipt (issue 231).
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        head = retry.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True,
+                         check=True, timeout=30).stdout.strip()
+        self.assertEqual((self.output / 'build.json').read_bytes(), (json.dumps({'commit': head}) + '\n').encode())
+
+    def test_build_record_refuses_anything_but_a_full_commit(self):
+        from tools.publishing.build_studio_site import build_record, LibrarySiteError
+        self.assertEqual(build_record('a' * 40), b'{"commit": "' + b'a' * 40 + b'"}\n')
+        for bad in ('HEAD', 'A' * 40, 'a' * 39, '', None):
+            with self.assertRaises(LibrarySiteError):
+                build_record(bad)
+        env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
+        refused = retry.run([sys.executable, '-m', 'tools.publishing.build_studio_site', '--library-url', self.url,
+                             '--manifest-sha256', self.pin, '--output', str(self.output), '--commit', 'main'],
+                            cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+        self.assert_refused(refused, 'full 40-character')
+
+    def test_hosted_build_without_git_names_its_commit_from_the_environment(self):
+        from subprocess import CompletedProcess
+        from tools.publishing import build_studio_site as build
+        no_git = CompletedProcess(['git'], 128, stdout='', stderr='fatal: not a git repository')
+        with patch.object(build.retry, 'run', return_value=no_git):
+            with patch.dict(os.environ, {'CF_PAGES_COMMIT_SHA': 'B' * 40, 'GITHUB_SHA': ''}):
+                self.assertEqual(build.source_commit(), 'b' * 40)
+            with patch.dict(os.environ, {'CF_PAGES_COMMIT_SHA': '', 'GITHUB_SHA': ''}):
+                with self.assertRaisesRegex(build.LibrarySiteError, 'source commit could not be read'):
+                    build.source_commit()
 
     def add_boomerang(self):
         data = b'public boomerang bytes'

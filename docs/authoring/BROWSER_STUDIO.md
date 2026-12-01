@@ -56,7 +56,9 @@ dismissal is stored on this device as `simvltanea.welcome` in `localStorage`.
 every visit and still dismisses.
 
 The card shares one top-left column with the flashing notice, which sits
-below it. On narrow screens the column sits below the top controls. When both
+below it. On screens up to 900 pixels wide the column is centred below the top
+controls. On touch screens, and on screens up to 600 pixels wide, it sits at
+the top, above the bottom dock. When both
 show on a short narrow screen, the card drops its key list. On short landscape
 screens the two sit side by side and the card also drops its privacy note,
 which the **?** overlay keeps. Neither overlaps the control bar or the top
@@ -70,8 +72,10 @@ changes nothing about it.
 A small floating bar sits at the bottom of the screen, with full screen and
 **?** in the top corner. Both fade after about three seconds without pointer
 movement, never while the first-visit card is up, and come back on movement, a touch, or keyboard focus. Every icon has
-an accessible name and a visible focus ring, and every target is at least 40
-pixels (44 on wider screens).
+an accessible name and a visible focus ring, and every target is at least 44
+pixels square at every screen size. On phones, tablets and any screen 600
+pixels wide or less, both rows move into one dock at the bottom; see
+[Touch and small screens](#touch-and-small-screens).
 
 | Control | Key | Effect |
 | --- | --- | --- |
@@ -80,7 +84,7 @@ pixels (44 on wider screens).
 | Fewer / more panels | ← → (also ↓ ↑, − +) | Removes the last loop, or adds an unused one |
 | Strips / authored | L | Switches family; the nearest count it offers is kept. Inside the layout group, arrows move between families |
 | Speaker | M | Three states: tap for sound, sound on, muted by you |
-| Volume | none | Master level; appears when the speaker is hovered or focused |
+| Volume | none | Master level; appears when the speaker is hovered or focused, and always shows on a touch screen |
 | Add yours | none | Opens the file picker for your own videos |
 | ∞ Hold changes | H | Holds the current loops, or lets the field evolve again |
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
@@ -108,6 +112,48 @@ The chosen panel is outlined only after a panel key has been used, and the
 outline disappears at the next pointer press, so mouse and touch visitors see
 no change. Per-panel mutes stay with their panel through clip changes and are
 dropped when that panel is removed.
+
+## Touch and small screens
+
+The Studio composes with a finger on a phone or a tablet. The gestures are read
+by `browser.touch.js`, which ships inside `runtime.js`. Only a finger or a pen
+goes through it; a mouse keeps its clicks.
+
+| Gesture | Effect |
+| --- | --- |
+| Tap a panel | A new clip in that panel |
+| Swipe a panel left or right | Swaps its clip: left for the next clip, right back to the previous one (the N and P keys) |
+| Hold a panel (about half a second) | Mutes or unmutes that panel (the X key); the "muted" label marks it |
+| Swipe up or down, anywhere on the field | Changes mode: the next or previous layout (the L key) |
+| Tap the speaker | All sound on or off |
+
+A press that stays within 10 pixels is a tap, or a hold once 550 ms have
+passed. The hold acts while the finger is still down. A swipe travels at
+least 40 pixels within 800 ms, along an axis that is 1.5 times the other.
+Anything else, including a diagonal, a slow drag or a second finger, does
+nothing. The same touches always give the same gesture. The welcome card on a
+touch screen lists the gestures instead of keys. The **?** overlay lists them
+above the keys.
+
+- **Reflow.** On a touch screen, or a screen 600 pixels wide or less, the
+  control bar and the top controls stack into one dock at the bottom. Each row
+  wraps, so every control stays on screen within reach of a thumb. The welcome
+  card and the flashing notice move to the top and stop above the dock.
+- **Targets.** Every button, link, slider and field, including those in the
+  filter and composition dialogs, is at least 44 by 44 pixels.
+- **No hover.** Hover styles apply only where a pointer can hover. The volume
+  sliders always show on a touch screen. When controls have faded, the first
+  tap only brings them back; it does not change a clip.
+- **Sound.** A finger grants the page permission to play sound as it lifts,
+  not as it lands, so the first touch turns the sound on at the lift. Like the
+  first click, it changes nothing else.
+- **Turning the device.** The runtime switches to the other orientation's
+  layout and keeps every loop, its clip and its sound. A press in progress is
+  dropped, its trailing tap is ignored, and the dock is measured again.
+
+`test_browser_studio_touch.py` proves this in headless Chromium as a touch
+device at three sizes: a phone (390 by 844), the same phone turned (844 by
+390) and a tablet (820 by 1180). It also runs the gesture classifier in Node.
 
 Messages appear as one short toast that dismisses itself, for example
 "Authored: 7 panels." or a file refusal. Apart from the first-visit card,

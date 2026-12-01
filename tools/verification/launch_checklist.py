@@ -257,6 +257,23 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/BROWSER_STUDIO.md",),
         ),
         Ask(
+            key="touch",
+            title="Touch and small screens: compose on a phone or tablet",
+            sources=("#213",),
+            asked="Panels reflow, every control reachable with a thumb and at least 44 px, gestures for swap, "
+                  "mute and mode, no hover-only affordances, orientation changes handled, and audio starting "
+                  "after the first touch.",
+            status="proven-owner-check",
+            proofs=(
+                "src/simvltanea/browser/test_browser_studio_touch.py::GestureClassifierTests",
+                "src/simvltanea/browser/test_browser_studio_touch.py::TouchStagingTests",
+                "src/simvltanea/browser/test_browser_studio_touch.py::TouchStudioTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+            owner="Compose with a finger on a physical phone and tablet, Safari included. The checks emulate a "
+                  "touch screen in headless Chromium at three sizes; no real device or WebKit touch runs in CI.",
+        ),
+        Ask(
             key="continuous-playback",
             title="Continuous playback, boomerang loops and evolving sound",
             sources=("#89", "#88", "#95"),

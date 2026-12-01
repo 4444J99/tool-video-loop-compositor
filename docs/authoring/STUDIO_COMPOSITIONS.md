@@ -58,7 +58,6 @@ reproduces the composition wherever the same Studio and library are deployed.
 Each loop keeps its own clock, at its own length, unless the composition has a
 clocking: then each panel plays at its ratio of the master clock from its phase.
 
-
 Sound still starts at the first gesture, as browsers require. The saved levels
 apply from that moment.
 

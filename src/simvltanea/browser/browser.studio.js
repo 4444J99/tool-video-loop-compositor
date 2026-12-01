@@ -4066,6 +4066,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   renderSafety();
   guard?.start();
 
+  // On a phone too narrow for every page control, the corner scrolls sideways; it starts at its end, with help in view.
+  const showCornerEnd = () => { if (ui.corner.scrollWidth > ui.corner.clientWidth) ui.corner.scrollLeft = ui.corner.scrollWidth; };
+  showCornerEnd();
+  new ResizeObserver(showCornerEnd).observe(ui.corner);
   renderSound();
   wake();
   if (hold) studio.classList.add('held');

@@ -221,7 +221,9 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
 .dragging #drop{display:flex}
 @media (max-width:480px){button{width:40px;height:40px}#bar{padding:4px;gap:0}.sep{margin:0 2px}
-#corner{gap:0;padding:4px;right:calc(8px + env(safe-area-inset-right))}.lab-link{padding:10px 4px;font-size:11px}
+#corner{gap:0;padding:4px;right:calc(8px + env(safe-area-inset-right));max-width:calc(100vw - 16px);
+overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}#corner::-webkit-scrollbar{display:none}
+.lab-link{padding:10px 4px;font-size:11px}
 #families button[aria-checked=false]{display:none}
 #sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
 #sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}

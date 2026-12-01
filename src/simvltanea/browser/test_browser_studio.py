@@ -1516,7 +1516,9 @@ class StudioBrowserTests(unittest.TestCase):
                 geometry = page.evaluate("""() => {
                   const box = selector => { const r = document.querySelector(selector).getBoundingClientRect();
                     return [r.left, r.top, r.right, r.bottom]; };
-                  return {welcome: box('#welcome'), bar: box('#bar'), corner: box('#corner'),
+                  const column = document.querySelector('#first-screen');
+                  return {welcome: box('#welcome'), safety: box('#safety'), bar: box('#bar'), corner: box('#corner'),
+                    column: [column.scrollHeight, column.clientHeight],
                     scroll: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
                     buttons: [...document.querySelectorAll('#welcome button')].map(b => [b.offsetWidth, b.offsetHeight])}; }""")
                 left, top, right, bottom = geometry['welcome']
@@ -1524,9 +1526,15 @@ class StudioBrowserTests(unittest.TestCase):
                 self.assertGreaterEqual(top, 0)
                 self.assertLessEqual(right, width)
                 self.assertLessEqual(bottom, height)
+                def apart(a, b):
+                    return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+                for other in ('bar', 'corner', 'safety'):
+                    self.assertTrue(apart(geometry['welcome'], geometry[other]), (other, geometry))
+                # The flashing notice shares the first-screen column (below the card, or beside it on a short
+                # landscape screen): both fit whole, unscrolled, clear of the controls.
+                self.assertEqual(geometry['column'][0], geometry['column'][1], geometry)
                 for other in ('bar', 'corner'):
-                    o = geometry[other]
-                    self.assertTrue(right <= o[0] or o[2] <= left or bottom <= o[1] or o[3] <= top, (other, geometry))
+                    self.assertTrue(apart(geometry['safety'], geometry[other]), (other, geometry))
                 self.assertLessEqual(geometry['scroll'], [width, height])
                 self.assertTrue(all(w >= 40 and h >= 40 for w, h in geometry['buttons']), geometry['buttons'])
                 # Without storage the card still shows and still dismisses, with no error.
@@ -1559,7 +1567,8 @@ class StudioBrowserTests(unittest.TestCase):
                 for name in ('Shuffle', 'Fewer panels', 'More panels', 'Tap for sound', 'Add your own videos',
                              'About this page'):
                     self.assertEqual(page.get_by_role('button', name=name, exact=True).count(), 1, name)
-                self.assertEqual(page.get_by_role('slider', name='Volume').count(), 1)
+                self.assertEqual(page.get_by_role('slider', name='Volume', exact=True).count(), 1)
+                self.assertEqual(page.get_by_role('slider', name='Panel 1 volume', exact=True).count(), 1)
                 self.assertEqual(page.get_by_role('toolbar', name='Controls').count(), 1)
         self.tap(page, '#help')
         self.assertTrue(page.is_visible('#about'))

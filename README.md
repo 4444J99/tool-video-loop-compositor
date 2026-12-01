@@ -24,6 +24,8 @@ python -m independent_loop_compositor render --help
 # After installation, the equivalent command is independent-loop-compositor.
 ```
 
+New here? The [quick start](docs/authoring/QUICK_START.md) gets your own clips playing in about ten minutes on a Mac or Windows PC.
+
 On Windows or macOS, see [Windows and macOS](docs/authoring/WINDOWS_AND_MAC.md) for FFmpeg setup, PowerShell commands and what is macOS-only.
 
 ## Mac app
@@ -157,6 +159,9 @@ governance commands.
 ```bash
 # Run the full unit, media, browser, provenance, and governance suite
 python3 -m unittest discover -s tests
+
+# Only the end-to-end Studio journey (build, serve, drive in headless Chromium; 240 s budget)
+python3 -m unittest tests.test_studio_e2e -v
 
 # Or run with pytest
 pytest

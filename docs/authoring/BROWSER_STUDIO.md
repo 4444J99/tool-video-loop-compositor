@@ -19,8 +19,13 @@ Each load rolls one composition:
 Every panel plays a real, distinct loop. The compiler's rule holds: nothing is
 padded, repeated, or duplicated to fill a count.
 
-With `prefers-reduced-motion: reduce`, the page shows the first frame of the
-composition, paused, behind a single large play button.
+With `prefers-reduced-motion: reduce`, the page starts in calm mode: it shows
+the first frame of the composition, paused, behind a single large play button,
+and makes no automatic changes once playing.
+
+The first screen carries a plain warning that fast loops can flash, with the
+calm mode switch beside it. Flashing is measured and held under three flashes a
+second; see [Viewer safety](VIEWER_SAFETY.md).
 
 With the public library deployed, a first load without `?seed=` or `&mix=`
 looks for the nearest reproducible roll of four strips, so the library is
@@ -50,9 +55,12 @@ dismissal is stored on this device as `simvltanea.welcome` in `localStorage`.
 `?welcome=1` shows the card again. Where storage is blocked, the card shows on
 every visit and still dismisses.
 
-On narrow screens the card sits below the top controls, and on short landscape
-screens it moves to the top left and drops the key list. It never overlaps
-the control bar or the top controls, and the page never scrolls. Its text
+The card shares one top-left column with the flashing notice, which sits
+below it. On narrow screens the column sits below the top controls. When both
+show on a short narrow screen, the card drops its key list. On short landscape
+screens the two sit side by side and the card also drops its privacy note,
+which the **?** overlay keeps. Neither overlaps the control bar or the top
+controls, and the page never scrolls. Its text
 keeps at least 4.5:1 contrast over a white or a black picture. The control
 bar's icons keep at least 3:1. The card has no motion, so reduced motion
 changes nothing about it.
@@ -78,7 +86,9 @@ pixels (44 on wider screens).
 | ↔ Loop direction | B | Boomerang or forward loops; shown only for a library with boomerang variants |
 | ƒx Filters | E | Links each clip's audible and visible rise and fall; toggles the effect without restarting playback |
 | ☷ Filter settings | T; Esc closes | Adjusts rise, curve, waiting presence, and separate sound and image effect strengths |
+| Compositions | S; Esc closes | Saves, opens and shares the composition by name, link or file; see [Studio compositions](STUDIO_COMPOSITIONS.md) |
 | Full screen | F | Enters or leaves full screen where the browser allows it |
+| Calm mode | C | No automatic changes, no filters, slow crossfades, at most one flash a second; see [Viewer safety](VIEWER_SAFETY.md) |
 | ? | ?; Esc closes | What this is, privacy, and the full list of keys; focus returns to where it was |
 | A panel | N or . | Swaps that panel's loop for one not on screen |
 
@@ -112,6 +122,14 @@ nothing stays on screen as text.
 | `?seconds=<n>` | Length of one pass of the piece, in seconds (default 120). At the end it starts again |
 | `?gen=1` | Plays the built-in loops even when a library is deployed, without requesting it |
 | `&fx=0` / `&fx=1` | Bypasses / enables clip presence filters; reduced motion keeps them disabled |
+| `&loop=forward` | Forward loops instead of boomerang loops, for a library with boomerang variants |
+| `&evolve=0` | Holds the loops instead of letting the field evolve |
+| `&vol=<0-100>` | Master level (default 70); written when the volume changes |
+| `&mute=1.3` | Panels muted on their own, numbered from 1; written when a panel is muted or unmuted |
+| `&name=<text>` | The composition's name; written when it is named in the Compositions dialog |
+
+The address is always a composition: [Studio compositions](STUDIO_COMPOSITIONS.md)
+describes its canonical form, the matching file and links from older versions.
 
 See [continuous Studio playback](STUDIO_PLAYBACK.md#clip-presence-filters) for
 the current resident lifecycle, filter envelope, and device verification boundaries.
@@ -331,3 +349,29 @@ assembled by `stage_library_site`. They prove the following:
 - the clips' own audio plays after the first click;
 - an invalid manifest falls back to the built-in loops;
 - `?gen=1` forces the built-in loops.
+
+### End-to-end journey
+
+`tests/test_studio_e2e.py` proves the launched site as a visitor meets it. It
+builds the Pages tree the way the deploy does: synthetic FFmpeg clips with a
+tone, verified boomerang variants from `tools.media.build_boomerangs`, the staged
+Studio, and `stage_library_site`. A second build from nothing must give the
+same bytes. It serves that tree locally and drives `watch.html` in headless
+Chromium through one journey:
+
+- the manifest is fetched once and four library panels play before any gesture;
+- the first click turns sound on and every panel decodes audio;
+- M mutes and unmutes all sound, X mutes and unmutes one chosen panel;
+- every play mode switches and back: play and pause (every clock stops and
+  resumes together), hold, presence filters, loop direction, layout family
+  and shuffle;
+- the clocking relationships change: each panel keeps its own period, the loop
+  direction changes every period and so the ratios between them, and swapping
+  one panel's clip leaves the other panels' clocks running unrestarted;
+- the address saves the session, and a fresh browser that opens it gets the
+  same family, panels, clips and play modes.
+
+Any console error, page error, failed request, HTTP error or request outside
+the staged site fails it. The build and the journey together must finish within
+`BUDGET_SECONDS` (240 s; about 15 s on a four-core Linux container), so it runs
+in the ordinary `python3 -m unittest discover -s tests` gate.

@@ -773,7 +773,256 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     };
   }
 
+  // ---- Compositions: a named record of what is playing, carried by a link or a small file ----
+
+  /* A composition is everything needed to bring the same field back on another device: the roll
+   * (seed and roll version), hand edits (?mix: family and loops by number), the piece length, the
+   * play mode (loop direction, evolve or hold, filters and their settings), the levels (master volume
+   * and the muted panels) and a name. No media, paths, digests or tags: the loops are the built-in
+   * ones or the public library's, which the opening page already has. The link is the canonical query
+   * string; the file is the same record as canonical JSON. Both are deterministic: the same record
+   * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
+   * defaults they always meant. */
+  const COMPOSITION_FORMAT = 'simvltanea.composition/1';
+  const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
+  const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
+  const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
+  const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
+    'filters', 'filter_settings', 'volume', 'muted_panels'];
+  const MIX_PATTERN = /^([sa])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
+
+  // A name is one line of at most 80 characters; control characters and runs of spaces become one space.
+  function compositionName(value) {
+    if (typeof value !== 'string') return '';
+    const text = value.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    return Array.from(text).slice(0, COMPOSITION_NAME_MAX).join('').trim();
+  }
+  // A ?mix value naming distinct loops, or null.
+  function cleanMix(value) {
+    const match = MIX_PATTERN.exec(typeof value === 'string' ? value : '');
+    if (!match) return null;
+    const loops = match[2].split('.').map(Number);
+    return new Set(loops).size === loops.length ? `${match[1]}${loops.join('.')}` : null;
+  }
+  // ?mute=1.3: panel numbers from one, ascending and distinct; anything malformed means none.
+  function parseMuted(value) {
+    if (typeof value !== 'string' || !/^\d{1,2}(?:\.\d{1,2}){0,11}$/.test(value)) return [];
+    const panels = value.split('.').map(Number);
+    if (panels.some(panel => panel < 1 || panel > MAX_PANELS) || new Set(panels).size !== panels.length) return [];
+    return panels.sort((a, b) => a - b);
+  }
+  function parseVolume(value) {
+    return typeof value === 'string' && /^\d{1,3}$/.test(value) && Number(value) <= 100 ? Number(value) : DEFAULT_VOLUME;
+  }
+  function defaultComposition() {
+    return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
+      seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
+      filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: []};
+  }
+  // The filter settings in their fixed key order, normalized into the presence bounds.
+  function orderedSettings(settings) {
+    const values = presenceApi().normalizeSettings(settings);
+    return Object.fromEntries(Object.keys(EFFECT_PARAMS).map(key => [key, values[key]]));
+  }
+
+  /* Read a page address (any version) as a composition record. It never throws: every value the
+   * page itself would ignore is read as its default, exactly as the page plays that link. */
+  function compositionFromSearch(search) {
+    const params = new URLSearchParams(search || ''), record = defaultComposition();
+    record.name = compositionName(params.get('name') || '');
+    record.seed = parseSeed(search);
+    record.roll = parseRollVersion(search);
+    record.mix = cleanMix(params.get('mix'));
+    record.builtin = params.get('gen') === '1';
+    record.seconds = compositionFrames(search) / FPS;
+    record.loop = params.get('loop') === 'forward' ? 'forward' : 'boomerang';
+    record.evolve = params.get('evolve') !== '0';
+    record.filters = params.get('fx') !== '0';
+    record.filter_settings = orderedSettings(effectSettingsFromSearch(search));
+    record.volume = parseVolume(params.get('vol'));
+    // The page drops mutes beyond the panel count; a link with hand edits names that count.
+    const panels = record.mix ? record.mix.split('.').length : MAX_PANELS;
+    record.muted_panels = parseMuted(params.get('mute')).filter(panel => panel <= panels);
+    return record;
+  }
+
+  /* The canonical link query for a record: a fixed parameter order and defaults left out, so equal
+   * records give equal links. ?rv=2 follows ?seed (a link without it replays a version 1 roll). */
+  function compositionSearch(input) {
+    const record = normalizeComposition(input, {seedOptional: true}), params = new URLSearchParams();
+    if (record.seed !== null) {
+      params.set('seed', String(record.seed));
+      if (record.roll >= 2) params.set('rv', String(record.roll));
+    }
+    if (record.mix) params.set('mix', record.mix);
+    if (record.builtin) params.set('gen', '1');
+    if (record.seconds !== DEFAULT_SECONDS) params.set('seconds', String(record.seconds));
+    if (record.loop !== 'boomerang') params.set('loop', record.loop);
+    if (!record.evolve) params.set('evolve', '0');
+    if (!record.filters) params.set('fx', '0');
+    for (const [key, value] of new URLSearchParams(effectSettingsSearch('', record.filter_settings))) params.set(key, value);
+    if (record.volume !== DEFAULT_VOLUME) params.set('vol', String(record.volume));
+    if (record.muted_panels.length) params.set('mute', record.muted_panels.join('.'));
+    if (record.name) params.set('name', record.name);
+    return params.toString();
+  }
+
+  /* Strict validation of a record (from a file or the saved list). Missing optional fields take
+   * their defaults; anything present must be exactly right, and unknown fields are refused. */
+  function normalizeComposition(input, {seedOptional = false} = {}) {
+    const fail = message => { throw new Error(`This composition cannot be opened: ${message}.`); };
+    if (!input || typeof input !== 'object' || Array.isArray(input)) fail('it is not a composition record');
+    const format = input.format;
+    if (typeof format !== 'string' || !format.startsWith(COMPOSITION_FORMAT_PREFIX)) fail('it is not a SIMVLTANEA composition');
+    if (format !== COMPOSITION_FORMAT) {
+      fail(/^simvltanea\.composition\/\d+$/.test(format) ? `it was made by a newer Studio (${format})` :
+        `unknown format ${JSON.stringify(format).slice(0, 60)}`);
+    }
+    const unknown = Object.keys(input).filter(key => !COMPOSITION_KEYS.includes(key)).sort();
+    if (unknown.length) fail(`unknown field ${unknown.map(key => JSON.stringify(key).slice(0, 40)).join(', ')}`);
+    const record = defaultComposition(), has = key => Object.prototype.hasOwnProperty.call(input, key);
+    if (has('name')) {
+      if (typeof input.name !== 'string') fail('the name must be text');
+      record.name = compositionName(input.name);
+      if (record.name !== input.name) fail('the name must be one line of at most 80 characters');
+    }
+    // Only a link may lack a seed (it then plays a fresh roll); a saved composition always names one.
+    if (!(seedOptional && (!has('seed') || input.seed === null)) &&
+        (!has('seed') || !Number.isInteger(input.seed) || input.seed < 0 || input.seed > 0xffffffff)) {
+      fail('the seed must be a whole number from 0 to 4294967295');
+    }
+    record.seed = has('seed') ? input.seed : null;
+    if (has('roll')) {
+      if (input.roll !== 1 && input.roll !== 2) fail('the roll version must be 1 or 2');
+      record.roll = input.roll;
+    }
+    if (has('mix') && input.mix !== null) {
+      if (cleanMix(input.mix) !== input.mix) fail('the panels must be a family letter and distinct loop numbers, like s3.7.1');
+      record.mix = input.mix;
+    }
+    const flag = (key, label) => {
+      if (!has(key)) return;
+      if (typeof input[key] !== 'boolean') fail(`${label} must be true or false`);
+      record[key] = input[key];
+    };
+    flag('builtin', 'builtin');
+    flag('evolve', 'evolve');
+    flag('filters', 'filters');
+    if (has('seconds')) {
+      if (!Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds * FPS > MAX_FRAMES) {
+        fail(`the length must be a whole number of seconds from 1 to ${MAX_FRAMES / FPS}`);
+      }
+      record.seconds = input.seconds;
+    }
+    if (has('loop')) {
+      if (input.loop !== 'boomerang' && input.loop !== 'forward') fail('the loop direction must be boomerang or forward');
+      record.loop = input.loop;
+    }
+    if (has('filter_settings')) {
+      const settings = input.filter_settings, P = presenceApi();
+      if (!settings || typeof settings !== 'object' || Array.isArray(settings)) fail('the filter settings must be a record');
+      for (const key of Object.keys(settings)) if (!(key in EFFECT_PARAMS)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
+      for (const key of Object.keys(EFFECT_PARAMS)) {
+        if (!(key in settings)) continue;
+        const value = settings[key];
+        if (key === 'curve' ? value !== 'linear' && value !== 'smooth' :
+          !Number.isFinite(value) || P.normalizeSettings({[key]: value})[key] !== value) {
+          fail(`the filter setting ${key} is out of range`);
+        }
+      }
+      record.filter_settings = orderedSettings(settings);
+    }
+    if (has('volume')) {
+      if (!Number.isInteger(input.volume) || input.volume < 0 || input.volume > 100) fail('the volume must be a whole number from 0 to 100');
+      record.volume = input.volume;
+    }
+    if (has('muted_panels')) {
+      const panels = input.muted_panels;
+      if (!Array.isArray(panels) || panels.length > MAX_PANELS || panels.some(panel => !Number.isInteger(panel)) ||
+          parseMuted(panels.join('.')).join('.') !== panels.join('.')) {
+        fail('the muted panels must be distinct panel numbers from 1 to 12, in ascending order');
+      }
+      if (record.mix && panels.some(panel => panel > record.mix.split('.').length)) fail('a muted panel is beyond the panel count');
+      record.muted_panels = panels.slice();
+    }
+    return record;
+  }
+
+  // The canonical file bytes: fixed key order, two-space indentation and a final newline.
+  function compositionFile(input) {
+    const record = normalizeComposition(input);
+    return `${JSON.stringify(Object.fromEntries(COMPOSITION_KEYS.map(key => [key, record[key]])), null, 2)}\n`;
+  }
+  function parseCompositionFile(text) {
+    if (typeof text !== 'string') throw new Error('This composition cannot be opened: it is not text.');
+    if (text.length > COMPOSITION_FILE_MAX_BYTES) throw new Error('This composition cannot be opened: the file is too large.');
+    let data;
+    try { data = JSON.parse(text); } catch (error) { throw new Error('This composition cannot be opened: it is not valid JSON.'); }
+    return normalizeComposition(data);
+  }
+  // Whether a JSON text claims to be a composition (any version), so a dropped file goes to the right reader.
+  function isCompositionText(text) {
+    try {
+      const data = JSON.parse(text);
+      return Boolean(data) && typeof data === 'object' && typeof data.format === 'string' &&
+        data.format.startsWith(COMPOSITION_FORMAT_PREFIX);
+    } catch (error) { return false; }
+  }
+  // A download name from the composition's name: lowercase ASCII words joined by hyphens.
+  function compositionFileName(name) {
+    const slug = compositionName(name).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/g, '');
+    return `${slug || 'composition'}.simvltanea.json`;
+  }
+
+  /* Compositions saved in this browser, by name. Storage may be missing or refuse (private windows,
+   * blocked site data): the shelf then keeps them for this visit only. Entries that do not validate
+   * are left out, never repaired. A name saved again replaces the earlier entry. */
+  const SHELF_KEY = 'simvltanea.compositions/1', SHELF_MAX = 200;
+  function createCompositionShelf(storage) {
+    let memory = [];
+    const read = () => {
+      let raw = null;
+      try { raw = storage ? storage.getItem(SHELF_KEY) : null; } catch (error) { raw = null; }
+      if (raw === null) return memory.slice();
+      let list;
+      try { list = JSON.parse(raw); } catch (error) { return memory.slice(); }
+      if (!Array.isArray(list)) return memory.slice();
+      const out = [];
+      for (const entry of list) {
+        try {
+          const record = normalizeComposition(entry);
+          if (record.name && !out.some(item => item.name === record.name)) out.push(record);
+        } catch (error) { /* left out */ }
+      }
+      return out;
+    };
+    const write = list => {
+      memory = list.slice();
+      const text = JSON.stringify(list.map(record => JSON.parse(compositionFile(record))));
+      try { if (storage) storage.setItem(SHELF_KEY, text); return true; } catch (error) { return false; }
+    };
+    const sorted = list => list.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return {
+      list: () => sorted(read()),
+      get: name => read().find(record => record.name === name) || null,
+      // Returns whether the browser kept it (false: kept for this visit only).
+      save(input) {
+        const record = normalizeComposition(input);
+        if (!record.name) throw new Error('A composition needs a name to be saved.');
+        const list = read().filter(item => item.name !== record.name);
+        list.push(record);
+        if (list.length > SHELF_MAX) throw new Error(`At most ${SHELF_MAX} compositions can be saved in this browser.`);
+        return write(sorted(list));
+      },
+      remove(name) { return write(read().filter(item => item.name !== name)); },
+    };
+  }
+
   const api = {
+    COMPOSITION_FORMAT, compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
+    compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
     repairDelayMs, sameIntent,
     FPS, DEFAULT_SECONDS, DEFAULT_PANELS, MAX_TOTAL_BYTES, MIN_FRAMES, MAX_SPANS_PER_TRACK, OWN_FAMILY,
     quantizeDuration, admitSize, countVerdict, spanVerdict, nearestCount, familyLabel, oneLine, sniffContainer,
@@ -804,19 +1053,33 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     corner: $('#corner'), activity: $('#activity'), effects: $('#effects'), loopMode: $('#loop-mode'),
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
-    families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), add: $('#add'), files: $('#files'),
+    families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
     fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'),
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
+    compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
+    safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
   let loopMode = new URLSearchParams(search).get('loop') === 'forward' ? 'forward' : 'boomerang';
   let evolving = new URLSearchParams(search).get('evolve') !== '0';
   let manualPopulation = new URLSearchParams(search).has('mix');
-  const reduced = Boolean(root.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  let filtersEnabled = !reduced && new URLSearchParams(search).get('fx') !== '0';
+  /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
+   * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
+   * crossfade and holds flashing to one flash a second (browser.safety.js). ?calm=1 or ?calm=0, then the
+   * visitor's own choice in this browser, override the system setting. */
+  const reducedQuery = root.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const CALM_KEY = 'simvltanea.calm', SAFETY_NOTICE_KEY = 'simvltanea.safety-notice';
+  const storedChoice = key => { try { return root.localStorage ? localStorage.getItem(key) : null; } catch (error) { return null; } };
+  const storeChoice = (key, value) => { try { if (root.localStorage) localStorage.setItem(key, value); } catch (error) { /* private mode */ } };
+  const calmParam = new URLSearchParams(search).get('calm');
+  const calmChoice = () => (calmParam === '1' || calmParam === '0' ? calmParam : storedChoice(CALM_KEY));
+  let calm = calmChoice() === '1' || (calmChoice() !== '0' && Boolean(reducedQuery?.matches));
+  let filtersEnabled = !calm && new URLSearchParams(search).get('fx') !== '0';
+  let filtersBeforeCalm = new URLSearchParams(search).get('fx') !== '0';
   let effectSettings = effectSettingsFromSearch(search);
-  const FADE_MS = reduced ? 0 : 220, IDLE_MS = 3000, TOAST_MS = 4200;
+  const IDLE_MS = 3000, TOAST_MS = 4200;
+  const fadeMs = () => (calm ? 0 : 220);
   const compiler = () => root.SimvltaneaCompiler;
   const runtime = () => root.compositionRuntime;
   const hex = buffer => Array.from(new Uint8Array(buffer), value => value.toString(16).padStart(2, '0')).join('');
@@ -839,8 +1102,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
     requested: 0, next: null, prefetch: [], probe: null};
   const digests = new WeakMap();
-  const sound = {unlocked: false, muted: false, volume: 0.7, mixer: null};
-  let selection = null, session = null, exportFailure = null, waiting = [], launches = 0, hold = reduced, paused = false;
+  const sound = {unlocked: false, muted: false, volume: parseVolume(new URLSearchParams(search).get('vol')) / 100, mixer: null};
+  // The composition's name, carried in ?name so a shared link keeps it.
+  let compositionTitle = compositionName(new URLSearchParams(search).get('name') || '');
+  let selection = null, session = null, exportFailure = null, waiting = [], launches = 0, hold = calm, paused = false;
   let lastRefusals = [], busy = 0, recordMode = 'pending', builtinRecording = null, previewClock = null;
   const liveVoices = new Map();
   let liveVoiceClock = null;
@@ -854,9 +1119,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const residentModels = new WeakMap(), residents = [];
   let ecologicalRequest = null, lastSpaceTime = -1;
   let previousLogicalIds = new Set(), currentLogicalIds = new Set();
+  // Viewer safety: measures the composed picture, holds flashing under the threshold, softens cuts.
+  const guard = root.SimvltaneaSafety ? new root.SimvltaneaSafety.StageGuard(ui.frame,
+    {layers: [stage, ui.preview], calm, onChange: () => renderSafety()}) : null;
   const live = root.compositionRuntime = new root.SimvltaneaLive.Session(stage, {
-    crossfadeSec: reduced ? 0 : 1.2,
-    effects: filtersEnabled, reducedMotion: reduced, effectSettings,
+    crossfadeSec: 1.2, cutSeconds: requested => (guard ? guard.cutSeconds(requested) : requested),
+    effects: filtersEnabled, reducedMotion: calm, effectSettings,
     onAudioNode: attachLiveVoice,
     onDeckAudio: attachDeckVoice,
     onDeckUnload: detachLiveVoice,
@@ -866,7 +1134,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   live.clock.subscribe(ecologyTick);
 
   const usingLibrary = () => library.active && !own.length;
-  const filtersAvailable = () => !reduced && (recordMode !== 'canvas' || own.length > 0 || library.active);
+  const filtersAvailable = () => !calm && (recordMode !== 'canvas' || own.length > 0 || library.active);
   const pool = () => (own.length ? own : library.active ? library.items : builtins);
   // How many loops a roll may use: the library's clips minus any that failed to load.
   const available = () => (usingLibrary() ? library.items.length - library.broken.size : pool().length);
@@ -901,7 +1169,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     idleTimer = setTimeout(() => {
       const active = document.activeElement;
       const focused = active && active !== document.body && (ui.bar.contains(active) || ui.corner.contains(active));
-      if (!focused && ui.about.hidden && !ui.filterDialog.open && !hold && ui.welcome.hidden) studio.classList.add('idle');
+      if (!focused && ui.about.hidden && !ui.filterDialog.open && !ui.compositionDialog.open && !hold && ui.welcome.hidden) studio.classList.add('idle');
     }, IDLE_MS);
   }
   for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake, true);
@@ -937,10 +1205,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const WELCOME_KEY = 'simvltanea.welcome';
   const welcomeSeen = () => { try { return root.localStorage.getItem(WELCOME_KEY) === 'seen'; } catch (error) { return false; } };
   ui.welcome.hidden = welcomeSeen() && new URLSearchParams(search).get('welcome') !== '1';
+  // .welcoming hides the central play button the card would cover; .noticed means the flashing notice shares
+  // the first-screen column, so short screens drop the card's key list to keep both clear of the control bar.
+  function renderFirstScreen() {
+    studio.classList.toggle('welcoming', !ui.welcome.hidden);
+    studio.classList.toggle('noticed', Boolean(ui.safety && !ui.safety.hidden));
+  }
+  renderFirstScreen();
   function dismissWelcome(focusTarget = ui.play) {
     if (ui.welcome.hidden) return;
     const inside = ui.welcome.contains(document.activeElement);
     ui.welcome.hidden = true;
+    renderFirstScreen();
     try { root.localStorage.setItem(WELCOME_KEY, 'seen'); } catch (error) { /* remembered for this page only */ }
     if (inside) focusTarget.focus();
     wake();
@@ -1043,6 +1319,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (sound.unlocked && sound.muted && sound.volume > 0) { sound.muted = false; renderSound(); }
     applyVolume();
   });
+  ui.volume.addEventListener('change', () => writeLevels());
 
   const voiceNoise = new WeakMap();
   function noiseBuffer(context) {
@@ -1714,7 +1991,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (!showing) {
       if (ui.preview.childElementCount) {
         ui.preview.classList.remove('on');
-        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, FADE_MS + 60);
+        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, fadeMs() + 60);
       }
       previewClock = null;
       return;
@@ -1757,7 +2034,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const box = canvas.parentElement, pan = context.createStereoPanner(), gain = context.createGain();
       pan.pan.value = landscape ? 2 * (box.offsetLeft + box.offsetWidth / 2) / ui.preview.clientWidth - 1 : 0;
-      gain.gain.value = mutedPanels.has(index) ? 0 : fraction(loopGain(selection.loops.length));
+      gain.gain.value = mutedPanels.has(index) ? 0 : fraction(loopGain(selection.loops.length)) * panelLevel(index);
       pan.connect(gain); gain.connect(mix.input);
       return {period: item.quantized.seconds, events: VOICES[item.name], input: pan, until: 0, index};
     });
@@ -1783,7 +2060,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     for (const job of drawing) {
       VISUALS[job.name](job.context, job.canvas.width, phase((now - job.start) / 1000, job.period), job.period);
     }
-    const still = hold || paused || reduced;
+    const still = hold || paused || calm;
     for (const canvas of ui.preview.querySelectorAll('canvas')) {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const elapsed = still ? 0 : (now - (previewClock ? previewClock.start : 0)) / 1000;
@@ -1947,7 +2224,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (files.length) dismissWelcome(ui.add);
     const layouts = files.filter(file => /\.json$/i.test(file.name || '') || file.type === 'application/json');
     const videos = files.filter(file => !layouts.includes(file));
-    for (const file of layouts) await useLayoutFile(file);
+    for (const file of layouts) {
+      // A composition file opens that composition; any other JSON is a layout file.
+      const text = file.size <= COMPOSITION_FILE_MAX_BYTES ? await file.text().catch(() => '') : '';
+      if (isCompositionText(text)) { openCompositionText(text); return; }
+      await useLayoutFile(file);
+    }
     if (!videos.length) return;
     busy += 1; renderControls();
     const previous = admissions;
@@ -2215,8 +2497,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const eligible = automaticSources && pool().some((item, index) => !selection.loops.includes(index) &&
       (!published || !library.broken.has(index)) && succession.eligible(item.clip?.id || item.sha256, time));
     const out = ecosystem.step(time, dt, residents, {
-      enabled: evolving && !hold && !reduced && automaticSources, manualCount: manualPopulation,
-      effects: filtersEnabled, effectSettings,
+      enabled: evolving && !hold && !calm && automaticSources, manualCount: manualPopulation,
+      effects: filtersEnabled && !calm, effectSettings,
       // Admission grows the local pool before its final selection is ready.
       canReplace: eligible && !ecologicalRequest && !pendingSelection && busy === 0,
       canRest: !ecologicalRequest && busy === 0,
@@ -2234,7 +2516,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       live.setTargetGain(node.id, out.gains[i]);
       live.setPresence(node.id, out.presence[i], spectralPriority);
     }
-    if (selection.family === 'strips' && !reduced && time - lastSpaceTime >= .05 &&
+    if (selection.family === 'strips' && !calm && time - lastSpaceTime >= .05 &&
         residents.length === selection.loops.length && !live.draining) {
       live.applyTerritory?.(out.space.subarray(0, residents.length));
       lastSpaceTime = time;
@@ -2270,7 +2552,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.effects.setAttribute('aria-pressed', String(filtersEnabled && filtersAvailable()));
     ui.effects.disabled = !filtersAvailable();
     ui.filterTune.disabled = !filtersAvailable();
-    ui.effects.title = reduced ? 'Filters paused for reduced motion' : !filtersAvailable() ?
+    ui.effects.title = calm ? 'Filters paused in calm mode' : !filtersAvailable() ?
       'Filters unavailable for this preview' : filtersEnabled ? 'Filters on' : 'Filters off';
     ui.activity.setAttribute('aria-label', evolving ? 'Hold changes' : 'Let it evolve');
     ui.activity.setAttribute('aria-pressed', String(!evolving));
@@ -2281,7 +2563,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.loopMode.title = loopMode === 'boomerang' ? 'Boomerang loops' : 'Forward loops';
     ui.loopMode.textContent = loopMode === 'boomerang' ? '↔' : '→';
   }
-  ui.activity.addEventListener('click', () => { evolving = !evolving; renderActivity(); });
+  ui.activity.addEventListener('click', () => {
+    evolving = !evolving;
+    const params = new URLSearchParams(root.location.search);
+    if (evolving) params.delete('evolve'); else params.set('evolve', '0');
+    const query = params.toString();
+    history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
+    renderActivity();
+  });
   ui.effects.addEventListener('click', () => {
     if (!filtersAvailable()) return;
     filtersEnabled = !filtersEnabled;
@@ -2423,11 +2712,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // Every first gesture turns the sound on; the page itself never needs one to play.
   const firstGesture = event => {
     if (sound.unlocked && (!live.audio.context || live.audio.context.state === 'running')) return;
-    if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune')) return;
+    if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune, ' +
+      '#compositions, #compositions-open')) return;
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
       event.key === 'Shift' || event.key === 'Escape')) return;
     if (event.type === 'keydown' && (event.key === 'm' || event.key === 'M')) return;  // M itself turns sound on
-    if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X')) return;  // help and panel mute stay silent
+    if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
+      event.key === 's' || event.key === 'S')) return;  // help, panel mute and compositions stay silent
     unlock();
     if (event.type === 'pointerdown' && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
@@ -2459,14 +2750,26 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   /* The chosen panel is marked only once the keyboard has been used for a panel key, and the mark
    * disappears at the next pointer press, so nothing changes for mouse and touch visitors. */
-  const mutedPanels = new Set();
+  // Panels muted from a link (?mute=1.3, numbered from one); renderPanelMarks drops any beyond the count.
+  const mutedPanels = new Set(compositionFromSearch(search).muted_panels.map(panel => panel - 1));
+  /* Each panel's own volume, 0 to 1 in steps of PANEL_LEVEL_STEP; a panel not listed plays at 1.
+   * Like mute, a level belongs to the slot and outlives the clips that pass through it. */
+  const panelLevels = new Map(), PANEL_LEVEL_STEP = 0.1;
+  const panelLevel = slot => panelLevels.has(slot) ? panelLevels.get(slot) : 1;
   let chosenPanel = 0;
   function panelBoxes() { return ui.frame.querySelectorAll('.loop[data-loop-id]'); }
   function renderPanelMarks() {
     const count = selection ? selection.loops.length : 0;
-    for (const slot of [...mutedPanels]) if (slot >= count && count) mutedPanels.delete(slot);
+    let dropped = false;
+    for (const slot of [...mutedPanels]) if (slot >= count && count) { mutedPanels.delete(slot); dropped = true; }
+    if (dropped) writeLevels();
+    for (const slot of [...panelLevels.keys()]) if (slot >= count && count) panelLevels.delete(slot);
     if (chosenPanel >= count) chosenPanel = Math.max(0, count - 1);
-    for (const node of live.slots.values()) live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
+    for (const node of live.slots.values()) {
+      live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
+      live.setLevel(node.id, panelLevel(node.ordinal - 1));
+    }
+    renderPanelVolume();
     const keyboard = studio.dataset.keyboard === 'true';
     for (const box of panelBoxes()) {
       const slot = Number(String(box.dataset.loopId).replace('loop-', '')) - 1;
@@ -2494,8 +2797,35 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     studio.dataset.keyboard = 'true';
     if (mutedPanels.has(index)) mutedPanels.delete(index); else mutedPanels.add(index);
     renderPanelMarks();
+    writeLevels();
     if (recordMode === 'canvas') fallbackAudio();
     toast(`Panel ${index + 1} ${mutedPanels.has(index) ? 'muted' : 'unmuted'}.`);
+  }
+  function renderPanelVolume() {
+    if (!ui.panelVolume) return;
+    const label = `Panel ${chosenPanel + 1} volume`, value = String(Math.round(panelLevel(chosenPanel) * 100));
+    if (ui.panelVolume.getAttribute('aria-label') !== label) ui.panelVolume.setAttribute('aria-label', label);
+    if (ui.panelVolume.title !== label) ui.panelVolume.title = label;
+    if (document.activeElement !== ui.panelVolume && ui.panelVolume.value !== value) ui.panelVolume.value = value;
+  }
+  // Levels are kept on the 0.1 grid, so repeated steps never drift and the same keys give the same mix.
+  function setPanelLevel(index, level, announce = true) {
+    if (!selection || index < 0 || index >= selection.loops.length) return;
+    const value = Math.round(Math.max(0, Math.min(1, level)) * 100) / 100;
+    if (value === 1) panelLevels.delete(index); else panelLevels.set(index, value);
+    renderPanelMarks();
+    if (recordMode === 'canvas') fallbackAudio();
+    if (announce) toast(`Panel ${index + 1} volume ${Math.round(value * 100)}%${mutedPanels.has(index) ? ' (muted)' : ''}.`);
+  }
+  function stepPanelLevel(direction) {
+    if (!selection) return;
+    studio.dataset.keyboard = 'true';
+    const steps = Math.round(panelLevel(chosenPanel) / PANEL_LEVEL_STEP) + direction;
+    setPanelLevel(chosenPanel, steps * PANEL_LEVEL_STEP);
+  }
+  if (ui.panelVolume) {
+    ui.panelVolume.addEventListener('input', () => setPanelLevel(chosenPanel, Number(ui.panelVolume.value) / 100, false));
+    ui.panelVolume.addEventListener('change', () => setPanelLevel(chosenPanel, Number(ui.panelVolume.value) / 100));
   }
   function panelClip(direction) {
     if (!selection) return;
@@ -2532,8 +2862,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['N or .', 'Next clip in the chosen panel', ['n', '.'], () => panelClip(1)],
     ['P or ,', 'Previous clip in the chosen panel', ['p', ','], () => panelClip(-1)],
     ['X', 'Mute or unmute the chosen panel', ['x'], () => toggleMutePanel()],
+    ['J K', 'Chosen panel quieter or louder', ['j', 'k'], key => stepPanelLevel(key === 'j' ? -1 : 1)],
     ['M', 'All sound on or off', ['m'], toggleSound],
+    ['S', 'Save, open or share this composition', ['s'], press(ui.compositions)],
     ['F', 'Full screen', ['f'], toggleFullscreen],
+    ['C', 'Calm mode on or off', ['c'], () => setCalm(!calm)],
     ['?', 'Show or hide these keys', ['?'], () => setAbout(ui.about.hidden, true)],
     ['Esc', 'Close this list'],
   ];
@@ -2547,7 +2880,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     '-': () => selection && setCount(selection.loops.length - 1),
   };
   for (const [, , keys, action] of KEYS) for (const key of keys || []) keyActions[key] = () => action(key);
-  const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']']);
+  const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']', 'j', 'k']);
   const keyList = $('#key-list');
   if (keyList) {
     keyList.replaceChildren(...KEYS.flatMap(([keys, label]) => {
@@ -2558,7 +2891,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   document.addEventListener('keydown', event => {
-    if (ui.filterDialog.open) return;
+    if (ui.filterDialog.open || ui.compositionDialog.open) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const inControl = event.target.closest && event.target.closest(INTERACTIVE);
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -2577,6 +2910,157 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     event.preventDefault();
     keyActions[key]();
   }, true);
+
+  // ---- Compositions: save under a name, reopen, share as a link or a small file -----
+
+  // ?vol, ?mute and ?name follow the levels and the name, so the address always reproduces the field.
+  function writeLevels() {
+    if (!root.history || !history.replaceState) return;
+    const params = new URLSearchParams(root.location.search), volume = Math.round(sound.volume * 100);
+    if (volume === DEFAULT_VOLUME) params.delete('vol'); else params.set('vol', String(volume));
+    const muted = [...mutedPanels].sort((a, b) => a - b).map(slot => slot + 1);
+    if (muted.length) params.set('mute', muted.join('.')); else params.delete('mute');
+    if (compositionTitle) params.set('name', compositionTitle); else params.delete('name');
+    const query = params.toString();
+    if (query !== root.location.search.replace(/^\?/, '')) {
+      history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
+    }
+  }
+  let storage = null;
+  try { storage = root.localStorage || null; } catch (error) { storage = null; }
+  const shelf = createCompositionShelf(storage);
+
+  // Why the field on screen cannot be a composition, or null when it can.
+  function unshareable() {
+    if (own.length || (selection && selection.family === OWN_FAMILY)) {
+      return 'Your own videos and layout files stay on this device, so a composition of them cannot be saved or shared.';
+    }
+    if (!selection || layout.loading) return 'The composition is still starting. Try again in a moment.';
+    return null;
+  }
+  /* The field on screen as a record. The roll and the hand edits come from the address, which the
+   * page writes only once a composition is on screen, so they always agree with each other. */
+  function currentComposition() {
+    const base = compositionFromSearch(root.location.search);
+    const count = selection.loops.length;
+    return normalizeComposition({...base, name: compositionTitle,
+      seed: base.seed ?? selection.seed, roll: base.seed === null ? rollVersion : base.roll,
+      evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
+      filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
+      muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1)});
+  }
+  // The page that owns the address: the application shell when the Studio is embedded in it.
+  function addressOwner() {
+    try {
+      if (root.parent && root.parent !== root && root.parent.location.origin === root.location.origin) return root.parent;
+    } catch (error) { /* another origin: the Studio's own address */ }
+    return root;
+  }
+  // In the shell, #watch names this view, whatever view the shell would otherwise open first.
+  const ownerHash = owner => (owner === root ? owner.location.hash : '#watch');
+  function compositionLink(record) {
+    const owner = addressOwner(), place = owner.location;
+    return `${place.origin}${place.pathname}?${compositionSearch(record)}${ownerHash(owner)}`;
+  }
+  // Opening is a fresh load of the composition's address: the same path a shared link takes.
+  function openComposition(record) {
+    const owner = addressOwner();
+    owner.location.assign(`${owner.location.pathname}?${compositionSearch(record)}${ownerHash(owner)}`);
+  }
+  function openCompositionText(text) {
+    try { openComposition(parseCompositionFile(text)); } catch (error) {
+      const message = oneLine(error.message || error);
+      toast(message); compositionStatus(message);
+    }
+  }
+
+  const cmp = {name: $('#cmp-name'), save: $('#cmp-save'), link: $('#cmp-link'), copy: $('#cmp-copy'),
+    download: $('#cmp-download'), openFile: $('#cmp-open-file'), file: $('#cmp-file'), status: $('#cmp-status'),
+    saved: $('#cmp-saved'), empty: $('#cmp-empty'), unavailable: $('#cmp-unavailable'), close: $('#cmp-close')};
+  function compositionStatus(text) { cmp.status.textContent = text; }
+  function renderCompositions() {
+    const refusal = unshareable();
+    cmp.unavailable.hidden = !(own.length || (selection && selection.family === OWN_FAMILY));
+    for (const control of [cmp.save, cmp.copy, cmp.download]) control.disabled = Boolean(refusal);
+    cmp.name.disabled = Boolean(refusal);
+    cmp.link.value = refusal ? '' : compositionLink(currentComposition());
+    const saved = shelf.list();
+    cmp.empty.hidden = saved.length > 0;
+    cmp.saved.replaceChildren(...saved.map(record => {
+      const item = document.createElement('li'), open = document.createElement('button'), remove = document.createElement('button');
+      open.type = remove.type = 'button';
+      open.className = 'cmp-open'; open.textContent = record.name; open.setAttribute('aria-label', `Open ${record.name}`);
+      open.addEventListener('click', () => openComposition(record));
+      remove.textContent = '×'; remove.setAttribute('aria-label', `Delete ${record.name}`);
+      remove.addEventListener('click', () => {
+        shelf.remove(record.name);
+        compositionStatus(`Deleted “${record.name}” from this browser.`);
+        renderCompositions();
+        (cmp.saved.querySelector('.cmp-open') || cmp.name).focus();
+      });
+      item.append(open, remove);
+      return item;
+    }));
+  }
+  function setCompositionTitle(value) {
+    compositionTitle = compositionName(value);
+    writeLevels();
+    if (!unshareable()) cmp.link.value = compositionLink(currentComposition());
+  }
+  cmp.name.addEventListener('input', () => setCompositionTitle(cmp.name.value));
+  cmp.name.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); cmp.save.click(); } });
+  cmp.save.addEventListener('click', () => {
+    const refusal = unshareable();
+    if (refusal) { compositionStatus(refusal); return; }
+    setCompositionTitle(cmp.name.value);
+    cmp.name.value = compositionTitle;
+    if (!compositionTitle) { compositionStatus('Give the composition a name first.'); cmp.name.focus(); return; }
+    try {
+      const kept = shelf.save(currentComposition());
+      compositionStatus(kept ? `Saved “${compositionTitle}” in this browser.` :
+        `Saved “${compositionTitle}” for this visit only: this browser does not keep site data. The link and the file still carry it.`);
+    } catch (error) { compositionStatus(oneLine(error.message || error)); }
+    renderCompositions();
+  });
+  cmp.copy.addEventListener('click', () => {
+    if (unshareable()) return;
+    const link = compositionLink(currentComposition());
+    cmp.link.value = link;
+    const selected = () => { cmp.link.focus(); cmp.link.select(); };
+    const copied = root.navigator && navigator.clipboard && navigator.clipboard.writeText ?
+      navigator.clipboard.writeText(link) : Promise.reject(new Error('no clipboard'));
+    copied.then(() => compositionStatus('Link copied. Anyone who opens it hears and sees this composition.'))
+      .catch(() => { selected(); compositionStatus('The link is selected: copy it with your keyboard or menu.'); });
+  });
+  cmp.download.addEventListener('click', () => {
+    if (unshareable()) return;
+    const record = currentComposition();
+    const url = URL.createObjectURL(new Blob([compositionFile(record)], {type: 'application/json'}));
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = compositionFileName(record.name); anchor.hidden = true;
+    document.body.append(anchor); anchor.click(); anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    compositionStatus(`Downloaded ${anchor.download}. Drop it on any SIMVLTANEA Studio to open it.`);
+  });
+  cmp.openFile.addEventListener('click', () => cmp.file.click());
+  cmp.file.addEventListener('change', () => {
+    const [file] = Array.from(cmp.file.files);
+    cmp.file.value = '';
+    if (!file) return;
+    if (file.size > COMPOSITION_FILE_MAX_BYTES) { compositionStatus('This composition cannot be opened: the file is too large.'); return; }
+    file.text().then(openCompositionText, () => compositionStatus(`${file.name} could not be read.`));
+  });
+  cmp.close.addEventListener('click', () => ui.compositionDialog.close());
+  ui.compositions.addEventListener('click', () => {
+    setAbout(false);
+    cmp.name.value = compositionTitle; compositionStatus('');
+    renderCompositions();
+    ui.compositionDialog.showModal();
+    ui.compositions.setAttribute('aria-expanded', 'true'); wake();
+  });
+  ui.compositionDialog.addEventListener('close', () => {
+    ui.compositions.setAttribute('aria-expanded', 'false'); ui.compositions.focus(); wake();
+  });
 
   // ---- Status --------------------------------------------------------------------
 
@@ -2648,9 +3132,46 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     else { builtinRecording = recordBuiltins(); launch(); }
   });
 
+  // ---- Viewer safety: the flashing warning, calm mode and the guard's state -------------------
+
+  function renderSafety() {
+    for (const button of [ui.calm, ui.aboutCalm]) if (button) button.setAttribute('aria-pressed', String(calm));
+    studio.classList.toggle('calm', calm);
+    const state = guard ? guard.state() : null;
+    studio.dataset.safety = !state ? 'off' : !state.measurable ? 'unmeasured' : state.contrast < 1 ? 'limiting' : 'clear';
+  }
+  function setCalm(on, store = true) {
+    on = Boolean(on);
+    if (store) storeChoice(CALM_KEY, on ? '1' : '0');
+    if (on === calm) { renderSafety(); return; }
+    calm = on;
+    if (calm) { filtersBeforeCalm = filtersEnabled; filtersEnabled = false; } else filtersEnabled = filtersBeforeCalm;
+    live.options.reducedMotion = calm;
+    live.setEffects(filtersEnabled);
+    guard?.setCalm(calm);
+    renderActivity(); renderSafety();
+    toast(calm ? 'Calm mode on: no automatic changes, slow crossfades, at most one flash a second.'
+      : 'Calm mode off. Flashing is still held under three a second.');
+  }
+  ui.calm?.addEventListener('click', () => setCalm(!calm));
+  ui.aboutCalm?.addEventListener('click', event => { event.stopPropagation(); setCalm(!calm); });
+  ui.safetyOk?.addEventListener('click', () => {
+    storeChoice(SAFETY_NOTICE_KEY, 'seen');
+    const inside = ui.safety.contains(document.activeElement);
+    ui.safety.hidden = true;
+    renderFirstScreen();
+    if (inside) ui.help.focus();
+  });
+  if (ui.safety) ui.safety.hidden = storedChoice(SAFETY_NOTICE_KEY) === 'seen';
+  renderFirstScreen();
+  // With no choice made here, calm mode follows the system setting as it changes.
+  reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });
+  renderSafety();
+  guard?.start();
+
   renderSound();
   wake();
-  if (reduced) studio.classList.add('held');
+  if (hold) studio.classList.add('held');
 
   root.SimvltaneaStudio = Object.assign({}, api, {
     snapshot: () => ({
@@ -2666,9 +3187,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       builtinsReady: builtins.filter(item => item.sha256).length,
       selection: selectedItems().map(item => item.name), style: selection ? selection.style : null,
       chosenPanel: selection ? chosenPanel : null, mutedPanels: [...mutedPanels].sort((a, b) => a - b),
+      panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       keyboard: studio.dataset.keyboard === 'true',
       welcome: !ui.welcome.hidden,
+      compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
+      calm, safety: guard ? guard.state() : null, safetyNotice: Boolean(ui.safety && !ui.safety.hidden),
       ecosystem: ecosystem.snapshot(), refusals: lastRefusals.slice(), toast: ui.toast.textContent,
       toastShown: ui.toast.classList.contains('on'), phase: studio.dataset.phase || 'preview',
       layoutFile: layout.own ? {name: layout.own.name, kind: layout.own.info.kind, layout: layout.own.info.name} : null,

@@ -1088,7 +1088,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const LOCAL_SCHEMA = 'simvltanea.local-library/1';
   const LOCAL_MAX_CLIPS = 5000, LOCAL_MAX_BYTES = 1024 * MIB, LOCAL_MAX_SIDE = 8192, LOCAL_MAX_SECONDS = 6 * 3600;
   const LOCAL_NAME_MAX = 120;
-  const LOCAL_SKIP_KEYS = ['hidden', 'other', 'empty', 'large', 'repeated', 'extra'];
+  const LOCAL_SKIP_KEYS = ['hidden', 'other', 'empty', 'large', 'repeated', 'extra', 'deep', 'unread'];
+  // How far a chosen folder is read: folders nested at most LOCAL_WALK_DEPTH deep are taken, and at most
+  // LOCAL_WALK_ENTRIES files are listed. Files past either cap are still counted (by name, never opened),
+  // up to LOCAL_WALK_NAMES names in all; a folder larger than that is said to be read only in part.
+  const LOCAL_WALK_DEPTH = 16, LOCAL_WALK_ENTRIES = LOCAL_MAX_CLIPS * 4, LOCAL_WALK_NAMES = LOCAL_MAX_CLIPS * 40;
+  const LOCAL_WALK_HARD_DEPTH = 64;
   const byCodePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
   // Forward slashes, no leading ./ or /, no empty segments: the same file has one spelling on every system.
@@ -1109,9 +1114,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* The video files among `entries` ({path, size, lastModified, type?}), sorted by path in code-point
    * order (never the locale's), each path once, at most LOCAL_MAX_CLIPS. `skipped` counts what was
    * left out and why. `strip` drops the chosen folder's own name from the front of every path, so a
-   * folder read through an <input> and the same folder read through a directory handle agree. */
-  function localCandidates(entries, {strip = false} = {}) {
+   * folder read through an <input> and the same folder read through a directory handle agree. `cut`
+   * (from localWalk) adds the files a folder walk counted past its caps, and whether it stopped early. */
+  function localCandidates(entries, {strip = false, cut = null} = {}) {
     const skipped = Object.fromEntries(LOCAL_SKIP_KEYS.map(key => [key, 0]));
+    if (cut) {
+      skipped.deep = cut.deep; skipped.unread = cut.unread;
+      if (cut.unfinished) skipped.unfinished = true;
+    }
     const rows = [];
     for (const entry of Array.from(entries || [])) {
       let path = localPath(entry && entry.path);
@@ -1144,7 +1154,86 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     add(skipped.large, `${skipped.large === 1 ? 'file is' : 'files are'} over ${formatMiB(LOCAL_MAX_BYTES)}`);
     add(skipped.repeated, skipped.repeated === 1 ? 'file was listed twice' : 'files were listed twice');
     add(skipped.extra, `${skipped.extra === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_MAX_CLIPS}`);
+    add(skipped.deep, `${skipped.deep === 1 ? 'file is' : 'files are'} in folders nested more than ${LOCAL_WALK_DEPTH} deep`);
+    add(skipped.unread, `${skipped.unread === 1 ? 'file is' : 'files are'} beyond the first ${LOCAL_WALK_ENTRIES} in the folder`);
+    if (skipped.unfinished) parts.push(`the folder holds more than ${LOCAL_WALK_NAMES} entries and was read only in part`);
     return parts.length ? `${parts.join('; ')}.` : '';
+  }
+  // How many files were left out, for the one-line summary (the in-part flag is not a file).
+  const localSkippedCount = skipped => LOCAL_SKIP_KEYS.reduce((sum, key) => sum + (skipped[key] || 0), 0);
+
+  /* What a folder walk counts past its caps: files in folders nested too deep (`deep`), files past
+   * the listing cap (`unread`), and whether it stopped before the end (`unfinished`). */
+  function localWalk({depth = LOCAL_WALK_DEPTH, entries = LOCAL_WALK_ENTRIES, names = LOCAL_WALK_NAMES,
+    hardDepth = LOCAL_WALK_HARD_DEPTH} = {}) {
+    return {limits: {depth, entries, names, hardDepth}, seen: 0, deep: 0, unread: 0, unfinished: false};
+  }
+  // One name met by a walk: false once the walk must stop. Hidden names are listed only while files are.
+  function walkName(cut) {
+    cut.seen += 1;
+    if (cut.seen > cut.limits.names) cut.unfinished = true;
+    return !cut.unfinished;
+  }
+  // Where a file at `depth` goes: listed ('take'), or counted past a cap ('deep' or 'unread').
+  function walkPlace(cut, out, depth) {
+    if (depth > cut.limits.depth) return 'deep';
+    return out.length >= cut.limits.entries ? 'unread' : 'take';
+  }
+  const hiddenName = name => name.startsWith('.') || name === '__MACOSX';
+
+  /* The files of a directory handle, recursively, with paths relative to it, in code-point order.
+   * Hidden entries are listed by name only (to be counted and skipped); only video files are opened.
+   * Files past the depth or listing caps are counted in `cut`, never silently dropped. */
+  async function walkDirectory(handle, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    const children = [];
+    for await (const [name, child] of handle.entries()) children.push([name, child]);
+    children.sort(([a], [b]) => byCodePoint(a, b));
+    for (const [name, child] of children) {
+      if (!walkName(cut)) return out;
+      const path = `${prefix}${name}`;
+      if (child.kind === 'directory') {
+        if (!hiddenName(name)) await walkDirectory(child, `${path}/`, out, depth + 1, cut);
+        else if (walkPlace(cut, out, depth) === 'take') out.push({path});
+        continue;
+      }
+      const place = walkPlace(cut, out, depth);
+      if (place !== 'take') { if (!hiddenName(name)) cut[place] += 1; continue; }
+      if (hiddenName(name)) { out.push({path}); continue; }
+      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, extensionOf(name))) { out.push({path, size: 1}); continue; }
+      try {
+        const file = await child.getFile();
+        out.push({path, size: file.size, lastModified: file.lastModified, type: file.type, file});
+      } catch (error) { out.push({path, size: 0}); }
+    }
+    return out;
+  }
+  // The entries of a dropped folder (DataTransfer webkitGetAsEntry, in every current browser), counted
+  // past the caps the same way.
+  async function walkEntry(entry, prefix = '', out = [], depth = 0, cut = localWalk()) {
+    if (!entry || cut.unfinished) return out;
+    if (depth > cut.limits.hardDepth) { cut.unfinished = true; return out; }
+    if (!walkName(cut)) return out;
+    const path = `${prefix}${entry.name}`;
+    // The top entry is the dropped folder itself, at depth 0; its files are at depth 1.
+    const place = walkPlace(cut, out, Math.max(0, depth - 1));
+    if (hiddenName(entry.name)) { if (place === 'take') out.push({path}); return out; }
+    if (entry.isFile) {
+      if (place !== 'take') { cut[place] += 1; return out; }
+      const file = await new Promise(resolve => entry.file(resolve, () => resolve(null)));
+      out.push(file ? {path, size: file.size, lastModified: file.lastModified, type: file.type, file} : {path, size: 0});
+      return out;
+    }
+    const reader = entry.createReader(), children = [];
+    for (;;) {
+      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
+      if (!batch.length) break;
+      children.push(...batch);
+    }
+    children.sort((a, b) => byCodePoint(a.name, b.name));
+    for (const child of children) await walkEntry(child, `${path}/`, out, depth + 1, cut);
+    return out;
   }
 
   /* A clip's id: the first 12 hex digits of SHA-256 over its relative path, size and modification
@@ -1268,6 +1357,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   const api = {
     LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
+    LOCAL_WALK_DEPTH, LOCAL_WALK_ENTRIES, LOCAL_WALK_NAMES, localWalk, walkDirectory, walkEntry, localSkippedCount,
     localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
     COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS, compositionVersion,
     compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
@@ -2574,8 +2664,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (folders.length) {
       // The drop is the newest choice from now: a choice made while these folders are read supersedes it.
       const token = ++localOpening;
-      Promise.all(folders.map(folder => walkEntry(folder))).then(lists => openLocal(lists.flat(),
-        {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders', strip: folders.length === 1}, token));
+      // One walk over all of them, so the caps (and what they leave out) count the whole drop.
+      const cut = localWalk();
+      (async () => {
+        const out = [];
+        for (const folder of folders) await walkEntry(folder, '', out, 0, cut);
+        return openLocal(out, {kind: 'folder', name: folders.length === 1 ? folders[0].name : 'Dropped folders',
+          strip: folders.length === 1}, token, cut);
+      })();
       return;
     }
     addFiles(event.dataTransfer && event.dataTransfer.files);
@@ -2858,13 +2954,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const sha256 = hex(await crypto.subtle.digest('SHA-256', buffer));
       const twin = local.owners.get(sha256);
       if (twin !== undefined && twin !== clip.id) throw new Error('the same video as another clip');
+      // Reserved before the next await: a second clip with these bytes, read at the same time, now
+      // finds this one as its twin instead of also passing the check. The reservation stays even if
+      // this clip proves unplayable, since the same bytes could not play under another name either.
+      local.owners.set(sha256, clip.id);
       if (!library.probe) library.probe = document.createElement('video');
       const checked = await inspect(source.file, buffer, clip.path, source.type, library.probe,
         {width: clip.width, height: clip.height, duration: clip.duration_seconds});
       if (checked.refusal) throw new Error('not playable');
       known = {sha256, type: checked.type, suffix: mediaSuffix(clip.path, checked.sniff), audioStream: audioStream(buffer),
         codec: checked.sniff.codec ? checked.sniff.codec.label : null, facts: checked.facts, quantized: checked.quantized};
-      local.owners.set(sha256, clip.id);
       local.checked.set(clip.id, known);
     }
     if (controller.signal.aborted || library.local !== local) return false;
@@ -2877,45 +2976,6 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Choosing ----
 
-  /* The files of a directory handle, recursively, with paths relative to it. Hidden entries are
-   * listed by name only (to be counted and skipped); only video files are opened. */
-  async function walkDirectory(handle, prefix = '', out = [], depth = 0) {
-    if (depth > 16 || out.length > LOCAL_MAX_CLIPS * 4) return out;
-    const children = [];
-    for await (const [name, child] of handle.entries()) children.push([name, child]);
-    children.sort(([a], [b]) => byCodePoint(a, b));
-    for (const [name, child] of children) {
-      const path = `${prefix}${name}`;
-      if (name.startsWith('.') || name === '__MACOSX') { out.push({path}); continue; }
-      if (child.kind === 'directory') { await walkDirectory(child, `${path}/`, out, depth + 1); continue; }
-      if (!Object.prototype.hasOwnProperty.call(EXTENSION_TYPES, extensionOf(name))) { out.push({path, size: 1}); continue; }
-      try {
-        const file = await child.getFile();
-        out.push({path, size: file.size, lastModified: file.lastModified, type: file.type, file});
-      } catch (error) { out.push({path, size: 0}); }
-    }
-    return out;
-  }
-  // The entries of a dropped folder (DataTransfer webkitGetAsEntry, in every current browser).
-  async function walkEntry(entry, prefix = '', out = [], depth = 0) {
-    if (!entry || depth > 16 || out.length > LOCAL_MAX_CLIPS * 4) return out;
-    const path = `${prefix}${entry.name}`;
-    if (entry.name.startsWith('.') || entry.name === '__MACOSX') { out.push({path}); return out; }
-    if (entry.isFile) {
-      const file = await new Promise(resolve => entry.file(resolve, () => resolve(null)));
-      out.push(file ? {path, size: file.size, lastModified: file.lastModified, type: file.type, file} : {path, size: 0});
-      return out;
-    }
-    const reader = entry.createReader(), children = [];
-    for (;;) {
-      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
-      if (!batch.length) break;
-      children.push(...batch);
-    }
-    children.sort((a, b) => byCodePoint(a.name, b.name));
-    for (const child of children) await walkEntry(child, `${path}/`, out, depth + 1);
-    return out;
-  }
   const inputEntries = list => Array.from(list || [], file => ({path: file.webkitRelativePath || file.name,
     size: file.size, lastModified: file.lastModified, type: file.type, file}));
   const folderOf = list => {
@@ -2950,8 +3010,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const token = ++localOpening;
     localStatus(`Reading “${choice.name}”…`);
     let entries;
+    const cut = localWalk();
     try {
-      if (choice.kind === 'folder') entries = await walkDirectory(choice.handle);
+      if (choice.kind === 'folder') entries = await walkDirectory(choice.handle, '', [], 0, cut);
       else {
         entries = [];
         for (const handle of choice.handles) {
@@ -2965,20 +3026,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       }
       return false;
     }
-    return token === localOpening ? openLocal(entries, choice, token) : false;
+    return token === localOpening ? openLocal(entries, choice, token, cut) : false;
   }
 
   /* Lists, names and probes the chosen files, builds the manifest and, when any clip can play,
    * puts it on screen. A later choice supersedes an earlier one still being read; `token` is taken
    * when the choice was made, before any folder traversal. */
-  async function openLocal(entries, choice, token = ++localOpening) {
+  async function openLocal(entries, choice, token = ++localOpening, cut = null) {
     if (token !== localOpening) return false;
     const epoch = memoryEpoch;
     if (!root.isSecureContext || !(root.crypto && crypto.subtle)) {
       localStatus('This page needs HTTPS or localhost to read your clips.'); return false;
     }
     const name = localName(choice.name);
-    const {files, skipped} = localCandidates(entries, {strip: Boolean(choice.strip)});
+    const {files, skipped} = localCandidates(entries, {strip: Boolean(choice.strip), cut});
     const skippedText = localSkippedText(skipped);
     if (!files.length) {
       const message = `No videos found in “${name}”.${skippedText ? ` ${skippedText}` : ''}`;
@@ -3054,7 +3115,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     writeUrl(null);
     renderControls(); renderPreview(); renderLocal();
     launch();
-    const left = manifest.refused.length + Object.values(counts.skipped).reduce((sum, value) => sum + value, 0);
+    const left = manifest.refused.length + localSkippedCount(counts.skipped);
     const message = `${plural(clips.length, 'clip')} from “${manifest.name}”. Nothing was uploaded.` +
       (left ? ` ${plural(left, 'file')} left out; see Your library.` : '');
     toast(message);

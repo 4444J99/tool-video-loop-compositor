@@ -64,7 +64,9 @@ A second run processes only new or changed clips:
 - A file whose size and modification time match the cache is not even hashed.
 - A file whose content was seen before is not encoded again. This holds when it
   was renamed or moved, as long as its proxy and thumbnail are still in the
-  library.
+  library and unchanged: the proxy must still hash to its id, and the
+  thumbnail to the SHA-256 the cache recorded when it was written, and still
+  be a whole JPEG.
 - A file that failed before (unreadable, HDR, too short) is reported again from
   the cache and is not retried until its content changes.
 - A clip whose source is gone, or whose content changed, leaves the manifest, and
@@ -75,7 +77,9 @@ cache at another folder hashes that folder's files again, but content it has
 already seen is still not encoded again.
 
 A cache made with another `--audio` setting, FFmpeg build or recipe version keeps
-its file hashes but encodes again. Deleting the cache is safe, because the next
+its file hashes but encodes again. The FFmpeg build is the whole
+`ffmpeg -version` output, so a build with the same version number but other
+configure flags or codec libraries also encodes again. Deleting the cache is safe, because the next
 run hashes and encodes everything once more.
 
 ## Deterministic output

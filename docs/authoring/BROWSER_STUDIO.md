@@ -369,7 +369,9 @@ When you choose, the page:
    sorted by their path inside the folder. Hidden files and folders, such as
    `.DS_Store`, `._clip.mov` and `__MACOSX`, are skipped. Empty files, files
    over 1024 MiB, and files beyond the first 5,000 are left out, and the
-   dialog says how many and why.
+   dialog says how many and why. A folder is read at most 16 folders deep
+   and to its first 20,000 files; files past either limit are counted and
+   named in the same message, never dropped without a word.
 2. Names each clip by the first 12 hex digits of a SHA-256 over its relative
    path, size and modification time. Naming reads none of the media, so the
    same file has the same name on every visit.

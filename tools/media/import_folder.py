@@ -132,8 +132,16 @@ def prepare_output_dir(output_dir: Path, keep_existing: bool, dry_run: bool) -> 
 
 
 def relative_to_base(path: Path, base: Path) -> str:
-    # Forward slashes keep project JSON portable; on POSIX os.sep is already "/".
-    return os.path.relpath(path.absolute(), base.absolute()).replace(os.sep, "/")
+    """``path`` relative to ``base`` with forward slashes, so project JSON opens on every system.
+
+    On POSIX os.sep is already "/". Windows has no relative path from one drive (or share) to another;
+    os.path.relpath raises ValueError there, and the absolute path is written instead, still with "/".
+    """
+    target = path.absolute()
+    try:
+        return os.path.relpath(target, base.absolute()).replace(os.sep, "/")
+    except ValueError:
+        return target.as_posix()
 
 
 def normalize_export_paths(project: dict[str, Any], local_base: Path) -> None:
@@ -143,15 +151,22 @@ def normalize_export_paths(project: dict[str, Any], local_base: Path) -> None:
     for export in exports:
         if not isinstance(export, dict) or not export.get("output_file"):
             continue
-        output_path = Path(str(export["output_file"]))
+        output_path = Path(str(resolve_references(export["output_file"])))
         target = output_path if output_path.is_absolute() else SCRIPT_DIR / output_path
         export["output_file"] = relative_to_base(target, local_base)
 
 
 def load_project(path: Path) -> dict[str, Any]:
+    """The base project with its ``@role/path`` references checked but kept as written.
+
+    Readers of the local project (export_project, manage_clips) expand references on load, so keeping them
+    keeps machine-specific absolute paths, and Windows backslashes, out of the written JSON.
+    """
     if not path.exists():
         raise SystemExit(f"Base project manifest not found: {path}")
-    return resolve_references(json.loads(path.read_text(encoding="utf-8")))
+    project = json.loads(path.read_text(encoding="utf-8"))
+    resolve_references(project)  # refuses unknown roles and escaping references now, not at render time
+    return project
 
 
 def staged_path(output_dir: Path, index: int, source_path: Path) -> Path:
@@ -205,7 +220,7 @@ def write_local_project(
     project["input_dir"] = relative_to_base(output_dir, local_base)
     project["clips"] = clips
     project["folder_import"] = {
-        "source_dir": str(source_dir),
+        "source_dir": source_dir.as_posix(),
         "mode": mode,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "staged_count": len(clips),

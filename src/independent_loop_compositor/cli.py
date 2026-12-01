@@ -4,9 +4,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .version import get_version
 
@@ -15,7 +16,9 @@ DEBUG_VARIABLE = "SIMVLTANEA_DEBUG"
 FFMPEG_TOOLS = ("ffmpeg", "ffprobe")
 STDERR_LINES = 12
 DOCTOR_HINT = f"Run `{PROGRAM} doctor` to check prerequisites."
-_MISSING_TOOL = re.compile(r"No such file or directory: '(ffmpeg|ffprobe)'")
+_MISSING_TOOL = re.compile(r"No such file or directory: '(?:[^']*[/\\])?(ffmpeg|ffprobe)(?:\.exe)?'", re.IGNORECASE)
+# Windows reports a program that is not on PATH as "[WinError 2]" and names no file at all.
+_WINDOWS_NOT_FOUND = re.compile(r"\[WinError 2\]")
 
 COMMANDS = {
     "preview": "compile a composition state into a local browser preview",
@@ -62,15 +65,35 @@ def _process_failure(error: subprocess.CalledProcessError) -> str:
     return f"{message}:\n{tail}" if tail else message
 
 
+def _absent_tools() -> list[str]:
+    return [tool for tool in FFMPEG_TOOLS if shutil.which(tool) is None]
+
+
+def _tool_name(filename: object) -> str:
+    """``ffmpeg`` for ``ffmpeg``, ``/usr/bin/ffmpeg``, ``C:\\ffmpeg\\bin\\FFmpeg.exe`` alike."""
+    name = PureWindowsPath(str(filename)).name.casefold()  # splits on both "/" and "\\"
+    return name[:-4] if name.endswith(".exe") else name
+
+
 def _missing_tool(error: OSError) -> str | None:
-    name = Path(str(error.filename)).name if error.filename else ""
-    return name if name in FFMPEG_TOOLS else None
+    if error.filename:
+        name = _tool_name(error.filename)
+        return name if name in FFMPEG_TOOLS else None
+    if isinstance(error, FileNotFoundError):
+        # Windows CreateProcess failures carry no filename: name the FFmpeg tool PATH lacks, if any.
+        absent = _absent_tools()
+        return absent[0] if absent else None
+    return None
 
 
 def _string_exit(message: str) -> str:
     """Delegated commands exit with a message; add the doctor pointer for a missing tool."""
     if _MISSING_TOOL.search(message):
         return f"{message}\n{DOCTOR_HINT}"
+    if _WINDOWS_NOT_FOUND.search(message):
+        absent = _absent_tools()
+        if absent:
+            return f"{message}\n{' and '.join(absent)} not found on PATH. {DOCTOR_HINT}"
     return message
 
 

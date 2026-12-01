@@ -1,0 +1,1 @@
+from independent_loop_compositor.test_composition import *

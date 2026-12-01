@@ -25,6 +25,8 @@ import argparse
 import json
 from pathlib import Path
 
+from simvltanea.authoring import composition_file_text, normalize_composition
+
 COMPOSITION_FORMAT = 'simvltanea.composition/1'
 GALLERY_FORMAT = 'simvltanea.starting-points/1'
 GALLERY_FILE = 'starting-points.json'
@@ -100,7 +102,20 @@ STARTING_POINTS: tuple[dict, ...] = (
 
 
 def composition_record(point: dict) -> dict:
-    """The point as a full composition record, in the Studio's canonical key order."""
+    """The point as a full composition record, in the Studio's canonical key order.
+
+    The record is checked by the composition reader (``simvltanea.authoring.composition_file``) before it is
+    returned: a point the Studio would refuse, or would read as anything other than this record, raises
+    instead of being written.
+    """
+    record = _record(point)
+    current = normalize_composition(record)
+    if current != {**record, 'interaction': 0}:
+        raise ValueError(f"starting point {point['slug']!r} reads back as a different composition")
+    return record
+
+
+def _record(point: dict) -> dict:
     return {'format': COMPOSITION_FORMAT, 'name': point['name'], 'seed': point['seed'], 'roll': 2,
             'mix': 's' + '.'.join(str(index) for index in point['loops']), 'builtin': False,
             'seconds': point['seconds'], 'loop': 'boomerang', 'evolve': False, 'filters': True,
@@ -117,8 +132,15 @@ def _json(value) -> bytes:
 
 
 def composition_files() -> dict[str, bytes]:
-    """Each point's composition file, keyed by its file name, in gallery order."""
-    return {file_name(point): _json(composition_record(point)) for point in STARTING_POINTS}
+    """Each point's composition file, keyed by its file name, in gallery order: the reader's canonical bytes."""
+    files = {}
+    for point in STARTING_POINTS:
+        record = composition_record(point)
+        data = _json(record)
+        if data != composition_file_text(record).encode():
+            raise ValueError(f"starting point {point['slug']!r} is not in the canonical file form")
+        files[file_name(point)] = data
+    return files
 
 
 def gallery() -> dict:

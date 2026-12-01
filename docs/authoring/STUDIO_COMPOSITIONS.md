@@ -113,6 +113,30 @@ as it was:
 - a file over 64 KiB;
 - a newer format, such as `simvltanea.composition/2`. The message says that a newer Studio made it.
 
+## Check a file
+
+If a file will not open, or before you share one, check it from a terminal. No
+browser is needed:
+
+```bash
+independent-loop-compositor composition check night-window.simvltanea.json
+```
+
+The command reads the file exactly as **Open file** does. It prints
+`ok night-window.simvltanea.json` when the Studio would open it. Otherwise it
+prints one line with the reason the Studio would give, such as
+`night-window.simvltanea.json: This composition cannot be opened: the volume must be a whole number from 0 to 100.`
+Name several files to check them all. The command exits 0 when every file opens
+and 1 when any is refused.
+
+Add `--json` to see what a file means. It prints the composition as the Studio
+reads it, one line per file, with every field left out filled in with its
+default. Saving that composition from the Studio gives the canonical file.
+
+From Python, the same reader is `simvltanea.authoring.parse_composition_file`
+(text) or `read_composition_bytes` (a file's bytes). It returns the record or
+raises `CompositionFileError` with the Studio's message.
+
 ## Links from older versions
 
 Every link an earlier Studio wrote still opens as it did:
@@ -133,4 +157,5 @@ turns into a different roll.
 | --- | --- |
 | Record, link, file and saved list (pure helpers) | `src/simvltanea/browser/browser.studio.js` (`compositionFromSearch`, `compositionSearch`, `compositionFile`, `parseCompositionFile`, `createCompositionShelf`) |
 | Dialog markup | `src/simvltanea/browser/browser_studio.py` |
-| Tests | `src/simvltanea/browser/test_browser_studio_compositions.py` |
+| Python reader and `composition check` | `src/simvltanea/authoring/composition_file.py`, `src/independent_loop_compositor/composition.py` |
+| Tests | `src/simvltanea/browser/test_browser_studio_compositions.py`, `src/simvltanea/browser/test_browser_composition_parity.py`, `src/simvltanea/authoring/test_composition_file.py` |

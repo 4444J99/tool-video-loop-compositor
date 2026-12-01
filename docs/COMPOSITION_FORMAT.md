@@ -5,11 +5,37 @@ reads (see [Studio compositions](authoring/STUDIO_COMPOSITIONS.md)). This page i
 the format's definition: every field, its meaning and limits, the version rule,
 how a file is checked when it opens, and how every earlier shape still opens.
 
-The reader and writer are in
+The Studio's reader and writer are in
 [`browser.studio.js`](../src/simvltanea/browser/browser.studio.js)
 (`compositionVersion`, `normalizeComposition`, `compositionFile`,
 `parseCompositionFile`). The tests are
 [`test_browser_composition_format.py`](../src/simvltanea/browser/test_browser_composition_format.py).
+
+A second reader, in Python, is
+[`composition_file.py`](../src/simvltanea/authoring/composition_file.py)
+(`composition_version`, `normalize_composition`, `composition_file`,
+`parse_composition_file`, `read_composition_bytes`). It reads every version this
+page defines, applies the same checks and defaults in the same order, returns the
+same current record, writes the same canonical bytes and refuses the same files
+with the same messages. The release tooling and the starting-points generator use
+it. The parity test,
+[`test_browser_composition_parity.py`](../src/simvltanea/browser/test_browser_composition_parity.py),
+feeds one table of files to both readers and requires identical answers: every
+example on this page, every earlier shape below, each starting point and a set of
+malformed files covering every rule. A later version adds its reader to both.
+
+To check a file without a browser:
+
+```bash
+independent-loop-compositor composition check night-window.simvltanea.json
+# ok night-window.simvltanea.json
+independent-loop-compositor composition check --json night-window.simvltanea.json
+# the normalised record, as one line of JSON
+```
+
+The command reads each file as **Open file** does and prints `ok FILE`, or one
+line `FILE: This composition cannot be opened: …` with the reason below. It exits
+0 when every file opens, 1 when any is refused and 2 for a usage error.
 
 ## Version
 
@@ -72,6 +98,47 @@ field takes the default below.
 The loops in `mix` are numbers in the Studio's own pool: the twelve built-in loops,
 or the deployed library's clips in id order. A file names no media, paths,
 digests or tags.
+
+## Example
+
+A file the Studio wrote, with every field (`interaction` is left out at 0):
+
+```json
+{
+  "format": "simvltanea.composition/1",
+  "name": "Night window",
+  "seed": 4242,
+  "roll": 2,
+  "mix": "s5.3.11",
+  "builtin": true,
+  "seconds": 90,
+  "loop": "forward",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 2.5,
+    "curve": "smooth",
+    "tail": 0.3,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 35,
+  "muted_panels": [
+    1,
+    3
+  ]
+}
+```
+
+A file written by hand, which leaves out every optional field it does not
+change. It opens with the version 1 defaults:
+
+```json
+{"format": "simvltanea.composition/1", "seed": 9, "volume": 55, "interaction": 40}
+```
 
 ## Canonical bytes
 

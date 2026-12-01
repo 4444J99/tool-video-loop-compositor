@@ -260,14 +260,15 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in output.iterdir()), sorted(STUDIO_FILES))
         self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
-                                           'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
+                                           'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
                                            'lab_compiler.js', 'lab_layouts.js'})
         self.assertTrue(all(path.is_file() and not path.is_symlink() for path in output.iterdir()))
         runtime_bytes = (output / 'runtime.js').read_bytes()
         self.assertIn(b'SimvltaneaLive', runtime_bytes)
         self.assertNotEqual(runtime_bytes, (HERE / 'browser.runtime.js').read_bytes())
         self.assertEqual((output / 'compiler.js').read_bytes(), (HERE / 'browser.compiler.js').read_bytes())
-        self.assertEqual((output / 'studio.js').read_bytes(), STUDIO_JS.read_bytes())
+        # The export engine is prepended to the controller, so SimvltaneaExport exists when the studio starts.
+        self.assertEqual((output / 'studio.js').read_bytes(), (HERE / 'browser.export.js').read_bytes() + b'\n' + STUDIO_JS.read_bytes())
         self.assertEqual(json.loads((output / 'layouts.json').read_text()), layout_bundle_v2())
         html = (output / 'watch.html').read_text()
         self.assertEqual((output / 'watch.html').read_text(), INDEX_HTML)

@@ -8,6 +8,7 @@ The link carries everything, and so does a small file.
 ## Save, open and share
 
 Press **S**, or the bookmark icon in the top corner, to open **Compositions**.
+It also lists ten [starting points](STARTING_POINTS.md) that ship with the Studio.
 
 | Control | Effect |
 | --- | --- |

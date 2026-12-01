@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 from .composition import MAX_FRAMES, MAX_SEGMENTS, StateError, validate_state
 from .gravity_affinity import AffinityModel, build_affinity_model, round_half_up_div, weight_milli
 from .layout_presets import build_strips
+from .play_clock import apply_clocking
 from .play_config import CURSOR_SHAPES, PlayError, check_seed, config_digest, validate_config
 from .play_encode import (Schedule, base_state_for, check_base_state, count_plan_spans, encode_state, plan_span_parts,
                           estimate_events, estimate_render_segments)
@@ -530,6 +531,7 @@ def schedule_play(pool: list[dict[str, Any]], n: int, config: Mapping[str, Any] 
     else:
         base = base_state if base_state is not None else base_state_for(n)
     loop_ids = check_base_state(base, n)
+    base = apply_clocking(base, cfg["clocking"], seed)       # mode off: the base itself, unchanged
     limits = cfg["limits"]
     _budget(cfg, n, frames, fps, len(eligible))
     model = build_affinity_model(eligible, {k: v for k, v in cfg["relation"]["weights"].items()})

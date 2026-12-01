@@ -26,6 +26,8 @@ python -m independent_loop_compositor render --help
 
 New here? The [quick start](docs/authoring/QUICK_START.md) gets your own clips playing in about ten minutes on a Mac or Windows PC.
 
+To turn any folder of clips into a library the Studio plays, see the [manifest builder](docs/authoring/MANIFEST_BUILDER.md).
+
 On Windows or macOS, see [Windows and macOS](docs/authoring/WINDOWS_AND_MAC.md) for FFmpeg setup, PowerShell commands and what is macOS-only.
 
 ## Mac app

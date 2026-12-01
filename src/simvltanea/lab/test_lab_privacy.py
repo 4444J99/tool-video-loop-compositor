@@ -20,7 +20,8 @@ LAB = LAB_DIR.relative_to(REPO_ROOT).as_posix()
 DATASET_FOLDERS = ("data", "media", "still")
 # Spelled in pieces so this file does not match its own scan.
 PERSONAL_PATH_TOKENS = ("/" + "Volumes/", "/" + "Users/", "/" + "home/", "." + "photoslibrary")
-APP_FILES = {"engine.js", "framing.js", "index.html", "lab.css", "layout.js", "main.js", "params.js", "player.js",
+APP_FILES = {"engine.js", "framing.js", "index.html", "keymap.html", "lab.css", "layout.js", "main.js", "params.js",
+             "perform.js", "perform_view.js", "player.js",
              "presets.js", "speech.js", "store.js", "ui.js"}
 
 

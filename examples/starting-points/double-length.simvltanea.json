@@ -1,0 +1,24 @@
+{
+  "format": "simvltanea.composition/1",
+  "name": "One loop twice as long as the other",
+  "seed": 4,
+  "roll": 2,
+  "mix": "s1.16",
+  "builtin": false,
+  "seconds": 105,
+  "loop": "boomerang",
+  "evolve": false,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 70,
+  "muted_panels": []
+}

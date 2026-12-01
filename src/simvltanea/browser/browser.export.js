@@ -994,7 +994,9 @@
   const api = {FPS, SAMPLE_RATE, MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS, MIN_SIDE, MAX_SIDE, SIZES, ExportError,
     sizeFor, sizeChoices, exportRequest, exportOffsets, spanAt, sampleFrame, trackSegments, cellBoxes, presentedCells, placement, intersect, panFor,
     exportFileName, avcCodecs, writeWebM, opusHead, writeMP4, aacConfig, exportSupport, formatNote, ladder, renderSound, renderExport,
-    ExportFlashGuard, flashSummaryLine, cutTracks, fadeAlpha, safetyModule};
+    ExportFlashGuard, flashSummaryLine, cutTracks, fadeAlpha, safetyModule,
+    // Shared with browser.boomerang.js, which builds your own clips' boomerang loops with the same encoders.
+    videoConfig, videoSource, encodeSound};
   root.SimvltaneaExport = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

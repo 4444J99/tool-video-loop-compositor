@@ -372,7 +372,10 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         filters = self.snapshot(page)['filters']
         page.keyboard.press('e')
         self.assertEqual(self.snapshot(page)['filters'], not filters)
-        self.assertTrue(page.is_hidden('#loop-mode'))
+        # Loop direction is offered (this browser has WebCodecs), and your own clips start forward;
+        # test_browser_boomerang builds their boomerang loops.
+        self.assertTrue(page.is_visible('#loop-mode'))
+        self.assertEqual(self.snapshot(page)['loopMode'], 'forward')
         final = self.playing(page)
         self.assertTrue(set(final['sha']) <= expected_sha)
         self.assertEqual(self.snapshot(page)['source'], 'local')

@@ -77,7 +77,7 @@ from simvltanea.authoring import (
     session_to_json,
     validate_config,
 )
-from simvltanea.authoring import play_config, play_pool
+from simvltanea.authoring import play_clock, play_config, play_pool
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$")      # short plain tokens only
@@ -544,7 +544,13 @@ def config_from_args(args: argparse.Namespace, table: dict[str, Any]) -> dict[st
 def describe_text() -> str:
     lines = []
     for p in describe_parameters():
-        if "min" in p:
+        if p["type"] == "rational":
+            domain = f"rational {p['min']}..{p['max']}"
+        elif p["type"] == "rational_list":
+            domain = (f"list of rationals {p['item_min']}..{p['item_max']}"
+                      + (" (max not included)" if p.get("item_max_open") else "")
+                      + "".join(f" | {word}" for word in p.get("keywords", [])))
+        elif "min" in p:
             domain = f"number {p['min']}..{p['max']}" if p["type"] == "number" else f"integer {p['min']}..{p['max']}"
         elif "choices" in p:
             domain = " | ".join(p["choices"])
@@ -720,6 +726,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{replayed['eligible_pool'].get('count')} clips, now {len(ids)}), so the state is not a replay of it",
               file=sys.stderr)
     print(f"config: sha256={config_digest(cfg)} seed={json.dumps(cfg['seed'])}")
+    if cfg["clocking"]["mode"] != "off":                     # off prints nothing new: the output stays as it was
+        print(play_clock.clock_summary(state, cfg["clocking"]))
     print(f"state: n={args.n} frames={state['frames']} fps={state['fps']} "
           f"sources={len(state['sources'])} events={len(state['events'])} "
           f"render_segments={report['render_segments']} sha256={digest}")

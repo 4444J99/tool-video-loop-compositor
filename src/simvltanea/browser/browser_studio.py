@@ -11,7 +11,7 @@ builds. Files never leave the device. ``stage_studio(output)`` writes the flat, 
 
     index.html  shell.js  watch.html  iterations.html
     engineered-iterations.json  iterations.json
-    runtime.js  compiler.js  studio.js  layouts.json
+    runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
     workspace.html  lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
     lab_compiler.js  lab_layouts.js
 
@@ -34,6 +34,7 @@ from pathlib import Path
 
 from simvltanea.browser.layout_bundle import layout_bundle_v2
 from simvltanea.browser.browser_lab import LAB_FILES, lab_files
+from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
 
 HERE = Path(__file__).resolve().parent
 STUDIO_TITLE = 'SIMVLTANEA studio: loops on their own clocks'
@@ -41,7 +42,7 @@ STUDIO_TITLE = 'SIMVLTANEA studio: loops on their own clocks'
 WELCOME_LINE = 'Reusable software for independently clocked simultaneous audiovisual compositions.'
 STUDIO_FILES = ('shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
-                'studio.js', 'layouts.json', *LAB_FILES)
+                'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES)
 
 STYLE = '''
 :root{color-scheme:dark;--bg:#0a0a0b;--fg:rgba(255,255,255,.88);--dim:rgba(255,255,255,.55);
@@ -198,6 +199,11 @@ border:1px solid var(--edge);border-radius:8px;font:inherit;padding:7px}
 #cmp-saved li{display:flex;align-items:center;gap:4px}
 #cmp-saved .cmp-open{flex:1;width:auto;justify-content:flex-start;padding:0 12px;border-radius:10px;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cmp-start{list-style:none;margin:0;padding:0}
+.cmp-start-open{display:block;padding:8px 12px;border-radius:10px;color:var(--fg);text-decoration:none}
+.cmp-start-open:hover{background:rgba(255,255,255,.1);color:#fff}
+.cmp-start-name{display:block;font-weight:600}
+.cmp-start-about{display:block;font-size:13px;color:var(--dim)}
 #drop{position:fixed;inset:12px;border:1.5px dashed rgba(255,255,255,.6);border-radius:22px;display:none;
 align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-events:none}
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
@@ -385,6 +391,10 @@ aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['ex
 <button id="cmp-open-file" class="cmp-wide" type="button">Open file</button>
 <input id="cmp-file" class="visually-hidden" type="file" tabindex="-1" aria-hidden="true" accept=".json,application/json"></div>
 <p id="cmp-status" role="status" aria-live="polite"></p>
+<h3 id="cmp-start-title">Starting points</h3>
+<p>Ten compositions of the public library, each a different relationship between its loops.</p>
+<p id="cmp-start-note" role="status" aria-live="polite" hidden></p>
+<ul id="cmp-start" aria-labelledby="cmp-start-title"></ul>
 <h3 id="cmp-saved-title">Saved in this browser</h3>
 <ul id="cmp-saved" aria-labelledby="cmp-saved-title"></ul>
 <p id="cmp-empty">Nothing saved yet.</p>
@@ -436,6 +446,7 @@ def studio_files() -> dict[str, bytes]:
         # The export engine (globalThis.SimvltaneaExport) runs first, so the studio controller finds it.
         'studio.js': (HERE / 'browser.export.js').read_bytes() + b'\n' + (HERE / 'browser.studio.js').read_bytes(),
         'layouts.json': layouts.encode(),
+        'starting-points.json': starting_points_gallery(),
         **lab_files(),
     }
 

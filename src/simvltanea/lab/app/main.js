@@ -2,6 +2,7 @@ import { Store } from './store.js';
 import { Player } from './player.js';
 import { initUI } from './ui.js';
 import { decodeShare, defaultConfig } from './params.js';
+import { initPerform } from './perform_view.js';
 
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);
@@ -11,6 +12,8 @@ if (!base.endsWith('/')) base += '/';
 const store = new Store(decodeShare(location.hash) || defaultConfig());
 const player = new Player({ stage: $('stage'), store, revealRoot: $('reveal-root'), base });
 const ui = initUI({ store, player, rack: $('rack'), modulesEl: $('rack-modules'), toast: $('toast') });
+// Performance mode (P): full screen, no chrome, keyboard and MIDI. Its keys are captured before the ones below.
+const perform = initPerform({ store, player, start: () => ui.start(), presetSelect: $('preset-select') });
 
 const msg = $('message');
 const fail = (err) => { msg.hidden = false; msg.textContent = `Could not load the clips: ${err.message}`; console.warn('lab:', err.message); };
@@ -60,5 +63,6 @@ window.__lab = {
   engine: dbg.engine, scheduled: dbg.scheduled, layoutRects: dbg.layoutRects, audio: dbg.audio, seed: dbg.seed,
   axis: dbg.axis, zoomInfo: dbg.zoomInfo, reveal: dbg.reveal, paused: dbg.paused, pool: dbg.pool, reduced: dbg.reduced,
   records: dbg.records, audioStarted: dbg.audioStarted, framing: dbg.framing,
+  rates: dbg.rates, ratios: dbg.ratios, blackout: dbg.blackout, master: dbg.master, perform,
   store, player,
 };

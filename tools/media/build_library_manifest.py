@@ -41,7 +41,7 @@ from tools import paths as _paths  # noqa: F401  (bootstraps src/ for the standa
 from tools.media import build_public_demo as demo
 from tools.media.build_boomerangs import BuildError, audio_facts
 from tools.publishing.stage_library_site import (
-    MAX_CLIP_BYTES, MAX_SECONDS, MIN_SECONDS, SCHEMA, THUMBS, LibrarySiteError, check_library,
+    MAX_CLIP_BYTES, MAX_SECONDS, MAX_THUMB_BYTES, MIN_SECONDS, SCHEMA, THUMBS, LibrarySiteError, check_library,
 )
 
 CACHE_SCHEMA = "simvltanea.library-cache/1"
@@ -187,7 +187,7 @@ def make_thumbnail(proxy: Path, destination: Path, duration: float, width: int, 
             "-fflags", "+bitexact", "-flags:v", "+bitexact", "-f", "image2", str(destination)])
     data = destination.read_bytes() if destination.is_file() else b""
     header = data[:data.find(b"\xff\xda")] if b"\xff\xda" in data else data
-    if not data.startswith(b"\xff\xd8\xff") or b"Exif" in header:
+    if not thumbnail_ok(data) or b"Exif" in header:
         raise ClipFailure("thumbnail_failed")
 
 
@@ -223,13 +223,18 @@ def build_clip(source: Path, work: Path, audio: str) -> tuple[dict, Path, Path]:
     return entry, proxy, thumb
 
 
+def thumbnail_ok(data: bytes) -> bool:
+    """A whole JPEG (start and end markers) small enough to publish."""
+    return 4 <= len(data) <= MAX_THUMB_BYTES and data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9")
+
+
 def outputs_intact(out: Path, entry: dict) -> bool:
     """A cached entry is reused only while its proxy and thumbnail are still on disk, unchanged."""
     clip, thumb = out / entry.get("file", "-"), out / entry.get("thumbnail", "-")
     try:
         return (clip.is_file() and not clip.is_symlink() and clip.stat().st_size == entry.get("bytes")
                 and sha256_file(clip)[:demo.ID_LENGTH] == entry.get("id")
-                and thumb.is_file() and not thumb.is_symlink())
+                and thumb.is_file() and not thumb.is_symlink() and thumbnail_ok(thumb.read_bytes()))
     except OSError:
         return False
 
@@ -254,10 +259,17 @@ def check_paths(source: Path, out: Path, cache_path: Path) -> None:
             folder = out / name
             if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
                 raise UsageError(f"--out {name}/ must be a real directory, not a link or a file")
-            # Without a manifest (an interrupted or emptied build) only builder-named files may be there.
-            if "manifest.json" not in names and folder.is_dir() and any(
+            # Only files this command names may be there, with or without a manifest.
+            if folder.is_dir() and any(
                     not builder_named(entry, suffix) for entry in folder.iterdir()):
-                raise UsageError(f"--out holds no manifest.json and {name}/ holds files this command did not write")
+                raise UsageError(f"--out {name}/ holds files this command did not write")
+        if "manifest.json" in names:
+            try:
+                schema = json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("schema")
+            except (OSError, ValueError, AttributeError):
+                schema = None
+            if (out / "manifest.json").is_symlink() or schema != SCHEMA:
+                raise UsageError(f"--out manifest.json is not a {SCHEMA} library manifest")
     if cache_path.resolve().parent == resolved_out or resolved_out in cache_path.resolve().parents:
         raise UsageError("--cache must lie outside --out (the library holds only what the Studio reads)")
     if is_video(cache_path) or cache_path.is_symlink() or (cache_path.exists() and not is_cache(cache_path)):

@@ -295,6 +295,31 @@ class BuildLibraryManifestTests(unittest.TestCase):
         self.assertEqual((report['encoded'], report['reused']), (1, 0))
         self.assertEqual((self.out / clip['file']).read_bytes(), good)
 
+    def test_a_damaged_thumbnail_is_rebuilt(self):
+        self.add('sound.mp4')
+        self.build()
+        [clip] = self.manifest()['clips']
+        good = (self.out / clip['thumbnail']).read_bytes()
+        (self.out / clip['thumbnail']).write_bytes(good[:len(good) // 2])
+        report = self.build()
+        self.assertEqual((report['encoded'], report['reused']), (1, 0))
+        self.assertEqual((self.out / clip['thumbnail']).read_bytes(), good)
+
+    def test_a_foreign_manifest_or_asset_is_refused_before_anything_changes(self):
+        self.add('sound.mp4')
+        self.out.mkdir()
+        (self.out / 'manifest.json').write_text('{"mine": true}', encoding='utf-8')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(builder.main([str(self.source), '--out', str(self.out)]), 2)
+        self.build(out=self.temp / 'real', extra=['--cache', self.temp / 'real.json'])
+        shutil.rmtree(self.out)
+        shutil.copytree(self.temp / 'real', self.out)
+        (self.out / 'clips' / 'original.mp4').write_bytes(b'mine')
+        before = tree_bytes(self.out)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(builder.main([str(self.source), '--out', str(self.out)]), 2)
+        self.assertEqual(tree_bytes(self.out), before)
+
     def test_a_cache_path_never_overwrites_a_clip_or_a_foreign_file(self):
         clip = self.add('sound.mp4')
         before = clip.read_bytes()

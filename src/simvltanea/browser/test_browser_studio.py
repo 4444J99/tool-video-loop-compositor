@@ -1561,6 +1561,7 @@ class StudioBrowserTests(unittest.TestCase):
                 self.assertLessEqual(geometry['bar'][2], width)
                 self.assertLessEqual(geometry['bar'][3], height)
                 self.assertLessEqual(geometry['corner'][2], width)
+                self.assertGreaterEqual(geometry['corner'][0], 0)
                 self.assertLessEqual(geometry['scroll'], [width, height])
                 self.assertTrue(all(geometry['labels']), geometry['labels'])
                 self.assertTrue(all(w >= 40 and h >= 40 for w, h in geometry['sizes']), geometry['sizes'])

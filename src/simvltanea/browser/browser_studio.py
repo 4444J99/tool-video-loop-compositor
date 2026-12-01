@@ -199,6 +199,18 @@ border:1px solid var(--edge);border-radius:8px;font:inherit;padding:7px}
 #cmp-saved li{display:flex;align-items:center;gap:4px}
 #cmp-saved .cmp-open{flex:1;width:auto;justify-content:flex-start;padding:0 12px;border-radius:10px;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#library{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
+border-radius:18px;padding:18px;width:min(92vw,34rem);max-height:82vh;overflow:auto;
+box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#library::backdrop{background:rgba(0,0,0,.35)}
+#library header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#library h2{font-size:18px;margin:0}
+#library p{font-size:13px;color:var(--dim);margin:4px 0 10px}
+#lib-clips{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
+#lib-clips li{min-width:0;font-size:12px;color:var(--dim)}
+#lib-clips img,#lib-clips .lib-blank{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:6px;background:#222}
+#lib-clips li[data-playing=true] img,#lib-clips li[data-playing=true] .lib-blank{outline:2px solid #fff;outline-offset:1px}
+#lib-clips .lib-name{display:block;margin-top:4px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cmp-start{list-style:none;margin:0;padding:0}
 .cmp-start-open{display:block;padding:8px 12px;border-radius:10px;color:var(--fg);text-decoration:none}
 .cmp-start-open:hover{background:rgba(255,255,255,.1);color:#fff}
@@ -209,6 +221,9 @@ align-items:center;justify-content:center;background:rgba(0,0,0,.35);pointer-eve
 #drop svg{width:56px;height:56px;fill:none;stroke:#fff;stroke-width:1.2;stroke-linecap:round}
 .dragging #drop{display:flex}
 @media (max-width:480px){button{width:40px;height:40px}#bar{padding:4px;gap:0}.sep{margin:0 2px}
+#corner{gap:0;padding:4px;right:calc(8px + env(safe-area-inset-right));max-width:calc(100vw - 16px);
+overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}#corner::-webkit-scrollbar{display:none}
+.lab-link{padding:10px 4px;font-size:11px}
 #families button[aria-checked=false]{display:none}
 #sound:hover #volume,#sound:hover #panel-volume{width:0;opacity:0;margin:0}
 #sound:focus-within #volume,#sound:focus-within #panel-volume{width:72px;opacity:1;margin:0 6px 0 0}}
@@ -252,6 +267,8 @@ ICONS = {
     'fullscreen': _icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
     'export': _icon('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19.5h14"/>'),
     'drop': _icon('<path d="M12 5v14M5 12h14"/>'),
+    'library': _icon('<path d="M3.5 7a1 1 0 0 1 1-1h4.3l2 2h8.7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/>'
+                     '<path d="M10.5 11.5v4.5l3.8-2.25z"/>'),
     'compositions': _icon('<path d="M6.5 3.5h11a.5.5 0 0 1 .5.5v16.5l-6-4-6 4V4a.5.5 0 0 1 .5-.5z"/>'),
 }
 
@@ -329,6 +346,8 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 <button id="filter-tune" type="button" aria-label="Filter settings" aria-haspopup="dialog"
 aria-controls="filter-settings" aria-expanded="false" title="Filter settings" aria-keyshortcuts="T">☷</button>
 <button id="loop-mode" type="button" aria-label="Play forward loops" title="Boomerang loops" aria-keyshortcuts="B" hidden>↔</button>
+<button id="library-open" type="button" aria-label="Your library" aria-haspopup="dialog"
+aria-controls="library" aria-expanded="false" title="Play a folder of your own clips" aria-keyshortcuts="O">''' + ICONS['library'] + '''</button>
 <button id="compositions-open" type="button" aria-label="Compositions" aria-haspopup="dialog"
 aria-controls="compositions" aria-expanded="false" title="Save, open or share" aria-keyshortcuts="S">''' + ICONS['compositions'] + '''</button>
 <button id="export" type="button" aria-label="Export video" aria-haspopup="dialog" aria-controls="export-settings"
@@ -398,6 +417,21 @@ aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['ex
 <h3 id="cmp-saved-title">Saved in this browser</h3>
 <ul id="cmp-saved" aria-labelledby="cmp-saved-title"></ul>
 <p id="cmp-empty">Nothing saved yet.</p>
+</dialog>
+<dialog id="library" aria-labelledby="library-title">
+<header><h2 id="library-title">Your library</h2><button id="lib-close" type="button" aria-label="Close your library">×</button></header>
+<p>Play a folder of your own clips. They are read here, in this browser, and never uploaded.</p>
+<div class="cmp-row"><button id="lib-folder" class="cmp-wide" type="button">Choose folder</button>
+<button id="lib-files" class="cmp-wide" type="button">Choose files</button></div>
+<input id="lib-folder-input" class="visually-hidden" type="file" multiple webkitdirectory tabindex="-1" aria-hidden="true">
+<input id="lib-files-input" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
+accept="video/*,.mov,.mp4,.m4v,.webm,.mkv">
+<div id="lib-remembered" hidden><p id="lib-remembered-text"></p>
+<div class="cmp-row"><button id="lib-reopen" class="cmp-wide" type="button">Reopen</button>
+<button id="lib-forget" class="cmp-wide" type="button">Forget</button></div></div>
+<p id="lib-memory"></p>
+<p id="lib-status" role="status" aria-live="polite"></p>
+<ul id="lib-clips" aria-label="Clips in your library"></ul>
 </dialog>
 <div id="about" role="dialog" aria-label="About" tabindex="-1" hidden>
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.

@@ -2250,7 +2250,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.loopMode.title = loopMode === 'boomerang' ? 'Boomerang loops' : 'Forward loops';
     ui.loopMode.textContent = loopMode === 'boomerang' ? '↔' : '→';
   }
-  ui.activity.addEventListener('click', () => { evolving = !evolving; renderActivity(); });
+  // Holding is part of the session: the address keeps it, so a shared or reopened link holds too.
+  ui.activity.addEventListener('click', () => {
+    evolving = !evolving;
+    const params = new URLSearchParams(root.location.search);
+    if (evolving) params.delete('evolve'); else params.set('evolve', '0');
+    history.replaceState(null, '', `${root.location.pathname}?${params}`);
+    renderActivity();
+  });
   ui.effects.addEventListener('click', () => {
     if (!filtersAvailable()) return;
     filtersEnabled = !filtersEnabled;

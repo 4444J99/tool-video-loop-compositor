@@ -1304,7 +1304,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     filterTune: $('#filter-tune'), filterDialog: $('#filter-settings'),
     shuffle: $('#shuffle'), fewer: $('#fewer'), more: $('#more'), panels: $('#panel-count'),
     families: $('#families'), speaker: $('#speaker'), volume: $('#volume'), panelVolume: $('#panel-volume'), add: $('#add'), files: $('#files'),
-    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), exportButton: $('#export'),
+    fullscreen: $('#fullscreen'), help: $('#help'), about: $('#about'), toast: $('#toast'), announcer: $('#announcer'), exportButton: $('#export'),
     welcome: $('#welcome'), welcomePlay: $('#welcome-play'), welcomeOwn: $('#welcome-own'), welcomeClose: $('#welcome-close'),
     compositions: $('#compositions-open'), compositionDialog: $('#compositions'),
     library: $('#library-open'), libraryDialog: $('#library'),
@@ -1334,7 +1334,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let filtersEnabled = !calm && new URLSearchParams(search).get('fx') !== '0';
   let filtersBeforeCalm = new URLSearchParams(search).get('fx') !== '0';
   let effectSettings = effectSettingsFromSearch(search);
-  const IDLE_MS = 3000, TOAST_MS = 4200;
+  const IDLE_MS = 3000, TOAST_MS = 4200, ANNOUNCE_MS = 120;
   const fadeMs = () => (calm ? 0 : 220);
   const compiler = () => root.SimvltaneaCompiler;
   const runtime = () => root.compositionRuntime;
@@ -1413,9 +1413,23 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let toastTimer = null;
   function toast(text) {
     clearTimeout(toastTimer);
+    // The toast is itself a polite status: a change it reports is not spoken a second time.
+    clearTimeout(announceTimer); announceTimer = null;
+    if (ui.announcer) ui.announcer.textContent = '';
     ui.toast.textContent = text;
     ui.toast.classList.add('on');
     toastTimer = setTimeout(() => ui.toast.classList.remove('on'), TOAST_MS);
+  }
+
+  /* A change the visitor makes that shows no toast (play, pause, shuffle, panels, layout, hold, filters, sound,
+   * loop direction, a panel's clip) is said politely through a visually hidden status. The region is emptied
+   * first, so the same words said twice are heard twice; a toast in the same moment speaks instead. */
+  let announceTimer = null;
+  function announce(text) {
+    if (!ui.announcer) return;
+    clearTimeout(announceTimer);
+    ui.announcer.textContent = '';
+    announceTimer = setTimeout(() => { announceTimer = null; ui.announcer.textContent = text; }, ANNOUNCE_MS);
   }
 
   let idleTimer = null;
@@ -1564,11 +1578,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return true;
   }
   function toggleSound() {
-    if (unlock()) return;
+    if (unlock()) { announce('Sound on.'); return; }
     sound.muted = !sound.muted;
     renderSound();
     applyVolume();
     if (recordMode === 'canvas') fallbackAudio();
+    announce(sound.muted ? 'Sound off.' : 'Sound on.');
   }
   ui.speaker.addEventListener('click', toggleSound);
   ui.volume.addEventListener('input', () => {
@@ -2182,6 +2197,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, selection.family)) :
       selection.loops.slice(0, count), retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
     edited();
+    announce(`${plural(count, 'panel')}.`);
   }
 
   function setFamily(family) {
@@ -2189,7 +2205,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const counts = layout.families[family].counts.filter(count => count <= available());
     if (!counts.length) { toast(`${familyLabel(family)} needs ${layout.families[family].counts[0]} loops.`); return; }
     const count = nearestCount(counts, selection.loops.length);
-    if (count !== selection.loops.length) toast(`${familyLabel(family, layout.own && layout.own.name)}: ${count} panels.`);
+    const label = familyLabel(family, layout.own && layout.own.name);
+    if (count !== selection.loops.length) toast(`${label}: ${count} panels.`);
+    else announce(`Layout: ${label}.`);
     selection = {...selection, family, loops: count <= selection.loops.length ? selection.loops.slice(0, count) :
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, family)),
       retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
@@ -2205,6 +2223,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     rememberPanelClip(index, selection.loops[index]);
     selection = replaceSelectionItem(selection, index, fresh);
     edited();
+    announce(`Panel ${index + 1}: new clip.`);
   }
 
   /* Per-panel clip history: each slot remembers the clips it showed, so the keyboard can step a panel
@@ -2241,6 +2260,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     (direction < 0 ? entry.forward : entry.back).push(current);
     selection = replaceSelectionItem(selection, index, clip);
     edited();
+    announce(`Panel ${index + 1}: ${direction < 0 ? 'earlier' : 'next'} clip.`);
   }
 
   // ---- Preview: the built-in pictures drawn live until their recordings are ready ----
@@ -3322,6 +3342,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const query = params.toString();
     history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
     renderActivity();
+    announce(evolving ? 'Changes allowed: the field evolves.' : 'Changes held.');
   });
   ui.effects.addEventListener('click', () => {
     if (!filtersAvailable()) return;
@@ -3330,6 +3351,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('fx', filtersEnabled ? '1' : '0');
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity();
+    announce(filtersEnabled ? 'Filters on.' : 'Filters off.');
   });
   const filterControls = [
     ['attackSeconds', 'fx-attack', 1, ' s'], ['tail', 'fx-tail', 100, '%'],
@@ -3397,6 +3419,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const params = new URLSearchParams(root.location.search); params.set('loop', loopMode);
     history.replaceState(null, '', `${root.location.pathname}?${params}`);
     renderActivity(); launch({shareMix: true, repair: {attempts: LOOP_MODE_REPAIR_ATTEMPTS}});
+    announce(loopMode === 'boomerang' ? 'Boomerang loops.' : 'Forward loops.');
   });
 
   // ---- Controls -------------------------------------------------------------------
@@ -3445,7 +3468,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const next = buttons[(at + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length];
     setFamily(next.dataset.family); next.focus();
   });
-  ui.shuffle.addEventListener('click', () => roll());
+  // A shuffle the visitor asks for says what it rolled; a refused one has already said why in a toast.
+  function shuffle() {
+    const before = selection;
+    roll();
+    if (selection && selection !== before) {
+      announce(`Shuffled: ${plural(selection.loops.length, 'panel')}, ${familyLabel(selection.family, layout.own && layout.own.name)} layout.`);
+    }
+  }
+  ui.shuffle.addEventListener('click', shuffle);
   ui.fewer.addEventListener('click', () => selection && setCount(selection.loops.length - 1));
   ui.more.addEventListener('click', () => selection && setCount(selection.loops.length + 1));
   ui.fullscreen.hidden = !document.fullscreenEnabled;
@@ -3460,6 +3491,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
 
   function togglePlay() {
+    togglePlayState();
+    announce(!paused && !hold ? 'Playing.' : 'Paused.');
+  }
+  function togglePlayState() {
     const r = runtime();
     if (hold) { hold = false; paused = false; studio.classList.remove('held'); unlock(); launch({fade: false}); sync(); return; }
     if (!r || !r.ready) {
@@ -3499,7 +3534,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'keydown' && (event.key === 'm' || event.key === 'M')) return;  // M itself turns sound on
     if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
       event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O')) return;  // help, panel mute, compositions and your library stay silent
-    unlock();
+    if (unlock()) announce('Sound on.');
     if ((event.type === 'pointerdown' || event.type === 'pointerup') && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
     if (event.type === 'keydown' && event.code === 'Space' && !hold &&
@@ -3803,7 +3838,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The help overlay lists these, in this order; each entry is [keys shown, what they do, keys handled, action].
   const KEYS = [
     ['Space', 'Play or pause'],
-    ['R', 'Shuffle', ['r'], () => roll()],
+    ['R', 'Shuffle', ['r'], shuffle],
     ['↑ ↓ ← → or + −', 'More or fewer panels'],
     ['L', 'Next layout (strips, authored)', ['l'], () => cycleFamily()],
     ['B', 'Boomerang or forward loops, when offered', ['b'], press(ui.loopMode)],

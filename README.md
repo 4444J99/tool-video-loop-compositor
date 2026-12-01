@@ -165,6 +165,9 @@ python3 -m unittest discover -s tests
 # Only the end-to-end Studio journey (build, serve, drive in headless Chromium; 240 s budget)
 python3 -m unittest tests.test_studio_e2e -v
 
+# Only the Studio accessibility audit (names, focus order, contrast, announcements; headless Chromium)
+python3 -m tools.verification.verify_studio_accessibility
+
 # Or run with pytest
 pytest
 

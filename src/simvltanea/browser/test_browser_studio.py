@@ -378,6 +378,16 @@ class StageStudioTests(unittest.TestCase):
         # The card precedes the central play button, so it is reached first and hides it while shown.
         self.assertLess(html.index('<section id="welcome"'), html.index('<button id="start"'))
 
+    def test_markup_reads_in_screen_order_and_speaks_politely(self):
+        html = studio_files()['watch.html'].decode()
+        # Focus follows the screen: the first-visit column, the page toolbar at the top, then the control bar.
+        self.assertLess(html.index('<div id="first-screen">'), html.index('<div id="corner"'))
+        self.assertLess(html.index('<div id="corner"'), html.index('<div id="bar"'))
+        # Changes without a toast are said by an unseen polite status; the bare panel number is not spoken.
+        self.assertEqual(html.count('<div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>'), 1)
+        self.assertIn('<output id="panel-count" aria-live="off"></output>', html)
+        self.assertNotIn('assertive', html)
+
     def test_module_entry_stages_the_studio(self):
         src = Path(__file__).resolve().parents[2]
         env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(src), str(src.parent)]))

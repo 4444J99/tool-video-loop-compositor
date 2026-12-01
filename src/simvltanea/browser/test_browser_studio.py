@@ -261,7 +261,8 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
-                                           'lab_compiler.js', 'lab_layouts.js'})
+                                           'lab_compiler.js', 'lab_layouts.js', 'manifest.webmanifest',
+                                           'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'offline.js', 'sw.js'})
         self.assertTrue(all(path.is_file() and not path.is_symlink() for path in output.iterdir()))
         runtime_bytes = (output / 'runtime.js').read_bytes()
         self.assertIn(b'SimvltaneaLive', runtime_bytes)
@@ -353,6 +354,9 @@ class StageStudioTests(unittest.TestCase):
         for name in ('index.html', 'iterations.html', 'engineered-iterations.json'):
             lab_https_urls[name] = iteration_urls
         for path in output.iterdir():
+            if path.suffix == '.png':
+                # The icons are drawn in code; they carry only IHDR, IDAT and IEND (test_browser_offline).
+                continue
             text = path.read_text(encoding='utf-8')
             with self.subTest(file=path.name):
                 self.assertEqual(private_path_fragments(text), [])

@@ -241,10 +241,10 @@ border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px);backdrop-filter:
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
-# Same-origin scripts, layouts.json and the optional library/ only; every loop plays from a blob: URL
+# Same-origin scripts, layouts.json, the icons and the optional library/ only; every loop plays from a blob: URL
 # made on this device.
 CONTENT_SECURITY_POLICY = ("default-src 'none'; script-src 'self'; connect-src 'self'; media-src blob:; "
-                           f"img-src blob:; style-src 'sha256-{STYLE_HASH}'; manifest-src 'self'; base-uri 'none'; form-action 'none'")
+                           f"img-src blob: 'self'; style-src 'sha256-{STYLE_HASH}'; manifest-src 'self'; base-uri 'none'; form-action 'none'")
 
 
 def _icon(body: str) -> str:

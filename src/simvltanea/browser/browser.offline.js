@@ -44,7 +44,9 @@ async function precache() {
 }
 
 self.addEventListener('install', event => {
-  event.waitUntil(precache().then(() => self.skipWaiting()));
+  // A failed install leaves no partial cache under this build's name.
+  event.waitUntil(precache().catch(async error => { await caches.delete(BUILD.cache); throw error; })
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {

@@ -77,7 +77,7 @@ def _shell_html(default_view: str) -> str:
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         'connect-src \'self\'; script-src \'self\'; style-src \'unsafe-inline\'; '
-        'frame-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'none\'">'
+        'frame-src \'self\'; img-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'none\'">'
         f'<meta name="theme-color" content="{THEME_COLOR}">{OFFLINE_HEAD_TAGS}'
         f'<title>{title}</title><style>{STYLE}</style>'
         '<script src="shell.js" defer></script></head>'

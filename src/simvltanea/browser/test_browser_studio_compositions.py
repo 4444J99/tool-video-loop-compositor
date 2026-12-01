@@ -111,7 +111,8 @@ process.stdout.write(JSON.stringify({file, other: S.compositionFile(b), again: S
         self.assertEqual(out['file'], expected)
         self.assertEqual(out['other'], expected, 'key order in the input must not change the bytes')
         self.assertEqual(out['again'], expected)
-        self.assertEqual(out['parsed'], record)
+        # In memory a record always carries the interaction (0, off, here); the file leaves it out at 0.
+        self.assertEqual(out['parsed'], {**record, 'interaction': 0})
         self.assertEqual(out['link'], 'seed=4242&rv=2&mix=s5.3.11&gen=1&seconds=90&loop=forward&evolve=0&'
                                       'fx_attack=2.5&fx_curve=smooth&fx_tail=0.3&vol=35&mute=1.3&name=Night+window')
         self.assertEqual(out['viaLink'], expected, 'the link and the file carry the same record')

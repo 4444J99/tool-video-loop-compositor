@@ -314,6 +314,25 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/STUDIO_COMPOSITIONS.md",),
         ),
         Ask(
+            key="panels-listen",
+            title="Panels that listen to each other: ducking and equal-power crossfades",
+            sources=("#219",),
+            asked="The loudness envelopes shape the mix: optional ducking so one panel yields when another "
+                  "peaks, equal-power crossfades at clip changes, and a per-composition interaction strength "
+                  "(off by default), deterministic and saved with the composition.",
+            status="proven-owner-check",
+            proofs=(
+                "src/simvltanea/browser/test_browser_mix.py::DuckingTests",
+                "src/simvltanea/browser/test_browser_mix.py::CrossfadeTests",
+                "src/simvltanea/browser/test_browser_mix.py::ExportDuckingTests",
+                "src/simvltanea/browser/test_browser_mix.py::CompositionInteractionTests",
+                "src/simvltanea/browser/test_browser_mix.py::StudioDuckingBrowserTests",
+            ),
+            guides=("docs/architecture/AUDIO_ARCHITECTURE.md", "docs/authoring/STUDIO_COMPOSITIONS.md"),
+            owner="Listen, and choose the strength. The checks read gains on synthetic tones in a muted headless "
+                  "Chromium; how strongly real footage should interact is the owner's ear.",
+        ),
+        Ask(
             key="viewer-safety",
             title="Viewer safety: flash limits and a calm mode",
             sources=("#198",),

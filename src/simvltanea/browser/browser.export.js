@@ -456,6 +456,15 @@
       if (!(mix.gains[index] > 0)) return;
       const gain = context.createGain(), pan = context.createStereoPanner();
       gain.gain.value = mix.gains[index];
+      // Ducking (browser.mix.js duckingTrack): gain points at mix.automationHz from the piece's start,
+      // joined by straight ramps, scaled by the panel's level. Scheduled once, so every render is the same.
+      const points = mix.automation && mix.automation[index];
+      if (points && points.length && mix.automationHz > 0) {
+        gain.gain.setValueAtTime(mix.gains[index] * points[0], shift);
+        for (let k = 1; k < points.length; k++) {
+          gain.gain.linearRampToValueAtTime(mix.gains[index] * points[k], shift + k / mix.automationHz);
+        }
+      }
       pan.pan.value = panFor(cellOf.get(track.id), request.orientation);
       gain.connect(pan); pan.connect(panels());
       const branch = ladder(context, gain);
@@ -510,7 +519,9 @@
   /* Render `plan` at request.width x request.height for request.seconds. `sources` maps each plan
    * source id to {blob} (a video loop) or {draw, period, voice, preroll} (a built-in drawing, its voice
    * and the longest time one of its voice events sounds).
-   * `mix` is {gains: one level per panel (0 for a muted panel), volume}. onProgress receives {phase, done, total}.
+   * `mix` is {gains: one level per panel (0 for a muted panel), volume}, and, when the panels listen to each
+   * other, {automation: one array of gain factors per panel, automationHz: their rate}. onProgress receives
+   * {phase, done, total}.
    * Resolves {blob, name}; rejects ExportError (or an AbortError when `signal` aborts). */
   async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null}) {
     const support = await exportSupport(request.width, request.height);

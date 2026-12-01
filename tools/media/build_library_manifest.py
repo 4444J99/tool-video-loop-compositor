@@ -73,7 +73,10 @@ def scan(source: Path, recursive: bool, skip: tuple[Path, ...] = ()) -> list[Pat
     """Video files under ``source`` (hidden entries and ``skip`` trees ignored), sorted by relative path."""
     found = []
     if recursive:
-        for folder, directories, files in os.walk(source):
+        def unreadable(error: OSError) -> None:
+            raise error  # a subfolder that cannot be read must not look like deleted clips
+
+        for folder, directories, files in os.walk(source, onerror=unreadable):
             here = Path(folder)
             directories[:] = sorted(name for name in directories if not name.startswith(".")
                                     and not any(_same(here / name, other) for other in skip))
@@ -257,6 +260,16 @@ def check_paths(source: Path, out: Path, cache_path: Path) -> None:
                 raise UsageError(f"--out holds no manifest.json and {name}/ holds files this command did not write")
     if cache_path.resolve().parent == resolved_out or resolved_out in cache_path.resolve().parents:
         raise UsageError("--cache must lie outside --out (the library holds only what the Studio reads)")
+    if is_video(cache_path) or cache_path.is_symlink() or (cache_path.exists() and not is_cache(cache_path)):
+        raise UsageError("--cache must be a new file or a cache this command wrote; it is never a clip")
+
+
+def is_cache(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("schema") == CACHE_SCHEMA
 
 
 def builder_named(entry: Path, suffix: str) -> bool:
@@ -326,8 +339,12 @@ def build(source: Path, out: Path, *, cache_path: Path | None = None, recursive:
                 failed_files += [relative for relative, _ in by_source[digest]]
                 continue
             final = out / entry["file"]
-            if final.exists() and sha256_file(final) != sha256_file(proxy):
-                raise LibrarySiteError("content id collision with different bytes")
+            # A file whose bytes still hash to the id but differ is a real collision; one that no longer
+            # hashes to its id is a damaged earlier output, and the fresh proxy replaces it.
+            if final.exists():
+                existing = sha256_file(final)
+                if existing[:demo.ID_LENGTH] == entry["id"] and existing != sha256_file(proxy):
+                    raise LibrarySiteError("content id collision with different bytes")
             os.replace(proxy, final)
             os.replace(thumb, out / entry["thumbnail"])
             cache["sources"][digest] = {"clip": entry}

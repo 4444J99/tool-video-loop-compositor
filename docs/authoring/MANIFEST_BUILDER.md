@@ -90,7 +90,7 @@ may produce other proxy bytes and so other ids.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--out` | required | Library directory to create or update |
-| `--cache` | `<out>.cache.json` | Cache file; it must lie outside `--out` |
+| `--cache` | `<out>.cache.json` | Cache file outside `--out`; a new file or a cache this command wrote, never a clip |
 | `--recursive` | off | Also scan subfolders; hidden files and folders are skipped |
 | `--audio` | `keep` | `keep` for AAC mono proxies, `mute` for silent ones |
 | `--dry-run` | off | Hash and compare with the cache only; write nothing |
@@ -100,7 +100,9 @@ The extensions read are `.mov`, `.mp4`, `.m4v`, `.mkv`, `.webm`, `.avi`, `.3gp`,
 because the scan skips it. It must not be the source folder or contain it. An
 existing `--out` must be empty or a library this command wrote. Any other entry,
 a linked `clips/` or `thumbs/`, or a file this command did not name is refused, so
-a wrong path is never written into. A build that ends with no playable clips
+a wrong path is never written into. A source subfolder that cannot be read stops the run before
+the library changes, so its clips are never mistaken for deleted ones. A damaged
+proxy is encoded again. A build that ends with no playable clips
 leaves an empty `--out`, which the next run accepts.
 
 The report is JSON on standard output. It holds counts (`scanned`, `hashed`,

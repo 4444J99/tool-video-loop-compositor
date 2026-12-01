@@ -285,6 +285,49 @@ class BuildLibraryManifestTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(builder.main([str(self.source), '--out', str(self.out)]), 2)
 
+    def test_a_damaged_proxy_is_rebuilt(self):
+        self.add('sound.mp4')
+        self.build()
+        [clip] = self.manifest()['clips']
+        good = (self.out / clip['file']).read_bytes()
+        (self.out / clip['file']).write_bytes(good[:len(good) // 2])
+        report = self.build()
+        self.assertEqual((report['encoded'], report['reused']), (1, 0))
+        self.assertEqual((self.out / clip['file']).read_bytes(), good)
+
+    def test_a_cache_path_never_overwrites_a_clip_or_a_foreign_file(self):
+        clip = self.add('sound.mp4')
+        before = clip.read_bytes()
+        notes = self.temp / 'notes.json'
+        notes.write_text('{"mine": true}', encoding='utf-8')
+        for cache in (clip, notes, self.temp / 'new.mov'):
+            with self.subTest(cache=cache.name), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(builder.main([str(self.source), '--out', str(self.out), '--cache', str(cache)]), 2)
+        self.assertEqual(clip.read_bytes(), before)
+        self.assertEqual(notes.read_text(encoding='utf-8'), '{"mine": true}')
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipIf(os.name == 'nt' or os.geteuid() == 0, 'permission bits do not bind this user')
+    def test_an_unreadable_subfolder_stops_the_run_before_anything_changes(self):
+        nested = self.source / 'nested'
+        nested.mkdir()
+        shutil.copy2(self.clips / 'sound.mp4', nested / 'sound.mp4')
+        self.build(extra=['--recursive'])
+        before = tree_bytes(self.out)
+        nested.chmod(0)
+        self.addCleanup(nested.chmod, 0o755)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(builder.main([str(self.source), '--out', str(self.out), '--recursive']), 5)
+        self.assertEqual(tree_bytes(self.out), before)
+
+    def test_a_walk_error_propagates(self):
+        def failing_walk(top, onerror=None, **_):
+            onerror(PermissionError(13, 'denied'))
+            return iter(())
+        self.add('sound.mp4')
+        with mock.patch.object(builder.os, 'walk', failing_walk), self.assertRaises(PermissionError):
+            builder.scan(self.source, recursive=True)
+
     def test_output_inside_the_source_folder_is_not_scanned(self):
         self.add('sound.mp4')
         inside = self.source / 'library'
@@ -308,6 +351,10 @@ class BuildLibraryManifestTests(unittest.TestCase):
         extra.unlink()
         document = self.manifest()
         document['clips'][0]['thumbnail'] = 'thumbs/elsewhere.jpg'
+        (self.out / 'manifest.json').write_text(json.dumps(document), encoding='utf-8')
+        with self.assertRaisesRegex(LibrarySiteError, 'thumbnail must be thumbs/<id>.jpg'):
+            check_library(self.out)
+        document['clips'][0]['thumbnail'] = None  # an explicit null is refused, never a crash
         (self.out / 'manifest.json').write_text(json.dumps(document), encoding='utf-8')
         with self.assertRaisesRegex(LibrarySiteError, 'thumbnail must be thumbs/<id>.jpg'):
             check_library(self.out)

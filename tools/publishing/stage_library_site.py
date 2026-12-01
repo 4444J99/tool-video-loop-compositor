@@ -192,7 +192,7 @@ def validate_manifest(document) -> list[dict]:
             raise LibrarySiteError(f'{where}: duplicate id')
         logical_ids.add(clip['id'])
         thumbnail = clip.get('thumbnail')
-        if thumbnail is not None and (not isinstance(thumbnail, str) or not THUMB_FILE.fullmatch(thumbnail)
+        if 'thumbnail' in clip and (not isinstance(thumbnail, str) or not THUMB_FILE.fullmatch(thumbnail)
                                       or thumbnail != f"{THUMBS}/{clip['id']}.jpg"):
             raise LibrarySiteError(f'{where}: thumbnail must be thumbs/<id>.jpg')
         if not isinstance(clip.get('tags', {}), dict):

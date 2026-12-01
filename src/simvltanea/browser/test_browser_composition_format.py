@@ -44,7 +44,7 @@ def node(body: str, payload=None):
 REFUSALS = [
     ('file', 5), ('file', 'x' * 70000), ('file', '{'),
     ('record', None), ('record', {'format': 'other/1'}), ('record', {'format': 'simvltanea.composition/0'}),
-    ('record', {'format': 'simvltanea.composition/2', 'seed': 1}),
+    ('record', {'format': 'simvltanea.composition/3', 'seed': 1}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'extra': 1}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'name': 5}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'name': 'a\nb'}),
@@ -63,6 +63,13 @@ REFUSALS = [
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'muted_panels': [3, 1]}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'mix': 's1.2', 'muted_panels': [3]}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'interaction': 101}),
+    ('record', {'format': 'simvltanea.composition/2', 'seed': 1, 'clocking': 5}),
+    ('record', {'format': 'simvltanea.composition/2', 'seed': 1, 'clocking': {'mode': 'sync', 'tempo': 1}}),
+    ('record', {'format': 'simvltanea.composition/2', 'seed': 1, 'clocking': {'mode': 'fast'}}),
+    ('record', {'format': 'simvltanea.composition/2', 'seed': 1, 'clocking': {'mode': 'sync', 'ratios': ['9']}}),
+    ('record', {'format': 'simvltanea.composition/2', 'seed': 1, 'clocking': {'mode': 'sync', 'drift': ['1/100']}}),
+    ('record', {'format': 'simvltanea.composition/2', 'seed': 1, 'mix': 's1.2',
+                'clocking': {'mode': 'sync', 'master_rate': '8', 'ratios': ['1', '2']}}),
 ]
 
 
@@ -72,13 +79,16 @@ class WrittenFormatTests(unittest.TestCase):
 
     def test_every_field_and_setting_is_documented_with_the_current_version(self):
         out = node(r'''
-const record = JSON.parse(S.compositionFile({format: S.COMPOSITION_FORMAT, seed: 1, interaction: 1}));
+const record = JSON.parse(S.compositionFile({format: S.COMPOSITION_FORMAT, seed: 1, interaction: 1,
+  clocking: {mode: 'sync'}}));
+const K = require(require('path').join(require('path').dirname(process.argv[1]), 'browser.clocking.js'));
 process.stdout.write(JSON.stringify({version: S.COMPOSITION_VERSION, format: S.COMPOSITION_FORMAT,
   fields: Object.keys(record), settings: Object.keys(record.filter_settings),
-  defaults: S.COMPOSITION_V1_DEFAULTS, limits: S.COMPOSITION_V1_LIMITS}));''')
+  defaults: S.COMPOSITION_V1_DEFAULTS, limits: S.COMPOSITION_V1_LIMITS, clocking: Object.keys(record.clocking),
+  clockDefaults: K.DEFAULTS, clockLimits: K.LIMITS}));''')
         self.assertEqual(out['format'], f"simvltanea.composition/{out['version']}")
         self.assertIn(f"The current\nversion is **{out['version']}**.", self.doc)
-        field_table, settings_table = self.doc.split('## Fields (version 1)')[1].split('`filter_settings`:\n')
+        field_table, settings_table = self.doc.split('## Fields (version 2)')[1].split('`filter_settings`:\n')
         fields = re.findall(r'^\| `([a-z_]+)` \| (?:text|whole|`true`|object|list)', field_table, re.M)
         self.assertEqual(fields, out['fields'])
         settings = re.findall(r'^\| `([A-Za-z]+)` \| (?:number|text) \|', settings_table.split('##')[0], re.M)
@@ -92,6 +102,14 @@ process.stdout.write(JSON.stringify({version: S.COMPOSITION_VERSION, format: S.C
             row = next(line for line in self.doc.splitlines() if line.startswith(f'| `{key}` |'))
             self.assertIn(f'{low:g} to {high:g}', row)
             self.assertIn(f"| {defaults['filter_settings'][key]:g} |", row)
+        # The clocking settings: each documented with its range and its version 2 default.
+        clock_table = self.doc.split('### `clocking`')[1].split('\n## ')[0]
+        self.assertEqual(re.findall(r'^\| `([a-z_]+)` \|', clock_table, re.M), out['clocking'])
+        for key, limit in out['clockLimits'].items():
+            row = next(line for line in clock_table.splitlines() if line.startswith(f'| `{key}` |'))
+            self.assertIn(f'{limit[0]} to {limit[1]}', row)
+            default = out['clockDefaults'][key]
+            self.assertIn(f"| `{json.dumps(default) if isinstance(default, list) else default}` |", row)
 
     def test_every_refusal_is_listed_word_for_word(self):
         out = node(r'''
@@ -113,12 +131,14 @@ process.stdout.write(JSON.stringify(data.map(([kind, value]) => attempt(() =>
 
 class VersionTests(unittest.TestCase):
     def test_version_is_read_before_any_field(self):
-        formats = ['simvltanea.composition/1', 'simvltanea.composition/2', 'simvltanea.composition/10',
+        formats = ['simvltanea.composition/1', 'simvltanea.composition/3', 'simvltanea.composition/10',
                    'simvltanea.composition/0', 'simvltanea.composition/01', 'simvltanea.composition/1.0',
-                   'simvltanea.composition/', 'simvltanea.composition/-1', 'simvltanea.compositions/1']
+                   'simvltanea.composition/', 'simvltanea.composition/-1', 'simvltanea.compositions/1',
+                   'simvltanea.composition/2']
         out = node(r'''process.stdout.write(JSON.stringify(data.map(format => attempt(() =>
   S.compositionVersion({format, seed: 1, anything: 'unread'})))));''', formats)
         self.assertEqual(out[0], {'ok': True, 'value': 1})
+        self.assertEqual(out[9], {'ok': True, 'value': 2})
         for result, format in zip(out[1:3], formats[1:3]):
             self.assertEqual(result['message'], f'{PREFIX}it was made by a newer Studio ({format}).')
         for result, format in zip(out[3:8], formats[3:8]):
@@ -168,9 +188,12 @@ process.stdout.write(JSON.stringify(data.map(text => {
             with self.subTest(fixture=name):
                 self.assertTrue(result['ok'], result)
                 self.assertTrue(result['stable'] and result['same'], result)
-                self.assertEqual(result['record']['format'], 'simvltanea.composition/1')
+                # Every earlier file reads as a current (version 2) record, unclocked.
+                self.assertEqual(result['record']['format'], 'simvltanea.composition/2')
+                self.assertIsNone(result['record']['clocking'])
                 if name != 'studio-186-sparse.simvltanea.json':
-                    self.assertEqual(result['bytes'], text)  # written canonical then, canonical now
+                    # Written canonical then, canonical now: only the version changes.
+                    self.assertEqual(result['bytes'], text.replace('"simvltanea.composition/1"', '"simvltanea.composition/2"'))
         full = by_name['studio-186-full.simvltanea.json'][1]['record']
         self.assertEqual((full['name'], full['seed'], full['roll'], full['mix'], full['builtin'], full['seconds'],
                           full['loop'], full['evolve'], full['volume'], full['muted_panels']),
@@ -189,7 +212,7 @@ process.stdout.write(JSON.stringify(data.map(text => {
 
     def test_starting_points_open_and_save_to_the_same_bytes(self):
         paths = sorted(STARTING_POINTS.glob('*.simvltanea.json'))
-        self.assertEqual(len(paths), 10)
+        self.assertEqual(len(paths), 11)
         texts = [p.read_text(encoding='utf-8') for p in paths]
         for path, text, result in zip(paths, texts, self.open_and_resave(texts)):
             with self.subTest(point=path.name):
@@ -228,7 +251,8 @@ process.stdout.write(JSON.stringify(data.links.map(item => {
 })));''', fixture)
         for item, result in zip(fixture['links'], out):
             # A field added to version 1 later (interaction, #219) reads at its version 1 default on older links.
-            expected = {'interaction': 0, **item['record']}
+            # Every link reads as a current (version 2) record; no earlier link carries clocking.
+            expected = {'interaction': 0, **item['record'], 'format': 'simvltanea.composition/2', 'clocking': None}
             with self.subTest(link=item['link']):
                 self.assertEqual(result['record'], expected)
                 self.assertEqual(result['search'], item['search'])
@@ -237,6 +261,31 @@ process.stdout.write(JSON.stringify(data.links.map(item => {
         # A seed without ?rv is still the version 1 roll, and keeps saying so once saved.
         self.assertEqual(out[0]['record']['roll'], 1)
         self.assertEqual(json.loads(out[0]['file'])['roll'], 1)
+
+    def test_a_version_1_file_cannot_carry_clocking_and_a_version_2_file_round_trips_it(self):
+        clocked = {'format': 'simvltanea.composition/2', 'seed': 4, 'mix': 's3.1.2',
+                   'clocking': {'mode': 'free', 'master_rate': 0.5, 'cycle_seconds': '6/4', 'ratios': [1, '3/2'],
+                                'phases': ['0', '0.25'], 'drift': ['1/200', '-1/100']}}
+        out = node(r'''
+const bytes = S.compositionFile(S.normalizeComposition(data.clocked));
+process.stdout.write(JSON.stringify({bytes, again: S.compositionFile(S.parseCompositionFile(bytes)) === bytes,
+  link: S.compositionSearch(S.parseCompositionFile(bytes)),
+  back: S.compositionFromSearch('?' + S.compositionSearch(S.parseCompositionFile(bytes))).clocking,
+  v1: attempt(() => S.normalizeComposition({...data.clocked, format: 'simvltanea.composition/1'})),
+  off: S.compositionFile(S.normalizeComposition({...data.clocked, clocking: {mode: 'off', ratios: ['2']}}))}));''',
+                   {'clocked': clocked})
+        record = json.loads(out['bytes'])
+        self.assertEqual(record['clocking'], {'mode': 'free', 'master_rate': '1/2', 'cycle_seconds': '3/2',
+                                              'ratios': ['1', '3/2'], 'phases': ['0', '1/4'],
+                                              'drift': ['1/200', '-1/100']})
+        self.assertEqual(list(record)[-1], 'clocking')
+        self.assertTrue(out['again'])
+        self.assertEqual(out['back'], record['clocking'])
+        self.assertIn('clock=free&cr=1%2F2&cycle=3%2F2&ratios=1%2C3%2F2&phases=0%2C1%2F4&drift=1%2F200%2C-1%2F100',
+                      out['link'])
+        self.assertEqual(out['v1']['message'], f'{PREFIX}unknown field "clocking".')
+        # Off is no clocking at all: the file leaves the field out.
+        self.assertNotIn('clocking', json.loads(out['off']))
 
     def test_same_input_gives_the_same_bytes(self):
         texts = [p.read_text(encoding='utf-8') for p in sorted(FIXTURES.glob('*.simvltanea.json'))]

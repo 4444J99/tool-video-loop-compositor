@@ -33,7 +33,7 @@ from simvltanea import subprocess_retry as retry
 
 HERE = Path(__file__).parent
 MIX = HERE / 'browser.mix.js'
-FORMAT = 'simvltanea.composition/1'
+FORMAT = 'simvltanea.composition/2'
 
 
 def node(body: str, payload=None):

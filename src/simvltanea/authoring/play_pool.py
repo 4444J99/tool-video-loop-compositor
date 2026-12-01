@@ -45,17 +45,25 @@ def media_problem(record: dict[str, Any]) -> str | None:
         return "media_sha256"
     try:
         duration = record["duration"]
-        if isinstance(duration, bool) or not isinstance(duration, (int, float, str)):
-            return "media_duration"
-        text = str(duration)
-        rough = Decimal(text)                    # cheap range test first: Fraction("1e999999999") would build a huge integer
-        if not rough.is_finite() or not Decimal("0.04") <= rough <= MAX_DURATION:
-            return "media_duration"
-        seconds = Fraction(text)
-        if not MIN_CLIP_SECONDS * (1 - MIN_CLIP_TOLERANCE) <= seconds <= MAX_DURATION:
-            return "media_duration"
-    except (KeyError, ValueError, ZeroDivisionError, OverflowError, InvalidOperation):
+    except KeyError:
         return "media_duration"
+    # Fast path for the usual numeric duration, well inside both bounds below (NaN fails the comparison). It
+    # accepts exactly what the exact test accepts for such a value: a float's shortest text lies on the same side
+    # of 0.04 and of MAX_DURATION as the float itself. It saves building a Decimal and a Fraction for every clip.
+    if not ((type(duration) is float and 0.05 <= duration <= MAX_DURATION)
+            or (type(duration) is int and 1 <= duration <= MAX_DURATION)):
+        try:
+            if isinstance(duration, bool) or not isinstance(duration, (int, float, str)):
+                return "media_duration"
+            text = str(duration)
+            rough = Decimal(text)                # cheap range test first: Fraction("1e999999999") would build a huge integer
+            if not rough.is_finite() or not Decimal("0.04") <= rough <= MAX_DURATION:
+                return "media_duration"
+            seconds = Fraction(text)
+            if not MIN_CLIP_SECONDS * (1 - MIN_CLIP_TOLERANCE) <= seconds <= MAX_DURATION:
+                return "media_duration"
+        except (ValueError, ZeroDivisionError, OverflowError, InvalidOperation):
+            return "media_duration"
     path = record.get("path")
     if path is not None and not isinstance(path, str):
         return "media_path"

@@ -64,6 +64,22 @@ def axis_value(record: Mapping[str, Any], axis: str) -> Fraction | int | None:
     raise PlayError(f"unknown order axis {axis!r}")
 
 
+def _fast_key(value: Fraction | int | None) -> Fraction | int | float | None:
+    """The same number as a float when a float holds it exactly (every value read from a float does), else itself.
+
+    Python compares int, float and Fraction by exact value, so sorting on this key gives the very order that
+    sorting on the Fractions gives; comparing floats is just many times faster than comparing Fractions.
+    """
+    if isinstance(value, Fraction):
+        try:
+            number = float(value)
+        except OverflowError:
+            return value
+        if number == value:
+            return number
+    return value
+
+
 def build_order(records: list[dict[str, Any]], order: Mapping[str, Any], seed: Any) -> tuple[list[str], int]:
     """(clip ids in play order, number of clips dropped for lacking the axis).
 
@@ -78,7 +94,7 @@ def build_order(records: list[dict[str, Any]], order: Mapping[str, Any], seed: A
     known, missing = [], []
     for record in records:
         value = axis_value(record, axis)
-        (known if value is not None else missing).append((value, str(record["id"])))
+        (known if value is not None else missing).append((_fast_key(value), str(record["id"])))
     sign = 1 if order["direction"] == "ascending" else -1
     seq = [cid for _, cid in sorted(known, key=lambda kv: (sign * kv[0], kv[1]))]
     missing_ids = sorted(cid for _, cid in missing)

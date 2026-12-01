@@ -61,7 +61,9 @@ apply from that moment.
 
 ## The file
 
-The file is the record as JSON, schema `simvltanea.composition/1`:
+The file is the record as JSON, schema `simvltanea.composition/1`. Every field,
+its limits, the version rule and how older files open are defined in
+[Composition format](../COMPOSITION_FORMAT.md).
 
 ```json
 {

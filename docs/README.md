@@ -11,6 +11,7 @@
 - [Layout presets](authoring/LAYOUT_PRESETS.md): full-bleed strips for 1 to 12 loops, zoom tied to the count, and authored pairs for 2 to 7
 - [Browser studio](authoring/BROWSER_STUDIO.md): play your own 2 to 7 loops at once in a static, client-only page, and export what plays as one video with sound
 - [Studio compositions](authoring/STUDIO_COMPOSITIONS.md): save, name, reopen and share a Studio arrangement as a link or a small file
+- [Composition format](COMPOSITION_FORMAT.md): the composition file, field by field, its versions, the checks on load and how every earlier shape still opens
 - [Viewer safety](authoring/VIEWER_SAFETY.md): how the Studio measures flashing, holds it under the threshold, and what calm mode changes
 - [Starting points](authoring/STARTING_POINTS.md): ten named compositions of the public library, each a different relationship between its loops, opened with one click or one link
 - [The lab](authoring/LAB.md): a playable, modular-synth-style instrument for many loops at once, with every parameter a live control

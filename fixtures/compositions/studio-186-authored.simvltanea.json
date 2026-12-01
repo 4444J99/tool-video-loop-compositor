@@ -1,0 +1,24 @@
+{
+  "format": "simvltanea.composition/1",
+  "name": "Hold — three panels",
+  "seed": 7,
+  "roll": 2,
+  "mix": "a2.0.4",
+  "builtin": false,
+  "seconds": 120,
+  "loop": "boomerang",
+  "evolve": true,
+  "filters": false,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 0,
+  "muted_panels": []
+}

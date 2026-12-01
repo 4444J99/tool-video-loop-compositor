@@ -49,7 +49,9 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Viewer safety: flash measurement and limit, calm mode and a first-screen warning; the notice never covers a panel tap ([#200](https://github.com/4444J99/tool-video-loop-compositor/pull/200), [#217](https://github.com/4444J99/tool-video-loop-compositor/pull/217))
 - The first minute: a welcome card over the playing library ([#201](https://github.com/4444J99/tool-video-loop-compositor/pull/201))
 - Ten starting compositions of the public library ([#207](https://github.com/4444J99/tool-video-loop-compositor/pull/207))
-- Composition files: a written format, a version-aware reader, and every earlier shape still opens ([#233](https://github.com/4444J99/tool-video-loop-compositor/pull/233))
+- Composition files: a written format, a version-aware reader, and every earlier shape still opens; the reader carries the mix interaction setting ([#233](https://github.com/4444J99/tool-video-loop-compositor/pull/233), [#234](https://github.com/4444J99/tool-video-loop-compositor/pull/234))
+- Accessibility: screen-reader names, focus order and contrast, with an automated check in headless Chromium ([#237](https://github.com/4444J99/tool-video-loop-compositor/pull/237))
+- Touch and small screens: a wrapping thumb dock, 44 px targets, gestures and first-touch sound ([#235](https://github.com/4444J99/tool-video-loop-compositor/pull/235))
 
 ### Play modes
 
@@ -86,6 +88,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - A tag coverage report that accounts for every album clip ([#172](https://github.com/4444J99/tool-video-loop-compositor/pull/172))
 - Your own library in the browser: a chosen or dropped folder is read locally and never uploaded ([#203](https://github.com/4444J99/tool-video-loop-compositor/pull/203))
 - A manifest builder turns any folder of clips into a Studio library ([#208](https://github.com/4444J99/tool-video-loop-compositor/pull/208))
+- Review fixes to the manifest builder, own library and lab: a full FFmpeg fingerprint for the cache, thumbnail digest checks, a duplicate race, walk caps and fullscreen state ([#247](https://github.com/4444J99/tool-video-loop-compositor/pull/247))
 
 ### Privacy
 
@@ -103,6 +106,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - A native Mac app: the Studio over the user's Photos videos, with per-clip sound ([#101](https://github.com/4444J99/tool-video-loop-compositor/pull/101))
 - An import picker for album, date range and clip count ([#164](https://github.com/4444J99/tool-video-loop-compositor/pull/164))
 - Per-clip tags and boomerang variants in native import ([#165](https://github.com/4444J99/tool-video-loop-compositor/pull/165))
+- A release build ready for Developer ID signing and notarisation, its version stamped from `pyproject.toml` ([#250](https://github.com/4444J99/tool-video-loop-compositor/pull/250))
 
 ### Layouts and rendering
 
@@ -154,6 +158,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Studio playback and Windows path handling are proved on every system ([#168](https://github.com/4444J99/tool-video-loop-compositor/pull/168))
 - An end-to-end Studio journey in headless Chromium, in the gate with a time budget ([#199](https://github.com/4444J99/tool-video-loop-compositor/pull/199))
 - A launch checklist of every owner ask, its proof, and what only the owner can do ([#204](https://github.com/4444J99/tool-video-loop-compositor/pull/204))
+- README launch captures made by a script from the running Studio over a generated library ([#249](https://github.com/4444J99/tool-video-loop-compositor/pull/249))
 
 ## 0.1.0
 

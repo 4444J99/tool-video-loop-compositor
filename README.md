@@ -267,7 +267,8 @@ python3 -m tools.verification.verify_local_lifecycle
 The version lives in one place, `version` under `[project]` in `pyproject.toml`.
 `independent-loop-compositor --version` and the Studio help overlay read it from there;
 the Mac app's `tools/mac-app/app_info.plist` (`CFBundleShortVersionString`) states it
-again and must match. [CHANGELOG.md](CHANGELOG.md) records what changed.
+again and must match (`tools/mac-app/release_app.sh` also stamps it into a release build).
+[CHANGELOG.md](CHANGELOG.md) records what changed.
 
 1. Bump the one source: set the new `version` in `pyproject.toml`, and the same value in
    `CFBundleShortVersionString` in `tools/mac-app/app_info.plist`.

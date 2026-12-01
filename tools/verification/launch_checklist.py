@@ -122,11 +122,12 @@ GROUPS: tuple[Group, ...] = (
                 "src/simvltanea/browser/test_webkit_verifier.py",
             ),
             guides=("docs/authoring/WINDOWS_AND_MAC.md", "docs/authoring/WEBKIT_VERIFICATION.md"),
-            owner="Add the ready-made `windows-2025` job from the Windows guide to `.github/workflows/ci.yml` "
-                  "(the automation token cannot write workflow files), or run the three checks once on a "
-                  "Windows PC. Until then Windows is proven only by tests that run unchanged on every system "
-                  "and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` "
-                  "workflow on every pull request.",
+            owner="Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt "
+                  "it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), "
+                  "or add the ready-made `windows-2025` job from the guide to `.github/workflows/ci.yml` (the "
+                  "automation token cannot write workflow files). Until then Windows is proven only by tests "
+                  "that run unchanged on every system and are exercised on Linux. Mac browser playback runs "
+                  "in the `macOS WebKit playback` workflow on every pull request.",
         ),
         Ask(
             key="tag-and-screen-album",

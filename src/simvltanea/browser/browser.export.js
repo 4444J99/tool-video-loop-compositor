@@ -136,6 +136,22 @@
     });
   }
 
+  const SIDE_CORNERS = {top: [0, 1], right: [1, 2], bottom: [2, 3], left: [3, 0]};
+  /* The cells as live playback paints them, in layout order (later cells over earlier ones): each whole-pixel
+   * box grown by its presentation bleed and the corner radii [top-left, top-right, bottom-right, bottom-left]
+   * that `raster` (browser.live.js rasterLayout at pixel ratio 1) gives it. Without a raster, plain boxes. */
+  function presentedCells(layout, width, height, raster = null) {
+    const boxes = cellBoxes(layout, width, height);
+    return layout.cells.map((cell, index) => {
+      const box = boxes[index], decided = raster && raster.cells[index];
+      if (!decided) return {cell, box, radii: [0, 0, 0, 0]};
+      const {top = 0, right = 0, bottom = 0, left = 0} = decided.grow || {};
+      const radii = [0, 0, 0, 0];
+      for (const side of decided.rounded || []) for (const corner of SIDE_CORNERS[side] || []) radii[corner] = decided.radius;
+      return {cell, radii, box: {loop: box.loop, x: box.x - left, y: box.y - top, w: box.w + left + right, h: box.h + top + bottom}};
+    });
+  }
+
   /* Where a source of sourceWidth x sourceHeight lands for one cell, as the live studio places it
    * (browser.live.js placeMedia): the slice window (default the whole frame) fitted to the cell's media
    * target with the cell's fit and focal point. The target is the cell box, stretched along one axis by
@@ -417,10 +433,15 @@
     };
   }
 
-  /* Render the mixed sound of `plan` into an AudioBuffer of request.seconds. */
+  /* Render the mixed sound of `plan` for request.seconds. A loop's first segment usually starts part way
+   * through its cycle, where a voice that began earlier may still be sounding; so the render begins
+   * `preroll` seconds early (the longest voice any source declares), each first segment's voice schedules
+   * the events of that lead-in too, and the lead-in is cut off. Returns {length, getChannelData(c)}. */
   async function renderSound(plan, request, sources, mix, signal) {
-    const length = Math.round(request.seconds * SAMPLE_RATE);
-    const context = new OfflineAudioContext({numberOfChannels: CHANNELS, length, sampleRate: SAMPLE_RATE});
+    const preroll = Math.max(0, ...[...sources.values()].map(source => (source.voice && source.preroll) || 0));
+    const lead = Math.ceil(preroll * SAMPLE_RATE), length = Math.round(request.seconds * SAMPLE_RATE);
+    const shift = lead / SAMPLE_RATE;
+    const context = new OfflineAudioContext({numberOfChannels: CHANNELS, length: lead + length, sampleRate: SAMPLE_RATE});
     const bus = root.SimvltaneaLiveAudio ? root.SimvltaneaLiveAudio.createMasterBus(context, {enabled: true, volume: mix.volume}) :
       {input: context.destination};
     const layout = plan.layout_keyframes[0].layouts[request.orientation];
@@ -440,17 +461,20 @@
       const branch = ladder(context, gain);
       for (const segment of trackSegments(plan, track)) {
         const source = sources.get(segment.source), buffer = buffers.get(segment.source);
-        if (source.voice) source.voice(context, branch, segment);
+        const shifted = {...segment, start: segment.start + shift, end: segment.end + shift,
+          lead: segment.start === 0 ? shift : 0};
+        if (source.voice) source.voice(context, branch, shifted);
         else if (buffer && segment.offset < buffer.duration) {
           const node = context.createBufferSource();
           node.buffer = buffer; node.playbackRate.value = segment.rate;
           node.connect(branch());
           const span = (segment.end - segment.start) * segment.rate;
-          node.start(segment.start, segment.offset, Math.min(span, buffer.duration - segment.offset));
+          node.start(shifted.start, segment.offset, Math.min(span, buffer.duration - segment.offset));
         }
       }
     });
-    return context.startRendering();
+    const rendered = await context.startRendering();
+    return {length, getChannelData: channel => rendered.getChannelData(channel).subarray(lead, lead + length)};
   }
 
   async function encodeSound(buffer, signal) {
@@ -484,7 +508,8 @@
   }
 
   /* Render `plan` at request.width x request.height for request.seconds. `sources` maps each plan
-   * source id to {blob} (a video loop) or {draw, period, voice} (a built-in drawing and its voice).
+   * source id to {blob} (a video loop) or {draw, period, voice, preroll} (a built-in drawing, its voice
+   * and the longest time one of its voice events sounds).
    * `mix` is {gains: one level per panel (0 for a muted panel), volume}. onProgress receives {phase, done, total}.
    * Resolves {blob, name}; rejects ExportError (or an AbortError when `signal` aborts). */
   async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null}) {
@@ -496,9 +521,8 @@
     aborted(signal);
     const encodedSound = await encodeSound(sound, signal);
     const layout = plan.layout_keyframes[0].layouts[request.orientation];
-    const boxes = cellBoxes(layout, request.width, request.height);
-    const cellOf = new Map(layout.cells.map(cell => [cell.loop, cell]));
-    const boxOf = new Map(boxes.map(box => [box.loop, box]));
+    const live = root.SimvltaneaLive && root.SimvltaneaLive.rasterLayout;
+    const cells = presentedCells(layout, request.width, request.height, live ? live(layout, request.width, request.height, 1) : null);
     const readers = new Map();
     for (const [id, source] of sources) readers.set(id, source.blob ? videoSource(source.blob) : drawingSource(source.draw, source.period));
     const video = [];
@@ -523,18 +547,24 @@
         const shown = sampleFrame(plan, frame);
         const pictures = await Promise.all(shown.map(item => readers.get(item.source).at(item.time)));
         g.fillStyle = '#000'; g.fillRect(0, 0, request.width, request.height);
-        shown.forEach((item, index) => {
-          const reader = readers.get(item.source), cell = cellOf.get(item.track), box = boxOf.get(item.track);
-          if (!(reader.width > 0 && reader.height > 0) || box.w <= 0 || box.h <= 0) return;
+        const byTrack = new Map(shown.map((item, index) => [item.track, {item, picture: pictures[index]}]));
+        for (const {cell, box, radii} of cells) {
+          const {item, picture} = byTrack.get(cell.loop), reader = readers.get(item.source);
+          if (!(reader.width > 0 && reader.height > 0) || box.w <= 0 || box.h <= 0) continue;
           const place = placement(cell, box, layout, request.orientation, reader.width, reader.height, item.slice);
-          // Only the slice window shows, and only inside the cell (cover: the cell; contain: letterboxed).
+          // Only the slice window shows, and only inside the cell (cover: the cell; contain: letterboxed),
+          // with the cell's rounded corners where the layout's presentation gives it some.
           const clip = intersect(box, place.window);
-          if (!clip) return;
+          if (!clip) continue;
           g.save();
-          g.beginPath(); g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();
-          g.drawImage(pictures[index], place.draw.x, place.draw.y, place.draw.w, place.draw.h);
+          g.beginPath();
+          if (radii.some(radius => radius > 0) && typeof g.roundRect === 'function') {
+            g.roundRect(box.x, box.y, box.w, box.h, radii); g.clip(); g.beginPath();
+          }
+          g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();
+          g.drawImage(picture, place.draw.x, place.draw.y, place.draw.w, place.draw.h);
           g.restore();
-        });
+        }
         const picture = new VideoFrame(canvas, {timestamp: Math.round(frame * 1e6 / FPS), duration: Math.round(1e6 / FPS)});
         encoder.encode(picture, {keyFrame: frame % (KEYFRAME_SECONDS * FPS) === 0});
         picture.close();
@@ -558,7 +588,7 @@
   }
 
   const api = {FPS, SAMPLE_RATE, MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS, MIN_SIDE, MAX_SIDE, SIZES, ExportError,
-    sizeFor, sizeChoices, exportRequest, exportOffsets, spanAt, sampleFrame, trackSegments, cellBoxes, placement, intersect, panFor,
+    sizeFor, sizeChoices, exportRequest, exportOffsets, spanAt, sampleFrame, trackSegments, cellBoxes, presentedCells, placement, intersect, panFor,
     exportFileName, writeWebM, opusHead, exportSupport, ladder, renderSound, renderExport};
   root.SimvltaneaExport = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

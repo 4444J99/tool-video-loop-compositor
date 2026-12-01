@@ -3581,9 +3581,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     dismissWelcome();
   });
 
-  // Every first gesture turns the sound on; the page itself never needs one to play.
+  /* Every first gesture turns the sound on; the page itself never needs one to play. A mouse button or a
+   * key grants the page its user activation as it goes down, a finger or a pen only as it lifts, so a
+   * touch unlocks on pointerup: an AudioContext resumed on a touch pointerdown stays suspended. */
   const firstGesture = event => {
     if (sound.unlocked && (!live.audio.context || live.audio.context.state === 'running')) return;
+    if (event.type === 'pointerdown' && event.pointerType && event.pointerType !== 'mouse') return;
+    if (event.type === 'pointerup' && (!event.pointerType || event.pointerType === 'mouse')) return;
     if (event.target.closest && event.target.closest('#speaker, #about, #help, #filter-settings, #filter-tune, ' +
       '#compositions, #compositions-open, #library, #library-open')) return;
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'Tab' ||
@@ -3592,18 +3596,21 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'keydown' && (event.key === '?' || event.key === 'x' || event.key === 'X' ||
       event.key === 's' || event.key === 'S' || event.key === 'o' || event.key === 'O')) return;  // help, panel mute, compositions and your library stay silent
     if (unlock()) announce('Sound on.');
-    if (event.type === 'pointerdown' && ui.frame.contains(event.target)) consumeClick = true;
+    if ((event.type === 'pointerdown' || event.type === 'pointerup') && ui.frame.contains(event.target)) consumeClick = true;
     // The first Space only turns the sound on; it does not also pause.
     if (event.type === 'keydown' && event.code === 'Space' && !hold &&
       !(event.target.closest && event.target.closest(INTERACTIVE))) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
-  let consumeClick = false;
+  let consumeClick = false, touchTapTaken = false;
   window.addEventListener('pointerdown', firstGesture, true);
+  window.addEventListener('pointerup', firstGesture, true);
   window.addEventListener('keydown', firstGesture, true);
 
   // A tap on a panel rerolls that panel; the runtime's own stage click (play/pause) never fires.
   ui.frame.addEventListener('click', event => {
     event.stopPropagation();
+    // A finger's swipe, hold or waking tap has already been handled; its trailing click does nothing more.
+    if (touchTapTaken) { touchTapTaken = false; consumeClick = false; return; }
     if (hold) { consumeClick = false; togglePlay(); return; }
     if (consumeClick) { consumeClick = false; return; }
     // The preview layer ignores the pointer, so its panels are found by position.
@@ -3835,9 +3842,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const count = selection.loops.length;
     choosePanel(studio.dataset.keyboard === 'true' ? (chosenPanel + step + count) % count : chosenPanel);
   }
-  function toggleMutePanel(index = chosenPanel) {
+  function toggleMutePanel(index = chosenPanel, byKey = true) {
     if (!selection || index < 0 || index >= selection.loops.length) return;
-    studio.dataset.keyboard = 'true';
+    if (byKey) studio.dataset.keyboard = 'true';
     if (mutedPanels.has(index)) mutedPanels.delete(index); else mutedPanels.add(index);
     renderPanelMarks();
     writeLevels();
@@ -3875,11 +3882,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     studio.dataset.keyboard = 'true'; renderPanelMarks();
     stepPanelClip(chosenPanel, direction);
   }
-  function cycleFamily() {
+  function cycleFamily(step = 1) {
     if (!selection) return;
     const names = Object.keys(layout.families);
-    if (names.length < 2) return;
-    const next = names[(names.indexOf(selection.family) + 1) % names.length];
+    if (names.length < 2) { toast(`Layout: ${familyLabel(selection.family, layout.own && layout.own.name)} is the only one.`); return; }
+    const next = names[(names.indexOf(selection.family) + step + names.length) % names.length];
     setFamily(next);
     toast(`Layout: ${familyLabel(next, layout.own && layout.own.name)}.`);
   }
@@ -3894,7 +3901,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ['Space', 'Play or pause'],
     ['R', 'Shuffle', ['r'], shuffle],
     ['↑ ↓ ← → or + −', 'More or fewer panels'],
-    ['L', 'Next layout (strips, authored)', ['l'], cycleFamily],
+    ['L', 'Next layout (strips, authored)', ['l'], () => cycleFamily()],
     ['B', 'Boomerang or forward loops, when offered', ['b'], press(ui.loopMode)],
     ['H', 'Hold changes or let it evolve', ['h'], press(ui.activity)],
     ['E', 'Filters on or off', ['e'], press(ui.effects)],
@@ -3956,6 +3963,102 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     event.preventDefault();
     keyActions[key]();
   }, true);
+
+  // ---- Touch: a finger on a panel taps, holds or swipes (browser.touch.js reads the gesture) ----
+
+  /* Only fingers and pens go through the tracker; a mouse keeps its click. A tap still reaches the panel's
+   * click (a new clip), except the tap that wakes faded controls, which only shows them, as a mouse
+   * movement would. A swipe sideways swaps the panel's clip (next, or back to the previous one), a hold
+   * mutes or unmutes the panel and a swipe up or down changes the layout mode. */
+  const touchGestures = root.SimvltaneaTouch;
+  let idleAtTouch = false, lastGesture = null, touchPointer = false;
+  function panelIndexAt(x, y) {
+    const boxes = [...ui.frame.querySelectorAll('#stage .loop[data-loop-id]'), ...ui.preview.children];
+    const box = boxes.find(item => {
+      const rect = item.getBoundingClientRect();
+      return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+    });
+    return box ? Number(String(box.dataset.loopId || '').replace('loop-', '')) - 1 : -1;
+  }
+  function onGesture(gesture) {
+    const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);
+    lastGesture = action;
+    if (action === 'reroll') { if (idleAtTouch) touchTapTaken = true; return; }
+    touchTapTaken = true;
+    if (!selection || action === null) return;
+    if (action === 'next-layout' || action === 'previous-layout') { cycleFamily(action === 'next-layout' ? 1 : -1); return; }
+    if (index < 0 || index >= selection.loops.length) return;
+    chosenPanel = index;
+    if (action === 'mute') { toggleMutePanel(index, false); return; }
+    const direction = action === 'next-clip' ? 1 : -1;
+    renderPanelMarks();
+    stepPanelClip(index, direction);
+    toast(`Panel ${index + 1}: ${direction > 0 ? 'next' : 'previous'} clip.`);
+  }
+  const gestureTracker = touchGestures ? touchGestures.createTracker({onGesture}) : null;
+  const fingered = event => event.pointerType && event.pointerType !== 'mouse';
+  // Window capture runs before the document's wake(), so the idle state is read as it was before the touch.
+  window.addEventListener('pointerdown', event => {
+    touchPointer = fingered(event);
+    if (!touchPointer) return;
+    touchTapTaken = false;
+    idleAtTouch = studio.classList.contains('idle');
+  }, true);
+  if (gestureTracker) {
+    ui.frame.addEventListener('pointerdown', event => {
+      if (fingered(event)) gestureTracker.down(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointermove', event => {
+      if (fingered(event)) gestureTracker.move(event.pointerId, event.clientX, event.clientY);
+    });
+    ui.frame.addEventListener('pointerup', event => {
+      if (fingered(event)) gestureTracker.up(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    });
+    ui.frame.addEventListener('pointercancel', () => gestureTracker.cancel());
+  }
+  // A long press would otherwise open the browser's menu for the video under the finger.
+  ui.frame.addEventListener('contextmenu', event => { if (touchPointer) event.preventDefault(); });
+
+  /* Turning the device: the runtime picks the other authored layout by itself and keeps every loop. Here
+   * a press in progress is dropped (its coordinates no longer mean the same panel), the controls are
+   * shown, and the space the bottom controls take is measured again for the first-screen cards. */
+  function measureDock() {
+    const bar = `${Math.ceil(ui.bar.getBoundingClientRect().height)}px`;
+    if (studio.style.getPropertyValue('--bar') !== bar) studio.style.setProperty('--bar', bar);
+    const tops = [ui.bar, ui.corner].filter(node => node && !node.hidden)
+      .map(node => node.getBoundingClientRect().top).filter(top => top > root.innerHeight / 2);
+    const dock = tops.length ? Math.max(0, Math.ceil(root.innerHeight - Math.min(...tops))) : 0;
+    const value = `${dock}px`;
+    if (studio.style.getPropertyValue('--dock') !== value) studio.style.setProperty('--dock', value);
+  }
+  function turned() {
+    // The press is dropped, and so is the click its lift would bring.
+    if (gestureTracker && gestureTracker.active()) { gestureTracker.cancel(); touchTapTaken = true; }
+    studio.dataset.orientation = orientationNow();
+    measureDock();
+    wake();
+  }
+  studio.dataset.orientation = orientationNow();
+  if (root.ResizeObserver) {
+    const dockWatch = new ResizeObserver(measureDock);
+    dockWatch.observe(ui.bar); dockWatch.observe(ui.corner);
+  }
+  root.addEventListener('resize', measureDock);
+  root.addEventListener('orientationchange', turned);
+  const portraitQuery = root.matchMedia ? matchMedia('(orientation: portrait)') : null;
+  portraitQuery?.addEventListener?.('change', turned);
+  measureDock();
+
+  const gestureList = $('#gesture-list'), welcomeTouch = $('#welcome-touch');
+  for (const list of [gestureList, welcomeTouch]) {
+    if (!list || !touchGestures) continue;
+    const rows = list === welcomeTouch ? touchGestures.GESTURES.slice(0, 4) : touchGestures.GESTURES;
+    list.replaceChildren(...rows.flatMap(([gesture, label]) => {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = gesture; detail.textContent = label;
+      return [term, detail];
+    }));
+  }
 
   // ---- Compositions: save under a name, reopen, share as a link or a small file -----
 
@@ -4291,7 +4394,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       panelLevels: selection ? selection.loops.map((_, slot) => panelLevel(slot)) : [],
       // How strongly the panels listen to each other, and each panel's ducking factor at the last tick.
       interaction, ducking: lastDucking.slice(),
-      keyboard: studio.dataset.keyboard === 'true',
+      keyboard: studio.dataset.keyboard === 'true', gesture: lastGesture, orientation: studio.dataset.orientation || null,
       export: {running: exportState.running, phase: exportState.phase, done: exportState.done, total: exportState.total,
         message: exportState.message, file: exportState.file ? {name: exportState.file.name, size: exportState.file.blob.size,
           sha256: exportState.file.sha256} : null},

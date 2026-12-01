@@ -29,6 +29,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [A page where anyone drops their own loops and watches them play](#studio-page) | Proven by tests |
 | [Compile a composition in the browser, without Python](#client-compiler) | Proven by tests |
 | [Keyboard control and a help overlay](#keyboard) | Proven by tests |
+| [Touch and small screens: compose on a phone or tablet](#touch) | Proven by tests; a check remains that only the owner can make |
 | [Keyboard and screen-reader use, checked in the gate](#accessibility) | Proven by tests |
 | [Continuous playback, boomerang loops and evolving sound](#continuous-playback) | Proven by tests; a check remains that only the owner can make |
 | [Choose which clips play: gravity and play modes](#play-modes) | Proven by tests |
@@ -223,6 +224,20 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::test_keyboard_reaches_every_control_with_a_help_overlay`
+
+<a id="touch"></a>
+
+### Touch and small screens: compose on a phone or tablet
+
+- **Asked in:** [#213](https://github.com/4444J99/tool-video-loop-compositor/issues/213)
+- **Ask:** Panels reflow, every control reachable with a thumb and at least 44 px, gestures for swap, mute and mode, no hover-only affordances, orientation changes handled, and audio starting after the first touch.
+- **Status:** Proven by tests; a check remains that only the owner can make
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Proof:**
+  - `src/simvltanea/browser/test_browser_studio_touch.py::GestureClassifierTests`
+  - `src/simvltanea/browser/test_browser_studio_touch.py::TouchStagingTests`
+  - `src/simvltanea/browser/test_browser_studio_touch.py::TouchStudioTests`
+- **Only the owner:** Compose with a finger on a physical phone and tablet, Safari included. The checks emulate a touch screen in headless Chromium at three sizes; no real device or WebKit touch runs in CI.
 
 <a id="accessibility"></a>
 

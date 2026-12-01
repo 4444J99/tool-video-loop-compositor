@@ -257,6 +257,21 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/BROWSER_STUDIO.md",),
         ),
         Ask(
+            key="accessibility",
+            title="Keyboard and screen-reader use, checked in the gate",
+            sources=("#220",),
+            asked="Every Studio control has an accessible name and state, focus follows the layout and is "
+                  "visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps "
+                  "focus, checked automatically in headless Chromium.",
+            status="proven",
+            commands=("python3 -m tools.verification.verify_studio_accessibility",),
+            proofs=(
+                "tools/verification/test_verify_studio_accessibility.py::StudioAuditTests",
+                "tools/verification/test_verify_studio_accessibility.py::AuditFindsFaultsTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+        ),
+        Ask(
             key="continuous-playback",
             title="Continuous playback, boomerang loops and evolving sound",
             sources=("#89", "#88", "#95"),

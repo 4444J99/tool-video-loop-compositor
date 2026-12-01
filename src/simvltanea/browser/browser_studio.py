@@ -116,7 +116,7 @@ max-width:min(92vw,32rem);padding:10px 16px;border-radius:14px;background:var(--
 pointer-events:none;transition:opacity 200ms var(--ease),transform 200ms var(--ease)}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #about{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,22rem);margin:0;
-padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.72);border:1px solid var(--edge);
+padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px solid var(--edge);
 -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #about{max-height:calc(100vh - 32px);overflow:auto}
 #about p{margin:0 0 8px}#about p:last-of-type{color:var(--dim);font-size:13px}
@@ -128,7 +128,7 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.72);border:1px so
 box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px rgba(0,0,0,.6)}
 .loop[data-muted=true]::before{content:"muted";position:absolute;left:8px;top:8px;z-index:1;pointer-events:none;
 padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:12px}
-#about:focus-visible{outline-offset:-2px}
+#about:focus-visible,dialog:focus-visible{outline-offset:-2px}
 #filter-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
 box-shadow:0 20px 60px rgba(0,0,0,.5)}
@@ -316,29 +316,6 @@ flashes a second. Calm mode makes no automatic changes, crossfades slowly and al
 <button id="safety-ok" type="button">OK</button></div>
 </aside>
 </div>
-<button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
-<div id="bar" role="toolbar" aria-label="Controls">
-<button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
-<button id="shuffle" type="button" aria-label="Shuffle" aria-keyshortcuts="R">''' + ICONS['shuffle'] + '''</button>
-<span class="sep" aria-hidden="true"></span>
-<div role="group" aria-label="Panels">
-<button id="fewer" type="button" aria-label="Fewer panels" aria-keyshortcuts="ArrowLeft ArrowDown -">''' + ICONS['fewer'] + '''</button>
-<output id="panel-count" aria-live="polite"></output>
-<button id="more" type="button" aria-label="More panels" aria-keyshortcuts="ArrowRight ArrowUp +">''' + ICONS['more'] + '''</button>
-</div>
-<span class="sep" aria-hidden="true"></span>
-<div id="families" role="radiogroup" aria-label="Layout"></div>
-<span class="sep" aria-hidden="true"></span>
-<div id="sound">
-<button id="speaker" type="button" aria-label="Tap for sound" aria-keyshortcuts="M">''' + ICONS['speaker'] + '''</button>
-<input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume">
-<input id="panel-volume" type="range" min="0" max="100" step="10" value="100" aria-label="Panel 1 volume"
-title="Panel 1 volume" aria-keyshortcuts="J K">
-</div>
-<button id="add" type="button" aria-label="Add your own videos">''' + ICONS['add'] + '''</button>
-<input id="files" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
-accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
-</div>
 <div id="corner" role="toolbar" aria-label="Page">
 <a class="lab-link" href="./#compose" target="_top" aria-label="Open Composition Workspace">Compose</a>
 <button id="activity" type="button" aria-label="Hold changes" aria-pressed="false" title="Hold changes" aria-keyshortcuts="H">∞</button>
@@ -354,6 +331,29 @@ aria-controls="compositions" aria-expanded="false" title="Save, open or share" a
 aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['export'] + '''</button>
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
+</div>
+<button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
+<div id="bar" role="toolbar" aria-label="Controls">
+<button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
+<button id="shuffle" type="button" aria-label="Shuffle" aria-keyshortcuts="R">''' + ICONS['shuffle'] + '''</button>
+<span class="sep" aria-hidden="true"></span>
+<div role="group" aria-label="Panels">
+<button id="fewer" type="button" aria-label="Fewer panels" aria-keyshortcuts="ArrowLeft ArrowDown -">''' + ICONS['fewer'] + '''</button>
+<output id="panel-count" aria-live="off"></output>
+<button id="more" type="button" aria-label="More panels" aria-keyshortcuts="ArrowRight ArrowUp +">''' + ICONS['more'] + '''</button>
+</div>
+<span class="sep" aria-hidden="true"></span>
+<div id="families" role="radiogroup" aria-label="Layout"></div>
+<span class="sep" aria-hidden="true"></span>
+<div id="sound">
+<button id="speaker" type="button" aria-label="Tap for sound" aria-keyshortcuts="M">''' + ICONS['speaker'] + '''</button>
+<input id="volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume">
+<input id="panel-volume" type="range" min="0" max="100" step="10" value="100" aria-label="Panel 1 volume"
+title="Panel 1 volume" aria-keyshortcuts="J K">
+</div>
+<button id="add" type="button" aria-label="Add your own videos">''' + ICONS['add'] + '''</button>
+<input id="files" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
+accept="video/*,.mov,.mp4,.m4v,.webm,.json,application/json">
 </div>
 <dialog id="filter-settings" aria-labelledby="filter-title">
 <header><h2 id="filter-title">Clip filters</h2><button id="fx-close" type="button" aria-label="Close filter settings">×</button></header>
@@ -448,6 +448,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <p>Press ? for these keys at any time; Esc closes.</p>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
 <p id="runtime-note" hidden></p>
 <div id="drop" aria-hidden="true">''' + ICONS['drop'] + '''</div>
 </main>

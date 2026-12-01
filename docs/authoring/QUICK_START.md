@@ -213,6 +213,15 @@ Nothing in it is random, so every seed gives the same clips.
 **round_tags.** A round of shot sizes: every loop follows the same sequence of
 shot sizes, each on different clips of that size.
 
+**polyrhythm.** Locked clocks: the loops play at 1, 3/2 and 2 times the master
+speed in turn and start evenly spaced through a four-second cycle, so the whole
+field comes back to where it started every eight seconds. Clips are chosen as in
+sticky.
+
+**phasing.** Drifting clocks: every loop starts in unison at the master speed,
+but each is detuned by a small seeded amount, so the loops slide slowly out of
+step with one another. Clips are chosen as in sticky.
+
 Every setting of every mode can be changed with `--set`, and you can save your
 own modes in a file. See [Play modes](../architecture/PLAY_MODES.md).
 

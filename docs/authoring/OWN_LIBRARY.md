@@ -4,6 +4,8 @@ A person can play their own Photos library in the Studio without first
 downloading every original from iCloud. Each step asks only for the clips the
 composition shows, and three tools check that the pieces still agree. This page
 covers the Python and web side. The Mac app has [its own guide](../../tools/mac-app/README.md).
+A plain folder of clips, not from Photos, becomes a library with the
+[manifest builder](MANIFEST_BUILDER.md).
 
 ## 1. Request only the visible set
 

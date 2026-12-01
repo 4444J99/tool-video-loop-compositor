@@ -268,6 +268,9 @@ def build_library(source: Path, output: Path, *, fade_frames: int = 2, audio_mod
             entry.pop('variants', None)
             source_file = source / clip['file']
             shutil.copyfile(source_file, work / clip['file'])
+            if 'thumbnail' in clip:  # a build_library_manifest library keeps its stills beside its clips
+                (work / 'thumbs').mkdir(exist_ok=True)
+                shutil.copyfile(source / clip['thumbnail'], work / clip['thumbnail'])
             _, audio = _streams(probe(source_file))
             entry.update(audio_facts(source_file, clip['duration_seconds'], bool(audio)))
             temporary = work / f'variant-{clip["id"]}.mp4'

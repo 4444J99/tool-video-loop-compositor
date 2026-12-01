@@ -1331,6 +1331,23 @@ class PlayStateCompilerTests(unittest.TestCase):
                 spans = sum(len(track['spans']) for track in result['value']['tracks'])
                 self.assertGreater(spans, len(state['loops']), 'events must split spans')
 
+    def test_clocked_play_states_match_python(self):
+        """Clocking only rewrites the loops' rates and offsets; the browser compiler plays those clocks exactly."""
+        sync = {'mode': 'sync', 'ratios': ['1', '3/2', '2'], 'phases': 'even', 'master_rate': '3/4'}
+        free = {'mode': 'free', 'drift': 'seeded', 'phases': 'seeded', 'ratios': ['1', '5/4']}
+        cases = {
+            'n3-sync': play_state(3, 30, clocking=sync)['state'],
+            'n7-sync': play_state(7, 30, seed=2, clocking=sync)['state'],
+            'n3-free': play_state(3, 30, clocking=free)['state'],
+            'n5-free-cue': play_state(5, 30, clocking=free, encoding={'events': 'cue'})['state'],
+        }
+        results = node(*(['compilePlan', state] for state in cases.values()))
+        for (name, state), result in zip(cases.items(), results):
+            with self.subTest(case=name):
+                self.assertNotEqual({loop['rate'] for loop in state['loops']}, {'1'})
+                self.assertTrue(result['ok'], result)
+                self.assertSamePlan(result['value'], compile_plan(state))
+
     def test_cue_play_states_match_python_at_every_change_frame(self):
         cases = {
             'n3-cue': play_state(3, 60, seed='three', encoding={'events': 'cue'})['state'],

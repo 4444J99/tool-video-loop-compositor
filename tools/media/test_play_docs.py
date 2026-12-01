@@ -364,6 +364,10 @@ def shaped(shape, window=0):
     return {"path": {"shape": shape, "window": window}, "order": order}
 
 
+def clocked(config, **clocking):
+    return {**config, "clocking": clocking}
+
+
 # For each row of play_docs.INERT_ROWS: the configurations in which its settings do nothing, and contrasting
 # configurations in which they do (so the check cannot pass just because the setting is never read).
 INERT_CONFIGS = {
@@ -403,6 +407,17 @@ INERT_CONFIGS = {
                     [shaped("converge"), shaped("diverge")]),
     "playlist_cooldown": ([shaped("playlist", 0), shaped("playlist", 4), round_of("playlist", "clips")],
                           [shaped("sequential", 0), shaped("sequential", 4)]),
+    "clocking_off": ([shaped("random"), shaped("sequential"), round_of("sequential", "clips"),
+                      clocked(shaped("follow"), mode="off", ratios=["2"], phases="seeded", drift="seeded")],
+                     [clocked(shaped("random"), mode="free", drift="seeded", phases="seeded")]),
+    "clocking_phase_zero": ([clocked(shaped("random"), mode="sync", ratios=["1", "3/2", "2"]),
+                             clocked(shaped("sequential"), mode="free", drift="seeded"),
+                             clocked(round_of("sequential", "clips"), mode="free", drift=["1/100"])],
+                            [clocked(shaped("random"), mode="sync", phases=["0", "1/4", "1/2"])]),
+    "drift_max_unused": ([clocked(shaped("random"), mode="free", drift=["1/100", "0"]),
+                          clocked(shaped("random"), mode="sync", ratios=["1", "3/2"], phases="even"),
+                          clocked(shaped("random"), mode="off", drift=["1/100"])],
+                         [clocked(shaped("random"), mode="free", drift="seeded")]),
 }
 # Anchors only matter together with a pull, so both names change the pair.
 ANCHORS = {"relation": {"anchors": ["clip-002", "clip-005", "clip-009"], "anchor_pull": 1.5}}
@@ -424,6 +439,12 @@ ALTERED = {
     "path.wrap": {"path": {"wrap": "stop"}}, "path.spread": {"path": {"spread": "together"}},
     "path.on_meet": {"path": {"on_meet": "restart"}}, "path.groups": {"path": {"groups": "halves"}},
     "path.first_end": {"path": {"first_end": "high"}},
+    "clocking.master_rate": {"clocking": {"master_rate": "3/2"}},
+    "clocking.cycle_seconds": {"clocking": {"cycle_seconds": "5/2"}},
+    "clocking.ratios": {"clocking": {"ratios": ["1", "5/4"]}},
+    "clocking.phases": {"clocking": {"phases": "even"}},
+    "clocking.drift": {"clocking": {"drift": ["1/100", "-1/100"]}},
+    "clocking.drift_max": {"clocking": {"drift_max": "1/50"}},
 }
 # Every configuration runs at both scales: a roomy pool where no clip comes back, and a small pool over a long
 # run where clips do come back, which is the only place a cooldown, a recency or a novelty term can show.
@@ -617,6 +638,58 @@ class DocumentedDurationTests(unittest.TestCase):
         report = play(cfg("sticky"), 7, 600, 1, pool=120)["report"]
         self.assertGreater(report["render_segments"], play_docs.LIMIT)
         self.assertLess(play_docs.typical_duration(7), 600)
+
+
+class ClockingDocTests(unittest.TestCase):
+    """The clocking section: its generated examples, and the hand-written numbers that read them."""
+
+    def setUp(self):
+        self.text = play_docs.DOC.read_text(encoding="utf-8")
+        self.flat = " ".join(self.text.split())
+        self.section = self.text.split("## Clocking: tempo relationships between loops", 1)[1].split("\n## ", 1)[0]
+
+    def positions(self, example, seconds):
+        from fractions import Fraction
+        from simvltanea.authoring import play_clock
+        state, clocking = play_docs.clock_example(example)
+        return {p["loop"]: p for p in play_clock.cycle_positions(state, int(Fraction(seconds) * 24), clocking)}
+
+    def test_the_section_sits_before_the_guarantees_and_holds_both_generated_examples(self):
+        self.assertLess(self.text.index("## Clocking: tempo"), self.text.index("## Guarantees"))
+        for name in ("clocking-sync", "clocking-free"):
+            self.assertIn(f"<!-- BEGIN GENERATED: {name} -->", self.section)
+        for setting in ("mode", "master_rate", "cycle_seconds", "ratios", "phases", "drift"):
+            self.assertIn(f"`clocking.{setting}`", self.section)
+        self.assertIn("python3 -m tools.media.clock_display", self.section)
+
+    def test_the_sync_walkthrough_quotes_what_the_code_gives(self):
+        from fractions import Fraction
+        at = self.positions(play_docs.CLOCK_SYNC_EXAMPLE, "5/2")
+        self.assertEqual((at["loop-2"]["cycle"], at["loop-2"]["phase"]), (1, Fraction(3, 16)))
+        self.assertEqual(at["loop-2"]["local"], Fraction(19, 4))                          # 4.75 s
+        self.assertEqual(at["loop-1"]["phase"], Fraction(5, 8))
+        self.assertEqual((at["loop-3"]["local"], at["loop-3"]["phase"]), (7, Fraction(3, 4)))
+        self.assertEqual(round(float(at["loop-2"]["seconds_to_boundary"]), 3), 2.167)
+        for phrase in ("the phase 3/16", "about 2.167 s", "the phase 5/8", "the phase 3/4", "every 8 s"):
+            self.assertIn(phrase, self.flat)
+        start, again = self.positions(play_docs.CLOCK_SYNC_EXAMPLE, "0"), self.positions(play_docs.CLOCK_SYNC_EXAMPLE, "8")
+        self.assertEqual({k: p["phase"] for k, p in start.items()}, {k: p["phase"] for k, p in again.items()})
+
+    def test_the_free_walkthrough_quotes_what_the_code_gives(self):
+        from fractions import Fraction
+        minute = self.positions(play_docs.CLOCK_FREE_EXAMPLE, "60")
+        self.assertEqual([minute[k]["cycle"] for k in ("loop-1", "loop-2", "loop-3")], [14, 15, 15])
+        end = self.positions(play_docs.CLOCK_FREE_EXAMPLE, "600")
+        one = end["loop-1"]["cycle"] + end["loop-1"]["phase"]
+        two = end["loop-2"]["cycle"] + end["loop-2"]["phase"]
+        self.assertEqual((one, two), (149 + Fraction(503, 2000), 150 + Fraction(201, 250)))
+        self.assertTrue(Fraction(3, 2) < two - one and round(float((two - one) * 4)) == 6)
+        rates = {k: p["rate"] for k, p in end.items()}
+        self.assertEqual(min(rates, key=rates.get), "loop-1")
+        self.assertEqual(max(rates, key=rates.get), "loop-2")
+        for phrase in ("149 and 503/2000 cycles", "150 and 201/250", "about 6 s of footage", "its 15th cycle",
+                       "their 16th", "about 4.6 days"):
+            self.assertIn(phrase, self.flat)
 
 
 if __name__ == "__main__":

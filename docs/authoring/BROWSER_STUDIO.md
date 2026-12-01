@@ -22,11 +22,46 @@ padded, repeated, or duplicated to fill a count.
 With `prefers-reduced-motion: reduce`, the page shows the first frame of the
 composition, paused, behind a single large play button.
 
+With the public library deployed, a first load without `?seed=` or `&mix=`
+looks for the nearest reproducible roll of four strips, so the library is
+already playing in four panels.
+
+## First visit
+
+Over the playing field, a small card says what this is in one sentence, the
+README's own description: "Reusable software for independently clocked
+simultaneous audiovisual compositions." A test holds the card's sentence and
+the README's first sentence equal. Below it are the four controls that matter,
+with their keys: shuffle (R), fewer or more panels (← →), sound (M) and every
+key (?). Two buttons follow:
+
+- **Play with sound** turns the sound on and ensures the field plays. With
+  reduced motion it starts the held field; while the card is up, it replaces
+  the central play button, which the card would otherwise cover.
+- **Use your own videos** opens the file picker. A note says the files never
+  leave the device.
+
+The card is the first tab stop. While it is up, the controls do not fade. Its
+buttons,
+its close button, Esc, a press anywhere else, a control key or adding files
+dismiss it. Tab, Shift and ? leave it up. Focus moves to the play button,
+or to **Add yours** after the picker, when it was inside the card. The
+dismissal is stored on this device as `simvltanea.welcome` in `localStorage`.
+`?welcome=1` shows the card again. Where storage is blocked, the card shows on
+every visit and still dismisses.
+
+On narrow screens the card sits below the top controls, and on short landscape
+screens it moves to the top left and drops the key list. It never overlaps
+the control bar or the top controls, and the page never scrolls. Its text
+keeps at least 4.5:1 contrast over a white or a black picture. The control
+bar's icons keep at least 3:1. The card has no motion, so reduced motion
+changes nothing about it.
+
 ## Controls
 
 A small floating bar sits at the bottom of the screen, with full screen and
 **?** in the top corner. Both fade after about three seconds without pointer
-movement, and come back on movement, a touch, or keyboard focus. Every icon has
+movement, never while the first-visit card is up, and come back on movement, a touch, or keyboard focus. Every icon has
 an accessible name and a visible focus ring, and every target is at least 40
 pixels (44 on wider screens).
 
@@ -65,7 +100,8 @@ no change. Per-panel mutes stay with their panel through clip changes and are
 dropped when that panel is removed.
 
 Messages appear as one short toast that dismisses itself, for example
-"Authored: 7 panels." or a file refusal. Nothing stays on screen as text.
+"Authored: 7 panels." or a file refusal. Apart from the first-visit card,
+nothing stays on screen as text.
 
 ## URL parameters
 

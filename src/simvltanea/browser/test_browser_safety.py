@@ -594,6 +594,139 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertGreaterEqual(result['state']['clamps'], 1, result)
         self.assertLessEqual(result['state']['peakTransitions'], 6, result)
 
+    FLASHING_VIDEOS = r"""
+          // Four live-stream videos filling one guarded frame, each fed by a canvas flashing black and white at 10 Hz.
+          const host = document.createElement('div'), layer = document.createElement('div'), canvases = [], videos = [];
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          for (let index = 0; index < 4; index++) {
+            const box = document.createElement('div'), canvas = document.createElement('canvas'), video = document.createElement('video');
+            box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0'});
+            canvas.width = 64; canvas.height = 48;
+            video.muted = true; video.playsInline = true; video.srcObject = canvas.captureStream(30);
+            Object.assign(video.style, {width: '100%', height: '100%'});
+            box.append(video); layer.append(box); canvases.push(canvas); videos.push(video);
+          }
+          host.append(layer); document.body.append(host);
+          const began = performance.now();
+          let flashing = true;
+          (function paint(now) {
+            if (!flashing) return;
+            for (const canvas of canvases) {
+              const context = canvas.getContext('2d');
+              context.fillStyle = Math.floor((now - began) / 50) % 2 ? '#fff' : '#000'; context.fillRect(0, 0, 64, 48);
+            }
+            requestAnimationFrame(paint);
+          })(began);
+          for (const video of videos) await video.play();
+          await new Promise(resolve => { const wait = () => videos.every(video => video.readyState >= 2) ? resolve() : setTimeout(wait, 20); wait(); });
+          const draw = CanvasRenderingContext2D.prototype.drawImage, close = VideoFrame.prototype.close;
+          let reads = 0, frameDraws = 0, closes = 0;
+          CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+            if (source instanceof HTMLVideoElement) reads++;
+            if (source instanceof VideoFrame) frameDraws++;
+            return draw.call(this, source, ...rest);
+          };
+          VideoFrame.prototype.close = function () { closes++; return close.call(this); };
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer], ...OPTIONS});
+          let greyedAt = null;
+          const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
+          guard.start();
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          flashing = false;
+          const held = guard.frames.size;
+          guard.stop(); clearInterval(watch);
+          CanvasRenderingContext2D.prototype.drawImage = draw; VideoFrame.prototype.close = close;
+          const state = guard.state(); host.remove();
+          return {greyedAt, reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
+            budget: guard.videoBudget};
+    """
+
+    def flashing_videos(self, options):
+        page = self.open()
+        return page.evaluate('async () => { const OPTIONS = %s; %s }' % (json.dumps(options), self.FLASHING_VIDEOS))
+
+    def test_videos_are_measured_from_presented_frames_and_never_read_back(self):
+        """Where VideoFrame and requestVideoFrameCallback exist, no <video> element is drawn into a canvas."""
+        result = self.flashing_videos({})
+        state = result['state']
+        self.assertEqual(state['videoSource'], 'frames', result)
+        self.assertTrue(state['measurable'], result)
+        self.assertGreater(state['samples'], 20, result)
+        self.assertEqual(result['reads'], 0, result)
+        self.assertGreater(result['frameDraws'], 0, result)
+        self.assertEqual(result['held'], 4, result)       # one frame held per video on show
+        # A frame is taken at most once per three quarters of the 30 ms interval, per video (2.5 s, 4 videos).
+        self.assertLessEqual(result['taken'], 4 * (2500 // 22.5 + 2), result)
+        # Every frame taken is closed once replaced or once the guard stops.
+        self.assertEqual(result['closes'], result['taken'], result)
+        self.assertEqual(result['left'], 0, result)
+        self.assertIsNotNone(result['greyedAt'], result)
+        self.assertGreaterEqual(state['clamps'], 1, result)
+        self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_without_video_frames_each_sample_reads_at_most_the_budget(self):
+        result = self.flashing_videos({'videoFrames': False})
+        state = result['state']
+        self.assertEqual(state['videoSource'], 'elements', result)
+        self.assertEqual(result['taken'], 0, result)
+        self.assertGreater(state['samples'], 20, result)
+        self.assertGreater(result['reads'], 0, result)
+        self.assertLessEqual(result['reads'], result['budget'] * state['samples'], result)
+        self.assertGreaterEqual(state['clamps'], 1, result)
+        self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_a_browser_that_refuses_video_frames_falls_back_to_budgeted_reads(self):
+        page = self.open()
+        page.evaluate("""() => { const Native = VideoFrame;
+          window.VideoFrame = class extends Native {
+            constructor(source, ...rest) { if (source instanceof HTMLVideoElement) throw new DOMException('refused', 'NotSupportedError');
+              super(source, ...rest); } }; }""")
+        result = page.evaluate('async () => { const OPTIONS = {}; %s }' % self.FLASHING_VIDEOS)
+        state = result['state']
+        self.assertEqual(state['videoSource'], 'elements', result)
+        self.assertTrue(state['measurable'], result)
+        self.assertEqual(result['taken'], 0, result)
+        self.assertGreater(result['reads'], 0, result)
+        self.assertLessEqual(result['reads'], result['budget'] * state['samples'], result)
+        self.assertGreaterEqual(state['clamps'], 1, result)
+        self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_a_paused_video_is_taken_once_and_again_only_when_its_time_moves(self):
+        page = self.open()
+        page.wait_for_function("() => [...document.querySelectorAll('#stage video')].some(video => video.readyState >= 2 && video.currentSrc)")
+        result = page.evaluate(r"""async () => {
+          const source = [...document.querySelectorAll('#stage video')].find(video => video.readyState >= 2 && video.currentSrc);
+          const host = document.createElement('div'), layer = document.createElement('div');
+          const box = document.createElement('div'), video = document.createElement('video');
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0'});
+          video.muted = true; video.preload = 'auto'; video.src = source.currentSrc;
+          Object.assign(video.style, {width: '100%', height: '100%'});
+          box.append(video); layer.append(box); host.append(layer); document.body.append(host);
+          await new Promise(resolve => video.readyState >= 2 ? resolve() : video.addEventListener('loadeddata', resolve, {once: true}));
+          const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          guard.start();
+          await wait(600);
+          const still = guard.framesTaken, samples = guard.samples;
+          await wait(600);
+          const stillAfter = guard.framesTaken, samplesAfter = guard.samples;
+          video.currentTime = Math.min(video.duration / 2, video.currentTime + .5);
+          await new Promise(resolve => video.addEventListener('seeked', resolve, {once: true}));
+          await wait(300);
+          const moved = guard.framesTaken;
+          await wait(600);
+          const movedAfter = guard.framesTaken;
+          guard.stop(); host.remove();
+          return {still, stillAfter, samples, samplesAfter, moved, movedAfter, state: guard.state()};
+        }""")
+        self.assertEqual(result['state']['videoSource'], 'frames', result)
+        self.assertGreater(result['samplesAfter'], result['samples'], result)
+        self.assertEqual(result['still'], 1, result)                  # taken once on sight
+        self.assertEqual(result['stillAfter'], 1, result)             # never again while its time stands
+        self.assertGreater(result['moved'], result['stillAfter'], result)  # its time moved: taken again
+        self.assertEqual(result['movedAfter'], result['moved'], result)
+
     def test_a_saturated_red_flashing_picture_is_held_to_three_flashes_on_the_page(self):
         page = self.open()
         result = page.evaluate('''async () => {

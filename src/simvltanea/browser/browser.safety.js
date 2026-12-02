@@ -42,12 +42,20 @@
   const RED_RATIO = .8, RED_DISTANCE = .2;
   // The small picture the composed frame is sampled into before it is measured.
   const SAMPLE_WIDTH = 72, SAMPLE_HEIGHT = 54;
-  /* At most this many <video> elements are read back per sample. Reading a video into a canvas is the
-   * costly part of measuring (on macOS WebKit each read is a synchronous copy out of the media pipeline:
-   * four or more per sample starved playback, run 46785097792). The elements not read this sample are
-   * drawn from the small picture read for them last, stalest first, so each is still measured several
-   * times a second; a paused video whose time has not moved is never read again. */
-  const VIDEO_BUDGET = 2;
+  /* How a <video> reaches the measuring picture. Reading a playing video back out of its element (drawing
+   * it into a canvas that is then read) is a synchronous copy out of the media pipeline on macOS WebKit:
+   * reading several different videos that way starved playback (run 46785097792; still with two a sample,
+   * run 46797667568, and with one, run 46799931202). Where the browser has requestVideoFrameCallback and
+   * WebCodecs VideoFrame, the guard never reads the element: when a video presents a new frame, it takes
+   * that frame as a VideoFrame (no pixels are copied) and measures from the latest one, closing the one
+   * before. A frame is taken at most once per FRAME_GAP of the sample interval, so a 60 fps video gives a
+   * frame every other presentation and a 30 fps or slower one every frame. A video seen before it has
+   * presented a frame to the guard, or a paused one whose time has moved, is taken once on the spot.
+   * If VideoFrame refuses a video that has a frame to show, the guard reads elements from then on.
+   * Elsewhere the older path holds: each sample reads at most VIDEO_BUDGET elements back, stalest first,
+   * and draws the others from the small picture read for them last; a paused video whose time has not
+   * moved is never read again. */
+  const VIDEO_BUDGET = 2, FRAME_GAP = .75;
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -318,16 +326,22 @@
 
   /* Browser side: sample what the layers show into a small canvas each animation frame, feed the
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
-   * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black. */
+   * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
+   * `videoFrames: false` keeps to the budgeted element reads even where VideoFrame exists (for tests). */
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
       this.intervalMs = intervalMs; this.lastSample = -Infinity; this.samples = 0;
       this.videoBudget = Math.max(1, Math.floor(videoBudget) || VIDEO_BUDGET);
-      // One small picture per <video>: the frame as last read, the media time it showed, and when it was read.
+      // One small picture per <video> on the budgeted path: the frame as last read, its media time, when read.
       this.tiles = new WeakMap();
+      // The frame path: per <video>, the latest VideoFrame taken, its media time, when, and its callback.
+      const Video = root.HTMLVideoElement;
+      this.videoFrames = Boolean(videoFrames) && typeof root.VideoFrame === 'function' && Boolean(Video)
+        && typeof Video.prototype.requestVideoFrameCallback === 'function';
+      this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
     }
     start() {
@@ -336,13 +350,16 @@
       const step = now => { if (!this.running) return; this.sample(now); this.frame = requestAnimationFrame(step); };
       this.frame = requestAnimationFrame(step);
     }
-    stop() { this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null; }
+    stop() {
+      this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
+      for (const media of [...this.frames.keys()]) this.forget(media);
+    }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
     draw(now = performance.now()) {
       const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
       context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      if (!(bounds.width > 0 && bounds.height > 0)) return false;
+      if (!(bounds.width > 0 && bounds.height > 0)) { this.keepFrames(new Set()); return false; }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {
@@ -360,31 +377,32 @@
             if (media.tagName === 'VIDEO' && media.readyState < 2) continue;
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
-            // object-fit: cover crops the source to the element's aspect.
-            const scale = Math.max(rect.width / natural[0], rect.height / natural[1]);
-            parts.push({media, style, alpha, clip, rect, natural, cw: rect.width / scale, ch: rect.height / scale});
+            parts.push({media, style, alpha, clip, rect, natural});
           }
         }
       }
-      // Which videos are read back now: never read, resized, or showing a different time, stalest first.
-      const wanted = [];
-      for (const part of parts) {
-        if (part.media.tagName !== 'VIDEO') continue;
-        part.w = Math.max(1, Math.round(part.rect.width * sx)); part.h = Math.max(1, Math.round(part.rect.height * sy));
-        const tile = this.tiles.get(part.media);
-        const fresh = tile && tile.w === part.w && tile.h === part.h && tile.time === part.media.currentTime
-          && tile.natural === part.natural[0] + 'x' + part.natural[1];
-        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity});
+      if (this.videoFrames && !this.takeFrames(parts, now)) {
+        // A video on show gave no frame: never leave it unmeasured, read elements from now on.
+        this.videoFrames = false; for (const media of [...this.frames.keys()]) this.forget(media);
       }
-      wanted.sort((a, b) => a.age - b.age);
-      for (const {part, tile} of wanted.slice(0, this.videoBudget)) this.readTile(part, tile, now);
+      if (!this.videoFrames) this.readTiles(parts, sx, sy, now);
+      if (this.unreadable) throw new Error('A video frame cannot be read');
       for (const part of parts) {
-        const {media, style, alpha, clip, rect, natural, cw, ch} = part;
-        let source = media, crop = [(natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch];
-        if (media.tagName === 'VIDEO') {
+        const {media, style, alpha, clip, rect} = part;
+        let source = media, natural = part.natural, crop = null;
+        if (media.tagName === 'VIDEO' && this.videoFrames) {
+          source = this.frames.get(media)?.frame;
+          if (!source) continue;
+          natural = [source.displayWidth, source.displayHeight];
+        } else if (media.tagName === 'VIDEO') {
           const tile = this.tiles.get(media);
           if (!tile) continue;
           source = tile.canvas; crop = [0, 0, tile.w, tile.h];
+        }
+        if (!crop) {
+          // object-fit: cover crops the source to the element's aspect.
+          const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
+          crop = [(natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch];
         }
         context.save();
         context.beginPath();
@@ -398,9 +416,71 @@
       }
       return true;
     }
+    /* The frame path: every video on show is watched for presented frames; one that has none yet, or is
+     * paused at a time other than its frame's, is taken now. Videos no longer on show are let go. False
+     * when a video on show (it has a current frame) has no frame to draw: VideoFrame refused it. */
+    takeFrames(parts, now) {
+      const shown = new Set();
+      let complete = true;
+      for (const {media} of parts) {
+        if (media.tagName !== 'VIDEO') continue;
+        shown.add(media);
+        let record = this.frames.get(media);
+        if (!record) { record = {frame: null, time: NaN, at: -Infinity, handle: null}; this.frames.set(media, record); }
+        if (!record.frame || (media.paused && record.time !== media.currentTime)) this.take(media, record, now);
+        if (!record.frame) complete = false;
+        if (record.handle === null && this.running) this.watch(media, record);
+      }
+      this.keepFrames(shown);
+      return complete || this.unreadable;
+    }
+    watch(media, record) {
+      const presented = now => {
+        record.handle = null;
+        if (!this.running || this.frames.get(media) !== record) return;
+        if (now - record.at >= this.intervalMs * FRAME_GAP) this.take(media, record, now);
+        record.handle = media.requestVideoFrameCallback(presented);
+      };
+      record.handle = media.requestVideoFrameCallback(presented);
+    }
+    // Take the frame a video shows as a VideoFrame, closing the one taken before.
+    take(media, record, now) {
+      let frame;
+      try { frame = new root.VideoFrame(media); } catch (error) {
+        // A frame from another origin cannot be measured; one not ready yet is taken later.
+        if (error && error.name === 'SecurityError') this.unreadable = true;
+        return false;
+      }
+      record.frame?.close(); record.frame = frame; record.time = media.currentTime; record.at = now;
+      this.framesTaken++;
+      return true;
+    }
+    keepFrames(shown) { for (const media of [...this.frames.keys()]) if (!shown.has(media)) this.forget(media); }
+    forget(media) {
+      const record = this.frames.get(media);
+      if (!record) return;
+      if (record.handle !== null) media.cancelVideoFrameCallback?.(record.handle);
+      record.frame?.close(); this.frames.delete(media);
+    }
+    /* The budgeted path: which videos are read back now (never read, resized, or showing a different time),
+     * stalest first, at most videoBudget of them. */
+    readTiles(parts, sx, sy, now) {
+      const wanted = [];
+      for (const part of parts) {
+        if (part.media.tagName !== 'VIDEO') continue;
+        part.w = Math.max(1, Math.round(part.rect.width * sx)); part.h = Math.max(1, Math.round(part.rect.height * sy));
+        const tile = this.tiles.get(part.media);
+        const fresh = tile && tile.w === part.w && tile.h === part.h && tile.time === part.media.currentTime
+          && tile.natural === part.natural[0] + 'x' + part.natural[1];
+        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity});
+      }
+      wanted.sort((a, b) => a.age - b.age);
+      for (const {part, tile} of wanted.slice(0, this.videoBudget)) this.readTile(part, tile, now);
+    }
     // Read one video's current frame, cropped as object-fit: cover shows it, into its own small picture.
     readTile(part, tile, now) {
-      const {media, natural, cw, ch, w, h} = part;
+      const {media, natural, rect, w, h} = part;
+      const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
       if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: ''}; this.tiles.set(media, tile); }
       if (tile.canvas.width !== w) tile.canvas.width = w;
       if (tile.canvas.height !== h) tile.canvas.height = h;
@@ -433,7 +513,10 @@
       return this.measurable ? this.limiter.cutSeconds(requested)
         : Math.max(Number(requested) || 0, this.limiter.calm ? MODES.calm.cutSeconds : MODES.standard.cutSeconds);
     }
-    state() { return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running}; }
+    state() {
+      return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running,
+        videoSource: this.videoFrames ? 'frames' : 'elements'};
+    }
   }
 
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,

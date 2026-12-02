@@ -271,10 +271,11 @@ class StageStudioTests(unittest.TestCase):
         self.assertIn(b'SimvltaneaLive', runtime_bytes)
         self.assertNotEqual(runtime_bytes, (HERE / 'browser.runtime.js').read_bytes())
         self.assertEqual((output / 'compiler.js').read_bytes(), (HERE / 'browser.compiler.js').read_bytes())
-        # The export engine and the boomerang builder are prepended to the controller, so SimvltaneaExport
-        # and SimvltaneaBoomerang exist when the studio starts.
+        # The export engine, the boomerang builder and the play-mode port are prepended to the controller, so
+        # SimvltaneaExport, SimvltaneaBoomerang and SimvltaneaPlay exist when the studio starts.
         self.assertEqual((output / 'studio.js').read_bytes(), (HERE / 'browser.export.js').read_bytes() + b'\n' +
-                         (HERE / 'browser.boomerang.js').read_bytes() + b'\n' + STUDIO_JS.read_bytes())
+                         (HERE / 'browser.boomerang.js').read_bytes() + b'\n' +
+                         (HERE / 'browser.play.js').read_bytes() + b'\n' + STUDIO_JS.read_bytes())
         self.assertEqual(json.loads((output / 'layouts.json').read_text()), layout_bundle_v2())
         html = (output / 'watch.html').read_text()
         self.assertEqual((output / 'watch.html').read_text(), INDEX_HTML)

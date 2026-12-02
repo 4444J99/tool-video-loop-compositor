@@ -263,7 +263,7 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
-                                           'lab_compiler.js', 'lab_layouts.js'})
+                                           'lab_compiler.js', 'lab_layouts.js', 'check.html', 'check.js'})
         self.assertTrue(all(path.is_file() and not path.is_symlink() for path in output.iterdir()))
         runtime_bytes = (output / 'runtime.js').read_bytes()
         self.assertIn(b'SimvltaneaLive', runtime_bytes)

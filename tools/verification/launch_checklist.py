@@ -353,8 +353,10 @@ GROUPS: tuple[Group, ...] = (
             ),
             guides=("docs/authoring/STUDIO_PLAYBACK.md", "docs/authoring/BROWSER_STUDIO.md",
                     "docs/authoring/WEBKIT_VERIFICATION.md"),
-            owner="Play the Studio on a physical iPhone and record the run in the WebKit verification guide; "
-                  "#89 stays open for that device run only.",
+            owner="Open the device check page (`check.html`, linked from the help overlay) on a physical iPhone, "
+                  "tap once, turn the phone, then check the receipt with "
+                  "`python3 -m tools.verification.verify_device_receipt PATH --platform iPhone` and record it in "
+                  "the WebKit verification guide; #89 stays open for that device run only.",
         ),
         Ask(
             key="play-modes",
@@ -665,9 +667,9 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
     ("Signing", "Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run "
                 "`SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` "
                 "([Mac app](../tools/mac-app/README.md#release-signing-and-notarisation))."),
-    ("Physical iPhone", "Play the Studio on an iPhone and record it in "
-                        "[WebKit verification](authoring/WEBKIT_VERIFICATION.md); this is all that keeps #89 "
-                        "open."),
+    ("Physical iPhone", "Run the device check page (`check.html`) on an iPhone and record its receipt in "
+                        "[WebKit verification](authoring/WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page); "
+                        "this is all that keeps #89 open."),
     ("The album", "Resume the Live Photos export (paused at 897 clips), run the tagger with "
                   "`--confirm-upload` and the owner's API key, and read `tag_coverage` until nothing is "
                   "untagged."),

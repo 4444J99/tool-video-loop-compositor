@@ -14,6 +14,7 @@ builds. Files never leave the device. ``stage_studio(output)`` writes the flat, 
     support.js  runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
     workspace.html  lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
     lab_compiler.js  lab_layouts.js
+    check.html  check.js
 
 A public clip library (``library/manifest.json`` and ``library/clips/``) is added
 beside these at deploy time by ``tools.publishing.stage_library_site``, never here.
@@ -37,6 +38,7 @@ from independent_loop_compositor.version import get_version
 
 from simvltanea.browser.layout_bundle import layout_bundle_v2
 from simvltanea.browser.browser_lab import LAB_FILES, lab_files
+from simvltanea.browser.browser_check import CHECK_FILES, check_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
 from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, share_meta
 
@@ -49,7 +51,7 @@ STUDIO_TITLE = SHARE_TITLE
 STUDIO_VERSION = get_version()
 STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
-                'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES)
+                'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES, *CHECK_FILES)
 
 STYLE = '''
 :root{color-scheme:dark;--bg:#0a0a0b;--fg:rgba(255,255,255,.88);--dim:rgba(255,255,255,.55);
@@ -125,6 +127,8 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px sol
 -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:0 20px 60px rgba(0,0,0,.5)}
 #about{max-height:calc(100vh - 32px);overflow:auto}
 #about p{margin:0 0 8px}#about p:last-of-type{color:var(--dim);font-size:13px}
+#about a{color:inherit}
+#about-check{display:inline-flex;align-items:center;min-height:44px}
 #about h2{font-size:14px;margin:12px 0 6px}
 #key-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
 #key-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -538,7 +542,8 @@ accept="video/*,.mov,.mp4,.m4v,.webm,.mkv">
 <p>Loops on their own clocks, rising and receding in sound and image. ƒx toggles filters; ☷ adjusts them; ∞ holds changes; ↔ switches loop direction.
 Flashing is held under three flashes a second; calm mode (C) makes no automatic changes and allows at most one.
 <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
-<p>Your videos never leave this device. Nothing is uploaded.</p>
+<p>Your videos never leave this device. Nothing is uploaded.
+<a id="about-check" href="check.html" target="_top">Check this device</a>: one minute of four panels, with a receipt.</p>
 <h2 id="touch-title">Touch</h2>
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
@@ -598,6 +603,7 @@ def studio_files() -> dict[str, bytes]:
         'layouts.json': layouts.encode(),
         'starting-points.json': starting_points_gallery(),
         **lab_files(),
+        **check_files(),
     }
 
 

@@ -1,0 +1,339 @@
+"""The device check page, its receipt and the receipt verifier (issue 231)."""
+from __future__ import annotations
+
+import contextlib
+import copy
+import hashlib
+import io
+import json
+import re
+import shutil
+import unittest
+from pathlib import Path
+
+from simvltanea import subprocess_retry as retry
+from simvltanea.browser import STUDIO_FILES, stage_studio
+from simvltanea.browser.browser_check import CHECK_CONTENT_SECURITY_POLICY, CHECK_FILES, CHECK_HTML
+from simvltanea.browser.browser_studio import INDEX_HTML, studio_files
+from tools.paths import PROOFS_DIR, REPO_ROOT
+from tools.publishing.build_studio_site import source_commit
+from tools.publishing.stage_library_site import FORBIDDEN_METADATA
+from tools.verification import run_device_check as runner
+from tools.verification import verify_device_receipt as verifier
+
+SCRIPT = REPO_ROOT / 'src' / 'simvltanea' / 'browser' / 'browser.check.js'
+ROOT = PROOFS_DIR / 'device-check-tests'
+needs_ffmpeg = unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),
+                                   'ffmpeg/ffprobe not installed (system prerequisite)')
+needs_node = unittest.skipUnless(shutil.which('node'), 'node not installed')
+
+IPHONE = ('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+          'Version/18.1 Mobile/15E148 Safari/604.1')
+IPHONE_CHROME = ('Mozilla/5.0 (iPhone; CPU iPhone OS 17_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+                 'CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1')
+IPAD_DESKTOP = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+                'Version/18.2 Safari/605.1.15')
+ANDROID = ('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) '
+           'Chrome/131.0.0.0 Mobile Safari/537.36')
+
+
+def node(expression: str):
+    """Evaluate ``expression`` with the page script's API bound to ``check``; returns its JSON value."""
+    program = (f'require({json.dumps(str(SCRIPT))}); const check = globalThis.SimvltaneaDeviceCheck;\n'
+               f'process.stdout.write(JSON.stringify((() => {{ {expression} }})()));')
+    done = retry.run(['node', '-e', program], capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        raise AssertionError(done.stderr)
+    return json.loads(done.stdout)
+
+
+def finished_run(**changes) -> dict:
+    """A complete, passing set of measurements, as the page hands them to ``receipt``."""
+    run = {'seconds': 60, 'settle_ms': 1200, 'sound_started': True, 'orientation_changes': 2, 'hidden_ms': 0, 'resets': [], 'errors': [],
+           'panels': [{'panel': number, 'clip': f'{number:012x}', 'started': True, 'method': 'frame-callback',
+                       'frames': 1400, 'samples': 600, 'advancing_samples': 598, 'rms_micro': 20000 + number,
+                       'stalls_ms': [], 'longest_stall_ms': 210} for number in range(1, 5)]}
+    run.update(changes)
+    return run
+
+
+CONTEXT = {'commit': None, 'device': {'user_agent': IPHONE, 'platform': 'iPhone', 'os': 'iOS 18.1',
+                                      'browser': 'Safari 18.1', 'engine': 'WebKit', 'touch_points': 5},
+           'viewport': {'width': 390, 'height': 844, 'pixel_ratio_percent': 300}}
+
+
+def make_receipt(run: dict | None = None, commit: str | None = None) -> dict:
+    context = {**CONTEXT, 'commit': commit or source_commit()}
+    return node(f'return check.receipt({json.dumps(run or finished_run())}, {json.dumps(context)});')
+
+
+@needs_node
+class ReceiptFormatTests(unittest.TestCase):
+    """The page's canonical JSON and SHA-256 are the verifier's, byte for byte."""
+
+    def test_page_sha256_matches_hashlib_at_every_padding_edge(self):
+        texts = ['', 'abc', 'a' * 55, 'a' * 56, 'a' * 63, 'a' * 64, 'a' * 65, 'café ✓ 日本', 'x' * 1000]
+        hashes = node(f'return {json.dumps(texts)}.map(check.sha256Hex);')
+        self.assertEqual(hashes, [hashlib.sha256(text.encode()).hexdigest() for text in texts])
+
+    def test_canonical_json_is_the_verifiers(self):
+        value = {'b': [1, {'z': None, 'a': True}], 'a': 'é "quoted" \\ /', 'c': -7, 'd': {}}
+        self.assertEqual(node(f'return check.canonical({json.dumps(value)});'), verifier.canonical(value))
+
+    def test_receipts_carry_integers_only(self):
+        with self.assertRaises(AssertionError):
+            node('return check.canonical({rms: 0.5});')
+        receipt = make_receipt()
+        receipt['panels'][0]['rms_micro'] = 0.5
+        path = ROOT / 'fraction.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(receipt))
+        with self.assertRaises(verifier.Unreadable):
+            verifier.load(path)
+
+    def test_the_same_results_give_the_same_bytes(self):
+        first = node(f'const r = check.receipt({json.dumps(finished_run())}, {json.dumps({**CONTEXT, "commit": "a" * 40})});'
+                     'return check.canonical(r);')
+        again = node(f'const r = check.receipt({json.dumps(finished_run())}, {json.dumps({**CONTEXT, "commit": "a" * 40})});'
+                     'return check.canonical(r);')
+        self.assertEqual(first, again)
+        receipt = json.loads(first)
+        self.assertEqual(verifier.canonical(receipt), first)
+        self.assertEqual(verifier.digest(receipt), receipt['digest'])
+
+    def test_a_passing_receipt_is_accepted_and_a_tampered_copy_refused(self):
+        receipt = make_receipt()
+        self.assertEqual(verifier.check(receipt), [])
+        self.assertEqual(verifier.check(receipt, platform='iPhone'), [])
+        tampered = copy.deepcopy(receipt)
+        tampered['panels'][2]['frames'] += 1
+        self.assertIn('the digest does not match the receipt: it was edited or copied incompletely',
+                      verifier.check(tampered))
+
+    def test_failing_items_are_refused_even_with_a_true_digest(self):
+        run = finished_run(orientation_changes=0)
+        receipt = make_receipt(run)
+        self.assertFalse(receipt['passed'])
+        problems = verifier.check(receipt)
+        self.assertIn('orientation failed: The screen was not turned during the check.', problems)
+        self.assertIn('the receipt says the check did not pass', problems)
+        # Flipping the verdict by hand breaks the digest.
+        forged = copy.deepcopy(receipt)
+        forged['passed'] = True
+        forged['results'][4]['passed'] = True
+        self.assertIn('the digest does not match the receipt: it was edited or copied incompletely',
+                      verifier.check(forged))
+
+    def test_the_commit_must_exist_here(self):
+        self.assertIn(f'commit {"0" * 40} does not exist in this repository',
+                      verifier.check(make_receipt(commit='0' * 40)))
+        unnamed = node(f'return check.receipt({json.dumps(finished_run())}, {json.dumps(CONTEXT)});')
+        self.assertIn('the receipt names no build commit (open check.html on a site built by build_studio_site)',
+                      verifier.check(unnamed))
+
+    def test_platform_can_be_required(self):
+        receipt = make_receipt()
+        self.assertEqual(verifier.check(receipt, platform='iPhone'), [])
+        self.assertIn('the receipt was made on iPhone, not iPad', verifier.check(receipt, platform='iPad'))
+
+    def test_command_line_exit_codes(self):
+        ROOT.mkdir(parents=True, exist_ok=True)
+        good, bad, junk = ROOT / 'good.json', ROOT / 'bad.json', ROOT / 'junk.json'
+        receipt = make_receipt()
+        good.write_text(verifier.canonical(receipt) + '\n')
+        bad.write_text(verifier.canonical({**receipt, 'seconds': 59}))
+        junk.write_text('not a receipt')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(verifier.main([str(good), '--platform', 'iPhone']), 0)
+            self.assertEqual(verifier.main([str(bad)]), verifier.EXIT_REFUSED)
+        self.assertIn('ACCEPTED: iPhone, iOS 18.1, Safari 18.1 (WebKit), viewport 390x844', out.getvalue())
+        self.assertIn('REFUSED', out.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(verifier.main([str(junk)]), verifier.EXIT_UNREADABLE)
+
+
+@needs_node
+class JudgingTests(unittest.TestCase):
+    """Each item passes or fails in plain words."""
+
+    def results(self, **changes):
+        return {row['item']: (row['passed'], row['words'])
+                for row in node(f'return check.judge({json.dumps(finished_run(**changes))});')}
+
+    def test_a_complete_run_passes_every_item_in_order(self):
+        rows = node(f'return check.judge({json.dumps(finished_run())});')
+        self.assertEqual([row['item'] for row in rows], list(verifier.ITEMS))
+        self.assertTrue(all(row['passed'] for row in rows))
+        self.assertEqual(rows[4]['words'], 'The screen was turned 2 times and no loop was reset or replaced.')
+
+    def test_each_failure_is_named(self):
+        run = finished_run()
+        run['panels'][1].update(longest_stall_ms=2500, stalls_ms=[2500])
+        self.assertEqual(self.results(panels=run['panels'])['stalls'],
+                         (False, 'Panel 2 (clip 000000000002) froze for 2.5 s.'))
+        self.assertEqual(self.results(sound_started=False)['sound'], (False, 'Sound did not start after the tap.'))
+        quiet = finished_run()['panels']
+        quiet[3]['rms_micro'] = 0
+        self.assertEqual(self.results(panels=quiet)['sound'],
+                         (False, 'Panel 4 (clip 000000000004) carried no sound into the mix.'))
+        self.assertEqual(self.results(hidden_ms=4200)['foreground'],
+                         (False, 'The page was off screen for 4.2 s, so the run does not count.'))
+        self.assertEqual(self.results(resets=[{'words': 'Panel 1 was restarted (clip 000000000001).'}])['orientation'],
+                         (False, 'Panel 1 was restarted (clip 000000000001).'))
+        slow = finished_run()['panels']
+        slow[0]['frames'] = 120
+        self.assertEqual(self.results(panels=slow)['frames'], (False, 'Panel 1 (clip 000000000001) showed too few new frames.'))
+        polled = finished_run()['panels']
+        for panel in polled:
+            panel.update(method='current-time', frames=0)
+        self.assertTrue(self.results(panels=polled)['frames'][0], 'currentTime progress counts without frame callbacks')
+
+    def test_device_descriptor_from_the_user_agent(self):
+        cases = node(f'''return [[{json.dumps(IPHONE)}, 5], [{json.dumps(IPHONE_CHROME)}, 5], [{json.dumps(IPAD_DESKTOP)}, 5],
+          [{json.dumps(IPAD_DESKTOP)}, 0], [{json.dumps(ANDROID)}, 5]].map(([ua, touch]) => check.describeDevice(ua, touch));''')
+        summary = [(case['platform'], case['os'], case['browser'], case['engine']) for case in cases]
+        self.assertEqual(summary, [('iPhone', 'iOS 18.1', 'Safari 18.1', 'WebKit'),
+                                   ('iPhone', 'iOS 17.6.1', 'Chrome 131.0.6778.73', 'WebKit'),
+                                   ('iPad', 'iPadOS 18.2', 'Safari 18.2', 'WebKit'),
+                                   ('Mac', 'macOS 10.15.7', 'Safari 18.2', 'WebKit'),
+                                   ('Android', 'Android 14', 'Chrome 131.0.0.0', 'Blink')])
+        self.assertEqual(cases[0]['user_agent'], IPHONE)
+
+
+class StagedPageTests(unittest.TestCase):
+    """The page is part of the staged Studio and reaches nothing beyond the site's own files."""
+
+    def test_check_page_is_staged_with_the_studio(self):
+        self.assertTrue(set(CHECK_FILES) <= set(STUDIO_FILES))
+        files = studio_files()
+        self.assertEqual(files['check.html'], CHECK_HTML.encode())
+        self.assertEqual(files['check.js'], SCRIPT.read_bytes())
+        output = ROOT / 'staged'
+        shutil.rmtree(output, ignore_errors=True)
+        stage_studio(output)
+        self.assertEqual((output / 'check.js').read_bytes(), SCRIPT.read_bytes())
+
+    def test_help_overlay_links_the_check(self):
+        about = INDEX_HTML[INDEX_HTML.index('<div id="about"'):INDEX_HTML.index('<div id="toast"')]
+        self.assertIn('<a id="about-check" href="check.html" target="_top">Check this device</a>', about)
+
+    def test_page_makes_no_request_beyond_its_own_site(self):
+        self.assertNotRegex(CHECK_CONTENT_SECURITY_POLICY, r'https?:|\*')
+        self.assertIn("default-src 'none'", CHECK_CONTENT_SECURITY_POLICY)
+        script = SCRIPT.read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r"fetch\(\s*'([^']*)'", script), ['build.json'])
+        self.assertEqual(script.count('fetch('), 1)
+        self.assertNotRegex(script + CHECK_HTML, r'https?://|XMLHttpRequest|sendBeacon|WebSocket|EventSource')
+
+
+@needs_ffmpeg
+@needs_node
+class HeadlessDeviceCheckTests(unittest.TestCase):
+    """Chromium loads the page over fixture clips, is tapped once, is turned, and finishes with a receipt."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.commit = source_commit()
+        cls.good_site = runner.build_fixture_site(ROOT / 'chromium-good', commit=cls.commit)
+        cls.broken_site = runner.build_fixture_site(ROOT / 'chromium-broken', broken=True, commit=cls.commit)
+        manifest = json.loads((cls.broken_site / 'library' / 'manifest.json').read_text(encoding='utf-8'))
+        [cls.broken_clip] = [clip['id'] for clip in manifest['clips'] if (cls.broken_site / 'library' / clip['file'])
+                             .read_bytes().startswith(runner.UNDECODABLE)]
+        cls.played = sorted(clip['id'] for clip in manifest['clips'])[:4]
+        cls.good, cls.broken = runner.run_pages([cls.good_site, cls.broken_site], 'chromium')
+
+    def test_fixture_run_passes_and_the_verifier_accepts_it(self):
+        receipt = self.good['receipt']
+        failed = [row for row in receipt['results'] if not row['passed']]
+        self.assertEqual(failed, [])
+        self.assertTrue(receipt['passed'])
+        self.assertEqual(receipt['commit'], self.commit)
+        self.assertEqual(receipt['seconds'], runner.RUN_SECONDS)
+        self.assertEqual(receipt['orientation_changes'], 2)
+        self.assertEqual(len({panel['clip'] for panel in receipt['panels']}), 4)
+        self.assertTrue(all(panel['method'] == 'frame-callback' and panel['frames'] > 0 and
+                            panel['rms_micro'] >= 1000 for panel in receipt['panels']), receipt['panels'])
+        self.assertEqual(receipt['device']['engine'], 'Blink')
+        self.assertEqual(self.good['items'], [{'item': row['item'], 'passed': True, 'text': f"Pass {row['words']}"}
+                                              for row in receipt['results']])
+        self.assertEqual(self.good['problems'], [])
+        path = ROOT / 'chromium-good' / 'receipt.json'
+        path.write_text(self.good['shown'] + '\n', encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(verifier.main([str(path)]), 0, out.getvalue())
+
+    def test_receipt_shown_is_canonical_and_digested(self):
+        for run in (self.good, self.broken):
+            self.assertEqual(run['shown'], run['text'])
+            self.assertEqual(verifier.canonical(run['receipt']), run['text'])
+            self.assertEqual(verifier.digest(run['receipt']), run['receipt']['digest'])
+
+    def test_a_tampered_copy_is_refused(self):
+        tampered = copy.deepcopy(self.good['receipt'])
+        tampered['panels'][0]['longest_stall_ms'] = 0
+        self.assertIn('the digest does not match the receipt: it was edited or copied incompletely',
+                      verifier.check(tampered))
+
+    def test_an_undecodable_clip_fails_in_plain_words(self):
+        receipt = self.broken['receipt']
+        self.assertIn(self.broken_clip, self.played)
+        self.assertEqual(sorted(panel['clip'] for panel in receipt['panels']), self.played)
+        self.assertFalse(receipt['passed'])
+        results = {row['item']: row for row in receipt['results']}
+        self.assertFalse(results['errors']['passed'])
+        self.assertRegex(results['errors']['words'],
+                         rf'Panel \d could not play clip {self.broken_clip}: the browser .*\(media error \d\)\.')
+        self.assertFalse(results['panels']['passed'])
+        self.assertIn(f'(clip {self.broken_clip}) never started', results['panels']['words'])
+        # The other panels were fine: only the broken clip's panel is named.
+        self.assertTrue(results['orientation']['passed'])
+        self.assertTrue(results['foreground']['passed'])
+        problems = verifier.check(receipt)
+        self.assertIn(f"errors failed: {results['errors']['words']}", problems)
+        failing = [row for row in self.broken['items'] if not row['passed']]
+        self.assertIn({'item': 'errors', 'passed': False, 'text': f"Fail {results['errors']['words']}"}, failing)
+
+    def test_no_request_leaves_the_site(self):
+        for run, site in ((self.good, self.good_site), (self.broken, self.broken_site)):
+            staged = {f"{run['origin']}/{path.relative_to(site).as_posix()}" for path in site.rglob('*') if path.is_file()}
+            outside = [url for url in run['requests'] if not url.startswith(('blob:', 'data:')) and
+                       url.split('?')[0] not in staged]
+            self.assertEqual(outside, [], 'requests outside the staged site')
+            self.assertIn(f"{run['origin']}/build.json", run['requests'])
+
+    def test_fixture_clips_carry_no_capture_metadata(self):
+        for site in (self.good_site, self.broken_site):
+            for clip in (site / 'library' / 'clips').iterdir():
+                data = clip.read_bytes()
+                for marker in FORBIDDEN_METADATA:
+                    self.assertNotIn(marker, data, clip.name)
+
+
+def webkit_installed() -> bool:
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as playwright:
+            path = playwright.webkit.executable_path
+    except Exception:  # noqa: BLE001 - no Playwright or no driver means no WebKit here
+        return False
+    return bool(path) and Path(path).is_file()
+
+
+@needs_ffmpeg
+@needs_node
+@unittest.skipUnless(webkit_installed(), "Playwright's WebKit is not installed here")
+class HeadlessWebKitDeviceCheckTests(unittest.TestCase):
+    """Where Playwright's WebKit runs (the macOS WebKit job's engine), the same page passes on WebKit."""
+
+    def test_fixture_run_passes_on_webkit(self):
+        site = runner.build_fixture_site(ROOT / 'webkit-good')
+        [run] = runner.run_pages([site], 'webkit')
+        receipt = run['receipt']
+        self.assertEqual([row for row in receipt['results'] if not row['passed']], [])
+        self.assertEqual(receipt['device']['engine'], 'WebKit')
+        self.assertEqual(verifier.check(receipt), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

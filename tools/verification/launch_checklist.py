@@ -14,6 +14,7 @@ Commands::
     python3 -m tools.verification.launch_checklist --write    # rewrite docs/LAUNCH.md from the data
     python3 -m tools.verification.launch_checklist --run      # also run every proof with pytest, ask by ask
     python3 -m tools.verification.launch_checklist --run --only own-library --json
+    python3 -m tools.verification.launch_checklist --owner    # print the owner's runbook alone
 
 ``--run`` prints one line per ask (``PASS``, ``FAIL`` or ``SKIP`` when pytest skipped every proof, for example
 without a browser) and exits 1 if any ask failed. The page itself never records a run, so rendering it is
@@ -25,6 +26,7 @@ import argparse
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -732,8 +734,184 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
 )
 
 
+PLACES: tuple[tuple[str, str], ...] = (
+    ("mac", "On the Mac with the real library"),
+    ("windows", "On a Windows PC"),
+    ("devices", "On an iPhone and a tablet"),
+    ("github", "In GitHub settings"),
+    ("senses", "By listening or looking"),
+)
+
+NO_RECEIPT = "no receipt"
+
+
+@dataclass(frozen=True)
+class OwnerStep:
+    """One step of the owner's runbook, restating what the asks it closes already say for the owner.
+
+    ``commands`` are run as written; ``action`` is what to open, do or watch. ``receipt`` is the file or output
+    the step leaves and ``verify`` the command that checks it; a step with neither says ``no receipt``.
+    ``recorded`` names where the result goes: issues (``#N``) and guides (``path`` or ``path#anchor``), each
+    one the checklist already names for an ask the step closes. ``closes`` lists those asks. A step that is
+    another way to close the same asks as an earlier step names that step in ``instead_of`` and closes none
+    itself, so every ask appears in the runbook exactly once.
+    """
+    key: str
+    place: str
+    title: str
+    action: str
+    recorded: tuple[str, ...]
+    closes: tuple[str, ...] = ()
+    commands: tuple[str, ...] = ()
+    receipt: str = ""
+    verify: str = ""
+    instead_of: str = ""
+
+
+LIVE_ROOT = "/path/to/live-photos"
+
+OWNER_STEPS: tuple[OwnerStep, ...] = (
+    OwnerStep(
+        key="owner-mac-app",
+        place="mac",
+        title="Import four clips in the Mac app and watch them play",
+        commands=("cd tools/mac-app && swift run --build-system native simv-tests",),
+        action="Open the Mac app, grant Photos access, import with a clip count of 4 and watch the four decks "
+               "play in its web view. Then decide on Developer ID signing and notarisation; once decided, "
+               "`SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` builds the release.",
+        recorded=("tools/mac-app/README.md", "docs/authoring/OWN_LIBRARY.md"),
+        closes=("own-library", "mac-app"),
+    ),
+    OwnerStep(
+        key="owner-album",
+        place="mac",
+        title="Resume the album export, tag every clip and count what is left",
+        commands=(f"python3 -m tools.media.export_photos_album --root {LIVE_ROOT}",
+                  f"python3 -m tools.media.tag_clips run --root {LIVE_ROOT} --confirm-upload"),
+        action="The export resumes from its receipts (it is paused at 897 clips). The tagger needs the owner's "
+               "API key; nothing is uploaded without `--confirm-upload`.",
+        receipt="the `tag_coverage` counts; the album is done when `untagged` is zero",
+        verify=f"python3 -m tools.media.tag_coverage --root {LIVE_ROOT} --counts-only",
+        recorded=("#71", "docs/authoring/LIVE_PHOTOS_EDITION.md"),
+        closes=("tag-and-screen-album", "safe-export"),
+    ),
+    OwnerStep(
+        key="owner-windows-check",
+        place="windows",
+        title="Run the Windows checks once and keep the receipt",
+        commands=("py -3 -m tools.verification.windows_check",),
+        action="Follow the Windows guide on a Windows 10 or 11 PC; the command checks the prerequisites, runs "
+               "the three checks and writes a receipt.",
+        receipt="`var\\proofs\\windows-check\\receipt.json`",
+        verify="py -3 -m tools.verification.windows_check --verify-receipt var\\proofs\\windows-check\\receipt.json",
+        recorded=("#167", "docs/authoring/WINDOWS_AND_MAC.md#run-the-checks-on-a-windows-pc-with-one-command"),
+        closes=("windows-and-mac",),
+    ),
+    OwnerStep(
+        key="owner-quick-start",
+        place="windows",
+        title="Time a newcomer through the quick start, on Windows and on a Mac",
+        action="Hand the quick start to someone new, on a Windows PC and on a Mac, and time them from nothing "
+               "to their own clips playing.",
+        recorded=("#181", "docs/authoring/QUICK_START.md"),
+        closes=("quick-start",),
+    ),
+    OwnerStep(
+        key="owner-device-check",
+        place="devices",
+        title="Run the device check page on a physical iPhone",
+        action="Open `check.html` on the deployed Studio in Safari (it is linked from the help overlay), tap "
+               "once, turn the phone sideways and back, then copy the receipt into a file.",
+        receipt="the device check receipt, saved as a file",
+        verify="python3 -m tools.verification.verify_device_receipt PATH --platform iPhone",
+        recorded=("#89", "docs/authoring/WEBKIT_VERIFICATION.md#recording-the-run"),
+        closes=("continuous-playback",),
+    ),
+    OwnerStep(
+        key="owner-touch",
+        place="devices",
+        title="Compose with a finger on a phone and a tablet",
+        action="On a physical phone and a tablet, Safari included, compose in the Studio by touch: swap, mute "
+               "and change mode with gestures, and turn the device.",
+        recorded=("#213", "docs/authoring/BROWSER_STUDIO.md"),
+        closes=("touch",),
+    ),
+    OwnerStep(
+        key="owner-offline",
+        place="devices",
+        title="Add the Studio to an iPhone home screen and play it offline",
+        action="Add the deployed Studio to an iPhone home screen, open it once online, then again in flight "
+               "mode.",
+        recorded=("#244", "docs/authoring/STUDIO_DEPLOYMENT.md"),
+        closes=("offline-install",),
+    ),
+    OwnerStep(
+        key="owner-windows-ci",
+        place="github",
+        title="Add the Windows job to CI",
+        action="Paste the ready-made `windows-2025` job from the Windows guide into `.github/workflows/ci.yml`; "
+               "the automation token cannot write workflow files. The job then runs on every pull request.",
+        recorded=("docs/authoring/WINDOWS_AND_MAC.md#windows-job",),
+        instead_of="owner-windows-check",
+    ),
+    OwnerStep(
+        key="owner-listen",
+        place="senses",
+        title="Listen to four panels of real footage and to one exported video",
+        action="Play four panels of real footage with sound and listen for balance and clipping; set the "
+               "panel interaction strength by ear; then export a composition and watch and listen to the "
+               "file.",
+        recorded=("#166", "#219", "#187"),
+        closes=("four-panels-sound", "panels-listen", "export-video"),
+    ),
+    OwnerStep(
+        key="owner-design",
+        place="senses",
+        title="Approve or change the strips and the zoom curve",
+        action="Look at the full-bleed strips for 1 to 12 panels and the zoom curve, and approve or change "
+               "them; they are engineering presets matched to the owner's sketch.",
+        recorded=("#48", "docs/authoring/LAYOUT_PRESETS.md"),
+        closes=("full-bleed-strips",),
+    ),
+    OwnerStep(
+        key="owner-midi",
+        place="senses",
+        title="Play performance mode with a real MIDI controller",
+        action="Open the lab's performance mode and play it from a hardware MIDI controller; the tests use "
+               "synthetic messages.",
+        recorded=("#194", "docs/authoring/LAB.md#performance-mode"),
+        closes=("performance-mode",),
+    ),
+)
+
+
 def all_asks() -> tuple[Ask, ...]:
     return tuple(ask for group in GROUPS for ask in group.asks)
+
+
+def owner_asks() -> tuple[Ask, ...]:
+    """The asks whose status says a check remains that only the owner can make."""
+    return tuple(ask for ask in all_asks() if ask.status != "proven")
+
+
+def runbook_steps() -> list[tuple[int, OwnerStep]]:
+    """Every owner step, numbered in one list ordered by place."""
+    ordered = [step for place, _ in PLACES for step in OWNER_STEPS if step.place == place]
+    return list(enumerate(ordered, start=1))
+
+
+MODULE_COMMAND = re.compile(r"(?:^|&&\s*|\s)(?:python3|py -3) -m ([A-Za-z_][\w.]*)")
+
+
+def runbook_modules() -> tuple[str, ...]:
+    """Every Python module the runbook tells the owner to run, in first-named order."""
+    modules: list[str] = []
+    for step in OWNER_STEPS:
+        for text in (*step.commands, step.verify, step.action):
+            for module in MODULE_COMMAND.findall(text):
+                if module not in modules:
+                    modules.append(module)
+    return tuple(modules)
 
 
 def _issue_link(ref: str) -> str:
@@ -762,7 +940,8 @@ def render() -> str:
         "`python3 -m tools.verification.launch_checklist --write`. The check",
         "`python3 -m tools.verification.launch_checklist` fails when the page is stale, when a proof names a",
         "test that does not exist, or when a linked guide is missing. Run every proof, ask by ask, with",
-        "`python3 -m tools.verification.launch_checklist --run`.",
+        "`python3 -m tools.verification.launch_checklist --run`. The [owner's runbook](#owners-runbook) puts",
+        "every check that only the owner can make in one list grouped by place; print it alone with `--owner`.",
         "",
         "A proof is a pytest node id; `python3 -m pytest -q` runs every one of them. A check that plays sound",
         "reads the Web Audio graph in a muted headless Chromium; none plays through a speaker. A run is not",
@@ -791,6 +970,7 @@ def render() -> str:
                 lines += [f"  - `{command}`" for command in ask.commands]
             if ask.owner:
                 lines.append(f"- **Only the owner:** {ask.owner}")
+    lines += ["", *render_runbook().rstrip("\n").split("\n")]
     lines += ["", "## What only the owner can do", "", "| Item | What |", "| --- | --- |"]
     lines += [f"| {_cell(item)} | {_cell(what)} |" for item, what in OWNER_ONLY]
     lines += ["", "## Asked and still being built", "",
@@ -798,6 +978,100 @@ def render() -> str:
     lines += [f"- {_issue_link(ref)}: {title}" for ref, title in IN_FLIGHT]
     lines.append("")
     return "\n".join(lines)
+
+
+def _recorded_link(ref: str) -> str:
+    if ref.startswith("#"):
+        return _issue_link(ref)
+    path, _, anchor = ref.partition("#")
+    target = os.path.relpath(path, "docs").replace(os.sep, "/")
+    return f"[{path}]({target}{'#' + anchor if anchor else ''})"
+
+
+def render_runbook() -> str:
+    """The owner's runbook: one numbered list of every owner step, grouped by place (Markdown)."""
+    asks = {ask.key: ask for ask in all_asks()}
+    steps = runbook_steps()
+    number = {step.key: (n, step) for n, step in steps}
+    lines = [
+        "## Owner's runbook",
+        "",
+        "Every check that only the owner can make, in one list grouped by where it is done, so a few sittings",
+        "close them all. Each step names what to run or open, the receipt it leaves and the command that",
+        "checks it (or \"no receipt\" where the checklist names none), where the result is recorded and the",
+        "asks it closes. Print this section alone with `python3 -m tools.verification.launch_checklist --owner`.",
+    ]
+    for place, heading in PLACES:
+        lines += ["", f"### {heading}", ""]
+        for n, step in steps:
+            if step.place != place:
+                continue
+            lines.append(f'{n}. <a id="{step.key}"></a>**{step.title}**')
+            pad = " " * len(f"{n}. ")
+            lines += [f"{pad}- **Run:** `{command}`" for command in step.commands]
+            lines.append(f"{pad}- **Do:** {step.action}")
+            if step.receipt:
+                lines.append(f"{pad}- **Receipt:** {step.receipt}; check it with `{step.verify}`")
+            else:
+                lines.append(f"{pad}- **Receipt:** {NO_RECEIPT}")
+            lines.append(f"{pad}- **Recorded in:** {', '.join(_recorded_link(ref) for ref in step.recorded)}")
+            if step.instead_of:
+                other_n, other = number[step.instead_of]
+                lines.append(f"{pad}- **Closes:** in place of step {other_n} "
+                             f"([{_cell(other.title)}](#{other.key})), the same asks")
+            else:
+                lines.append(f"{pad}- **Closes:** " + ", ".join((f"[{_cell(asks[key].title)}](#{key})" if key in asks else f"`{key}`")
+                                                            for key in step.closes))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def runbook_problems(root: Path = REPO_ROOT) -> list[str]:
+    """Every owner ask is closed by exactly one runbook step, and every step uses only what the checklist names."""
+    found: list[str] = []
+    asks = {ask.key: ask for ask in all_asks()}
+    places = {place for place, _ in PLACES}
+    keys = [step.key for step in OWNER_STEPS]
+    found += [f"runbook: duplicate step {key}" for key in sorted({k for k in keys if keys.count(k) > 1})]
+    closed = [key for step in OWNER_STEPS for key in step.closes]
+    for ask in owner_asks():
+        if closed.count(ask.key) != 1:
+            found.append(f"runbook: {ask.key} is closed by {closed.count(ask.key)} steps, not one")
+    steps = {step.key: step for step in OWNER_STEPS}
+    for step in OWNER_STEPS:
+        where = f"runbook: {step.key}"
+        if step.place not in places:
+            found.append(f"{where}: unknown place {step.place}")
+        for key in step.closes:
+            if key not in asks:
+                found.append(f"{where}: closes unknown ask {key}")
+            elif asks[key].status == "proven":
+                found.append(f"{where}: closes {key}, which is proven and leaves the owner nothing")
+        if bool(step.instead_of) == bool(step.closes):
+            found.append(f"{where}: must either close asks or stand in place of another step")
+        if step.instead_of and (step.instead_of not in steps or not steps[step.instead_of].closes):
+            found.append(f"{where}: stands in place of {step.instead_of}, which is not a step that closes asks")
+        if bool(step.receipt) != bool(step.verify):
+            found.append(f"{where}: a receipt needs the command that verifies it, and a command a receipt")
+        source = steps[step.instead_of] if step.instead_of in steps else step
+        named = [ask for key in source.closes if key in asks for ask in [asks[key]]]
+        for ref in step.recorded:
+            path = ref.partition("#")[0]
+            if ref.startswith("#"):
+                ok = any(ref in ask.sources or re.search(rf"{re.escape(ref)}\b", ask.owner) for ask in named)
+            else:
+                ok = any(path in ask.guides for ask in named)
+                if not (root / path).is_file():
+                    found.append(f"{where}: {path} does not exist")
+            if not ok:
+                found.append(f"{where}: records in {ref}, which the asks it closes do not name")
+        if not step.recorded:
+            found.append(f"{where}: names nowhere to record the result")
+    for module in runbook_modules():
+        relative = Path(*module.split("."))
+        if not ((root / relative).with_suffix(".py").is_file() or (root / relative / "__main__.py").is_file()):
+            found.append(f"runbook: python module {module} does not exist")
+    return found
 
 
 def _defined(tree: ast.Module, parts: list[str]) -> bool:
@@ -855,6 +1129,7 @@ def problems(root: Path = REPO_ROOT) -> list[str]:
             found += [f"{ask.key}: {problem}" for problem in proof_problems(proof, root)]
         found += [f"{ask.key}: guide {guide} does not exist" for guide in ask.guides if not (root / guide).is_file()]
     found += in_flight_problems()
+    found += runbook_problems(root)
     page = root / PAGE
     if not page.is_file():
         found.append(f"{PAGE.as_posix()} does not exist; run with --write")
@@ -886,7 +1161,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="run every proof with pytest, ask by ask")
     parser.add_argument("--only", action="append", default=[], metavar="KEY", help="with --run: only this ask")
     parser.add_argument("--json", action="store_true", help="with --run: print the results as JSON")
+    parser.add_argument("--owner", action="store_true", help="print the owner's runbook alone and exit")
     args = parser.parse_args(argv)
+    if args.owner:
+        if args.write or args.run or args.only or args.json:
+            print("--owner prints the runbook alone; it takes no other option", file=sys.stderr)
+            return 2
+        sys.stdout.write(render_runbook())
+        return 0
     known = {ask.key for ask in all_asks()}
     unknown = [key for key in args.only if key not in known]
     if unknown:

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import ast
 import io
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -153,6 +156,116 @@ class ChecklistIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(lc.subprocess, "run", side_effect=fake):
             results = lc.run_proofs(asks, Path(tmp))
         self.assertEqual([(r["ask"], r["verdict"]) for r in results], [("a", "PASS"), ("b", "SKIP"), ("c", "FAIL")])
+
+
+class OwnerRunbookTests(unittest.TestCase):
+    """The owner's runbook (#289): every remaining owner check once, grouped by place, from the checklist's data."""
+
+    def test_every_ask_with_a_remaining_check_appears_in_the_runbook_exactly_once(self):
+        runbook = lc.render_runbook()
+        owner = {ask.key for ask in lc.owner_asks()}
+        self.assertEqual(owner, {ask.key for ask in lc.all_asks()
+                                 if ask.status in ("proven-owner-check", "owner")})
+        self.assertTrue(owner)
+        closed = [key for step in lc.OWNER_STEPS for key in step.closes]
+        for ask in lc.all_asks():
+            with self.subTest(ask=ask.key):
+                expected = 1 if ask.key in owner else 0
+                self.assertEqual(closed.count(ask.key), expected)
+                self.assertEqual(runbook.count(f"](#{ask.key})"), expected)
+        self.assertEqual(lc.runbook_problems(), [])
+
+    def test_every_module_the_runbook_names_is_real_and_answers_help(self):
+        modules = lc.runbook_modules()
+        for module in ("tools.verification.windows_check", "tools.verification.verify_device_receipt",
+                       "tools.media.tag_coverage", "tools.media.tag_clips", "tools.media.export_photos_album"):
+            self.assertIn(module, modules)
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+            [str(lc.REPO_ROOT), str(lc.REPO_ROOT / "src"), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep))
+        for module in modules:
+            with self.subTest(module=module):
+                proc = subprocess.run([sys.executable, "-m", module, "--help"], cwd=lc.REPO_ROOT, env=env,
+                                      capture_output=True, text=True, timeout=120)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("usage:", proc.stdout)
+
+    def test_the_runbook_is_one_list_grouped_by_place_with_receipts_records_and_asks(self):
+        runbook = lc.render_runbook()
+        headings = [line[4:] for line in runbook.splitlines() if line.startswith("### ")]
+        self.assertEqual(headings, [title for _, title in lc.PLACES])
+        numbers = [int(line.split(".", 1)[0]) for line in runbook.splitlines() if line[:1].isdigit()]
+        self.assertEqual(numbers, list(range(1, len(lc.OWNER_STEPS) + 1)))
+        self.assertEqual({step.place for step in lc.OWNER_STEPS}, {place for place, _ in lc.PLACES})
+        for n, step in lc.runbook_steps():
+            with self.subTest(step=step.key):
+                item = runbook.split(f'{n}. <a id="{step.key}"></a>', 1)[1].split("\n\n")[0]
+                item = item.split(f"\n{n + 1}. ", 1)[0]
+                for command in step.commands:
+                    self.assertIn(f"- **Run:** `{command}`", item)
+                if step.receipt:
+                    self.assertIn(f"- **Receipt:** {step.receipt}; check it with `{step.verify}`", item)
+                else:
+                    self.assertIn("- **Receipt:** no receipt", item)
+                self.assertIn("- **Recorded in:** ", item)
+                self.assertIn("- **Closes:** ", item)
+        self.assertIn("windows_check --verify-receipt", runbook)
+        self.assertIn("verify_device_receipt PATH --platform iPhone", runbook)
+
+    def test_the_page_carries_the_runbook_and_owner_prints_it_alone(self):
+        self.assertIn(lc.render_runbook(), lc.render())
+        self.assertIn(lc.render_runbook(), (lc.REPO_ROOT / lc.PAGE).read_text(encoding="utf-8"))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(lc.main(["--owner"]), 0)
+        self.assertEqual(out.getvalue(), lc.render_runbook())
+        self.assertTrue(out.getvalue().startswith("## Owner's runbook\n"))
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(lc.main(["--owner", "--write"]), 2)
+        self.assertIn("--owner prints the runbook alone", err.getvalue())
+
+    def test_a_stale_runbook_fails_the_check(self):
+        first = lc.OWNER_STEPS[0]
+        with mock.patch.object(lc, "OWNER_STEPS", (replace(first, title="Something else"), *lc.OWNER_STEPS[1:])):
+            found = lc.problems()
+        self.assertIn(f"{lc.PAGE.as_posix()} is stale; run with --write", found)
+
+    def test_a_missing_doubled_or_invented_step_is_named(self):
+        steps = {step.key: step for step in lc.OWNER_STEPS}
+        touch, listen = steps["owner-touch"], steps["owner-listen"]
+        broken = (
+            replace(touch, closes=("touch", "four-panels-sound", "keyboard", "nope"), place="garden"),
+            replace(listen, key="owner-listen", closes=("panels-listen", "export-video"), recorded=("#9999",
+                                                                                                    "docs/NOPE.md")),
+            replace(listen, key="owner-lonely", closes=(), receipt="a file",
+                    commands=("python3 -m tools.verification.no_such_module",)),
+            replace(listen, key="owner-alt", closes=(), instead_of="owner-lonely"),
+            replace(listen, key="owner-touch", closes=()),
+        )
+        others = tuple(s for s in lc.OWNER_STEPS if s.key not in ("owner-touch", "owner-listen",
+                                                                  "owner-device-check"))
+        with mock.patch.object(lc, "OWNER_STEPS", others + broken):
+            found = lc.runbook_problems()
+        self.assertIn("runbook: duplicate step owner-touch", found)
+        self.assertIn("runbook: continuous-playback is closed by 0 steps, not one", found)
+        self.assertIn("runbook: owner-touch: unknown place garden", found)
+        self.assertIn("runbook: owner-touch: closes unknown ask nope", found)
+        self.assertIn("runbook: owner-touch: closes keyboard, which is proven and leaves the owner nothing", found)
+        self.assertIn("runbook: owner-listen: records in #9999, which the asks it closes do not name", found)
+        self.assertIn("runbook: owner-listen: docs/NOPE.md does not exist", found)
+        self.assertIn("runbook: owner-lonely: must either close asks or stand in place of another step", found)
+        self.assertIn("runbook: owner-lonely: a receipt needs the command that verifies it, and a command a "
+                      "receipt", found)
+        self.assertIn("runbook: owner-alt: stands in place of owner-lonely, which is not a step that closes asks",
+                      found)
+        self.assertIn("runbook: python module tools.verification.no_such_module does not exist", found)
+
+    def test_four_panels_sound_closed_twice_is_named(self):
+        steps = tuple(replace(s, closes=(*s.closes, "four-panels-sound")) if s.key == "owner-touch" else s
+                      for s in lc.OWNER_STEPS)
+        with mock.patch.object(lc, "OWNER_STEPS", steps):
+            found = lc.runbook_problems()
+        self.assertIn("runbook: four-panels-sound is closed by 2 steps, not one", found)
 
 
 if __name__ == "__main__":

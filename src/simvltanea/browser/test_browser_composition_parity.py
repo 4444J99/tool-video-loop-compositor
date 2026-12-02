@@ -33,6 +33,7 @@ DOCS = (ROOT / 'docs' / 'COMPOSITION_FORMAT.md', ROOT / 'docs' / 'authoring' / '
 V1 = 'simvltanea.composition/1'
 V2 = 'simvltanea.composition/2'
 V3 = 'simvltanea.composition/3'
+V4 = 'simvltanea.composition/4'
 FINGERPRINTS = ['3232153dd27a4287f52a7e997e457d2c3e9697c39b5477178d4045ae23892056',
                 '79ad279475686bbb4e7fb11d032586970cc0c2adef94dfb679daa54c694c6d31',
                 'd7565aa8e0cd03b2cc7f1beba320fd69976405cfd04897515e8313dc7c59131b']
@@ -302,6 +303,19 @@ def malformed() -> list[tuple[str, str, object]]:
     ]
     texts += [json.dumps({'format': V3, 'seed': 1, **fields}) for fields in own]
     texts += [json.dumps({'format': version, 'seed': 1, **own[0]}) for version in (V1, V2)]
+    # And every version 3 case as a version 4 file (#285): version 4 only adds mode.
+    texts += [text.replace(f'"{V3}"', f'"{V4}"') for text in list(texts) if f'"{V3}"' in text]
+    # A play mode (version 4): files that open, and every way mode can be wrong.
+    moded = [
+        {'mode': 'sticky'}, {'mode': 'round_tags', 'mix': 's3.1.2', 'volume': 30}, {'mode': None},
+        {'mode': 'phasing', 'clocking': {'mode': 'sync', 'ratios': ['1', '2']}}, {'mode': 'magnetic', 'name': 'Clusters'},
+        {'mode': 5}, {'mode': ['sticky']}, {'mode': True}, {'mode': {}}, {'mode': ''}, {'mode': 'Sticky'},
+        {'mode': 'sticky '}, {'mode': 'x' * 60}, {'mode': 'gravity'}, {'mode': 'sticky', 'builtin': True},
+        {'mode': 'sticky', 'builtin': False}, {'mode': 'sticky', 'mix': 's0', 'own_clips': FINGERPRINTS[:1]},
+        {'mode': 'sticky', 'volume': 101}, {'mode': '\u2028'},
+    ]
+    texts += [json.dumps({'format': V4, 'seed': 1, **fields}) for fields in moded]
+    texts += [json.dumps({'format': version, 'seed': 1, 'mode': 'sticky'}) for version in (V1, V2, V3)]
     cases = [(f'malformed {index}', 'text', text) for index, text in enumerate(texts)]
     # A value that is not text at all.
     cases += [('not text: number', 'text', 5), ('not text: null', 'text', None), ('not text: list', 'text', ['{}'])]
@@ -384,6 +398,10 @@ class ReaderParityTests(unittest.TestCase):
         self.assertTrue(any(answer['ok'] and f'"format":"{V3}"' in answer['file'].replace(' ', '').replace('\n', '')
                             and '"own_clips"' in answer['file'] for answer in answers))
         self.assertIn(reader.REFUSAL_PREFIX + 'unknown field "own_clips".', messages)
+        # Version 4 is in the table: files with a play mode that open, and earlier versions that name one, refused.
+        self.assertTrue(any(answer['ok'] and f'"format":"{V4}"' in answer['file'].replace(' ', '').replace('\n', '')
+                            and '"mode"' in answer['file'] for answer in answers))
+        self.assertIn(reader.REFUSAL_PREFIX + 'unknown field "mode".', messages)
 
     def test_the_constants_are_the_studios(self):
         self.assertEqual(self.studio['version'], reader.COMPOSITION_VERSION)

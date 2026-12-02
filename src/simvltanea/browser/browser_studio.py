@@ -135,9 +135,11 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px sol
 #about a{color:inherit}
 #about-check{display:inline-flex;align-items:center;min-height:44px}
 #about h2{font-size:14px;margin:12px 0 6px}
-#key-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
-#key-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-#key-list dd{margin:0;color:var(--dim)}
+#key-list,#mode-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
+#key-list dt,#mode-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+#key-list dd,#mode-list dd{margin:0;color:var(--dim)}
+#mode-list{grid-template-columns:1fr;gap:0}#mode-list dd{margin:0 0 6px}
+#mode-list dt[data-playing=true]::after{content:" \2014 playing"}
 .loop[data-chosen=true]::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
 box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px rgba(0,0,0,.6)}
 .loop[data-muted=true]::before{content:"muted";position:absolute;left:8px;top:8px;z-index:1;pointer-events:none;
@@ -559,6 +561,9 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
+<h2 id="modes-title">Play modes</h2>
+<p id="modes-note">A play mode chooses the public library's clips. Add <code>?mode=</code> and its name to the address, like <code>?mode=magnetic</code>.</p>
+<dl id="mode-list" aria-labelledby="modes-title"></dl>
 <p>Press ? for these keys at any time; Esc closes. <span id="studio-version">Version ''' + html.escape(STUDIO_VERSION) + '''</span></p>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -607,10 +612,10 @@ def studio_files() -> dict[str, bytes]:
                                  'browser.safety.js', 'browser.touch.js', 'browser.live.js')),
         'support.js': (HERE / 'browser.support.js').read_bytes(),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
-        # The export engine (globalThis.SimvltaneaExport) and the boomerang builder (SimvltaneaBoomerang,
-        # which reuses its encoders) run first, so the studio controller finds them.
+        # The export engine (globalThis.SimvltaneaExport), the boomerang builder (SimvltaneaBoomerang, which
+        # reuses its encoders) and the play modes (SimvltaneaPlay, #285) run first, so the studio controller finds them.
         'studio.js': b'\n'.join((HERE / name).read_bytes() for name in
-                                ('browser.export.js', 'browser.boomerang.js', 'browser.studio.js')),
+                                ('browser.export.js', 'browser.boomerang.js', 'browser.play.js', 'browser.studio.js')),
         'layouts.json': layouts.encode(),
         'starting-points.json': starting_points_gallery(),
         **lab_files(),

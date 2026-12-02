@@ -1,7 +1,7 @@
 """Public API for the authoring feature."""
 from . import (composition, composition_file, composition_model, artifact001_layouts, gravity_affinity, gravity_scheduler,
-               play_clock, play_config, play_encode, play_engine, play_order, play_paths, play_pool, play_presets, play_rng,
-               play_session)
+               play_clock, play_config, play_encode, play_engine, play_library, play_order, play_paths, play_pool,
+               play_presets, play_rng, play_session)
 from .composition import (
     CUE_ENGINE_VERSION,
     ENGINE_VERSION,
@@ -97,6 +97,7 @@ __all__ = [
     'play_config',
     'play_encode',
     'play_engine',
+    'play_library',
     'play_order',
     'play_paths',
     'play_pool',

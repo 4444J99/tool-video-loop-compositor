@@ -361,9 +361,9 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="play-modes",
             title="Choose which clips play: gravity and play modes",
-            sources=("#66", "#174", "#175"),
+            sources=("#66", "#174", "#175", "#285"),
             asked="Stickiness between related clips, presets as data, the same seed giving the same bytes at every "
-                  "library edge, and a worked example for every mode.",
+                  "library edge, a worked example for every mode, and the modes in the browser Studio.",
             status="proven",
             proofs=(
                 "src/simvltanea/authoring/test_play_modes.py",
@@ -371,8 +371,11 @@ GROUPS: tuple[Group, ...] = (
                 "tools/media/test_play_state.py",
                 "src/simvltanea/authoring/test_play_mode_edges.py",
                 "tools/media/test_play_examples_doc.py",
+                "src/simvltanea/browser/test_browser_play.py",
+                "src/simvltanea/browser/test_browser_studio_play_modes.py",
             ),
-            guides=("docs/architecture/PLAY_MODES.md", "docs/architecture/GRAVITY.md"),
+            guides=("docs/architecture/PLAY_MODES.md", "docs/architecture/GRAVITY.md",
+                    "docs/authoring/BROWSER_STUDIO.md"),
         ),
         Ask(
             key="play-speed",

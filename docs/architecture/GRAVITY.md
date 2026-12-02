@@ -321,8 +321,12 @@ Still open from this lane:
 ## Known limits
 
 - The clusters in the measurements are synthetic; real tags may separate less cleanly.
-- The scout's JavaScript port matched Python on Node only (V8). It is not part of this
-  repository, and no browser parity is claimed.
+- The scout's JavaScript port is not part of this repository. The play-mode port that is,
+  [`browser.play.js`](../../src/simvltanea/browser/browser.play.js) (#285), computes this affinity (the fast path,
+  milli-affinity for milli-affinity) and the whole schedule in the browser, and `test_browser_play.py` holds it to
+  Python byte for byte in Node and headless Chromium. Keywords with non-ASCII letters are not ported (their lower
+  case is Python's `str.lower`): with the keywords component weighted, such a pool is refused with
+  `PlayUnportedError`. See [Play modes in the browser](PLAY_MODES.md#play-modes-in-the-browser).
 - `_normalize_subject_tags` and `_normalize_color_profile` in `composition_model.py` invent
   tags and colors from a hash of the clip id when data is missing. That separate
   `color_subject_affinity` path does not feed gravity and is unchanged.

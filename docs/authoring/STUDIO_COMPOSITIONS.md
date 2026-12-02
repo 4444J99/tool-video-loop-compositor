@@ -88,9 +88,10 @@ play there: the page says so and the folder plays as usual.
 | `interaction` | `listen` | How strongly the panels listen to each other, 0 to 100 (default 0, off). See [panels that listen](../architecture/AUDIO_ARCHITECTURE.md#panels-that-listen-to-each-other) |
 | `clocking` | `clock`, `cr`, `cycle`, `ratios`, `phases`, `drift` | Each panel's rate as a ratio of a master clock, and its phase (default off). See [Clocking](BROWSER_STUDIO.md#clocking) |
 | `own_clips` | `own` | Clips from your own library, panel by panel, by fingerprint (fingerprints joined by `.`). `mix` then numbers the panels from 0, for example `s0.1.2`. See [Your own clips](#your-own-clips) |
+| `mode` | `mode` | The play mode that chooses the public library's clips, for example `mode=magnetic` (default none: the roll chooses them). See [Play modes](BROWSER_STUDIO.md#play-modes) |
 
 The canonical link writes the parameters in this order, with `own` right
-after `mix`, and leaves out every default. Equal compositions therefore give equal links.
+after `mix` and `mode` right after `gen`, and leaves out every default. Equal compositions therefore give equal links.
 
 The loops are named by their number in the Studio's own pool. That pool is the
 twelve built-in loops, or the library's clips in id order. A link therefore
@@ -105,9 +106,10 @@ apply from that moment.
 
 ## The file
 
-The file is the record as JSON, schema `simvltanea.composition/2`, or
+The file is the record as JSON, schema `simvltanea.composition/2`,
 `simvltanea.composition/3` for a composition of your own clips, which adds
-`own_clips`. Every field,
+`own_clips`, or `simvltanea.composition/4` for a composition with a play mode,
+which adds `mode`. Every field,
 its limits, the version rule and how older files open are defined in
 [Composition format](../COMPOSITION_FORMAT.md).
 
@@ -210,6 +212,7 @@ Every link an earlier Studio wrote still opens as it did:
 A link without levels or a name opens at the default volume with no panel muted.
 A file or link without `interaction` opens with the panels on their own (0).
 A version 1 file, or a link without `clock`, opens unclocked.
+A file before version 4, or a link without `mode`, lets the roll choose the clips.
 Saving or sharing such a link keeps its roll version, so a version 1 link never
 turns into a different roll.
 

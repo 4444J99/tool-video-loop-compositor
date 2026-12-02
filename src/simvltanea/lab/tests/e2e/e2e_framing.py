@@ -10,12 +10,15 @@ FRAMING_IDS = ["framing.mode", "framing.spread", "framing.zoom_jitter", "framing
 MODES = ["center", "random", "thirds", "detail", "blend", "contrast", "drift"]
 FASTCLIPS = {"timing.hold_min": 0.5, "timing.hold_max": 0.8, "timing.cooldown": 0, "timing.stagger": 0}
 
-DOM_WINDOWS = """() => [...document.querySelectorAll('.panel')].map((p) => {
-  const pr = p.getBoundingClientRect();
-  const v = [...p.querySelectorAll('video.on')].filter((x) => x.getAttribute('src')).pop();
+# Each panel's active video, the one the player's framing state describes. While a clip crossfades in, the
+# outgoing video is still .on in the same panel, so "the last .on video" can be the one leaving.
+ACTIVE_VIDEOS = "__lab.player.panels.map((p) => p.slots[p.active].video)"
+# The framing state and the drawn windows, read in one evaluation so a clip change cannot fall between them.
+DOM_WINDOWS = """() => ({framing: __lab.framing(), dom: %s.map((v) => {
+  const pr = v.closest('.panel').getBoundingClientRect();
   const vr = v.getBoundingClientRect();
   return {x0: (pr.x - vr.x) / vr.width, x1: (pr.x + pr.width - vr.x) / vr.width, y0: (pr.y - vr.y) / vr.height, y1: (pr.y + pr.height - vr.y) / vr.height};
-})"""
+})})""" % ACTIVE_VIDEOS
 
 
 def windows(lab):
@@ -110,12 +113,12 @@ def test_every_mode_covers_every_strip_inside_the_source_no_gaps_no_errors(make_
         lab.settle(500)
         geo = lab.js(GEOMETRY_JS)
         check_tiling(geo)
-        fr = windows(lab)
+        read = lab.js(DOM_WINDOWS)
+        fr, dom = read["framing"], read["dom"]
         assert len(fr) == 6 and all(w["window"] for w in fr)
         for w in fr:
             assert inside(w["applied"]), (mode, w)
             assert w["requested"] == mode
-        dom = lab.js(DOM_WINDOWS)
         for w, d in zip(fr, dom):
             for k in ("x0", "x1", "y0", "y1"):
                 assert w["applied"][k] == pytest.approx(d[k], abs=0.01), (mode, k, w["applied"], d)
@@ -166,8 +169,8 @@ def test_switching_mode_live_changes_the_windows_and_center_equals_the_zoom_modu
         const f = L.focalPoint('static', p.k + ':' + s.rec.id, 0, 0);
         const fit = L.fitVideo({cw: r.w, ch: r.h, vw: s.vw, vh: s.vh, zoom: z, focal: f, axis: P.layout.axis, jitterAmp: e['layout.jitter'], jitterNow: 0});
         return {scale: fit.scale, tx: fit.tx, ty: fit.ty, key: p.k}; }); })()""")
-    got = lab.js("""[...document.querySelectorAll('.panel')].map((p) => { const t = [...p.querySelectorAll('video.on')].filter((x) => x.getAttribute('src')).pop().style.transform;
-      const m = /translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\) scale\\(([\\d.]+)\\)/.exec(t); return {tx: +m[1], ty: +m[2], scale: +m[3]}; })""")
+    got = lab.js("""%s.map((v) => { const t = v.style.transform;
+      const m = /translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\) scale\\(([\\d.]+)\\)/.exec(t); return {tx: +m[1], ty: +m[2], scale: +m[3]}; })""" % ACTIVE_VIDEOS)
     for e, g in zip(expect, got):
         assert g["tx"] == pytest.approx(e["tx"], abs=0.006) and g["ty"] == pytest.approx(e["ty"], abs=0.006) and g["scale"] == pytest.approx(e["scale"], abs=1e-5), (e, g)
     assert lab.errors == []

@@ -62,7 +62,11 @@ the top, above the bottom dock. When both
 show on a short narrow screen, the card drops its key list. When both show on
 a screen up to 600 pixels wide and 900 tall, it also drops its privacy note,
 which the **?** overlay keeps. On short landscape screens the two sit side by
-side and the card drops that note too. Neither overlaps the control bar or the top
+side and the card drops that note too. Where the two still do not fit the room
+the docked controls leave (a wrapped control bar, a wider system font), the
+page measures them and takes the least step that fits: first both tighten their
+type and spacing and keep everything they say, and only if they still do not
+fit does the card drop its key or gesture list. Neither overlaps the control bar or the top
 controls, and the page never scrolls. Its text
 keeps at least 4.5:1 contrast over a white or a black picture. The control
 bar's icons keep at least 3:1. The card has no motion, so reduced motion

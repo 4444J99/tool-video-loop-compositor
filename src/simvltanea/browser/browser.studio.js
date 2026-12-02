@@ -871,7 +871,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * is waiting or downloading, so a prefetch never delays a clip a panel is waiting for. A spare
    * still queued is promoted when a panel comes to need the same clip. */
   function createFetchQueue(limit = 2) {
-    const queue = [];
+    const queue = [], activeJobs = new Set();
     let active = 0, activePanels = 0, order = 0;
     const rank = job => (job.priority === 'panel' ? 0 : 1);
     function pump() {
@@ -881,12 +881,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         if (job.priority === 'spare' && activePanels > 0) return;
         queue.shift();
         active++;
-        const panel = job.priority === 'panel';
-        if (panel) activePanels++;
+        activeJobs.add(job);
+        if (job.priority === 'panel') activePanels++;
         job.started = true;
         Promise.resolve().then(job.task).then(job.resolve, job.reject).finally(() => {
           active--;
-          if (panel) activePanels--;
+          activeJobs.delete(job);
+          if (job.priority === 'panel') activePanels--;
           pump();
         });
       }
@@ -901,9 +902,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       },
       // A queued spare becomes a panel job; returns whether one was waiting.
       promote(key) {
-        const job = queue.find(item => item.key === key && item.priority === 'spare');
+        const job = [...queue, ...activeJobs].find(item => item.key === key && item.priority === 'spare');
         if (!job) return false;
         job.priority = 'panel';
+        if (job.started) activePanels++;
         job.order = order++;
         pump();
         return true;

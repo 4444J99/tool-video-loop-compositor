@@ -209,6 +209,12 @@ def check_site(site: Path, executable: str | None = None, timeout_ms: int = TIME
     if not (site / 'watch.html').is_file():
         raise Unprepared('the site has no watch.html (stage it with stage_library_site)')
     clips_in_library = library_size(site)
+    manifest = json.loads((site / 'library' / 'manifest.json').read_text(encoding='utf-8'))
+    asset_owner = {}
+    for clip in manifest['clips']:
+        asset_owner[Path(clip['file']).stem] = clip['id']
+        for variant in (clip.get('variants') or {}).values():
+            asset_owner[Path(variant['file']).stem] = clip['id']
     from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(_Quiet, directory=str(site)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -280,7 +286,9 @@ def check_site(site: Path, executable: str | None = None, timeout_ms: int = TIME
                     page.wait_for_function('() => { const l = SimvltaneaStudio.snapshot().library; '
                                            'return l && !l.inflight.length; }', timeout=timeout_ms)
                     library = page.evaluate('SimvltaneaStudio.snapshot().library')
-                    fetched = [url.rsplit('/', 1)[1][:-4] for url in requests if '/library/clips/' in url]
+                    fetched_assets = [Path(url.rsplit('/', 1)[1]).stem for url in requests
+                                      if '/library/clips/' in url]
+                    fetched = [asset_owner.get(asset, asset) for asset in fetched_assets]
                     report['requests'] = {'clips': len(fetched), 'distinct': len(set(fetched)),
                                           'first': fetched[:PANELS], 'prefetch': library['prefetch']}
                     if sorted(fetched[:PANELS]) != sorted(visible):

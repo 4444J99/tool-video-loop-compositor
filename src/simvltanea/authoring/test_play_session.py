@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+from pathlib import Path
 
 from simvltanea.authoring import (PRESETS, SESSION_SCHEMA, PlayError, composition, parse_session, reopen_session,
                                   schedule_play, session_from_schedule, session_to_json)
@@ -40,6 +41,23 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual((session["n"], session["layout_preset"]), (9, "strips"))
         reopened = reopen_session(session_to_json(session), POOL)
         self.assertEqual(canonical(reopened.state), canonical(result["state"]))
+
+    def test_a_saved_layout_file_path_reopens_without_a_cli_override(self):
+        preset = Path('fixtures/layouts/valid/strips-custom-preset.json').resolve()
+        result = schedule_play(POOL, 4, PRESETS['drift'], 10, 24, seed=5, layout_preset=preset)
+        session = session_from_schedule(result['schedule'], result['config'], mode='drift',
+                                        duration_seconds=10, layout_preset=str(preset))
+        reopened = reopen_session(session_to_json(session), POOL)
+        self.assertEqual(canonical(reopened.state), canonical(result['state']))
+
+    def test_reopening_enforces_the_saved_render_segment_limit(self):
+        config = copy.deepcopy(PRESETS['random'])
+        config['limits'] = {'max_render_segments': 45, 'refuse_unrenderable': True}
+        result = schedule_play(POOL, 3, config, 30, 24, seed=0)
+        session = session_from_schedule(result['schedule'], result['config'], mode='random', duration_seconds=30)
+        library = [record for record in POOL if record['id'] != 'clip-029']
+        with self.assertRaisesRegex(PlayError, '46 render segments'):
+            reopen_session(session_to_json(session), library)
 
     def test_saving_a_reopened_session_gives_the_same_bytes(self):
         _result, session = run("chronological")

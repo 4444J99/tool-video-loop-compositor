@@ -12,7 +12,6 @@ is 0 when every file opens, 1 when any is refused and 2 for a usage error.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -54,17 +53,36 @@ def check_file(path: Path) -> dict:
     return read_composition_bytes(data)
 
 
+def _json_escape(text: str, encoding: str) -> str:
+    """A JSON line with each character the stream cannot encode written as JSON's own ``\\uXXXX`` escape (a
+    character beyond the BMP as its surrogate pair). Outside strings a JSON line is ASCII, so only string
+    contents change, and they read back the same; every character the stream can encode is left as it is."""
+    out = []
+    for char in text:
+        try:
+            char.encode(encoding)
+        except UnicodeEncodeError:
+            code = ord(char)
+            if code > 0xFFFF:
+                code -= 0x10000
+                out.append("\\u%04x\\u%04x" % (0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF)))
+            else:
+                out.append("\\u%04x" % code)
+        else:
+            out.append(char)
+    return "".join(out)
+
+
 def _print(text: str, stream, *, json_output: bool = False) -> None:
     """One line, with any character the stream cannot encode (a lone surrogate, or non-ASCII on a legacy
-    Windows console) written as a backslash escape instead of failing."""
+    Windows console) written as an escape instead of failing: a JSON escape in a JSON line, so the line stays
+    JSON, else a backslash escape. A line the stream can encode is written exactly as it is."""
     encoding = getattr(stream, "encoding", None) or "utf-8"
-    errors = "backslashreplace"
-    if json_output:
-        # Re-serializing with ensure_ascii is the only portable way to keep a
-        # JSON line valid on an ASCII/legacy console (including surrogate pairs).
-        text = json.dumps(json.loads(text), ensure_ascii=True, separators=(',', ':'))
-        errors = "strict"
-    print(text.encode(encoding, errors).decode(encoding), file=stream, flush=True)
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        text = _json_escape(text, encoding) if json_output else text.encode(encoding, "backslashreplace").decode(encoding)
+    print(text, file=stream, flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:

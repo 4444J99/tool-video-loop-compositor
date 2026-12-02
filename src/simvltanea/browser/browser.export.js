@@ -933,11 +933,18 @@
             g.roundRect(box.x, box.y, box.w, box.h, radii); g.clip(); g.beginPath();
           }
           if (fading) {
+            /* A crossfade from the outgoing still to the whole incoming cell: the still stays opaque underneath,
+             * and the incoming cell is laid over it at the fade's alpha, its picture inside the slice window and
+             * the black it is composed on everywhere else (a differently shaped clip leaves letterbox bars that
+             * must fade in too, not appear when the fade ends). Each pixel is still * (1 - a) + incoming * a. */
+            const alpha = fadeAlpha(step, fade.length);
             g.save(); g.rect(box.x, box.y, box.w, box.h); g.clip();
-            g.globalAlpha = 1 - fadeAlpha(step, fade.length);
             g.drawImage(fade.still, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
+            g.beginPath(); g.rect(box.x, box.y, box.w, box.h);
+            if (clip) g.rect(clip.x, clip.y, clip.w, clip.h);
+            g.globalAlpha = alpha; g.fillStyle = '#000'; g.fill('evenodd');
             g.restore(); g.beginPath();
-            g.globalAlpha = fadeAlpha(step, fade.length);
+            g.globalAlpha = alpha;
           }
           if (clip) {
             g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();

@@ -1,16 +1,18 @@
 """Home-screen install and offline files: manifest validity, icons, and a worker bound to its build."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from simvltanea.browser.browser_offline import (
     APPLE_ICON, CACHE_PREFIX, CLIP_CACHE, CLIP_CACHE_MAX_BYTES, CLIP_CACHE_MAX_CLIPS, ICONS, MANIFEST_FILE,
-    OFFLINE_FILES, REGISTER_FILE, THEME_COLOR, WORKER_FILE, WORKER_SOURCE, cache_name, check_offline_site,
+    OFFLINE_FILES, REGISTER_FILE, THEME_COLOR, WORKER_FILE, WORKER_SOURCE, build_cache_name, cache_name, check_offline_site,
     check_web_manifest, icon_png, offline_files, png_size, precache_digests, read_worker_build,
 )
 from simvltanea.browser.browser_studio import STUDIO_FILES, STYLE, stage_studio, studio_files
@@ -95,9 +97,10 @@ class OfflineFilesTests(unittest.TestCase):
         build = read_worker_build(files[WORKER_FILE].decode())
         self.assertEqual(set(build['files']), set(STUDIO_FILES) - {WORKER_FILE})
         self.assertEqual(build['files'], precache_digests(files))
-        # Cache identity includes the worker implementation although the worker
-        # itself is (correctly) absent from the precache payload.
-        self.assertNotEqual(build['cache'], cache_name(build['files']))
+        # The name is the precached files' digests and the worker's own source (the worker is not precached).
+        self.assertEqual(build['cache'], build_cache_name(build['files']))
+        self.assertEqual(build['cache'], cache_name({**build['files'],
+                                                     '\0worker': hashlib.sha256(WORKER_SOURCE.read_bytes()).hexdigest()}))
         self.assertRegex(build['cache'], '^' + re.escape(CACHE_PREFIX) + '[0-9a-f]{16}$')
         self.assertEqual((build['clipCache'], build['maxClips'], build['maxBytes']),
                          (CLIP_CACHE, CLIP_CACHE_MAX_CLIPS, CLIP_CACHE_MAX_BYTES))
@@ -107,6 +110,20 @@ class OfflineFilesTests(unittest.TestCase):
         rebuilt = read_worker_build(offline_files(changed)[WORKER_FILE].decode())
         self.assertNotEqual(rebuilt['cache'], build['cache'])
         self.assertEqual(offline_files(base)[WORKER_FILE], files[WORKER_FILE])
+
+    def test_a_change_to_the_worker_alone_names_a_different_cache(self):
+        """A worker-only deploy must install into a cache of its own: a failed install then deletes only its
+        own cache, never the one the active worker serves (#272)."""
+        files = studio_files()
+        base = {name: body for name, body in files.items() if name not in OFFLINE_FILES}
+        before = read_worker_build(offline_files(base)[WORKER_FILE].decode())
+        edited = Path(self.temp.name) / 'browser.offline.js'
+        edited.write_bytes(WORKER_SOURCE.read_bytes() + b'\n// a worker-only change\n')
+        with mock.patch('simvltanea.browser.browser_offline.WORKER_SOURCE', edited):
+            after = read_worker_build(offline_files(base)[WORKER_FILE].decode())
+        self.assertEqual(after['files'], before['files'], 'no precached file changed')
+        self.assertNotEqual(after['cache'], before['cache'])
+        self.assertRegex(after['cache'], '^' + re.escape(CACHE_PREFIX) + '[0-9a-f]{16}$')
 
     def test_check_refuses_a_worker_whose_cache_name_or_digest_does_not_match(self):
         worker = self.site / WORKER_FILE

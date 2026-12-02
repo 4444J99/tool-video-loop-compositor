@@ -3085,6 +3085,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection = opened.selection;
       pendingRollVersion = record.roll;
       manualPopulation = true;
+      installClocking(opened.clocking);
       mutedPanels.clear();
       for (const slot of opened.muted) mutedPanels.add(slot);
       writeLevels();
@@ -3814,14 +3815,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // Muted panels follow their clips when panels are left out.
     const muted = new Set(record.muted_panels.map(panel => panel - 1));
     const slots = kept.slice(0, chosen.loops.length).map(({slot}, at) => (muted.has(slot) ? at : null)).filter(at => at !== null);
-    let keptClocking = record.clocking;
-    if (record.clocking && kept.length !== found.length) {
-      const original = clockingApi().resolveClocks(record.clocking, found.length, record.seed);
-      const clocks = kept.slice(0, chosen.loops.length).map(({slot}) => original[slot]);
-      keptClocking = {...record.clocking, ratios: clocks.map(value => value.ratio),
-        phases: clocks.map(value => value.phase), drift: clocks.map(value => value.drift)};
-    }
-    return {selection: chosen, muted: slots, clocking: keptClocking};
+    // Each kept panel keeps its own clock, not the clock of the place it moves to (#267), as a record that
+    // can still be saved and shared.
+    const clocking = clockingApi().keepPanels(record.clocking, kept.slice(0, chosen.loops.length).map(({slot}) => slot),
+      found.length, record.seed);
+    return {selection: chosen, muted: slots, clocking};
   }
 
   function useLocalLibrary(manifest, clips, sources, choice, counts, opening = null) {
@@ -3855,7 +3853,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection = opened.selection;
       pendingRollVersion = opening.record.roll;
       manualPopulation = true;
-      clocking = opened.clocking;
+      installClocking(opened.clocking);
       mutedPanels.clear();
       for (const slot of opened.muted) mutedPanels.add(slot);
       writeLevels();
@@ -4319,11 +4317,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const query = params.toString();
     history.replaceState(null, '', `${root.location.pathname}${query ? `?${query}` : ''}`);
   }
-  function setClocking(record) {
+  // Clocking from an opened composition, or chosen: the address and the dialog follow it.
+  function installClocking(record) {
     clocking = record;
     // A new clocking starts a new clock for every panel; off returns every deck to rate 1 at once.
     if (clocking) { clockEpoch = null; clockToken++; } else tickClocks(live.clock.simTime);
     writeClockingUrl(); renderClockingSettings();
+  }
+  function setClocking(record) {
+    installClocking(record);
     toast(clocking ? `Clocking ${clocking.mode}.` : 'Clocking off.');
   }
 

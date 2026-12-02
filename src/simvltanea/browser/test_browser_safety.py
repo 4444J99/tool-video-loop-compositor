@@ -66,6 +66,10 @@ const COLOURS = {
   pinkThenRedGrey: t => (t === 0 ? [255, 120, 120] : alternate(10, [255, 0, 0], [RED_GREY, RED_GREY, RED_GREY])(t)),
   orangeThenRedGrey: t => (t < 500 ? [255, 60, 0] : alternate(10, [255, 0, 0], [RED_GREY, RED_GREY, RED_GREY])(t)),
   greenThenRedGrey: t => (t < 500 ? [0, 90, 0] : alternate(10, [RED_GREY, RED_GREY, RED_GREY], [255, 0, 0])(t)),
+  // After a turn towards red (green, then orange), a red flash whose states are both less red than the orange:
+  // the reddest state is not the one farthest from them in u'v' (#268), so no ratio extreme may stand for it.
+  greenOrangeThenMagentaOlive: t => (t < 250 ? [0, 96, 0] : t < 500 ? [224, 96, 0] :
+    alternate(10, [224, 0, 112], [96, 112, 64])(t)),
   redFadeIn: t => [Math.min(255, Math.round(t / 3000 * 255)), 0, 0],
 };
 // Measure a coloured scene unlimited: the most luminance and red transitions in any second.
@@ -334,7 +338,7 @@ process.stdout.write(JSON.stringify({
         # Regression: a first state near red but not saturated (pink) made pink-to-red too small and
         # pink-to-grey not red, so the reference never moved and the red / grey flash was never counted.
         out = node_json(r'''
-const names = ['pinkThenRedGrey', 'orangeThenRedGrey', 'greenThenRedGrey'];
+const names = ['pinkThenRedGrey', 'orangeThenRedGrey', 'greenThenRedGrey', 'greenOrangeThenMagentaOlive'];
 process.stdout.write(JSON.stringify({measured: Object.fromEntries(names.map(name => [name, measuredColour(name, 3000)])),
   limited: Object.fromEntries(names.map(name => { const {worstRed, clampedAt, final} = limited(name, {ms: 3000});
     return [name, {worstRed, clampedAt, clamps: final.clamps}]; }))}));''')
@@ -412,6 +416,98 @@ try { meter.push(0, {luminance: new Float64Array(n), red: new Float64Array(n), g
 catch (error) { errors.push(error.message); }
 process.stdout.write(JSON.stringify(errors));''')
         self.assertEqual(out, ['Frame grid does not match the meter'])
+
+
+# StageGuard's element path in Node, on a fake page: `count` videos in the quadrants of a 720 x 540 stage, each a
+# solid colour given by colourAt(video, k); a fake 2D context composes them, and globalThis.reads counts every
+# read of a <video> back into a canvas.
+FAKE_PAGE = r'''
+// A fake page for StageGuard in Node: four videos in quadrants, solid colours, a canvas that composes them.
+function fakePage(S, colourAt, {count = 4} = {}) {
+  const W = 72, H = 54;
+  class Context {
+    constructor(canvas) { this.canvas = canvas; this.fillStyle = '#000'; this.globalAlpha = 1; this.filter = 'none'; }
+    save() {} restore() {} beginPath() {} rect() {} clip() {}
+    fillRect() { if (this.canvas.pixels) this.canvas.pixels.fill(0); }
+    drawImage(source, ...args) {
+      const colour = source.tagName === 'VIDEO' ? (globalThis.reads++, source.colour()) : source.colour;
+      if (!this.canvas.pixels) { this.canvas.colour = colour; return; }   // a tile: keeps what was read
+      const [x, y, w, h] = args.slice(-4);
+      for (let py = Math.max(0, Math.round(y)); py < Math.min(H, Math.round(y + h)); py++)
+        for (let px = Math.max(0, Math.round(x)); px < Math.min(W, Math.round(x + w)); px++) {
+          const at = (py * W + px) * 4; this.canvas.pixels.set([...colour, 255], at);
+        }
+    }
+    getImageData() { return {data: this.canvas.pixels}; }
+  }
+  let made = 0;
+  globalThis.document = {createElement: () => {
+    const canvas = {width: 0, height: 0, pixels: made++ === 0 ? new Uint8ClampedArray(W * H * 4) : null, colour: [0, 0, 0]};
+    canvas.getContext = () => new Context(canvas); return canvas; }};
+  globalThis.getComputedStyle = () => ({opacity: '1', display: 'block', visibility: 'visible', filter: 'none'});
+  const rect = (x, y, w, h) => ({left: x, top: y, width: w, height: h});
+  const videos = [], boxes = [];
+  for (let k = 0; k < count; k++) {
+    const r = rect((k % 2) * 360, Math.floor(k / 2) * 270, 360, 270);
+    const video = {tagName: 'VIDEO', videoWidth: 64, videoHeight: 48, readyState: 2, paused: false, currentTime: 0,
+      currentSrc: 'clip.mp4', getBoundingClientRect: () => r, colour: () => colourAt(video, k)};
+    videos.push(video);
+    boxes.push({getBoundingClientRect: () => r, querySelectorAll: () => [video]});
+  }
+  const layer = {querySelectorAll: () => boxes};
+  const target = {getBoundingClientRect: () => rect(0, 0, 720, 540), style: {setProperty() {}, removeProperty() {}}};
+  return {videos, guard: options => new S.StageGuard(target, {layers: [layer], videoFrames: false, ...options})};
+}
+'''
+
+
+class StageGuardElementPathTests(unittest.TestCase):
+    """The element path (no VideoFrame) measured deterministically: frames at exactly 60 Hz."""
+
+    def test_four_videos_flashing_in_step_at_15_hz_are_limited(self):
+        # #280: two reads a sample of four videos read each one every fourth frame, a 15 Hz flash's own period,
+        # so every read of a video saw the same phase: no transition, no clamp, while the screen flashed.
+        out = node_json(FAKE_PAGE + r'''
+function run(options) {
+  globalThis.reads = 0;
+  // Every video flashes black and white in step, a half period (1/30 s) at a time; times sit off the edges.
+  const page = fakePage(S, video => (Math.floor(video.currentTime * 30) % 2 ? [255, 255, 255] : [0, 0, 0]));
+  const guard = page.guard(options);
+  let most = 0;
+  for (let frame = 0; frame < 180; frame++) {
+    const now = frame * 1000 / 60;
+    for (const video of page.videos) video.currentTime = now / 1000 + .005;
+    const before = reads; guard.sample(now); most = Math.max(most, reads - before);
+  }
+  const {clamps, peakTransitions, samples, videoSource} = guard.state();
+  return {clamps, peakTransitions, samples, videoSource, most, budget: Number.isFinite(guard.videoBudget) ? guard.videoBudget : null};
+}
+process.stdout.write(JSON.stringify({standard: run({}), budgeted: run({videoBudget: 2})}));''')
+        standard, budgeted = out['standard'], out['budgeted']
+        self.assertEqual((standard['videoSource'], standard['samples'], standard['budget']), ('elements', 90, None))
+        self.assertEqual(standard['most'], 4, 'every moving video is read once a sample')
+        self.assertGreaterEqual(standard['clamps'], 1, standard)
+        self.assertLessEqual(standard['peakTransitions'], 6, standard)
+        # The aliasing itself, so this test can fail: a budget of two reads sees a still picture.
+        self.assertEqual((budgeted['most'], budgeted['clamps']), (2, 0), budgeted)
+        self.assertLessEqual(budgeted['peakTransitions'], 1, budgeted)
+
+    def test_a_paused_video_given_a_new_source_is_read_again(self):
+        # A held span may swap a paused video's source for another of the same size at the same time: the
+        # picture read for the old source must not stand for the new one.
+        out = node_json(FAKE_PAGE + r'''
+globalThis.reads = 0;
+const page = fakePage(S, video => (video.currentSrc === 'b.mp4' ? [255, 255, 255] : [0, 0, 0]), {count: 1});
+const [video] = page.videos, guard = page.guard({});
+Object.assign(video, {paused: true, currentTime: 0, currentSrc: 'a.mp4'});
+guard.sample(0); const first = reads;
+guard.sample(100); const still = reads;
+video.currentSrc = 'b.mp4';
+guard.sample(200);
+process.stdout.write(JSON.stringify({first, still, after: reads, pixel: Array.from(guard.canvas.pixels.slice(0, 3))}));''')
+        self.assertEqual((out['first'], out['still']), (1, 1), 'a paused video whose time has not moved is read once')
+        self.assertEqual(out['after'], 2, out)
+        self.assertEqual(out['pixel'], [255, 255, 255], 'the new source is what is measured')
 
 
 class SafetyBrowserTests(unittest.TestCase):
@@ -584,25 +680,27 @@ class SafetyBrowserTests(unittest.TestCase):
           flashing = false; guard.stop(); clearInterval(watch);
           CanvasRenderingContext2D.prototype.drawImage = draw;
           const state = guard.state(); host.remove();
-          return {greyedAt, began, reads, state, budget: guard.videoBudget};
+          return {greyedAt, began, reads, state, budget: Number.isFinite(guard.videoBudget) ? guard.videoBudget : null};
         }''')
         self.assertTrue(result['state']['measurable'], result)
         self.assertGreater(result['state']['samples'], 20, result)
-        self.assertEqual(result['budget'], 2)
-        # Every sample reads at most the budget of videos, and fewer than one read per video per sample.
-        self.assertLessEqual(result['reads'], result['budget'] * result['state']['samples'], result)
+        self.assertIsNone(result['budget'], 'no budget of reads: every moving video is measured every sample (#280)')
+        # Never more than one read per video per sample.
+        self.assertLessEqual(result['reads'], 4 * result['state']['samples'], result)
         self.assertGreaterEqual(result['state']['clamps'], 1, result)
         self.assertLessEqual(result['state']['peakTransitions'], 6, result)
 
     FLASHING_VIDEOS = r"""
-          // Four live-stream videos filling one guarded frame, each fed by a canvas flashing black and white at 10 Hz.
+          // Four live-stream videos filling one guarded frame, each fed by a canvas flashing black and white (10 Hz
+          // unless OPTIONS.hz says otherwise), all in step.
+          const HALF_PERIOD_MS = 500 / (OPTIONS.hz || 10);
           const host = document.createElement('div'), layer = document.createElement('div'), canvases = [], videos = [];
           Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
           for (let index = 0; index < 4; index++) {
             const box = document.createElement('div'), canvas = document.createElement('canvas'), video = document.createElement('video');
             box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0'});
             canvas.width = 64; canvas.height = 48;
-            video.muted = true; video.playsInline = true; video.srcObject = canvas.captureStream(30);
+            video.muted = true; video.playsInline = true; video.srcObject = canvas.captureStream(OPTIONS.hz ? 60 : 30);
             Object.assign(video.style, {width: '100%', height: '100%'});
             box.append(video); layer.append(box); canvases.push(canvas); videos.push(video);
           }
@@ -613,7 +711,7 @@ class SafetyBrowserTests(unittest.TestCase):
             if (!flashing) return;
             for (const canvas of canvases) {
               const context = canvas.getContext('2d');
-              context.fillStyle = Math.floor((now - began) / 50) % 2 ? '#fff' : '#000'; context.fillRect(0, 0, 64, 48);
+              context.fillStyle = Math.floor((now - began) / HALF_PERIOD_MS) % 2 ? '#fff' : '#000'; context.fillRect(0, 0, 64, 48);
             }
             requestAnimationFrame(paint);
           })(began);
@@ -627,7 +725,11 @@ class SafetyBrowserTests(unittest.TestCase):
             return draw.call(this, source, ...rest);
           };
           VideoFrame.prototype.close = function () { closes++; return close.call(this); };
-          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer], ...OPTIONS});
+          const {hz, ...guardOptions} = OPTIONS;
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer], ...guardOptions});
+          // Video reads made by each sample of the guard (and only by it).
+          const perSample = [], sample = guard.sample.bind(guard);
+          guard.sample = now => { const before = reads; sample(now); perSample.push(reads - before); };
           let greyedAt = null;
           const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
           guard.start();
@@ -638,7 +740,7 @@ class SafetyBrowserTests(unittest.TestCase):
           CanvasRenderingContext2D.prototype.drawImage = draw; VideoFrame.prototype.close = close;
           const state = guard.state(); host.remove();
           return {greyedAt, reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
-            budget: guard.videoBudget};
+            budget: Number.isFinite(guard.videoBudget) ? guard.videoBudget : null, mostReads: Math.max(0, ...perSample)};
     """
 
     def flashing_videos(self, options):
@@ -664,18 +766,32 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
 
-    def test_without_video_frames_each_sample_reads_at_most_the_budget(self):
+    def test_without_video_frames_each_sample_reads_each_video_at_most_once(self):
         result = self.flashing_videos({'videoFrames': False})
         state = result['state']
         self.assertEqual(state['videoSource'], 'elements', result)
         self.assertEqual(result['taken'], 0, result)
         self.assertGreater(state['samples'], 20, result)
         self.assertGreater(result['reads'], 0, result)
-        self.assertLessEqual(result['reads'], result['budget'] * state['samples'], result)
+        self.assertIsNone(result['budget'], result)
+        # Every sample on its own reads each of the four videos at most once.
+        self.assertLessEqual(result['mostReads'], 4, result)
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
 
-    def test_a_browser_that_refuses_video_frames_falls_back_to_budgeted_reads(self):
+    def test_without_video_frames_a_flash_at_the_videos_own_read_rate_is_still_limited(self):
+        """#280: with four videos and two reads a sample, each video was read every fourth frame at 60 Hz, so
+        four videos flashing in step at 15 Hz were seen in the same phase every time and never limited."""
+        result = self.flashing_videos({'videoFrames': False, 'hz': 15})
+        state = result['state']
+        self.assertEqual(state['videoSource'], 'elements', result)
+        self.assertGreater(state['samples'], 20, result)
+        self.assertLessEqual(result['mostReads'], 4, result)
+        self.assertIsNotNone(result['greyedAt'], result)
+        self.assertGreaterEqual(state['clamps'], 1, result)
+        self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_a_browser_that_refuses_video_frames_falls_back_to_reading_elements(self):
         page = self.open()
         page.evaluate("""() => { const Native = VideoFrame;
           window.VideoFrame = class extends Native {
@@ -687,7 +803,7 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertTrue(state['measurable'], result)
         self.assertEqual(result['taken'], 0, result)
         self.assertGreater(result['reads'], 0, result)
-        self.assertLessEqual(result['reads'], result['budget'] * state['samples'], result)
+        self.assertLessEqual(result['mostReads'], 4, result)
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
 

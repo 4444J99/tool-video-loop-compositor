@@ -59,9 +59,13 @@
    * browser (navigator.vendor 'Apple Computer, Inc.') with WebGL 2 takes a third path: each sample uploads
    * every video on show whose time has moved into a WebGL texture (texImage2D, a copy that stays on the
    * GPU), reduces it there to its small picture (mipmapped, so each pixel is the mean of the area it
-   * covers) and reads back only those small pictures, all in one readPixels. No <video> is drawn into a 2D
-   * canvas and no VideoFrame is taken. If WebGL is lost, the guard falls back to the paths above. */
+   * covers) and reads back only those small pictures, all in one readPixels into a pixel buffer that the
+   * page does not wait for: the sample is measured once the GPU has finished (GPU_WAIT_MS at most). No
+   * <video> is drawn into a 2D canvas and no VideoFrame is taken. If WebGL is lost, the guard falls back to
+   * the paths above. */
   const VIDEO_BUDGET = 2, FRAME_GAP = .75;
+  // The longest the GPU path lets a begun read run before it waits for the GPU to finish it.
+  const GPU_WAIT_MS = 100;
   const APPLE_VENDOR = 'Apple Computer, Inc.';
   // Which way a guard samples videos, from what the browser offers: 'gl', 'frames' or 'elements'.
   function videoSourceFor({vendor = '', gl = false, frames = false, requested = 'auto'} = {}) {
@@ -354,7 +358,8 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
       const gl = canvas.getContext('webgl2', {alpha: false, antialias: false, depth: false, stencil: false,
         premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'low-power'});
       if (!gl) throw new Error('WebGL 2 is not available');
-      this.canvas = canvas; this.gl = gl; this.lost = false; this.uploads = 0; this.readbacks = 0;
+      this.canvas = canvas; this.gl = gl; this.lost = false; this.uploads = 0; this.readbacks = 0; this.waited = 0;
+      this.packed = null; this.packedBytes = 0;
       canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.lost = true; });
       const shader = (type, source) => {
         const made = gl.createShader(type); gl.shaderSource(made, source); gl.compileShader(made);
@@ -387,9 +392,15 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
     // items: [{media, crop: [x, y, w, h] in the video's own pixels, natural: [w, h], w, h}].
     // Returns one Uint8ClampedArray of w * h RGBA pixels (top row first) per item, or null if lost.
     read(items) {
+      if (!items.length) return [];
+      const pending = this.begin(items);
+      return pending && this.finish(pending);
+    }
+    /* Upload and reduce now, and start reading the atlas back into a pixel buffer without waiting for
+     * the GPU: ready() says when it has arrived, finish() takes it. Null once the context is lost. */
+    begin(items) {
       const {gl} = this;
       if (this.lost || gl.isContextLost()) { this.lost = true; return null; }
-      if (!items.length) return [];
       const width = Math.max(...items.map(item => item.w)), height = items.reduce((sum, item) => sum + item.h, 0);
       if (this.atlasSize[0] !== width || this.atlasSize[1] !== height) {
         gl.bindTexture(gl.TEXTURE_2D, this.atlas);
@@ -415,12 +426,36 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         top += item.h;
       }
+      const bytes = width * height * 4;
+      this.packed ||= gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.packed);
+      if (this.packedBytes !== bytes) { gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ); this.packedBytes = bytes; }
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      return {items, width, height, fence};
+    }
+    // Whether the GPU has finished a begun read (never blocks).
+    ready(pending) {
+      const {gl} = this;
+      if (this.lost || gl.isContextLost()) return true;
+      return gl.getSyncParameter(pending.fence, gl.SYNC_STATUS) === gl.SIGNALED;
+    }
+    // The small pictures of a begun read (waits for the GPU only if it has not finished), or null if lost.
+    finish(pending) {
+      const {gl} = this, {items, width, height, fence} = pending;
+      if (this.lost || gl.isContextLost()) { this.lost = true; return null; }
+      if (gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) this.waited++;
+      gl.deleteSync(fence);
       const pixels = new Uint8Array(width * height * 4);
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.packed);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       this.readbacks++;
       if (gl.isContextLost()) { this.lost = true; return null; }
       const tiles = [];
-      top = 0;
+      let top = 0;
       for (const item of items) {
         const tile = new Uint8ClampedArray(item.w * item.h * 4);
         for (let row = 0; row < item.h; row++) {
@@ -458,7 +493,7 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
       this.source = videoSourceFor({vendor: root.navigator?.vendor || '', gl: typeof root.WebGL2RenderingContext === 'function',
         frames: this.framesCapable, requested: videoFrames === false ? 'elements' : videoSource});
       // The GPU path's reader, made when first needed and let go when the guard stops.
-      this.gpu = null; this.tilesUploaded = 0;
+      this.gpu = null; this.tilesUploaded = 0; this.pending = null;
       if (this.source === 'gl' && !this.openGpu()) this.leaveGpu();
       this.videoFrames = this.source === 'frames';
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
@@ -473,22 +508,29 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
       for (const media of [...this.frames.keys()]) this.forget(media);
-      this.gpu?.release(); this.gpu = null;
+      this.gpu?.release(); this.gpu = null; this.pending = null;
     }
     openGpu() {
       try { this.gpu = new VideoTileReader(); return true; } catch (error) { this.gpu = null; return false; }
     }
     // WebGL is unavailable or lost: sample from presented frames where possible, else from elements.
     leaveGpu() {
-      this.gpu?.release(); this.gpu = null;
+      this.gpu?.release(); this.gpu = null; this.pending = null;
       this.source = this.framesCapable ? 'frames' : 'elements'; this.videoFrames = this.source === 'frames';
     }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
+    // Draw the composed picture into the measuring canvas now (the GPU path reads back synchronously).
     draw(now = performance.now()) {
-      const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
-      context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      if (!(bounds.width > 0 && bounds.height > 0)) { this.keepFrames(new Set()); return false; }
+      const scene = this.collect();
+      if (!scene) { this.keepFrames(new Set()); return false; }
+      const {parts, sx, sy} = scene;
+      if (this.source === 'gl' && !this.uploadTiles(parts, sx, sy, now)) this.leaveGpu();
+      return this.compose(scene, now);
+    }
+    // What the layers show: every medium on show with its place, clip, opacity and filter; null if no area.
+    collect() {
+      const {canvas} = this, bounds = this.target.getBoundingClientRect();
+      if (!(bounds.width > 0 && bounds.height > 0)) return null;
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {
@@ -510,7 +552,13 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
           }
         }
       }
-      if (this.source === 'gl' && !this.uploadTiles(parts, sx, sy, now)) this.leaveGpu();
+      return {bounds, sx, sy, parts};
+    }
+    // Draw a collected scene; videos come from frames, or from the small pictures the paths keep.
+    compose({bounds, sx, sy, parts}, now) {
+      const {context, canvas} = this;
+      context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
+      context.fillRect(0, 0, canvas.width, canvas.height);
       if (this.videoFrames && !this.takeFrames(parts, now)) {
         // A video on show gave no frame: never leave it unmeasured, read elements from now on.
         this.videoFrames = false; this.source = 'elements'; for (const media of [...this.frames.keys()]) this.forget(media);
@@ -606,7 +654,7 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
         const tile = this.tiles.get(part.media);
         const fresh = tile && tile.w === part.w && tile.h === part.h && tile.time === part.media.currentTime
           && tile.natural === part.natural[0] + 'x' + part.natural[1];
-        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity});
+        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity, time: part.media.currentTime});
       }
       wanted.sort((a, b) => a.age - b.age);
       return wanted;
@@ -617,26 +665,33 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
       if (!this.gpu && !this.openGpu()) return false;
       const wanted = this.staleTiles(parts, sx, sy);
       if (!wanted.length) return true;
-      const items = wanted.map(({part}) => {
-        const {media, natural, rect, w, h} = part;
-        const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
-        return {media, natural, w, h, crop: [(natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch]};
-      });
       let pictures;
-      try { pictures = this.gpu.read(items); } catch (error) {
+      try { pictures = this.gpu.read(this.tileItems(wanted)); } catch (error) {
         // A video from another origin cannot be measured; any other failure leaves the GPU path.
         if (error && error.name === 'SecurityError') { this.unreadable = true; return true; }
         return false;
       }
       if (!pictures) return false;
-      wanted.forEach(({part, tile}, index) => {
+      this.keepTiles(wanted, pictures, now);
+      return true;
+    }
+    // What the GPU reader needs for each stale video: the part object-fit: cover shows, and the tile size.
+    tileItems(wanted) {
+      return wanted.map(({part}) => {
+        const {media, natural, rect, w, h} = part;
+        const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
+        return {media, natural, w, h, crop: [(natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch]};
+      });
+    }
+    // Keep the small pictures the GPU returned, each as of the media time it was uploaded at.
+    keepTiles(wanted, pictures, now) {
+      wanted.forEach(({part, tile, time}, index) => {
         const {media, natural, w, h} = part;
-        tile = this.tileFor(media, tile, w, h);
+        tile = this.tileFor(media, this.tiles.get(media) || tile, w, h);
         tile.tileContext.putImageData(new ImageData(pictures[index], w, h), 0, 0);
-        tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
+        tile.time = time ?? media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
         this.tilesUploaded++;
       });
-      return true;
     }
     // A video's small picture, made or resized to w x h.
     tileFor(media, tile, w, h) {
@@ -656,11 +711,49 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
       tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
     }
     sample(now) {
+      if (this.pending) { this.settle(now); return; }
       if (now - this.lastSample < this.intervalMs) return;
       this.lastSample = now;
+      if (this.source === 'gl') {
+        // Start the GPU read and measure when it arrives, so the page never waits on the GPU.
+        const scene = this.collect();
+        if (!scene) { this.keepFrames(new Set()); return; }
+        const wanted = this.staleTiles(scene.parts, scene.sx, scene.sy);
+        if (wanted.length) {
+          if (!this.gpu && !this.openGpu()) { this.leaveGpu(); this.lastSample = -Infinity; return; }
+          let begun;
+          try { begun = this.gpu.begin(this.tileItems(wanted)); } catch (error) {
+            if (error && error.name === 'SecurityError') { this.unreadable = true; this.measure(now, null); return; }
+            this.leaveGpu(); this.lastSample = -Infinity; return;
+          }
+          if (!begun) { this.leaveGpu(); this.lastSample = -Infinity; return; }
+          this.pending = {begun, wanted, at: now};
+          return;
+        }
+        this.measure(now, scene);
+        return;
+      }
+      this.measure(now);
+    }
+    /* A GPU read begun at a sample: once the GPU has finished (or GPU_WAIT_MS has passed, when the
+     * reader waits for it), its small pictures are kept and the picture is composed and measured. */
+    settle(now) {
+      const {begun, wanted, at} = this.pending;
+      if (!this.gpu.ready(begun) && now - at < GPU_WAIT_MS) return;
+      this.pending = null;
+      const pictures = this.gpu.finish(begun);
+      if (!pictures) { this.leaveGpu(); this.lastSample = -Infinity; return; }
+      this.keepTiles(wanted, pictures, at);
+      const scene = this.collect();
+      if (!scene) return;
+      this.measure(now, scene);
+    }
+    // Compose (or draw) the picture, read the measuring canvas and feed the limiter.
+    measure(now, scene) {
       let pixels;
       try {
-        if (!this.draw(now)) return;
+        if (this.unreadable) throw new Error('A video frame cannot be read');
+        if (scene ? !this.compose(scene, now) : !this.draw(now)) return;
         pixels = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
       } catch (error) {
         // A picture that cannot be read cannot be measured: stop, and keep every cut soft instead.
@@ -686,7 +779,7 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
   }
 
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
-    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, MODES,
+    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, GPU_WAIT_MS, MODES,
     videoSourceFor, VideoTileReader, relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
     FlashLimiter, StageGuard};
   root.SimvltaneaSafety = api;

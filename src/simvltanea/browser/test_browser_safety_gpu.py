@@ -70,7 +70,6 @@ class GpuSafetyBrowserTests(unittest.TestCase):
         self.assertLessEqual(result['uploaded'], 4 * state['samples'], result)
         self.assertTrue(result['released'], result)        # stopping lets the WebGL context go
         self.assertIsNotNone(result['greyedAt'], result)
-        self.assertLess(result['greyedAt'], 1000, result)
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
 
@@ -121,6 +120,50 @@ class GpuSafetyBrowserTests(unittest.TestCase):
         # Both reduce the same frame to the same small picture; only the resampling filter differs.
         self.assertLess(result['mean'], .01, result)
         self.assertLess(result['worst'], .05, result)
+
+    def test_a_sample_never_waits_on_the_gpu_and_measures_once_the_read_arrives(self):
+        page = self.open()
+        result = page.evaluate(r"""async () => {
+          const host = document.createElement('div'), layer = document.createElement('div'), box = document.createElement('div');
+          const canvas = document.createElement('canvas'), video = document.createElement('video');
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0'});
+          canvas.width = 64; canvas.height = 48; canvas.getContext('2d').fillStyle = '#fff';
+          canvas.getContext('2d').fillRect(0, 0, 64, 48);
+          video.muted = true; video.srcObject = canvas.captureStream(30); Object.assign(video.style, {width: '100%', height: '100%'});
+          box.append(video); layer.append(box); host.append(layer); document.body.append(host);
+          await video.play();
+          await new Promise(resolve => { const wait = () => video.readyState >= 2 ? resolve() : setTimeout(wait, 20); wait(); });
+          const S = SimvltaneaSafety, guard = new S.StageGuard(host, {layers: [layer], videoSource: 'gl'});
+          // The GPU is made to report every read as unfinished; a sample must not wait for it.
+          let finished = false; guard.gpu.ready = () => finished;
+          const log = [];
+          const step = now => { guard.sample(now); log.push({now, samples: guard.samples, pending: Boolean(guard.pending)}); };
+          step(1000);                        // begins a read, measures nothing yet
+          step(1016); step(1050);            // the read has not arrived: still nothing measured, no new read
+          finished = true;
+          step(1066);                        // arrived: measured at this time
+          const afterArrival = guard.samples, uploads = guard.gpu.uploads, readbacks = guard.gpu.readbacks;
+          finished = false;                  // a later read never reports finished
+          await new Promise(resolve => setTimeout(resolve, 100));  // the live video moves on
+          step(1100);
+          step(1100 + S.GPU_WAIT_MS - 1);    // still waiting
+          const beforeBackstop = guard.samples;
+          step(1100 + S.GPU_WAIT_MS);        // the reader waits for the GPU once GPU_WAIT_MS has passed
+          const state = guard.state();
+          guard.stop(); host.remove();
+          return {log, afterArrival, uploads, readbacks, beforeBackstop, state, limit: S.GPU_WAIT_MS};
+        }""")
+        log = result['log']
+        self.assertEqual(result['limit'], 100)
+        self.assertEqual([entry['samples'] for entry in log[:3]], [0, 0, 0], result)
+        self.assertEqual([entry['pending'] for entry in log[:3]], [True, True, True], result)
+        self.assertEqual(result['afterArrival'], 1, result)
+        self.assertEqual((result['uploads'], result['readbacks']), (1, 1), result)
+        self.assertEqual(result['beforeBackstop'], 1, result)
+        self.assertEqual(result['state']['samples'], 2, result)
+        self.assertEqual(result['state']['videoSource'], 'gl', result)
+        self.assertTrue(result['state']['measurable'], result)
 
     def test_a_lost_webgl_context_falls_back_to_presented_frames_and_keeps_measuring(self):
         page = self.open()

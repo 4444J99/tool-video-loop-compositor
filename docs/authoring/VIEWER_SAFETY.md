@@ -86,10 +86,16 @@ same copy (run 46811485000). So the guard samples videos one of three ways:
   texture (`texImage2D`, a copy that stays on the GPU), builds its mipmaps, and
   draws the part `object-fit: cover` shows into that video's rows of a small
   atlas, so each pixel is the mean of the area of the frame it covers. One
-  `readPixels` of the atlas brings back every video's small picture (72 by 54
-  pixels at most), which is composed with the rest of the stage exactly as on
-  the element path below. Every video is measured every sample, at the 30 ms
-  interval; a paused video whose time has not moved is not uploaded again. The
+  `readPixels` of the atlas into a pixel buffer brings back every video's small
+  picture (72 by 54 pixels at most). The page does not wait for it: the read is
+  fenced, and the sample is composed and measured on the first animation frame
+  after the GPU has finished (usually the next one), with the small pictures
+  drawn exactly as on the element path below. If the GPU has not finished after
+  100 ms (`GPU_WAIT_MS`), the guard waits for it, so measuring never stops.
+  Every video is measured every sample at the 30 ms interval, as it was when
+  the sample began; a paused video whose time has not moved is not uploaded
+  again. The first PR run of this path (run 46815012641, before the read was
+  made asynchronous) cut the stalls from 65 episodes to between 4 and 14. The
   WebGL context is let go when the guard stops. If WebGL 2 is missing or its
   context is lost, the guard takes the next path that the browser offers.
 - **From presented frames**, in any other browser with `requestVideoFrameCallback`

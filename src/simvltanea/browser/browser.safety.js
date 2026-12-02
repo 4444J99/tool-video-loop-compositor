@@ -42,6 +42,12 @@
   const RED_RATIO = .8, RED_DISTANCE = .2;
   // The small picture the composed frame is sampled into before it is measured.
   const SAMPLE_WIDTH = 72, SAMPLE_HEIGHT = 54;
+  /* At most this many <video> elements are read back per sample. Reading a video into a canvas is the
+   * costly part of measuring (on macOS WebKit each read is a synchronous copy out of the media pipeline:
+   * four or more per sample starved playback, run 46785097792). The elements not read this sample are
+   * drawn from the small picture read for them last, stalest first, so each is still measured several
+   * times a second; a paused video whose time has not moved is never read again. */
+  const VIDEO_BUDGET = 2;
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -314,11 +320,14 @@
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black. */
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
       this.intervalMs = intervalMs; this.lastSample = -Infinity; this.samples = 0;
+      this.videoBudget = Math.max(1, Math.floor(videoBudget) || VIDEO_BUDGET);
+      // One small picture per <video>: the frame as last read, the media time it showed, and when it was read.
+      this.tiles = new WeakMap();
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
     }
     start() {
@@ -329,12 +338,13 @@
     }
     stop() { this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null; }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
-    draw() {
+    draw(now = performance.now()) {
       const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
       context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
       context.fillRect(0, 0, canvas.width, canvas.height);
       if (!(bounds.width > 0 && bounds.height > 0)) return false;
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
+      const parts = [];
       for (const layer of this.layers) {
         const layerAlpha = Number(getComputedStyle(layer).opacity);
         if (!(layerAlpha > 0)) continue;
@@ -352,27 +362,59 @@
             if (!(rect.width > 0 && rect.height > 0)) continue;
             // object-fit: cover crops the source to the element's aspect.
             const scale = Math.max(rect.width / natural[0], rect.height / natural[1]);
-            const cw = rect.width / scale, ch = rect.height / scale;
-            context.save();
-            context.beginPath();
-            context.rect((clip.left - bounds.left) * sx, (clip.top - bounds.top) * sy, clip.width * sx, clip.height * sy);
-            context.clip();
-            context.globalAlpha = Math.min(1, alpha);
-            context.filter = style.filter && style.filter !== 'none' ? style.filter : 'none';
-            context.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch,
-              (rect.left - bounds.left) * sx, (rect.top - bounds.top) * sy, rect.width * sx, rect.height * sy);
-            context.restore();
+            parts.push({media, style, alpha, clip, rect, natural, cw: rect.width / scale, ch: rect.height / scale});
           }
         }
       }
+      // Which videos are read back now: never read, resized, or showing a different time, stalest first.
+      const wanted = [];
+      for (const part of parts) {
+        if (part.media.tagName !== 'VIDEO') continue;
+        part.w = Math.max(1, Math.round(part.rect.width * sx)); part.h = Math.max(1, Math.round(part.rect.height * sy));
+        const tile = this.tiles.get(part.media);
+        const fresh = tile && tile.w === part.w && tile.h === part.h && tile.time === part.media.currentTime
+          && tile.natural === part.natural[0] + 'x' + part.natural[1];
+        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity});
+      }
+      wanted.sort((a, b) => a.age - b.age);
+      for (const {part, tile} of wanted.slice(0, this.videoBudget)) this.readTile(part, tile, now);
+      for (const part of parts) {
+        const {media, style, alpha, clip, rect, natural, cw, ch} = part;
+        let source = media, crop = [(natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch];
+        if (media.tagName === 'VIDEO') {
+          const tile = this.tiles.get(media);
+          if (!tile) continue;
+          source = tile.canvas; crop = [0, 0, tile.w, tile.h];
+        }
+        context.save();
+        context.beginPath();
+        context.rect((clip.left - bounds.left) * sx, (clip.top - bounds.top) * sy, clip.width * sx, clip.height * sy);
+        context.clip();
+        context.globalAlpha = Math.min(1, alpha);
+        context.filter = style.filter && style.filter !== 'none' ? style.filter : 'none';
+        context.drawImage(source, ...crop,
+          (rect.left - bounds.left) * sx, (rect.top - bounds.top) * sy, rect.width * sx, rect.height * sy);
+        context.restore();
+      }
       return true;
+    }
+    // Read one video's current frame, cropped as object-fit: cover shows it, into its own small picture.
+    readTile(part, tile, now) {
+      const {media, natural, cw, ch, w, h} = part;
+      if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: ''}; this.tiles.set(media, tile); }
+      if (tile.canvas.width !== w) tile.canvas.width = w;
+      if (tile.canvas.height !== h) tile.canvas.height = h;
+      tile.w = w; tile.h = h;
+      const tileContext = tile.tileContext || (tile.tileContext = tile.canvas.getContext('2d', {willReadFrequently: true}));
+      tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
+      tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
     }
     sample(now) {
       if (now - this.lastSample < this.intervalMs) return;
       this.lastSample = now;
       let pixels;
       try {
-        if (!this.draw()) return;
+        if (!this.draw(now)) return;
         pixels = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
       } catch (error) {
         // A picture that cannot be read cannot be measured: stop, and keep every cut soft instead.

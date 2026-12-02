@@ -543,6 +543,57 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertLessEqual(result['state']['peakTransitions'], 6)
         self.assertTrue(result['state']['measurable'])
 
+    def test_many_flashing_videos_are_measured_with_a_bounded_number_of_reads(self):
+        """Reading a video back is the costly step (macOS WebKit playback stalled when every video was read every sample)."""
+        page = self.open()
+        result = page.evaluate('''async () => {
+          // Four live-stream videos filling one guarded frame, each fed by a canvas flashing black and white at 10 Hz.
+          const host = document.createElement('div'), layer = document.createElement('div'), canvases = [], videos = [];
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          for (let index = 0; index < 4; index++) {
+            const box = document.createElement('div'), canvas = document.createElement('canvas'), video = document.createElement('video');
+            box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0'});
+            canvas.width = 64; canvas.height = 48;
+            video.muted = true; video.playsInline = true; video.srcObject = canvas.captureStream(30);
+            Object.assign(video.style, {width: '100%', height: '100%'});
+            box.append(video); layer.append(box); canvases.push(canvas); videos.push(video);
+          }
+          host.append(layer); document.body.append(host);
+          const began = performance.now();
+          let flashing = true;
+          (function paint(now) {
+            if (!flashing) return;
+            for (const canvas of canvases) {
+              const context = canvas.getContext('2d');
+              context.fillStyle = Math.floor((now - began) / 50) % 2 ? '#fff' : '#000'; context.fillRect(0, 0, 64, 48);
+            }
+            requestAnimationFrame(paint);
+          })(began);
+          for (const video of videos) await video.play();
+          await new Promise(resolve => { const wait = () => videos.every(video => video.readyState >= 2) ? resolve() : setTimeout(wait, 20); wait(); });
+          const draw = CanvasRenderingContext2D.prototype.drawImage; let reads = 0;
+          CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+            if (source instanceof HTMLVideoElement) reads++;
+            return draw.call(this, source, ...rest);
+          };
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          let greyedAt = null;
+          const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
+          guard.start();
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          flashing = false; guard.stop(); clearInterval(watch);
+          CanvasRenderingContext2D.prototype.drawImage = draw;
+          const state = guard.state(); host.remove();
+          return {greyedAt, began, reads, state, budget: guard.videoBudget};
+        }''')
+        self.assertTrue(result['state']['measurable'], result)
+        self.assertGreater(result['state']['samples'], 20, result)
+        self.assertEqual(result['budget'], 2)
+        # Every sample reads at most the budget of videos, and fewer than one read per video per sample.
+        self.assertLessEqual(result['reads'], result['budget'] * result['state']['samples'], result)
+        self.assertGreaterEqual(result['state']['clamps'], 1, result)
+        self.assertLessEqual(result['state']['peakTransitions'], 6, result)
+
     def test_a_saturated_red_flashing_picture_is_held_to_three_flashes_on_the_page(self):
         page = self.open()
         result = page.evaluate('''async () => {

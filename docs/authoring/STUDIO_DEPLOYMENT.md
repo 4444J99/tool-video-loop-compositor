@@ -15,6 +15,10 @@ The command uses Python's standard library and needs no package installation.
 It stages the five Studio files from the checked-out source and downloads only
 the existing public library's manifest and listed clips. It never publishes the
 repository root, archives, source material, tests, or build scratch files.
+It also writes `build.json`, which holds only the commit the site was built from:
+the checkout's `HEAD`, or `CF_PAGES_COMMIT_SHA` or `GITHUB_SHA` where the build
+has no usable `.git`. The device check page (`check.html`) puts that commit in its
+receipt; see [WebKit verification](WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page).
 
 The library is pinned to the immutable deployment
 `https://75cafe28.loop-compositor-studio.pages.dev/library/` and manifest SHA-256

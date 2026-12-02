@@ -20,6 +20,7 @@ import hashlib
 import io
 import json
 import struct
+import subprocess
 import tempfile
 import unittest
 import urllib.request
@@ -112,13 +113,107 @@ def report_with(first=800.0, change=240.0, shuffle=5000.0, heap=6.0, calibration
             'kinds': {'library': kind, 'folder': copy.deepcopy(kind)}}
 
 
+# Runs the page script's ``bench.evolve`` in Node against a stand-in runtime, clock and Studio. A replacement is
+# selected at composition time ``select_at``; its clip then takes ``fetch_frames`` real animation frames to arrive
+# (the Studio's ``pendingSelection`` holds meanwhile, with no node busy) and ``decode_frames`` more to decode
+# (``node.busy``) before the panel shows it. Fetching and decoding count only real frames, as in a browser.
+EVOLVE_HARNESS = r'''
+const vm = require('vm');
+const {pageScript, seconds, selectAt, fetchFrames, decodeFrames} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFrames: 0, pendingTicks: 0};
+const node = {item: {name: 'first'}, busy: false};
+const clock = {simTime: 0, running: true, frameId: 7, requestFrame: () => 7, cancelFrame: () => {}};
+clock.boundTick = () => {
+  clock.simTime += 0.1;
+  if (world.phase === 'idle' && world.selectedAt === null && clock.simTime >= selectAt) {
+    world.phase = 'fetch'; world.left = fetchFrames; world.selectedAt = clock.simTime;
+  } else if (world.phase === 'fetch') world.pendingTicks += 1;
+  clock.frameId = clock.requestFrame(clock.boundTick);
+};
+const onFrame = () => {
+  if (world.phase === 'fetch') {
+    world.pendingFrames += 1;
+    if (--world.left <= 0) { world.phase = 'decode'; world.left = decodeFrames; node.busy = true; }
+  } else if (world.phase === 'decode' && --world.left <= 0) {
+    world.phase = 'idle'; node.busy = false; node.item = {name: 'second'}; world.liveAt = clock.simTime;
+  }
+};
+let stopped = false;
+const queued = [];
+const sandbox = {
+  console, performance, MessageChannel, localStorage: {setItem() {}}, addEventListener() {},
+  // One frame runs every callback queued before it, as in a browser.
+  requestAnimationFrame: fn => {
+    if (!queued.length) setTimeout(() => {
+      if (stopped) return;
+      const due = queued.splice(0);
+      onFrame();
+      for (const callback of due) callback(performance.now());
+    }, 0);
+    queued.push(fn);
+    return queued.length;
+  },
+  compositionRuntime: {clock, fade: false, nodes: new Map([[1, node]]), report() {}, error: null, running: true},
+  SimvltaneaStudio: {snapshot: () => ({pendingSelection: world.phase === 'fetch', selection: [], panels: 1})},
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(pageScript, sandbox);
+sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
+  stopped = true;
+  process.stdout.write(JSON.stringify({result, selectedAt: world.selectedAt, liveAt: world.liveAt,
+    pendingFrames: world.pendingFrames, pendingTicks: world.pendingTicks}));
+  process.exit(0);
+}, error => { process.stderr.write(String(error && error.stack || error)); process.exit(1); });
+'''
+
+
+def evolve_in_node(page_script: str, *, seconds=60.0, select_at=5.0, fetch_frames=40, decode_frames=5) -> dict:
+    payload = {'pageScript': page_script, 'seconds': seconds, 'selectAt': select_at,
+               'fetchFrames': fetch_frames, 'decodeFrames': decode_frames}
+    completed = subprocess.run(['node', '-e', EVOLVE_HARNESS], input=json.dumps(payload), capture_output=True,
+                               text=True, timeout=120, check=False)
+    if completed.returncode:
+        raise AssertionError(f'node failed: {completed.stderr}')
+    return json.loads(completed.stdout)
+
+
 class EvolvePacingTests(unittest.TestCase):
-    def test_every_busy_tick_gets_a_real_frame_and_both_tick_kinds_are_reported(self):
-        studio_script = (Path(sb.__file__).parents[2] / 'src/simvltanea/browser/browser.studio.js').read_text()
-        self.assertIn('busy: busy > 0, pendingSelection, frames', studio_script)
-        self.assertIn("const busy = studio?.pendingSelection || r.fade", sb.PAGE_SCRIPT)
-        self.assertIn('if (busy || !pending) { await nextFrame(); real += 1; }', sb.PAGE_SCRIPT)
-        self.assertNotIn('BUSY_TICKS', sb.PAGE_SCRIPT)
+    """Issue 303: while a replacement fetches or decodes, composition time follows real frames."""
+
+    def test_a_replacement_still_fetching_holds_the_clock_to_real_frames(self):
+        out = evolve_in_node(sb.PAGE_SCRIPT)
+        self.assertEqual(out['result']['changes'], 1, out)
+        self.assertIsNone(out['result']['error'])
+        # Every composition tick while the clip was fetching had a real frame of its own: no tick ran ahead.
+        self.assertLessEqual(out['pendingTicks'], out['pendingFrames'], out)
+        # Selection to live took about fetch + decode frames of composition time (0.1 s each), not more.
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (40 + 5 + 2) * 0.1, out)
+        self.assertGreaterEqual(out['result']['composition_seconds'], 60.0)
+
+    def test_idle_time_is_still_accelerated(self):
+        out = evolve_in_node(sb.PAGE_SCRIPT)
+        result = out['result']
+        self.assertGreater(result['accelerated_ticks'], 400, result)
+        self.assertLess(result['real_ticks'], 100, result)
+        self.assertEqual(result['accelerated_ticks'] + result['real_ticks'] >= 600, True, result)
+
+    def test_a_long_fetch_completes_instead_of_running_the_clock_out(self):
+        # A fetch of 300 real frames (about 5 s at 60 Hz, a slow-4G clip) inside one minute of composition time.
+        out = evolve_in_node(sb.PAGE_SCRIPT, seconds=60.0, select_at=5.0, fetch_frames=300)
+        self.assertEqual(out['result']['changes'], 1, out)
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (300 + 5 + 2) * 0.1, out)
+
+    def test_ignoring_the_pending_selection_reproduces_issue_303(self):
+        # The same script reading only node.busy and the fade, as before the fix: the clock runs through the whole
+        # minute while the fetch waits for real frames, and no clip changes.
+        before = sb.PAGE_SCRIPT.replace('studio?.pendingSelection || ', '')
+        self.assertNotEqual(before, sb.PAGE_SCRIPT)
+        out = evolve_in_node(before, fetch_frames=300)
+        self.assertEqual(out['result']['changes'], 0, out)
+        self.assertIsNone(out['liveAt'])
+
+    def test_both_tick_kinds_are_reported(self):
         raw = {'clips': 10, 'panels': 1, 'first_frame_ms': 1, 'change_ms': [2], 'shuffle_ms': [3],
                'heap_start_mib': 4, 'heap_after_evolve_mib': 5, 'page_errors': [],
                'evolve': {'composition_seconds': 600.05, 'changes': 2, 'wall_ms': 6, 'error': None,

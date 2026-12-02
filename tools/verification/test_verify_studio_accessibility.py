@@ -181,6 +181,14 @@ class AuditFindsFaultsTests(unittest.TestCase):
             'focus_order')
         self.assertFound(violations, 'focus reaches #high after #low, but #high comes first on screen')
 
+    def test_a_wrapping_toolbar_reads_row_by_row(self):
+        # The phone dock wraps: the step from the end of one row to the start of the next is reading order.
+        violations = self.found(page_with(
+            '<div role="toolbar" aria-label="Wrapped" style="display:flex;flex-wrap:wrap;width:100px">'
+            '<button id="a" style="width:44px;height:44px">A</button><button id="b" style="width:44px;height:44px">B</button>'
+            '<button id="c" style="width:44px;height:44px">C</button></div>'), 'focus_order')
+        self.assertFalse([v for v in violations if 'focus moves' in v], violations)
+
     def test_a_focus_trap(self):
         violations = self.found(page_with(
             '<input id="trap" aria-label="Trap"><button id="after">After</button>',

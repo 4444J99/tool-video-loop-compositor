@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Ten starting compositions for the Studio, each showing one relationship between its loops.
+"""Eleven starting compositions for the Studio, each showing one relationship between its loops.
 
-Each starting point is an ordinary saved composition (``simvltanea.composition/1``) over the public
+Each starting point is an ordinary saved composition (``simvltanea.composition/2``) over the public
 library. Its panels name clips by their number in the Studio's pool (the library's clips in id
 order), so every point also records the public id of each clip it plays. The Studio offers a point
 only when those numbers still name those clips in the library it has loaded; a changed library hides
@@ -11,7 +11,8 @@ every point resolves and that its loops really stand in the relationship its nam
 
 All points use the default boomerang loops, hold their loops (``evolve`` false, so the relationship
 stays on screen) and use at most four panels, the most a phone plays, so a point plays the same
-everywhere. A loop's length is its boomerang clip's duration floored to whole frames at 24 fps, which
+everywhere. The canon is the one point with clocking (#238): its loops share one length, and their
+phases start each a quarter of that length behind the one before. A loop's length is its boomerang clip's duration floored to whole frames at 24 fps, which
 is the clock the Studio runs it on. Where the lengths share a common cycle short enough, the piece
 length is a whole number of those cycles, so each pass ends on a shared downbeat.
 
@@ -25,7 +26,9 @@ import argparse
 import json
 from pathlib import Path
 
-COMPOSITION_FORMAT = 'simvltanea.composition/1'
+from simvltanea.authoring import COMPOSITION_FORMAT as CURRENT_FORMAT, composition_file_text, normalize_composition
+
+COMPOSITION_FORMAT = 'simvltanea.composition/2'
 GALLERY_FORMAT = 'simvltanea.starting-points/1'
 GALLERY_FILE = 'starting-points.json'
 LIBRARY_SCHEMA = 'simvltanea.public-demo/1'
@@ -96,15 +99,42 @@ STARTING_POINTS: tuple[dict, ...] = (
      'seed': 10, 'seconds': 120, 'loops': (20, 50, 65, 94),
      'clips': ('05cb9ee25dd4', '106483cab904', '1ae92f217b36', '29b6842a2552'),
      'rule': {'kind': 'shared', 'palette': 'green', 'mood': 'serene'}},
+    {'slug': 'canon', 'name': 'Four loops of one length in canon, each a quarter turn behind',
+     'relationship': 'Canon',
+     'description': 'The unison loops again, but each starts a quarter of its 134 frames after the one before, '
+                    'so one turn passes from panel to panel.',
+     'seed': 11, 'seconds': 134, 'loops': (59, 92, 105, 139),
+     'clips': ('1627372b0d1f', '291bdf95f583', '2ecdef51cd66', '3c933e7db4e8'),
+     'clocking': {'mode': 'sync', 'master_rate': '1', 'cycle_seconds': '67/12', 'ratios': ['1'], 'phases': 'even',
+                  'drift': ['0']},
+     'rule': {'kind': 'canon'}},
 )
 
 
 def composition_record(point: dict) -> dict:
-    """The point as a full composition record, in the Studio's canonical key order."""
-    return {'format': COMPOSITION_FORMAT, 'name': point['name'], 'seed': point['seed'], 'roll': 2,
-            'mix': 's' + '.'.join(str(index) for index in point['loops']), 'builtin': False,
-            'seconds': point['seconds'], 'loop': 'boomerang', 'evolve': False, 'filters': True,
-            'filter_settings': dict(DEFAULT_FILTER_SETTINGS), 'volume': 70, 'muted_panels': []}
+    """The point as a full composition record, in the Studio's canonical key order.
+
+    The record is checked by the composition reader (``simvltanea.authoring.composition_file``) before it is
+    returned: a point the Studio would refuse, or would read as anything other than this record, raises
+    instead of being written.
+    """
+    record = _record(point)
+    current = normalize_composition(record)
+    # Read as a current record (version 3, #239): the same fields, no own clips. A starting point plays the
+    # public library, so it never names own clips and is written as version 2.
+    if current != {'interaction': 0, 'clocking': None, **record, 'format': CURRENT_FORMAT, 'own_clips': None}:
+        raise ValueError(f"starting point {point['slug']!r} reads back as a different composition")
+    return record
+
+
+def _record(point: dict) -> dict:
+    record = {'format': COMPOSITION_FORMAT, 'name': point['name'], 'seed': point['seed'], 'roll': 2,
+              'mix': 's' + '.'.join(str(index) for index in point['loops']), 'builtin': False,
+              'seconds': point['seconds'], 'loop': 'boomerang', 'evolve': False, 'filters': True,
+              'filter_settings': dict(DEFAULT_FILTER_SETTINGS), 'volume': 70, 'muted_panels': []}
+    if point.get('clocking'):
+        record['clocking'] = dict(point['clocking'])
+    return record
 
 
 def file_name(point: dict) -> str:
@@ -117,8 +147,15 @@ def _json(value) -> bytes:
 
 
 def composition_files() -> dict[str, bytes]:
-    """Each point's composition file, keyed by its file name, in gallery order."""
-    return {file_name(point): _json(composition_record(point)) for point in STARTING_POINTS}
+    """Each point's composition file, keyed by its file name, in gallery order: the reader's canonical bytes."""
+    files = {}
+    for point in STARTING_POINTS:
+        record = composition_record(point)
+        data = _json(record)
+        if data != composition_file_text(record).encode():
+            raise ValueError(f"starting point {point['slug']!r} is not in the canonical file form")
+        files[file_name(point)] = data
+    return files
 
 
 def gallery() -> dict:

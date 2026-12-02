@@ -122,11 +122,12 @@ GROUPS: tuple[Group, ...] = (
                 "src/simvltanea/browser/test_webkit_verifier.py",
             ),
             guides=("docs/authoring/WINDOWS_AND_MAC.md", "docs/authoring/WEBKIT_VERIFICATION.md"),
-            owner="Add the ready-made `windows-2025` job from the Windows guide to `.github/workflows/ci.yml` "
-                  "(the automation token cannot write workflow files), or run the three checks once on a "
-                  "Windows PC. Until then Windows is proven only by tests that run unchanged on every system "
-                  "and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` "
-                  "workflow on every pull request.",
+            owner="Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt "
+                  "it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), "
+                  "or add the ready-made `windows-2025` job from the guide to `.github/workflows/ci.yml` (the "
+                  "automation token cannot write workflow files). Until then Windows is proven only by tests "
+                  "that run unchanged on every system and are exercised on Linux. Mac browser playback runs "
+                  "in the `macOS WebKit playback` workflow on every pull request.",
         ),
         Ask(
             key="tag-and-screen-album",
@@ -233,6 +234,55 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/BROWSER_STUDIO.md",),
         ),
         Ask(
+            key="first-minute",
+            title="A first minute that shows what this is and gets a new person playing",
+            sources=("#188",),
+            asked="A first visit says what the Studio is in the README's own words, starts the field with sound "
+                  "in one action, and leads on to the visitor's own videos.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_studio.py::StageStudioTests::"
+                "test_welcome_line_is_the_readmes_own_description",
+                "src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::"
+                "test_first_visit_says_what_this_is_and_gets_a_person_playing",
+                "src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::"
+                "test_welcome_play_turns_sound_on_and_hands_focus_to_the_controls",
+                "src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::"
+                "test_welcome_leads_to_the_visitors_own_videos",
+                "src/simvltanea/browser/test_browser_studio.py::StudioBrowserTests::"
+                "test_welcome_fits_phones_beside_the_controls_and_survives_blocked_storage",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+        ),
+        Ask(
+            key="launch-page",
+            title="A launch section in the README, with captures made from the Studio itself",
+            sources=("#214",),
+            asked="What this is in one plain paragraph, the live link, captures regenerated from the running "
+                  "Studio, the play modes, your own library and the quick start.",
+            status="proven",
+            proofs=(
+                "tools/publishing/test_launch_captures.py::CaptureDefinitionTests",
+                "tools/publishing/test_launch_captures.py::ReadmeLaunchSectionTests",
+                "tools/publishing/test_launch_captures.py::CaptureRegenerationTests",
+            ),
+            guides=("README.md",),
+            commands=("python3 -m tools.publishing.launch_captures",),
+        ),
+        Ask(
+            key="own-library-browser",
+            title="Pick a folder of your own clips in the browser, nothing uploaded",
+            sources=("#193",),
+            asked="Choose or drop a folder and compose with its clips in every play mode; the files are read "
+                  "locally and never leave the device.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_studio_own_library.py::LocalManifestTests",
+                "src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+        ),
+        Ask(
             key="client-compiler",
             title="Compile a composition in the browser, without Python",
             sources=("#40", "#61", "#140"),
@@ -257,6 +307,23 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/BROWSER_STUDIO.md",),
         ),
         Ask(
+            key="touch",
+            title="Touch and small screens: compose on a phone or tablet",
+            sources=("#213",),
+            asked="Panels reflow, every control reachable with a thumb and at least 44 px, gestures for swap, "
+                  "mute and mode, no hover-only affordances, orientation changes handled, and audio starting "
+                  "after the first touch.",
+            status="proven-owner-check",
+            proofs=(
+                "src/simvltanea/browser/test_browser_studio_touch.py::GestureClassifierTests",
+                "src/simvltanea/browser/test_browser_studio_touch.py::TouchStagingTests",
+                "src/simvltanea/browser/test_browser_studio_touch.py::TouchStudioTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+            owner="Compose with a finger on a physical phone and tablet, Safari included. The checks emulate a "
+                  "touch screen in headless Chromium at three sizes; no real device or WebKit touch runs in CI.",
+        ),
+        Ask(
             key="accessibility",
             title="Keyboard and screen-reader use, checked in the gate",
             sources=("#220",),
@@ -274,18 +341,22 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="continuous-playback",
             title="Continuous playback, boomerang loops and evolving sound",
-            sources=("#89", "#88", "#95"),
+            sources=("#89", "#88", "#95", "#240"),
             asked="Changing one panel never disturbs its neighbours; loops play forward-reverse without "
-                  "turnaround freezes; panels compete for sound.",
+                  "turnaround freezes, your own clips too; panels compete for sound.",
             status="proven-owner-check",
             proofs=(
                 "src/simvltanea/browser/test_browser_ecosystem.py::EcosystemTests",
                 "src/simvltanea/browser/test_browser_handoff.py",
                 "tools/media/test_build_boomerangs.py",
+                "src/simvltanea/browser/test_browser_boomerang.py",
             ),
-            guides=("docs/authoring/STUDIO_PLAYBACK.md", "docs/authoring/WEBKIT_VERIFICATION.md"),
-            owner="Play the Studio on a physical iPhone and record the run in the WebKit verification guide; "
-                  "#89 stays open for that device run only.",
+            guides=("docs/authoring/STUDIO_PLAYBACK.md", "docs/authoring/BROWSER_STUDIO.md",
+                    "docs/authoring/WEBKIT_VERIFICATION.md"),
+            owner="Open the device check page (`check.html`, linked from the help overlay) on a physical iPhone, "
+                  "tap once, turn the phone, then check the receipt with "
+                  "`python3 -m tools.verification.verify_device_receipt PATH --platform iPhone` and record it in "
+                  "the WebKit verification guide; #89 stays open for that device run only.",
         ),
         Ask(
             key="play-modes",
@@ -304,6 +375,40 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/architecture/PLAY_MODES.md", "docs/architecture/GRAVITY.md"),
         ),
         Ask(
+            key="play-speed",
+            title="Speed on a large library: start-up and clip switching held to a budget",
+            sources=("#180", "#243"),
+            asked="Measure start-up and clip switching on a large library for every play mode and in the browser "
+                  "Studio, and fail when either goes over its budget.",
+            status="proven",
+            proofs=(
+                "tools/media/test_play_benchmark.py::PlayBudgetTests",
+                "tools/media/test_play_benchmark.py::ReportTests",
+                "tools/media/test_play_benchmark.py::SyntheticLibraryTests",
+                "src/simvltanea/authoring/test_play_switch_cost.py",
+                "tools/media/test_studio_benchmark.py::StudioBudgetTests",
+                "tools/media/test_studio_benchmark.py::BudgetArithmeticTests",
+                "tools/media/test_studio_benchmark.py::FixtureTests",
+            ),
+            guides=("docs/architecture/PLAY_PERFORMANCE.md",),
+            commands=("python3 -m tools.media.play_benchmark --check-budget",
+                      "python3 -m tools.media.studio_benchmark --check-budget"),
+        ),
+        Ask(
+            key="clocking",
+            title="Clocking: tempo relationships between loops",
+            sources=("#190",),
+            asked="Ratios, phase and drift between loops as one composable control, synchronized or free, "
+                  "repeatable under a seed, with a display of where each loop is in its cycle.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/authoring/test_play_clock.py",
+                "tools/media/test_clock_display.py",
+                "src/simvltanea/browser/test_browser_compiler.py::PlayStateCompilerTests",
+            ),
+            guides=("docs/architecture/PLAY_MODES.md",),
+        ),
+        Ask(
             key="session-playlists",
             title="Save and reopen what was played",
             sources=("#176",),
@@ -319,14 +424,58 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="compositions",
             title="Save, name, reopen and share a composition by link",
-            sources=("#186",),
-            asked="An arrangement can be saved under a name, reopened, and shared as a link.",
+            sources=("#186", "#239", "#245"),
+            asked="An arrangement can be saved under a name, reopened, and shared as a link, including one made "
+                  "from a person's own folder of clips, named by fingerprint only and reopened where the same "
+                  "clips are present. A composition file can be checked without the Studio, by a second reader "
+                  "held to the Studio's.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests",
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests",
+                "src/simvltanea/browser/test_browser_composition_parity.py::ReaderParityTests",
+                "src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests",
+                "src/simvltanea/authoring/test_composition_file.py::StartingPointTests",
+                "tests/test_composition_check.py",
+                "src/simvltanea/browser/test_browser_composition_format.py::OwnClipsTests",
+                "src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests::"
+                "test_a_composition_of_own_clips_is_saved_named_and_reopened_by_fingerprint",
+                "src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests::"
+                "test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself",
             ),
-            guides=("docs/authoring/STUDIO_COMPOSITIONS.md",),
+            guides=("docs/authoring/STUDIO_COMPOSITIONS.md", "docs/COMPOSITION_FORMAT.md"),
+            commands=("independent-loop-compositor composition check examples/starting-points/*.simvltanea.json",),
+        ),
+        Ask(
+            key="composition-format",
+            title="Composition files: a written format with versions, and old files that still open",
+            sources=("#218",),
+            asked="Every field of the composition file written down with its limits and a version number, "
+                  "validated on load, with every earlier shape migrated and still opening.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_composition_format.py::WrittenFormatTests",
+                "src/simvltanea/browser/test_browser_composition_format.py::VersionTests",
+                "src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests",
+            ),
+            guides=("docs/COMPOSITION_FORMAT.md", "docs/authoring/STUDIO_COMPOSITIONS.md"),
+        ),
+        Ask(
+            key="studio-clocking",
+            title="Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display",
+            sources=("#238",),
+            asked="Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free "
+                  "mode, with a display of where each loop is in its cycle, saved with the composition and its link.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_clocking.py::ParityTests",
+                "src/simvltanea/browser/test_browser_clocking.py::LinkTests",
+                "src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests",
+                "src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests",
+                "src/simvltanea/browser/test_browser_starting_points.py::StartingPointTableTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md", "docs/COMPOSITION_FORMAT.md",
+                    "docs/architecture/PLAY_MODES.md"),
         ),
         Ask(
             key="panels-listen",
@@ -348,15 +497,50 @@ GROUPS: tuple[Group, ...] = (
                   "Chromium; how strongly real footage should interact is the owner's ear.",
         ),
         Ask(
+            key="starting-points",
+            title="Ten named starting compositions that ship with the Studio",
+            sources=("#197",),
+            asked="Ten compositions of the public library, each a different relationship between its loops, "
+                  "opened with one click or one link.",
+            status="proven",
+            proofs=(
+                "src/simvltanea/browser/test_browser_starting_points.py::StartingPointTableTests",
+                "src/simvltanea/browser/test_browser_starting_points.py::StartingPointsResolveTests",
+                "src/simvltanea/browser/test_browser_starting_points.py::StartingPointsBrowserTests",
+                "tools/verification/test_verify_starting_points.py",
+            ),
+            guides=("docs/authoring/STARTING_POINTS.md",),
+            commands=("python3 -m tools.verification.verify_starting_points",),
+        ),
+        Ask(
+            key="export-video",
+            title="Record a composition: export what plays as one video with sound",
+            sources=("#187",),
+            asked="Export the composition that is playing as one video file with its mixed sound, repeatable "
+                  "for the same seed, with progress and cancel.",
+            status="proven-owner-check",
+            proofs=(
+                "src/simvltanea/browser/test_browser_export.py::ExportHelperTests",
+                "src/simvltanea/browser/test_browser_export.py::ExportBrowserTests",
+            ),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+            owner="Open an exported file and watch and listen to it. The tests decode the file and read its "
+                  "sound in a muted headless Chromium; nobody has yet heard one.",
+        ),
+        Ask(
             key="viewer-safety",
             title="Viewer safety: flash limits and a calm mode",
-            sources=("#198",),
-            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning.",
+            sources=("#198", "#241", "#242"),
+            asked="Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; "
+                  "an exported video holds the same limit as the screen.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_safety.py::FlashMeterTests",
                 "src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests",
+                "src/simvltanea/browser/test_browser_safety.py::RedFlashTests",
                 "src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests",
+                "src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests",
             ),
             guides=("docs/authoring/VIEWER_SAFETY.md",),
         ),
@@ -417,6 +601,18 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/WINDOWS_AND_MAC.md",),
         ),
         Ask(
+            key="manifest-builder",
+            title="Turn any folder of clips into a library the Studio can play",
+            sources=("#196",),
+            asked="One command builds proxies, thumbnails and a manifest from a folder, rebuilds only what "
+                  "changed, and stages the library beside the Studio.",
+            status="proven",
+            proofs=("tools/media/test_build_library_manifest.py::BuildLibraryManifestTests",),
+            guides=("docs/authoring/MANIFEST_BUILDER.md",),
+            commands=("python3 -m tools.media.build_library_manifest /path/to/clips --out /path/to/library "
+                      "--dry-run",),
+        ),
+        Ask(
             key="safe-export",
             title="Export Live Photos safely at album scale",
             sources=("#42",),
@@ -450,6 +646,23 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/PUBLIC_DEMO.md",),
         ),
     )),
+    Group("The lab", (
+        Ask(
+            key="performance-mode",
+            title="Performance mode: full screen, no chrome, keyboard and MIDI control",
+            sources=("#194",),
+            asked="Play a composition full screen with no chrome, every action on the keyboard and on a MIDI "
+                  "controller, with a printable key map.",
+            status="proven-owner-check",
+            proofs=(
+                "src/simvltanea/lab/test_lab_unit.py::LabUnitTests::test_node_unit_suite_passes",
+                "src/simvltanea/lab/test_lab_unit.py::KeymapTests",
+            ),
+            guides=("docs/authoring/LAB.md",),
+            owner="Play performance mode with a real MIDI controller. The tests drive the mapping with "
+                  "synthetic MIDI messages; no hardware controller has been tried.",
+        ),
+    )),
     Group("The Mac app", (
         Ask(
             key="mac-app",
@@ -462,9 +675,11 @@ GROUPS: tuple[Group, ...] = (
             proofs=(
                 "tests/test_macos_app.py::SwiftLimitsMatchThePythonStager",
                 "tests/test_macos_app.py::SwiftLibraryPassesPythonChecks",
+                "tests/test_macos_release.py::ReleaseScriptDryRun",
             ),
             guides=("tools/mac-app/README.md",),
-            commands=("cd tools/mac-app && swift run --build-system native simv-tests",),
+            commands=("cd tools/mac-app && swift run --build-system native simv-tests",
+                      "SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh"),
             owner="Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks "
                   "play in its web view; then decide on Developer ID signing and notarisation.",
         ),
@@ -476,14 +691,19 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
                       "into `.github/workflows/ci.yml`. The automation token cannot write workflow files."),
     ("Mac app on real Photos", "Run `simv-tests`, open the app, grant Photos access, import four clips and watch "
                                "them play with sound. No window has been observed with real Photos access."),
-    ("Signing", "Developer ID signing and notarisation of the Mac app need the owner's Apple account."),
-    ("Physical iPhone", "Play the Studio on an iPhone and record it in "
-                        "[WebKit verification](authoring/WEBKIT_VERIFICATION.md); this is all that keeps #89 "
-                        "open."),
+    ("Signing", "Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run "
+                "`SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` "
+                "([Mac app](../tools/mac-app/README.md#release-signing-and-notarisation))."),
+    ("Physical iPhone", "Run the device check page (`check.html`) on an iPhone and record its receipt in "
+                        "[WebKit verification](authoring/WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page); "
+                        "this is all that keeps #89 open."),
     ("The album", "Resume the Live Photos export (paused at 897 clips), run the tagger with "
                   "`--confirm-upload` and the owner's API key, and read `tag_coverage` until nothing is "
                   "untagged."),
-    ("Listening", "An audible review of four panels of real footage, including clipping."),
+    ("Listening", "An audible review of four panels of real footage, including clipping, and of one exported "
+                  "video."),
+    ("MIDI controller", "Play the lab's performance mode with a real MIDI controller; the tests use synthetic "
+                        "messages."),
     ("Design approval", "Approve or change the strips, the zoom curve and the authored layouts; all are "
                         "engineering presets, not artist-approved designs."),
     ("Announcement", "Choose the go-live date for announcing the public Studio. Publishing or redeploying "
@@ -492,10 +712,14 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
 )
 
 IN_FLIGHT: tuple[tuple[str, str], ...] = (
-    ("#180", "Speed on a large library: measure start-up and clip switching, and hold a budget"),
-    ("#187", "Record a composition: export what is playing as one video with sound"),
-    ("#188", "First minute: a landing state that shows what this is and gets a new person playing"),
-    ("#190", "Clocking: tempo relationships between loops (ratios, phase, drift) as a composable control"),
+    ("#211", "Live check: one command proves the deployed Studio works, end to end"),
+    ("#212", "When things go wrong: missing clips, slow networks and unsupported video handled plainly"),
+    ("#226", "Export: write MP4 (H.264 + AAC) so exported compositions open in QuickTime, Photos and on iPhone"),
+    ("#227", "Public site: security and cache headers, a 404 page, robots.txt and link previews"),
+    ("#228", "Docs: link every guide from the index and check every relative link and anchor"),
+    ("#229", "Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app"),
+    ("#230", "Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt"),
+    ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
 )
 
 
@@ -595,6 +819,16 @@ def proof_problems(proof: str, root: Path = REPO_ROOT) -> list[str]:
     return []
 
 
+def in_flight_problems() -> list[str]:
+    """An ask is either proven (an ``Ask`` cites its issue) or still being built (``IN_FLIGHT``), never both."""
+    cited = {ref for ask in all_asks() for ref in ask.sources}
+    refs = [ref for ref, _ in IN_FLIGHT]
+    found = [f"in flight: duplicate {ref}" for ref in sorted({r for r in refs if refs.count(r) > 1})]
+    found += [f"in flight: {ref} is cited as the source of a proven ask; remove it from IN_FLIGHT"
+              for ref in refs if ref in cited]
+    return found
+
+
 def problems(root: Path = REPO_ROOT) -> list[str]:
     found: list[str] = []
     keys = [ask.key for ask in all_asks()]
@@ -611,6 +845,7 @@ def problems(root: Path = REPO_ROOT) -> list[str]:
         for proof in ask.proofs:
             found += [f"{ask.key}: {problem}" for problem in proof_problems(proof, root)]
         found += [f"{ask.key}: guide {guide} does not exist" for guide in ask.guides if not (root / guide).is_file()]
+    found += in_flight_problems()
     page = root / PAGE
     if not page.is_file():
         found.append(f"{PAGE.as_posix()} does not exist; run with --write")

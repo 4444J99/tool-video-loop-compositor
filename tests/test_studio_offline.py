@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from simvltanea.browser.browser_offline import CACHE_PREFIX, CLIP_CACHE, OFFLINE_FILES, offline_files, read_worker_build
@@ -31,8 +32,11 @@ from simvltanea.browser.silent_browser import silent_launch
 from simvltanea.browser.test_browser_runtime import browser_executable
 from tests.test_studio_e2e import make_library
 from tools.publishing.stage_library_site import stage_library_site
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 SETTLE_MS = 60000
+# (seconds, hue, tone) as in test_studio_e2e: pairwise different lengths.
+LIBRARY_CLIPS = tuple((round(1.0 + index * 0.15, 2), index * 15, 220 + index * 20) for index in range(24))
 MARKER = '<!-- offline test: second build -->'
 
 
@@ -165,7 +169,9 @@ class StudioOfflineTests(unittest.TestCase):
 
     def test_only_played_library_clips_are_kept_and_others_are_left_out_offline(self):
         folder = self.root / 'library-build'
-        manifest = make_library(folder)
+        # More clips than a roll and its prefetched spares, so an offline shuffle soon needs one never fetched.
+        with patch('tests.test_studio_e2e.CLIPS', LIBRARY_CLIPS):
+            manifest = make_library(folder)
         stage_studio(folder / 'studio')
         site = folder / 'site'
         stage_library_site(folder / 'studio', folder / 'forward', site)
@@ -183,11 +189,19 @@ class StudioOfflineTests(unittest.TestCase):
         self.assertEqual(kept, playing)
         self.assertLess(len(kept), len(manifest['clips']))
 
-        # Offline mid-session, a shuffle needs clips this device has not kept: left out, said in one line.
+        # Offline mid-session, shuffles soon need clips this device has not kept (the first may still play the
+        # spares already fetched into the page): each is left out, said in one line.
         context.set_offline(True)
-        page.click('#shuffle')
-        page.wait_for_function("() => document.querySelector('#toast').textContent === "
-                               "'Offline: a clip not saved on this device was left out.'", timeout=SETTLE_MS)
+        notice = ("() => /^Offline: (a clip|[0-9]+ clips) not saved on this device (was|were) left out\\.$/"
+                  ".test(document.querySelector('#toast').textContent)")
+        for _ in range(len(manifest['clips'])):
+            page.click('#shuffle')
+            try:
+                page.wait_for_function(notice, timeout=5000)
+                break
+            except PlaywrightTimeout:
+                continue
+        self.assertTrue(page.evaluate(notice), 'an unkept clip is left out with the offline line')
 
         # An offline reload offers only the kept clips.
         page.reload()

@@ -1,8 +1,99 @@
 # Independent Loop Compositor
 
 Reusable software for independently clocked simultaneous audiovisual compositions.
-It compiles authored loop states and orientation layouts, stages browser previews,
-and renders audiovisual exports through the existing implementation.
+N video loops share one screen at the same time, each on its own clock. Adding a
+panel adds a loop, and turning the screen chooses another authored layout without
+resetting, duplicating or substituting any loop. It compiles authored loop states
+and orientation layouts, plays them in a browser Studio, and renders audiovisual
+exports.
+
+**Live:** <https://loop-compositor-studio.pages.dev/>, the Studio playing the
+public library. Nothing needs installing.
+
+## The Studio
+
+![A first visit: four loops in strips, the one-sentence card and the flashing notice.](evidence/visual-proof/frames/launch-first-visit.png)
+
+A first visit: four loops in strips, the one-sentence card and the flashing notice.
+
+![Twelve strips: twelve independent loops, each on its own clock.](evidence/visual-proof/frames/launch-twelve-strips.png)
+
+Twelve strips: twelve independent loops, each on its own clock.
+
+<img src="evidence/visual-proof/frames/launch-authored-portrait.png" width="360" alt="Five loops in an authored layout, in a portrait window.">
+
+Five loops in an authored layout, in a portrait window.
+
+These pictures are made from the Studio in this repository, not drawn. The
+command below builds a small library from FFmpeg's own generators, stages the
+Studio as Pages receives it, opens each composition by its address in headless
+Chromium, pauses it once the field has settled, and saves one screenshot. Its
+test makes them again, so a change to the Studio shows up here when the command
+is rerun.
+
+```bash
+python3 -m tools.publishing.launch_captures
+```
+
+## Play modes
+
+A play mode is a saved configuration of four dials (order, path, relation and
+timing) that chooses which clip each loop shows. `python3 -m tools.media.play_state`
+builds a composition from a prepared library with one of them, and `--list-modes`
+lists them. [Play modes](docs/architecture/PLAY_MODES.md) describes every setting.
+
+- `random`: Totally random: uniform over free clips, no immediate repeat, cooldown honoured.
+- `chronological`: Oldest to newest by capture time; loops start evenly spaced along the timeline and wrap.
+- `reverse_chronological`: Newest to oldest by capture time.
+- `oldest_meets_newest`: Loops alternate between the oldest and newest ends and move toward each other, meet at the middle of the order (for any loop count), then bounce back out.
+- `newest_meets_oldest`: The same, with loop 0 starting at the newest end (an odd loop count gives that end the extra loop).
+- `round_clips`: A round (canon) in time: loop 0 walks the timeline and each later loop plays the same clips 3 beats (6 s) after the one before. Nothing in it is random, so every seed shows the same clips.
+- `round_tags`: A round of tags: every loop plays the same sequence of shot sizes, each loop on different clips of that size.
+- `opposites`: Repel: clips unlike what is already on screen are favoured (negative strength). It tilts the odds toward unlike clips; it does not choose the least related one (see GRAVITY.md).
+- `city_vs_nature`: Match colour and tone but contrast environment: urban beside nature.
+- `near_vs_far`: Contrast shot size: close-ups beside wide shots, everything else neutral.
+- `drift`: Mild gravity: related clips are slightly favoured (about 1.3 times uniform at N=5).
+- `sticky`: Gravity: related clips tend to appear together (about 2.5 times uniform at N=5). The starting values of every setting.
+- `magnetic`: Strong gravity: tight clusters of related clips (about 4.8 times uniform at N=5).
+- `calm_to_intense`: Ordered by measured motion, calm to intense and back (bounce), gravity-flavoured over a window of 5 clips.
+- `dark_to_light`: Ordered by luma, dark to light, loops side by side, gravity-flavoured over 5 clips.
+- `rainbow`: Ordered by hue around the colour wheel, loops side by side, wrapping.
+- `polyrhythm`: Locked clocks (clocking sync): the loops play at 1, 3/2 and 2 times the master in turn and start evenly spaced through a 4 s cycle, so the whole field comes back to its starting phases every 8 s. The clips are chosen as in sticky.
+- `phasing`: Drifting clocks (clocking free): every loop plays at the master rate and starts in unison, but each is detuned by a seeded drift of at most 1/100, so the loops slide slowly out of phase with one another. The clips are chosen as in sticky.
+
+## Your own library
+
+- In the Studio, **Add your own videos** (or drag files onto the page) plays your
+  clips in place of the library. The page reads them in the browser and uploads nothing.
+- Any folder of clips becomes a library the Studio plays with the
+  [manifest builder](docs/authoring/MANIFEST_BUILDER.md).
+- A Photos library plays without downloading every original:
+  [Your own library](docs/authoring/OWN_LIBRARY.md).
+- On a Mac, [the Mac app](tools/mac-app/README.md) plays the Studio over your Photos videos.
+
+## Quick start
+
+On a Mac, with Python 3.12 or newer, Git and FFmpeg installed (the guide has the
+Windows PowerShell spelling):
+
+```bash
+git clone https://github.com/4444J99/tool-video-loop-compositor.git
+cd tool-video-loop-compositor
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+python -m independent_loop_compositor doctor
+python -m independent_loop_compositor proxy "your clips" --out var/work/proxies
+python -m simvltanea.browser.browser_studio --output var/work/studio
+python -m http.server 8000 --bind 127.0.0.1 --directory var/work/studio
+```
+
+Put your videos in a folder named `your clips` inside the checkout before the
+`proxy` line. Then open <http://127.0.0.1:8000/watch.html> and add the files in
+`var/work/proxies`. The [quick start](docs/authoring/QUICK_START.md) explains
+each step and runs every one of these commands in CI.
+
+## Identity
 
 | Identity | Authority |
 | --- | --- |
@@ -23,10 +114,6 @@ python -m independent_loop_compositor preview --help
 python -m independent_loop_compositor render --help
 # After installation, the equivalent command is independent-loop-compositor.
 ```
-
-New here? The [quick start](docs/authoring/QUICK_START.md) gets your own clips playing in about ten minutes on a Mac or Windows PC.
-
-To turn any folder of clips into a library the Studio plays, see the [manifest builder](docs/authoring/MANIFEST_BUILDER.md).
 
 On Windows or macOS, see [Windows and macOS](docs/authoring/WINDOWS_AND_MAC.md) for FFmpeg setup, PowerShell commands and what is macOS-only.
 
@@ -174,6 +261,30 @@ pytest
 # Verify worktree cleanliness
 python3 -m tools.verification.verify_local_lifecycle
 ```
+
+### Cutting a release
+
+The version lives in one place, `version` under `[project]` in `pyproject.toml`.
+`independent-loop-compositor --version` and the Studio help overlay read it from there;
+the Mac app's `tools/mac-app/app_info.plist` (`CFBundleShortVersionString`) states it
+again and must match (`tools/mac-app/release_app.sh` also stamps it into a release build).
+[CHANGELOG.md](CHANGELOG.md) records what changed.
+
+1. Bump the one source: set the new `version` in `pyproject.toml`, and the same value in
+   `CFBundleShortVersionString` in `tools/mac-app/app_info.plist`.
+2. In `CHANGELOG.md`, move the entries under `## [Unreleased]` into a new
+   `## [X.Y.Z] - YYYY-MM-DD` section directly below it, and leave `## [Unreleased]` empty above it.
+3. Run the check, then the full suite:
+
+```bash
+python3 -m tools.verification.verify_version # must print "version ok: X.Y.Z"
+python3 -m pytest -q
+```
+
+The check fails if the command line, the Mac app or the Studio states a different version,
+or if `CHANGELOG.md` has no section for it, or a newer section sits above it. An installed
+copy reports the version it was installed with, so reinstall (`python3 -m pip install -e .`)
+after a bump.
 
 Generate the synthetic Artifact 001 family:
 

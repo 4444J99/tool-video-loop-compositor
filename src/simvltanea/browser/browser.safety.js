@@ -11,21 +11,37 @@
  * transition, and its previous transition went the other way. A flash is a pair of opposing
  * transitions, so three flashes are six transitions.
  *
+ * Red flashes are measured on the same grid, regions and timing, as WCAG 2.2 defines them (the "general
+ * flash and red flash thresholds" and the note in Understanding SC 2.3.1): a red transition is a change
+ * to or from a saturated red state, R / (R + G + B) >= RED_RATIO (0.8) on linear sRGB, between states more
+ * than RED_DISTANCE (0.2) apart in the CIE 1976 UCS (u', v') chromaticity diagram. Each cell's state is
+ * the mean linear R, G, B of its pixels; a state with no light has no chromaticity and is taken as the
+ * white point. Red transitions are counted apart from luminance ones, and a red flash is a pair of
+ * opposing red transitions (towards the red state, then away, or the reverse).
+ *
  * Limiting: the limiter measures the frame as it reaches the screen, modelling the CSS contrast() it
- * applies to the stage (per sRGB channel, about mid grey). When any region reaches clampAt transitions in
- * the trailing second, the next frame is drawn at CLAMP_CONTRAST (0: an even grey). Every cell is then
- * constant, so all cell transitions after the clamp happen on that one frame and can make at most one
- * more region transition: no region ever exceeds clampAt + 1 transitions in any second (6, three
- * flashes, in standard mode; 3, one flash, in calm mode). Contrast returns gradually once a full second
+ * applies to the stage (per sRGB channel, about mid grey). When any region reaches clampAt transitions of
+ * either kind (luminance or red) in the trailing second, the next frame is drawn at CLAMP_CONTRAST (0: an even grey). Every cell is then
+ * constant (and an even grey is not red), so all cell transitions after the clamp happen on that one
+ * frame and can make at most one more region transition of each kind: no region ever exceeds clampAt + 1
+ * transitions of either kind in any second (6, three flashes, in standard mode; 3, one flash, in calm
+ * mode). Contrast returns gradually once a full second
  * has passed without a transition, and only to a ceiling below the level that flashed last, which
  * itself recovers slowly.
  * Cuts between clips are softened into longer crossfades while flashing is near or in calm mode.
+ *
+ * The same measurement and limiter hold the Studio's export (browser.export.js): it samples each frame
+ * it writes into a SAMPLE_WIDTH x SAMPLE_HEIGHT picture like the screen does, in the export's own time,
+ * and writes the frame at the limiter's contrast with applyContrast, the same per-channel model.
  */
 (function (root) {
   'use strict';
   const COLS = 24, ROWS = 18, REGION_COLS = 8, REGION_ROWS = 6;
   const TRANSITION_DELTA = .1, DARK_LIMIT = .8, AREA_FRACTION = .25, COINCIDENCE_MS = 250, WINDOW_MS = 1000;
   const CLAMP_CONTRAST = 0, MIN_CEILING = .1, MAX_FLASHES = 3;
+  const RED_RATIO = .8, RED_DISTANCE = .2;
+  // The small picture the composed frame is sampled into before it is measured.
+  const SAMPLE_WIDTH = 72, SAMPLE_HEIGHT = 54;
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -38,15 +54,54 @@
   function relativeLuminance(r, g, b) {
     return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
   }
+  // Linear sRGB to CIE XYZ, with the coefficients Understanding SC 2.3.1 gives, then 1976 UCS (u', v').
+  function chromaticity(r, g, b) {
+    const x = .4124564 * r + .3575761 * g + .1804375 * b;
+    const y = .2126729 * r + .7151522 * g + .0721750 * b;
+    const z = .0193339 * r + .1191920 * g + .9503041 * b;
+    const d = x + 15 * y + 3 * z;
+    return d > 0 ? [4 * x / d, 9 * y / d] : null;
+  }
+  // The white point (R = G = B), the chromaticity given to a state with no light.
+  const WHITE = chromaticity(1, 1, 1);
+  // R / (R + G + B) on linear sRGB; 0 for no light.
+  const redRatio = (r, g, b) => (r + g + b > 0 ? r / (r + g + b) : 0);
+  /* Saturated red (WCAG 2.2): a pair of states makes a red transition when one of them has
+   * R / (R + G + B) >= 0.8 and they are more than 0.2 apart in (u', v'). States are linear [r, g, b]. */
+  function redTransition(a, b) {
+    if (!(redRatio(...a) >= RED_RATIO || redRatio(...b) >= RED_RATIO)) return false;
+    const [u1, v1] = chromaticity(...a) || WHITE, [u2, v2] = chromaticity(...b) || WHITE;
+    return Math.sqrt((u1 - u2) ** 2 + (v1 - v2) ** 2) > RED_DISTANCE;
+  }
   // CSS contrast(c) on one 0..255 channel, clamped like the browser does.
   const contrasted = (byte, contrast) => Math.max(0, Math.min(1, (byte / 255 - .5) * contrast + .5));
+
+  /* Write CSS contrast(c) into RGBA pixels in place (alpha untouched), each channel rounded to the
+   * nearest byte: the picture the limiter's model measures, as a file stores it. */
+  function applyContrast(rgba, contrast) {
+    if (contrast === 1) return rgba;
+    const table = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) table[i] = Math.round(contrasted(i, contrast) * 255);
+    for (let at = 0; at < rgba.length; at += 4) {
+      rgba[at] = table[rgba[at]]; rgba[at + 1] = table[rgba[at + 1]]; rgba[at + 2] = table[rgba[at + 2]];
+    }
+    return rgba;
+  }
 
   /* Mean relative luminance per cell of an RGBA image (width x height), as drawn at `contrast`.
    * Cells are equal-area: cell (col, row) holds the pixels whose centres fall in it. Alpha is ignored
    * (the stage is opaque black underneath, so callers draw onto black). */
   function cellLuminance(rgba, width, height, cols = COLS, rows = ROWS, contrast = 1) {
+    return cellColour(rgba, width, height, cols, rows, contrast).luminance;
+  }
+
+  /* As cellLuminance, with each cell's mean linear red, green and blue too (light adds linearly, so the
+   * mean of a cell is the light it gives off as a whole): {luminance, red, green, blue}. */
+  function cellColour(rgba, width, height, cols = COLS, rows = ROWS, contrast = 1) {
     if (!(width > 0 && height > 0) || rgba.length < width * height * 4) throw new Error('Invalid frame');
-    const sums = new Float64Array(cols * rows), counts = new Uint32Array(cols * rows);
+    const cells = cols * rows, counts = new Uint32Array(cells);
+    const luminance = new Float64Array(cells), red = new Float64Array(cells);
+    const green = new Float64Array(cells), blue = new Float64Array(cells);
     const exact = contrast === 1;
     const lut = exact ? LINEAR : new Float64Array(256);
     if (!exact) for (let i = 0; i < 256; i++) lut[i] = linear(contrasted(i, contrast));
@@ -54,47 +109,35 @@
       const row = Math.min(rows - 1, Math.floor((y + .5) * rows / height));
       for (let x = 0; x < width; x++) {
         const col = Math.min(cols - 1, Math.floor((x + .5) * cols / width)), at = (y * width + x) * 4;
-        const cell = row * cols + col;
-        sums[cell] += .2126 * lut[rgba[at]] + .7152 * lut[rgba[at + 1]] + .0722 * lut[rgba[at + 2]];
+        const cell = row * cols + col, r = lut[rgba[at]], g = lut[rgba[at + 1]], b = lut[rgba[at + 2]];
+        luminance[cell] += .2126 * r + .7152 * g + .0722 * b;
+        red[cell] += r; green[cell] += g; blue[cell] += b;
         counts[cell]++;
       }
     }
-    for (let i = 0; i < sums.length; i++) sums[i] = counts[i] ? sums[i] / counts[i] : 0;
-    return sums;
+    for (let i = 0; i < cells; i++) {
+      const n = counts[i];
+      luminance[i] = n ? luminance[i] / n : 0; red[i] = n ? red[i] / n : 0;
+      green[i] = n ? green[i] / n : 0; blue[i] = n ? blue[i] / n : 0;
+    }
+    return {luminance, red, green, blue};
   }
 
-  class FlashMeter {
-    constructor({cols = COLS, rows = ROWS, regionCols = REGION_COLS, regionRows = REGION_ROWS} = {}) {
-      Object.assign(this, {cols, rows, regionCols: Math.min(regionCols, cols), regionRows: Math.min(regionRows, rows)});
+  /* Region bookkeeping for one kind of cell transition (luminance or red): which cells turned, which
+   * way and when, and each region's transitions in the trailing second. */
+  class TransitionTrack {
+    constructor(cols, rows, regionCols, regionRows) {
+      Object.assign(this, {cols, rows, regionCols, regionRows});
       const cells = cols * rows;
-      this.reference = null; this.direction = new Int8Array(cells);
       this.eventSign = new Int8Array(cells); this.eventTime = new Float64Array(cells).fill(-Infinity);
       this.regions = [];
-      for (let y = 0; y + this.regionRows <= rows; y++) for (let x = 0; x + this.regionCols <= cols; x++)
+      for (let y = 0; y + regionRows <= rows; y++) for (let x = 0; x + regionCols <= cols; x++)
         this.regions.push({x, y, last: 0, lastTime: -Infinity, times: []});
-      this.time = -Infinity;
     }
-    /* Add one frame at time `t` (ms, increasing) of per-cell luminance; returns the number of regions
-     * that made a transition on this frame. */
-    push(t, luminance) {
-      if (!(t >= this.time)) throw new Error('Frames must arrive in time order');
-      if (luminance.length !== this.cols * this.rows) throw new Error('Frame grid does not match the meter');
-      this.time = t;
-      if (!this.reference) { this.reference = Float64Array.from(luminance); this.expire(t); return 0; }
-      const ref = this.reference, dir = this.direction;
-      for (let i = 0; i < luminance.length; i++) {
-        const v = luminance[i], r = ref[i];
-        if (dir[i] === 1) { // rising: extend, or fall far enough to turn
-          if (v > r) ref[i] = v;
-          else if (r - v >= TRANSITION_DELTA && v < DARK_LIMIT) this.cellEvent(i, -1, v, t);
-        } else if (dir[i] === -1) { // falling: extend, or rise far enough to turn
-          if (v < r) ref[i] = v;
-          else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) this.cellEvent(i, 1, v, t);
-        } else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) this.cellEvent(i, 1, v, t);
-        else if (r - v >= TRANSITION_DELTA && v < DARK_LIMIT) this.cellEvent(i, -1, v, t);
-      }
-      // A region turns when enough of its area turned the same way recently, counting only cell turns
-      // newer than the region's own previous transition, so no cell turn is counted twice.
+    cellEvent(i, sign, t) { this.eventSign[i] = sign; this.eventTime[i] = t; }
+    // A region turns when enough of its area turned the same way recently, counting only cell turns
+    // newer than the region's own previous transition, so no cell turn is counted twice.
+    step(t) {
       const area = this.regionCols * this.regionRows, needed = AREA_FRACTION * area;
       let made = 0;
       for (const region of this.regions) {
@@ -109,16 +152,11 @@
         const sign = canRise && (!canFall || up >= down) ? 1 : canFall ? -1 : 0;
         if (sign) { region.last = sign; region.lastTime = t; region.times.push(t); made++; }
       }
-      this.expire(t);
       return made;
-    }
-    cellEvent(i, sign, value, t) {
-      this.direction[i] = sign; this.reference[i] = value; this.eventSign[i] = sign; this.eventTime[i] = t;
     }
     expire(t) {
       for (const region of this.regions) while (region.times.length && t - region.times[0] >= WINDOW_MS) region.times.shift();
     }
-    // The most transitions any region has made in the trailing second.
     transitions() { let most = 0; for (const region of this.regions) most = Math.max(most, region.times.length); return most; }
     lastTransition() {
       let last = -Infinity;
@@ -127,27 +165,121 @@
     }
   }
 
+  class FlashMeter {
+    constructor({cols = COLS, rows = ROWS, regionCols = REGION_COLS, regionRows = REGION_ROWS} = {}) {
+      Object.assign(this, {cols, rows, regionCols: Math.min(regionCols, cols), regionRows: Math.min(regionRows, rows)});
+      const cells = cols * rows;
+      this.reference = null; this.direction = new Int8Array(cells);
+      this.luminanceTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
+      this.redTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
+      // Red: for each cell, the reddest and the least red state (linear r, g, b, ordered by R / (R + G + B))
+      // seen since its last red transition, and the direction of that transition (1 towards red, -1 away).
+      this.redHigh = null; this.redLow = null; this.redDirection = new Int8Array(cells);
+      this.redHighLevel = new Float64Array(cells); this.redLowLevel = new Float64Array(cells);
+      this.time = -Infinity;
+    }
+    get regions() { return this.luminanceTrack.regions; }
+    /* Add one frame at time `t` (ms, increasing): either per-cell luminance, or the {luminance, red,
+     * green, blue} of cellColour, which measures red flashes as well. Returns the number of region
+     * transitions (of either kind) made on this frame. */
+    push(t, frame) {
+      if (!(t >= this.time)) throw new Error('Frames must arrive in time order');
+      const colour = frame && !ArrayBuffer.isView(frame) && !Array.isArray(frame) ? frame : null;
+      const luminance = colour ? colour.luminance : frame;
+      const cells = this.cols * this.rows;
+      if (!luminance || luminance.length !== cells) throw new Error('Frame grid does not match the meter');
+      if (colour && ![colour.red, colour.green, colour.blue].every(channel => channel && channel.length === cells))
+        throw new Error('Frame grid does not match the meter');
+      this.time = t;
+      if (!this.reference) {
+        this.reference = Float64Array.from(luminance);
+        if (colour) this.startRed(colour);
+        this.expire(t); return 0;
+      }
+      const ref = this.reference, dir = this.direction, track = this.luminanceTrack;
+      const turn = (i, sign, v) => { dir[i] = sign; ref[i] = v; track.cellEvent(i, sign, t); };
+      for (let i = 0; i < luminance.length; i++) {
+        const v = luminance[i], r = ref[i];
+        if (dir[i] === 1) { // rising: extend, or fall far enough to turn
+          if (v > r) ref[i] = v;
+          else if (r - v >= TRANSITION_DELTA && v < DARK_LIMIT) turn(i, -1, v);
+        } else if (dir[i] === -1) { // falling: extend, or rise far enough to turn
+          if (v < r) ref[i] = v;
+          else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) turn(i, 1, v);
+        } else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) turn(i, 1, v);
+        else if (r - v >= TRANSITION_DELTA && v < DARK_LIMIT) turn(i, -1, v);
+      }
+      let made = track.step(t);
+      if (colour) {
+        if (!this.redHigh) this.startRed(colour);
+        else { this.pushRed(t, colour); made += this.redTrack.step(t); }
+      }
+      this.expire(t);
+      return made;
+    }
+    startRed(colour) {
+      const cells = this.cols * this.rows;
+      this.redHigh = new Float64Array(cells * 3); this.redLow = new Float64Array(cells * 3);
+      for (let i = 0; i < cells; i++) this.resetRed(i, colour.red[i], colour.green[i], colour.blue[i]);
+    }
+    // Both extremes of cell i become this one state (at the start, and on each red transition).
+    resetRed(i, r, g, b) {
+      const at = i * 3, level = redRatio(r, g, b);
+      this.redHigh[at] = this.redLow[at] = r; this.redHigh[at + 1] = this.redLow[at + 1] = g;
+      this.redHigh[at + 2] = this.redLow[at + 2] = b; this.redHighLevel[i] = this.redLowLevel[i] = level;
+    }
+    /* Red cell transitions, measured like luminance ones from the last extreme: a cell turns away from red
+     * when the current state and the reddest state since its last transition are a red transition (one
+     * saturated red, more than 0.2 apart in u'v') and the current state is less red; it turns towards red
+     * when the current state and the least red state since then are one and the current state is redder.
+     * Turns alternate. Keeping both extremes means no earlier state, such as a pink close to red, can hide
+     * a later flash between red and something else. */
+    pushRed(t, colour) {
+      const high = this.redHigh, low = this.redLow, dir = this.redDirection, track = this.redTrack;
+      for (let i = 0; i < this.cols * this.rows; i++) {
+        const r = colour.red[i], g = colour.green[i], b = colour.blue[i], level = redRatio(r, g, b), now = [r, g, b];
+        const at = i * 3;
+        let sign = 0;
+        if (dir[i] !== -1 && level < this.redHighLevel[i] && redTransition([high[at], high[at + 1], high[at + 2]], now)) sign = -1;
+        else if (dir[i] !== 1 && level > this.redLowLevel[i] && redTransition([low[at], low[at + 1], low[at + 2]], now)) sign = 1;
+        if (sign) { dir[i] = sign; this.resetRed(i, r, g, b); track.cellEvent(i, sign, t); continue; }
+        if (level > this.redHighLevel[i]) { high[at] = r; high[at + 1] = g; high[at + 2] = b; this.redHighLevel[i] = level; }
+        if (level < this.redLowLevel[i]) { low[at] = r; low[at + 1] = g; low[at + 2] = b; this.redLowLevel[i] = level; }
+      }
+    }
+    expire(t) { this.luminanceTrack.expire(t); this.redTrack.expire(t); }
+    // The most luminance transitions any region has made in the trailing second.
+    transitions() { return this.luminanceTrack.transitions(); }
+    // The most red transitions any region has made in the trailing second.
+    redTransitions() { return this.redTrack.transitions(); }
+    // The most transitions of either kind: what the threshold limits.
+    worstTransitions() { return Math.max(this.transitions(), this.redTransitions()); }
+    lastTransition() { return Math.max(this.luminanceTrack.lastTransition(), this.redTrack.lastTransition()); }
+  }
+
   class FlashLimiter {
     constructor({calm = false, cols = COLS, rows = ROWS} = {}) {
       this.cols = cols; this.rows = rows;
       this.meter = new FlashMeter({cols, rows});
       this.contrast = 1; this.ceiling = 1; this.time = null;
-      this.clamps = 0; this.lastQuiet = -Infinity; this.peakTransitions = 0;
+      this.clamps = 0; this.lastQuiet = -Infinity; this.peakTransitions = 0; this.peakRedTransitions = 0;
       this.setCalm(calm);
     }
     setCalm(calm) { this.calm = Boolean(calm); this.mode = this.calm ? MODES.calm : MODES.standard; }
     /* Observe one composed frame drawn at full contrast (raw RGBA, width x height) at time t (ms).
      * Returns the contrast to apply from the next frame on. */
     observe(t, rgba, width, height) {
-      return this.observeLuminance(t, cellLuminance(rgba, width, height, this.cols, this.rows, this.contrast));
+      return this.observeCells(t, cellColour(rgba, width, height, this.cols, this.rows, this.contrast));
     }
-    // As observe(), for a grid already measured at the contrast currently applied.
-    observeLuminance(t, luminance) {
+    /* As observe(), for a grid already measured at the contrast currently applied: per-cell luminance
+     * (luminance flashes only) or the {luminance, red, green, blue} of cellColour (both kinds). */
+    observeCells(t, cells) {
       const dt = this.time === null ? 0 : Math.min(100, Math.max(0, t - this.time)) / 1000;
       this.time = t;
-      this.meter.push(t, luminance);
-      const count = this.meter.transitions();
-      this.peakTransitions = Math.max(this.peakTransitions, count);
+      this.meter.push(t, cells);
+      const count = this.meter.worstTransitions();
+      this.peakTransitions = Math.max(this.peakTransitions, this.meter.transitions());
+      this.peakRedTransitions = Math.max(this.peakRedTransitions, this.meter.redTransitions());
       if (count >= this.mode.clampAt && this.contrast > CLAMP_CONTRAST) {
         this.ceiling = Math.max(MIN_CEILING, Math.min(this.ceiling, this.contrast * .8));
         this.contrast = CLAMP_CONTRAST; this.clamps++;
@@ -160,17 +292,21 @@
       }
       return this.contrast;
     }
+    // As observe(), for a grid of luminance only (no red measurement).
+    observeLuminance(t, luminance) { return this.observeCells(t, luminance); }
     // How long a cut between clips should take: requested, lengthened in calm mode or near flashing.
     cutSeconds(requested) {
       const wanted = Math.max(0, Number(requested) || 0);
       if (this.calm) return Math.max(wanted, this.mode.cutSeconds);
-      if (this.contrast < 1 || this.meter.transitions() >= 2) return Math.max(wanted, this.mode.cutSeconds);
+      if (this.contrast < 1 || this.meter.worstTransitions() >= 2) return Math.max(wanted, this.mode.cutSeconds);
       return wanted;
     }
     state() {
       return {calm: this.calm, contrast: Math.round(this.contrast * 1000) / 1000,
         ceiling: Math.round(this.ceiling * 1000) / 1000, transitions: this.meter.transitions(),
-        flashes: Math.floor(this.meter.transitions() / 2), clamps: this.clamps, peakTransitions: this.peakTransitions};
+        flashes: Math.floor(this.meter.transitions() / 2), redTransitions: this.meter.redTransitions(),
+        redFlashes: Math.floor(this.meter.redTransitions() / 2), clamps: this.clamps,
+        peakTransitions: this.peakTransitions, peakRedTransitions: this.peakRedTransitions};
     }
   }
 
@@ -178,7 +314,7 @@
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black. */
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = 72, height = 54, intervalMs = 30} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -259,7 +395,9 @@
   }
 
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
-    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, MODES, relativeLuminance, cellLuminance, FlashMeter, FlashLimiter, StageGuard};
+    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, MODES,
+    relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
+    FlashLimiter, StageGuard};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

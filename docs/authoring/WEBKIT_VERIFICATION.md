@@ -289,3 +289,91 @@ and its hash. It does not turn historical missing telemetry into positive proof.
 This is an Apple desktop WebKit/media-backend check with an iPhone viewport
 profile. It does not certify physical iPhone Safari, mobile hardware decoder
 limits, audible loop seams, or frame-perfect rendering between observations.
+
+## Physical iPhone: the device check page
+
+The macOS job above certifies desktop WebKit only. The device check page closes
+that gap on a real phone. It is staged with the Studio as `check.html`, and the
+help overlay (`?`) links it as **Check this device**.
+
+The page embeds the Studio (`watch.html?seed=1&mix=s0.1.2.3&evolve=0`) from the
+same site, so it plays the four lowest clip ids of the library in four strips
+with changes held. One tap on the playing picture lands inside the Studio's own
+document, which iOS requires before Web Audio may start. Once every panel plays
+on with sound, the page measures one fixed minute. The time from the tap to that
+point is recorded as `settle_ms`, at most ten seconds. It checks seven items:
+
+| Item | Passes when |
+| --- | --- |
+| `panels` | Four panels start playing their clips |
+| `frames` | Each panel presents at least five new frames a second, or advances its time in half the samples |
+| `sound` | Sound starts after the tap, and each panel's analyser RMS reaches 0.001 |
+| `stalls` | No panel stops advancing for two seconds or more |
+| `orientation` | The screen is turned at least once, and no loop is reset or replaced |
+| `errors` | No media error and no Studio runtime error |
+| `foreground` | The page stays on screen for the whole minute |
+
+Frames are counted with `requestVideoFrameCallback` where the browser has it,
+and from `currentTime` progress otherwise. The sound analysers tap each panel
+after its own gain, before the mix. Pauses of half a second or more are listed
+per panel in `stalls_ms`.
+
+At the end the page names each item as Pass or Fail in plain words and shows a
+receipt with a **Copy receipt** button. The receipt is one line of canonical
+JSON: sorted keys, no spaces, integers only. It holds the following fields:
+
+- the device descriptor read from the user agent;
+- the viewport;
+- the commit from the site's `build.json`, written by `build_studio_site`;
+- the per-panel measurements and the results;
+- `digest`, the SHA-256 of the receipt without its digest.
+
+The same results always give the same bytes. The page sends nothing anywhere;
+its only requests are the site's own files.
+
+### Running it on an iPhone
+
+1. Open `check.html` on the deployed Studio, or on a site built locally with
+   `python3 -m tools.publishing.build_studio_site` and served over the network.
+   Use Safari, turn the ringer and volume up, and keep the phone unlocked.
+2. When the page says **Ready**, tap the playing picture once, away from its
+   buttons.
+3. While it runs, turn the phone sideways and back once. Keep the page on
+   screen until the results appear, about a minute later.
+4. Tap **Copy receipt**. Paste it into a file, for example
+   `var/proofs/iphone-receipt.json`, and check it:
+
+```bash
+python3 -m tools.verification.verify_device_receipt var/proofs/iphone-receipt.json --platform iPhone
+```
+
+The verifier recomputes the digest and refuses an edited copy. It requires the
+commit to exist in this repository and every item to have passed. It prints the
+device, the viewport and the commit it accepted.
+
+### Recording the run
+
+Add a row to the table below with the date, the device and iOS version, the
+commit, and the digest. Put the full receipt in a `json` code block under the
+table. A failing receipt is recorded the same way, with the failing items
+named; it does not close #89.
+
+| Date | Device | iOS | Commit | Digest |
+| --- | --- | --- | --- | --- |
+| No run yet | | | | |
+
+### Proving the page without a phone
+
+`tools/verification/test_device_check.py` runs the page in headless Chromium
+over synthetic fixture clips. Where Playwright's WebKit is installed, it also
+runs the page in WebKit. Each run taps once, turns the viewport to landscape and
+back, and finishes with a passing receipt that the verifier accepts. A copy
+with one undecodable clip fails, and its `errors` item names that clip. The
+same run is available by hand:
+
+```bash
+python3 -m tools.verification.run_device_check            # add --engine webkit or --broken
+```
+
+Neither engine here is a phone. The headless runs prove the page and its
+receipt, not playback on iPhone hardware.

@@ -191,6 +191,23 @@ def text_problems(text: str) -> list[str]:
     return found
 
 
+def decoded_strings(value: Any) -> list[str]:
+    """Every key and string value in a decoded JSON document, depth first."""
+    found: list[str] = []
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, dict):
+            for key, inner in item.items():
+                found.append(str(key))
+                stack.append(inner)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
 def references(text: str, base: str) -> list[str]:
     found = []
     for pattern in REFERENCE_PATTERNS:
@@ -216,9 +233,16 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     (library / 'manifest.json').write_bytes(manifest)
     manifest_text = manifest.decode('utf-8', errors='replace')
     try:
-        assets = manifest_assets(validate_manifest(json.loads(manifest)))
-    except (json.JSONDecodeError, LibrarySiteError) as error:
+        document = json.loads(manifest)
+    except json.JSONDecodeError as error:
         return {'present': True, 'problems': [f'manifest: {error}']}
+    # JSON escapes ("source_\u0075uid") hide a forbidden word from the raw text, so the decoded keys
+    # and string values are scanned too.
+    private = list(dict.fromkeys([*text_problems(manifest_text), *text_problems('\n'.join(decoded_strings(document)))]))
+    try:
+        assets = manifest_assets(validate_manifest(document))
+    except LibrarySiteError as error:
+        return {'present': True, 'problems': [f'manifest: {error}', *private]}
 
     def download(asset: dict) -> str | None:
         destination = library / asset['file']
@@ -233,7 +257,7 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as executor:
         missing = [problem for problem in executor.map(download, assets) if problem]
     report: dict[str, Any] = {'present': True, 'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
-                              'files': len(assets), 'problems': [*text_problems(manifest_text), *missing], 'tags': {}}
+                              'files': len(assets), 'problems': [*private, *missing], 'tags': {}}
     if missing:
         return report
     try:

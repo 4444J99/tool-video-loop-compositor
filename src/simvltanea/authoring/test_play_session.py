@@ -69,6 +69,20 @@ class RoundTripTests(unittest.TestCase):
                 os.chdir(previous)
         self.assertEqual(canonical(reopened.state), canonical(result['state']))
 
+    def test_a_built_in_preset_name_is_not_shadowed_by_a_same_named_file(self):
+        result = schedule_play(POOL, 4, PRESETS['drift'], 10, 24, seed=5, layout_preset='strips')
+        session = session_from_schedule(result['schedule'], result['config'], mode='drift',
+                                        duration_seconds=10, layout_preset='strips')
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'strips').write_text('not a preset', encoding='utf-8')
+            previous = Path.cwd()
+            try:
+                os.chdir(folder)
+                reopened = reopen_session(session_to_json(session), POOL)
+            finally:
+                os.chdir(previous)
+        self.assertEqual(canonical(reopened.state), canonical(result['state']))
+
     def test_reopening_enforces_the_saved_render_segment_limit(self):
         config = copy.deepcopy(PRESETS['random'])
         config['limits'] = {'max_render_segments': 45, 'refuse_unrenderable': True}

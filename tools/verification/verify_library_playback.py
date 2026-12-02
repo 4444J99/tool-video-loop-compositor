@@ -204,11 +204,22 @@ def library_size(site: Path) -> int:
 
 
 def asset_owners(manifest: dict) -> dict[str, str]:
-    """Map every original and variant asset basename to its logical clip id."""
+    """Map every original and variant asset basename to its logical clip id.
+
+    Raises Unprepared when a clip entry or one of its variants lacks a string ``id`` or ``file``, so a
+    malformed manifest is reported as not checked instead of ending the command with a traceback.
+    """
     owners = {}
-    for clip in manifest['clips']:
+    for index, clip in enumerate(manifest['clips']):
+        if not (isinstance(clip, dict) and isinstance(clip.get('id'), str) and isinstance(clip.get('file'), str)):
+            raise Unprepared(f'library/manifest.json clip {index} has no id or file')
         owners[Path(clip['file']).stem] = clip['id']
-        for variant in (clip.get('variants') or {}).values():
+        variants = clip.get('variants') or {}
+        if not isinstance(variants, dict):
+            raise Unprepared(f'library/manifest.json clip {clip["id"]!r} has malformed variants')
+        for name, variant in variants.items():
+            if not (isinstance(variant, dict) and isinstance(variant.get('file'), str)):
+                raise Unprepared(f'library/manifest.json clip {clip["id"]!r} variant {name!r} has no file')
             owners[Path(variant['file']).stem] = clip['id']
     return owners
 

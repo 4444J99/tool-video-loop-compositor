@@ -218,6 +218,19 @@ process.stdout.write(JSON.stringify({kept, listed, reread, afterRemove, unnamed,
                                             'evolve', 'filters', 'filter_settings', 'volume', 'muted_panels'])
 
 
+    def test_a_read_that_fails_later_keeps_the_last_list_read(self):
+        out = run_node(r'''
+const record = name => ({format: S.COMPOSITION_FORMAT, name, seed: name.length});
+let fail = false;
+const saved = JSON.stringify([record('dawn'), record('night')].map(r => JSON.parse(S.compositionFile(r))));
+const flaky = {getItem() { if (fail) throw new Error('denied'); return saved; }, setItem() {}};
+const shelf = S.createCompositionShelf(flaky);
+const before = shelf.list().map(r => r.name);
+fail = true;
+const after = shelf.list().map(r => r.name), got = shelf.get('night') && shelf.get('night').name;
+process.stdout.write(JSON.stringify({before, after, got}));''')
+        self.assertEqual(out, {'before': ['dawn', 'night'], 'after': ['dawn', 'night'], 'got': 'night'})
+
 SHARED = ('seed', 'family', 'panels', 'selection', 'style', 'volume', 'mutedPanels', 'evolving', 'filters',
           'effectSettings', 'loopMode', 'compositionName', 'source')
 

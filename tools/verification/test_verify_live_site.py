@@ -206,6 +206,16 @@ class LiveSiteTests(unittest.TestCase):
         self.site.files[ROOT + 'library/manifest.json'] = json.dumps(document).encode()
         self.assertTrue(any("source_uuid" in p for p in self.verify()['problems']))
 
+    def test_private_text_hidden_behind_json_escapes_is_refused(self):
+        document = json.loads(self.site.files[ROOT + 'library/manifest.json'])
+        document['clips'][0]['tags']['source_uuid'] = 'private'
+        text = json.dumps(document).replace('source_uuid', 'source_\\u0075uid')
+        self.assertNotIn('source_uuid', text)
+        self.site.files[ROOT + 'library/manifest.json'] = text.encode()
+        result = self.verify()
+        self.assertFalse(result['clean'])
+        self.assertTrue(any("source_uuid" in p for p in result['problems']), result['problems'])
+
     def test_an_unavailable_root_is_not_a_clean_verification(self):
         del self.site.files[ROOT]
         result = self.verify()

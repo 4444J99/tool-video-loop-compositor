@@ -48,14 +48,14 @@
    * run 46797667568, and with one, run 46799931202). Where the browser has requestVideoFrameCallback and
    * WebCodecs VideoFrame, the guard never reads the element: when a video presents a new frame, it takes
    * that frame as a VideoFrame (no pixels are copied) and measures from the latest one, closing the one
-   * before. A frame is taken at most once per FRAME_GAP of the sample interval, so a 60 fps video gives a
-   * frame every other presentation and a 30 fps or slower one every frame. A video seen before it has
+   * before. Every presented frame is taken, and the composed picture is measured once per rendering update,
+   * after all the videos presenting in it have been taken (StageGuard.tick). A video seen before it has
    * presented a frame to the guard, or a paused one whose time has moved, is taken once on the spot.
    * If VideoFrame refuses a video that has a frame to show, the guard reads elements from then on.
    * Elsewhere the older path holds: each sample reads at most VIDEO_BUDGET elements back, stalest first,
    * and draws the others from the small picture read for them last; a paused video whose time has not
    * moved is never read again. */
-  const VIDEO_BUDGET = 2, FRAME_GAP = .75;
+  const VIDEO_BUDGET = 2;
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -348,12 +348,22 @@
         && typeof Video.prototype.requestVideoFrameCallback === 'function';
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
+      this.framesPending = false;
     }
     start() {
       if (this.running || !this.measurable) return;
       this.running = true;
-      const step = now => { if (!this.running) return; this.sample(now); this.frame = requestAnimationFrame(step); };
+      const step = now => { if (!this.running) return; this.tick(now); this.frame = requestAnimationFrame(step); };
       this.frame = requestAnimationFrame(step);
+    }
+    /* One rendering update. Video frame callbacks run before animation frame callbacks in the same update,
+     * so by now every video that presented a frame in it has had that frame taken: the composed picture is
+     * measured once, whole, never with one deck's new frame beside another's old one. New frames are always
+     * measured (the interval cannot alias a 60 fps flash away); otherwise the interval applies. */
+    tick(now) {
+      const fresh = this.framesPending;
+      this.framesPending = false;
+      this.sample(now, fresh);
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
@@ -444,12 +454,10 @@
     }
     watch(media, record) {
       const presented = now => {
-        // A sentinel keeps draw() from registering a second callback while this one samples.
-        record.handle = -1;
+        record.handle = null;
         if (!this.running || this.frames.get(media) !== record) return;
-        this.take(media, record, now);
-        // Do not alias 60 fps flashes through a slower animation-frame sampling schedule.
-        this.sample(now);
+        // Only taken here: the next tick measures it, once the other videos presenting in this update are in.
+        if (this.take(media, record, now)) this.framesPending = true;
         record.handle = media.requestVideoFrameCallback(presented);
       };
       record.handle = media.requestVideoFrameCallback(presented);
@@ -500,8 +508,8 @@
       tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
       tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
     }
-    sample(now) {
-      if (now - this.lastSample < this.intervalMs) return;
+    sample(now, force = false) {
+      if (!force && now - this.lastSample < this.intervalMs) return;
       this.lastSample = now;
       let pixels;
       try {

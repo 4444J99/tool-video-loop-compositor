@@ -1308,6 +1308,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           if (record.name && !out.some(item => item.name === record.name)) out.push(record);
         } catch (error) { /* left out */ }
       }
+      memory = out.slice();                     // the last good read stays if storage later refuses
       return out;
     };
     const write = list => {
@@ -1734,6 +1735,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * built-ins. Only the clips a roll uses are fetched; a small LRU keeps recent ones for rerolls. */
   const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
     requested: 0, next: null, prefetch: [], probe: null, local: null,
+    // The public manifest's clips as loaded at start (null until then): a folder of your own replaces `clips`, not this.
+    publicClips: null,
     // Why each skipped clip failed (by id), and the bytes expected and received for each fetch in flight.
     failures: new Map(), expected: new Map(), received: new Map()};
   const digests = new WeakMap();
@@ -1847,6 +1850,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function showTrouble(text, retry = true) {
     ui.troubleText.textContent = text;
     ui.troubleRetry.hidden = !retry;
+    if (!ui.about.hidden) setAbout(false);       // About would otherwise cover the explanation and its retry
     for (const node of studio.children) {
       if (node !== ui.trouble && !node.matches('[aria-live]')) node.inert = true;
     }
@@ -3888,14 +3892,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (handlesAllowed() && choice.handles) record.handles = choice.handles;
     let kept = await writeStored('choice', 'last', record);
     // A browser that cannot store handles still keeps the name, so it can say what to choose again.
-    if (kept === null && (record.handle || record.handles) && epoch === memoryEpoch) {
+    if (kept === null && (record.handle || record.handles) && epoch === memoryEpoch && token === localOpening) {
       kept = await writeStored('choice', 'last', {kind: record.kind, name: record.name, count: record.count});
     }
-    if (epoch !== memoryEpoch || token !== localOpening) {
+    if (epoch !== memoryEpoch) {
       // Forget ran while this was being written: it must not survive.
       await stored('choice', 'readwrite', objects => objects.delete('last'));
       return;
     }
+    // A newer opening started meanwhile: its own record (queued after this one) is the one that stays, so
+    // this stale opening neither deletes the stored choice nor shows itself as the remembered one.
+    if (token !== localOpening) return;
     rememberedChoice = kept === null ? null : record;
     renderLocal();
   }
@@ -5141,7 +5148,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     try {
       const record = parseCompositionFile(text);
       if (record.mix && !record.own_clips) {
-        const limit = record.builtin ? builtins.length : library.clips.length;
+        /* Opening reloads the page on the public library (a folder of your own is not restored under a
+         * composition's address), so a public composition is checked against the public manifest, not
+         * against a folder that happens to be playing. Unknown (it never loaded): the opened page decides. */
+        const limit = record.builtin ? builtins.length : library.publicClips ? library.publicClips.length : Infinity;
         if (record.mix.slice(1).split('.').map(Number).some(index => index >= limit))
           throw new Error('The composition names a loop that is not in this library.');
       }
@@ -5357,6 +5367,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       toast('This address is not secure, so the clip library and your own videos are off; the built-in loops play. ' +
         'Open it over HTTPS, or on localhost, for both.');
     }
+    if (clips) library.publicClips = clips;
     if (clips && Object.values(familyCounts()).some(counts => counts.some(count => count <= clips.length))) useLibrary(clips);
     let seed = parseSeed(search) ?? freshSeed();
     // While looking for the opening seed, a play mode's field is drawn without its clips (they are chosen once, below).

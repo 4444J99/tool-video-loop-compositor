@@ -62,6 +62,23 @@ class LibraryPlaybackCheckTests(unittest.TestCase):
         with self.assertRaises(check.Unprepared):
             check.check_site(site)
 
+    def test_clip_entries_without_id_or_file_are_not_checked(self):
+        site = ROOT / 'malformed'
+        shutil.rmtree(site, ignore_errors=True)
+        (site / 'library').mkdir(parents=True)
+        (site / 'watch.html').write_text('<!doctype html>')
+        for clips in ([{}, {}, {}, {}],
+                      [{'id': f'c{i}', 'file': f'c{i}.mp4'} for i in range(3)] + [{'id': 'c3'}],
+                      [{'id': f'c{i}', 'file': f'c{i}.mp4', 'variants': {'boomerang': {}}} for i in range(4)],
+                      [{'id': f'c{i}', 'file': f'c{i}.mp4', 'variants': ['x']} for i in range(4)]):
+            (site / 'library' / 'manifest.json').write_text(json.dumps({'schema': check.SCHEMA, 'clips': clips}))
+            with self.assertRaises(check.Unprepared):
+                check.check_site(site)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(check.main(['--site', str(site)]), check.EXIT_UNPREPARED)
+            self.assertIn('not checked', err.getvalue())
+
     def test_fixture_clips_carry_no_capture_metadata(self):
         library = ROOT / 'metadata' / 'library'
         shutil.rmtree(library.parent, ignore_errors=True)

@@ -48,6 +48,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Record a composition: export what plays as one video with sound](#export-video) | Proven by tests; a check remains that only the owner can make |
 | [Viewer safety: flash limits and a calm mode](#viewer-safety) | Proven by tests |
 | [End-to-end tests against the built Studio](#studio-end-to-end) | Proven by tests |
+| [Live check: one command proves the deployed Studio works, end to end](#live-studio-check) | Proven by tests |
 | [Install the Studio to a home screen and play offline, never a stale build](#offline-install) | Proven by tests; a check remains that only the owner can make |
 | [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start) | Proven by tests; a check remains that only the owner can make |
 | [Light, colour-correct, browser-playable proxies](#proxies) | Proven by tests |
@@ -512,6 +513,19 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Proof:**
   - `tests/test_studio_e2e.py::StudioEndToEndTests`
 
+<a id="live-studio-check"></a>
+
+### Live check: one command proves the deployed Studio works, end to end
+
+- **Asked in:** [#211](https://github.com/4444J99/tool-video-loop-compositor/issues/211)
+- **Ask:** A command that drives the live public Studio in headless Chromium: loads, fetches the manifest, starts panels, confirms video frames advance and audio graphs are connected, switches each play mode, opens one preset composition by link, and reports any console error or failed request; exits non-zero on failure.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Proof:**
+  - `tools/verification/test_verify_live_studio.py::LiveStudioCheckTests::test_live_studio_check_passes_against_staged_site`
+- **Run it:**
+  - `python3 -m tools.verification.verify_live_studio`
+
 <a id="offline-install"></a>
 
 ### Install the Studio to a home screen and play offline, never a stale build
@@ -777,7 +791,6 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 These asks have their own open issues; each records its proof when it closes.
 
-- [#211](https://github.com/4444J99/tool-video-loop-compositor/issues/211): Live check: one command proves the deployed Studio works, end to end
 - [#212](https://github.com/4444J99/tool-video-loop-compositor/issues/212): When things go wrong: missing clips, slow networks and unsupported video handled plainly
 - [#226](https://github.com/4444J99/tool-video-loop-compositor/issues/226): Export: write MP4 (H.264 + AAC) so exported compositions open in QuickTime, Photos and on iPhone
 - [#227](https://github.com/4444J99/tool-video-loop-compositor/issues/227): Public site: security and cache headers, a 404 page, robots.txt and link previews

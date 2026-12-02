@@ -2419,9 +2419,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         if (ok === EARLY) {
           if (token !== launches) return false;
           if (pool() !== sourcePool) { finish(); return false; }
-          const early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
-          if (!early) ok = await pending;
-          else return startEarly(requested, early, pending, sourcePool);
+          let early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
+          // The deadline is a start checking point, not a second all-or-nothing gate. Keep admitting
+          // each completed download while a slow sibling remains outstanding.
+          while (!early) {
+            const completed = await Promise.race([pending.then(() => true), new Promise(resolve => setTimeout(resolve, 100, false))]);
+            if (completed) { ok = true; break; }
+            if (token !== launches || pool() !== sourcePool) { finish(); return false; }
+            early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
+          }
+          if (early) return startEarly(requested, early, pending, sourcePool);
         }
         if (token !== launches) return false;
         // A local import can change pools while this library fetch is pending.
@@ -4030,15 +4037,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Finite lives and ecological competition ------------------------------------
 
-  function sourceEnergy(node) {
-    const asset = node.item.asset;
+  function deckEnergy(node, deck) {
+    const asset = deck.item.asset;
     if (asset && Array.isArray(asset.rms_envelope) && asset.rms_envelope.length) {
       if (node.energyAsset !== asset) {
         node.energyAsset = asset;
         node.energyMaximum = Math.max(0.00001, ...asset.rms_envelope);
       }
       const index = Math.min(asset.rms_envelope.length - 1,
-        Math.floor(node.media.currentTime * asset.envelope_hz));
+        Math.floor(deck.media.currentTime * asset.envelope_hz));
       return asset.rms_envelope[Math.max(0, index)] / node.energyMaximum;
     }
     const audio = node.audio;
@@ -4051,6 +4058,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return rms / node.energyMaximum;
     }
     return .4;
+  }
+  function sourceEnergy(node) {
+    const audible = node.decks.filter(deck => deck.item && deck.media && deck.weight > 0);
+    return audible.length ? Math.max(...audible.map(deck => deckEnergy(node, deck) * deck.weight)) : .4;
   }
 
   function ecologyTick(time, dt) {
@@ -4098,8 +4109,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // Each panel's loudness now, from its clip's envelope; a muted or resting panel takes no part.
     const Mix = mixApi(), levels = residents.map(model => {
       const node = live.nodes.get(model.id);
-      return model.resting || mutedPanels.has(model.index) || !node?.media ? null :
-        Mix.levelDb(node.item.asset, node.media.currentTime);
+      if (model.resting || mutedPanels.has(model.index) || !node?.media) return null;
+      const audible = node.decks.filter(deck => deck.item && deck.media && deck.weight > 0);
+      return audible.length ? Math.max(...audible.map(deck => Mix.levelDb(deck.item.asset, deck.media.currentTime) +
+        20 * Math.log10(Math.max(0.0001, deck.weight)))) : null;
     });
     const ducking = ducker.step(residents.map(model => model.index), levels, interaction, dt);
     lastDucking = new Array(residents.length).fill(1);
@@ -4242,9 +4255,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function tickClocks(time) {
     const clocks = currentClocks();
     if (!clocks) {
-      if (clockEpoch !== null) {
-        clockEpoch = null; clockToken++;
-        for (const node of live.nodes.values()) for (const deck of node.decks) {
+      if (clockEpoch !== null) { clockEpoch = null; clockToken++; }
+      for (const node of live.nodes.values()) for (const deck of node.decks) {
+        if (deck.media.playbackRate !== 1 || deck.media.defaultPlaybackRate !== 1) {
           deck.media.defaultPlaybackRate = 1; deck.media.playbackRate = 1;
           const voice = liveVoices.get(deck);
           if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds,
@@ -4269,20 +4282,22 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     const elapsed = clockSeconds();
     for (const node of live.nodes.values()) {
-      const index = Number(String(node.id).replace('loop-', '')) - 1, clock = clocks[index], deck = node.active;
-      if (!clock || !deck || !deck.media || !deck.url) continue;
+      const index = Number(String(node.id).replace('loop-', '')) - 1, clock = clocks[index];
+      for (const deck of node.decks) {
+      if (!clock || !deck || !deck.media || !deck.url || deck.enteredAt === null) continue;
       const mark = clockAligned.get(deck);
-      if (mark && mark.token === clockToken && mark.url === deck.url) continue;
+      if (mark && mark.token === clockToken && mark.url === deck.url && mark.offset === clock.offset) continue;
       const media = deck.media, duration = media.duration;
       if (media.readyState < 1 || !Number.isFinite(duration) || duration <= 0) continue;
       const rate = rationalNumber(clock.rate), local = rationalNumber(clock.offset) + elapsed * rate;
       media.defaultPlaybackRate = rate; media.playbackRate = rate;
       media.currentTime = ((local % duration) + duration) % duration;
-      clockAligned.set(deck, {token: clockToken, url: deck.url});
+      clockAligned.set(deck, {token: clockToken, url: deck.url, offset: clock.offset});
       // A built-in loop's voice follows its picture: its period shrinks with the rate.
       const voice = liveVoices.get(deck);
       if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds / rate,
         offset: live.clock.simTime - media.currentTime / rate});
+      }
     }
     renderCycles(time);
   }
@@ -4303,7 +4318,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function setClocking(record) {
     clocking = record;
     // A new clocking starts a new clock for every panel; off returns every deck to rate 1 at once.
-    if (clocking) { clockEpoch = null; clockToken++; } else tickClocks(live.clock.simTime);
+    if (clocking) { clockEpoch = null; clockToken++; } else { clockEpoch = null; clockToken++; tickClocks(live.clock.simTime); }
     writeClockingUrl(); renderClockingSettings();
     toast(clocking ? `Clocking ${clocking.mode}.` : 'Clocking off.');
   }
@@ -4560,9 +4575,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (event.type === 'keydown' && event.code === 'Space' && !hold &&
       !(event.target.closest && event.target.closest(INTERACTIVE))) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
-  let consumeClick = false, touchTapTaken = false;
+  let consumeClick = false, touchTapTaken = false, consumeTouchGesture = false;
   window.addEventListener('pointerdown', firstGesture, true);
+  window.addEventListener('pointerdown', event => {
+    if (event.pointerType && event.pointerType !== 'mouse') consumeTouchGesture = !sound.unlocked;
+  }, true);
   window.addEventListener('pointerup', firstGesture, true);
+  window.addEventListener('pointerup', event => {
+    if (event.pointerType && event.pointerType !== 'mouse') setTimeout(() => { consumeTouchGesture = false; }, 0);
+  }, true);
   window.addEventListener('keydown', firstGesture, true);
 
   // A tap on a panel rerolls that panel; the runtime's own stage click (play/pause) never fires.
@@ -4971,6 +4992,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function onGesture(gesture) {
     const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);
     lastGesture = action;
+    if (consumeTouchGesture) { touchTapTaken = true; return; }
     if (action === 'reroll') { if (idleAtTouch) touchTapTaken = true; return; }
     touchTapTaken = true;
     if (!selection || action === null) return;

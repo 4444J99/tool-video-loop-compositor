@@ -116,8 +116,9 @@ class AuditFindsFaultsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from playwright.sync_api import sync_playwright
+        executable = browser_executable()
         cls.pw = sync_playwright().start()
-        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=executable, headless=True,
                                     args=['--no-sandbox', '--disable-dev-shm-usage'])
 
     @classmethod
@@ -280,8 +281,9 @@ class AuditFindsStudioFaultsTests(unittest.TestCase):
         audit.audit_studio(root=cls.root, parts=())  # stages the Studio and the 404 page, audits nothing
         cls.server = audit.served(cls.root / 'site')
         cls.origin = cls.server.__enter__()
+        executable = browser_executable()
         cls.pw = sync_playwright().start()
-        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=executable, headless=True,
                                     args=['--no-sandbox', '--disable-dev-shm-usage'])
 
     @classmethod

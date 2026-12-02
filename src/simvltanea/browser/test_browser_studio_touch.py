@@ -113,6 +113,11 @@ function play(steps) {
         self.assertEqual(self.track([['down', 1, 10, 10], ['cancel'], ['down', 3, 10, 10], ['wait', 50],
                                      ['up', 3, 10, 10]]), [{'at': 50, 'kind': 'tap', 'x': 10, 'y': 10}])
 
+    def test_multitouch_stays_cancelled_until_every_contact_lifts(self):
+        self.assertEqual(self.track([['down', 1, 10, 10], ['down', 2, 20, 20], ['up', 1, 10, 10],
+                                     ['down', 3, 30, 30], ['wait', 600], ['up', 3, 30, 30],
+                                     ['up', 2, 20, 20]]), [])
+
     def test_the_same_samples_give_the_same_gestures(self):
         steps = [['down', 1, 100, 100], ['move', 1, 100, 30], ['wait', 120], ['up', 1, 100, 20],
                  ['down', 2, 5, 5], ['wait', 700], ['up', 2, 5, 5], ['down', 3, 9, 9], ['wait', 20], ['up', 3, 9, 9]]

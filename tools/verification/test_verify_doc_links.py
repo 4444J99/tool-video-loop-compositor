@@ -88,6 +88,25 @@ class DocLinkTests(unittest.TestCase):
                          "bold-and-a-link-with-snake_case")
         self.assertEqual(links.slug(links.heading_text("Why? (Really!)")), "why-really")
 
+    def test_balanced_parentheses_and_multiline_destinations(self):
+        files = dict(HEALTHY)
+        files["notes(v2).md"] = "# Notes\n"
+        files["README.md"] += "\n[notes](notes(v2).md)\n[missing](\n  DOES_NOT_EXIST.md\n)\n"
+        self.assertEqual(self.check(files), ["README.md:6: DOES_NOT_EXIST.md (no such file)"])
+
+    def test_generated_heading_ids_are_reserved(self):
+        files = dict(HEALTHY)
+        files["docs/authoring/GUIDE.md"] += "\n## Intro-1\n"
+        files["README.md"] += "\n[collision](docs/authoring/GUIDE.md#intro-1-1)\n"
+        self.assertEqual(self.check(files), [])
+
+    def test_unused_reference_definition_does_not_link_a_guide(self):
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", "[unused]: authoring/GUIDE.md#first-steps")
+        self.assertEqual(self.check(files),
+                         ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"])
+
     def test_repository_links_resolve_and_output_is_stable(self):
         def run() -> tuple[int, str]:
             out = io.StringIO()

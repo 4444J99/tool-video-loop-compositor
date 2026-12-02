@@ -198,7 +198,7 @@ def browser_version() -> dict[str, str]:
     """Launch the browser the checks will use, headless and muted, and read its version."""
     from playwright.sync_api import sync_playwright
     from simvltanea.browser import silent_launch
-    from tools.verification.verify_library_playback import browser_executable
+    from simvltanea.browser.test_browser_runtime import browser_executable
     executable = browser_executable()
     with sync_playwright() as playwright:
         browser = silent_launch(playwright.chromium, headless=True, executable_path=executable)
@@ -264,6 +264,7 @@ def run_check(check: Check, logs: Path, root: Path = REPO_ROOT) -> tuple[dict[st
     """One pytest child for one check; returns its receipt entry and its duration."""
     logs.mkdir(parents=True, exist_ok=True)
     environment = dict(os.environ, PYTHONUTF8="1")
+    environment.pop("PYTEST_ADDOPTS", None)
     with tempfile.TemporaryDirectory(prefix="windows-check-") as scratch:
         report = Path(scratch) / "junit.xml"
         command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}",

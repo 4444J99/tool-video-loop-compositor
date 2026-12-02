@@ -26,7 +26,7 @@ SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 # an ATX heading or an underline of its own.
 PARAGRAPH_BREAKER = re.compile(r"^\s*$|^ {0,3}([-+*]|\d+[.)])(\s|$)|^ {0,3}[>|#]|^ {0,3}(=+|-+)[ \t]*$")
 INLINE_CODE = re.compile(r"(`+)(.+?)\1")
-INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|[^\s)]+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|(?:\\.|[^()\s]|\([^()]*\))+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)", re.DOTALL)
 REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 HTML_TARGET = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 HTML_ANCHOR = re.compile(r"<a\b[^>]*?\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
@@ -73,16 +73,18 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
     """Return ``(line, target)`` for every link outside code, and the anchors the document defines."""
     found: list[tuple[int, int, str]] = []
     anchors: set[str] = set()
-    seen: dict[str, int] = {}
+    assigned: set[str] = set()
 
     def add_heading(raw: str) -> None:
         base = slug(heading_text(raw))
-        count = seen.get(base, 0)
-        seen[base] = count + 1
-        anchors.add(base if count == 0 else f"{base}-{count}")
+        candidate, count = base, 0
+        while candidate in assigned:
+            count += 1; candidate = f"{base}-{count}"
+        assigned.add(candidate); anchors.add(candidate)
 
     fence: str | None = None
     previous: str | None = None
+    visible_lines: list[str] = []
     for number, line in enumerate(text.splitlines(), start=1):
         opener = FENCE.match(line)
         if fence is not None:
@@ -90,10 +92,12 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
                     and not line.strip()[len(opener.group(1)):].strip():
                 fence = None
             previous = None
+            visible_lines.append(" " * len(line))
             continue
         if opener:
             fence = opener.group(1)
             previous = None
+            visible_lines.append(" " * len(line))
             continue
         heading = ATX_HEADING.match(line)
         if heading:
@@ -101,14 +105,21 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
         elif previous is not None and SETEXT_UNDERLINE.match(line) and not PARAGRAPH_BREAKER.match(previous):
             add_heading(previous.strip())
         visible = INLINE_CODE.sub(lambda match: " " * len(match.group(0)), line)
+        visible_lines.append(visible)
         anchors.update(HTML_ANCHOR.findall(visible))
-        for pattern in (INLINE_LINK, REFERENCE_DEFINITION, HTML_TARGET):
+        for pattern in (REFERENCE_DEFINITION, HTML_TARGET):
             for match in pattern.finditer(visible):
                 target = match.group(1)
                 if target.startswith("<") and target.endswith(">"):
                     target = target[1:-1]
                 found.append((number, match.start(), target))
         previous = line
+    visible_text = "\n".join(visible_lines)
+    for match in INLINE_LINK.finditer(visible_text):
+        target = match.group(1)
+        if target.startswith("<") and target.endswith(">"):
+            target = target[1:-1]
+        found.append((visible_text.count("\n", 0, match.start()) + 1, match.start(), target.replace("\\)", ")").replace("\\(", "(")))
     found.sort()
     return [(number, target) for number, _, target in found], anchors
 
@@ -171,8 +182,17 @@ def check(root: Path, files: list[str]) -> list[str]:
 
     if INDEX in file_set:
         index_links, _ = parsed(INDEX)
+        index_text = (root / INDEX).read_text(encoding="utf-8")
+        definition_rows = list(re.finditer(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)", index_text,
+                                                re.MULTILINE | re.IGNORECASE))
+        definitions = {match.group(2).strip("<>") for match in definition_rows}
+        used_definitions = {match.group(2).strip("<>") for match in definition_rows
+                            if re.search(rf"\[[^\]]*\]\[{re.escape(match.group(1))}\]|\[{re.escape(match.group(1))}\]\[\]",
+                                         index_text, re.IGNORECASE)}
         linked = {resolve(INDEX, target.partition("#")[0]) for _, target in index_links
+                  if target not in definitions
                   if target.partition("#")[0] and not SCHEME.match(target) and not target.startswith("//")}
+        linked.update(resolve(INDEX, target.partition("#")[0]) for target in used_definitions)
         for guide in documents:
             if guide.startswith(GUIDE_DIRECTORIES) and guide not in linked:
                 failures.append(f"{INDEX}:1: {PurePosixPath(guide).relative_to('docs')} (guide not linked from the index)")

@@ -124,6 +124,61 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
     return [(number, target) for number, _, target in found], anchors
 
 
+LABELLED_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)")
+# A reference link: full [text][label], collapsed [label][] or shortcut [label] (GFM). Inline links and
+# definitions are taken out of the text before this runs.
+REFERENCE_LINK = re.compile(r"!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\](?:\[([^\[\]]*)\])?")
+
+
+def label_key(label: str) -> str:
+    """A link label as Markdown matches it: case-insensitive, with runs of whitespace as one space."""
+    return " ".join(label.split()).casefold()
+
+
+def rendered_targets(text: str) -> set[str]:
+    """Return the destination of every hyperlink the page renders: inline links, and each reference
+    definition that a full, collapsed or shortcut reference link actually uses. An unused definition
+    renders nothing, so its destination is not counted, even when an inline link elsewhere shares it."""
+    lines: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        opener = FENCE.match(line)
+        if fence is not None:
+            if opener and opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence) \
+                    and not line.strip()[len(opener.group(1)):].strip():
+                fence = None
+            lines.append("")
+            continue
+        if opener:
+            fence = opener.group(1)
+            lines.append("")
+            continue
+        lines.append(INLINE_CODE.sub(lambda match: " " * len(match.group(0)), line))
+    definitions: dict[str, str] = {}
+    prose: list[str] = []
+    for line in lines:
+        definition = LABELLED_DEFINITION.match(line)
+        if definition:
+            # The first definition of a label wins, as in CommonMark.
+            definitions.setdefault(label_key(definition.group(1)), definition.group(2).strip("<>"))
+            prose.append("")
+        else:
+            prose.append(line)
+    body = "\n".join(prose)
+    targets: set[str] = set()
+    for match in INLINE_LINK.finditer(body):
+        target = match.group(1)
+        if target.startswith("<") and target.endswith(">"):
+            target = target[1:-1]
+        targets.add(target.replace("\\)", ")").replace("\\(", "("))
+    body = INLINE_LINK.sub(lambda match: " " * len(match.group(0)), body)
+    for match in REFERENCE_LINK.finditer(body):
+        label = match.group(2) if match.group(2) else match.group(1)
+        if label_key(label) in definitions:
+            targets.add(definitions[label_key(label)])
+    return targets
+
+
 def resolve(source: str, path_part: str) -> str:
     """Resolve a link path against its source file, relative to the repository root."""
     decoded = unquote(path_part)
@@ -181,18 +236,10 @@ def check(root: Path, files: list[str]) -> list[str]:
                     failures.append(f"{document}:{line}: {target} (no such anchor)")
 
     if INDEX in file_set:
-        index_links, _ = parsed(INDEX)
-        index_text = (root / INDEX).read_text(encoding="utf-8")
-        definition_rows = list(re.finditer(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)", index_text,
-                                                re.MULTILINE | re.IGNORECASE))
-        definitions = {match.group(2).strip("<>") for match in definition_rows}
-        used_definitions = {match.group(2).strip("<>") for match in definition_rows
-                            if re.search(rf"\[[^\]]*\]\[{re.escape(match.group(1))}\]|\[{re.escape(match.group(1))}\]\[\]",
-                                         index_text, re.IGNORECASE)}
-        linked = {resolve(INDEX, target.partition("#")[0]) for _, target in index_links
-                  if target not in definitions
+        # Only links the index renders count toward coverage; every destination is still checked above.
+        linked = {resolve(INDEX, target.partition("#")[0])
+                  for target in rendered_targets((root / INDEX).read_text(encoding="utf-8"))
                   if target.partition("#")[0] and not SCHEME.match(target) and not target.startswith("//")}
-        linked.update(resolve(INDEX, target.partition("#")[0]) for target in used_definitions)
         for guide in documents:
             if guide.startswith(GUIDE_DIRECTORIES) and guide not in linked:
                 failures.append(f"{INDEX}:1: {PurePosixPath(guide).relative_to('docs')} (guide not linked from the index)")

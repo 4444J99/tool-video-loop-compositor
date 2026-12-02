@@ -107,6 +107,27 @@ class DocLinkTests(unittest.TestCase):
         self.assertEqual(self.check(files),
                          ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"])
 
+    def test_reference_links_in_every_form_link_a_guide(self):
+        # Claude review of #310: shortcut [label] links render too (GFM), as do full and collapsed ones.
+        for form, line in (("shortcut", "- [Guide]"), ("full", "- [the guide][Guide]"), ("collapsed", "- [guide][]")):
+            with self.subTest(form=form):
+                files = dict(HEALTHY)
+                files["docs/README.md"] = files["docs/README.md"].replace(
+                    "- [Guide](authoring/GUIDE.md#first-steps)", line) + "\n[guide]:  authoring/GUIDE.md#first-steps\n"
+                self.assertEqual(self.check(files), [])
+
+    def test_an_unused_definition_does_not_hide_an_inline_link_to_the_same_guide(self):
+        files = dict(HEALTHY)
+        files["docs/README.md"] += "\n[unused]: authoring/GUIDE.md#first-steps\n"
+        self.assertEqual(self.check(files), [])
+
+    def test_a_reference_inside_code_links_nothing(self):
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", "- `[guide]`") + "\n[guide]: authoring/GUIDE.md#first-steps\n"
+        self.assertEqual(self.check(files),
+                         ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"])
+
     def test_repository_links_resolve_and_output_is_stable(self):
         def run() -> tuple[int, str]:
             out = io.StringIO()

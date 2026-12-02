@@ -165,6 +165,11 @@ export function initPerform({ store, player, start = null, presetSelect = null }
       else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});  // left while it was asked for
     }, () => { /* no gesture yet: a click retries */ });
   }
+  // Sound asked for when performance mode opened without a gesture (?perform=1) may still be waiting: a
+  // trusted key or click in performance mode retries it, until the player's audio has started.
+  const retrySound = () => {
+    if (start && !(player.audio && player.audio.started)) Promise.resolve(start()).catch(() => {});
+  };
   function enter() {
     if (state.active) return;
     if (player.reveal) player.closeReveal(true);
@@ -203,6 +208,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
       return;
     }
     e.preventDefault(); e.stopImmediatePropagation();
+    if (e.isTrusted) retrySound();
     if (learn({ type: 'key', name })) return;
     const id = actionForKey(name);
     if (!id || (e.repeat && !REPEATABLE.has(id))) return;
@@ -215,7 +221,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
     window.addEventListener(type, (e) => {
       if (!state.active) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      if (type === 'click') { goFullscreen(); if (start) Promise.resolve(start()).catch(() => {}); }
+      if (type === 'click') { goFullscreen(); if (e.isTrusted) retrySound(); }
     }, true);
   }
 
@@ -224,7 +230,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
   return {
     enter, exit, run,
     midi: (bytes) => onMidi(Uint8Array.from(bytes)),
-    key: (name) => { if (!state.active) return false; if (start) Promise.resolve(start()).catch(() => {}); if (learn({ type: 'key', name })) return true; const id = actionForKey(name); return id ? run(id) : false; },
+    key: (name) => { if (!state.active) return false; retrySound(); if (learn({ type: 'key', name })) return true; const id = actionForKey(name); return id ? run(id) : false; },
     state: () => ({
       active: state.active, chosen: state.chosen, mode: state.mode, learn: state.learn.phase, fullscreen: state.fullscreen,
       learnAction: state.learn.action, blackout: player.blackout, frozen: player.paused, midi: state.midi,

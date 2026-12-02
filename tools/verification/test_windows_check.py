@@ -153,6 +153,43 @@ class PrerequisiteTests(VarScratch):
         self.assertEqual([(item.id, item.ok) for item in found], [("git", True), ("checkout", False)])
         self.assertIn("1 tracked file(s) changed", found[1].line())
 
+    def test_the_browser_named_is_the_one_the_playback_check_uses(self):
+        # Codex review of #256: tests/test_cross_platform_playback.py resolves its browser with
+        # simvltanea.browser.test_browser_runtime.browser_executable (which knows the macOS applications);
+        # the prerequisite and the version in the receipt must come from the same resolver.
+        from playwright import sync_api
+        from simvltanea.browser import test_browser_runtime
+
+        launched = []
+
+        class Browser:
+            version = "131.0.0.0"
+            browser_type = mock.Mock()
+            browser_type.name = "chromium"
+
+            def close(self):
+                pass
+
+        class Playwright:
+            chromium = object()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def launch(engine, **options):
+            launched.append(options["executable_path"])
+            return Browser()
+
+        with mock.patch.object(test_browser_runtime, "browser_executable", lambda: "/Applications/Chrome"), \
+                mock.patch.object(sync_api, "sync_playwright", Playwright), \
+                mock.patch("simvltanea.browser.silent_launch", launch):
+            facts = wc.browser_version()
+        self.assertEqual(launched, ["/Applications/Chrome"])
+        self.assertIn("131.0.0.0", json.dumps(facts))
+
     def test_browser_failure_is_one_line(self):
         def explode():
             raise RuntimeError("first line\nsecond line")
@@ -383,6 +420,13 @@ class RunCheckTests(unittest.TestCase):
         self.assertEqual((failed["result"], failed["failures"], failed["exit_status"]), ("failed", 1, 1))
         skipped = self.check_in("import pytest\n\ndef test_one():\n    pytest.skip('no browser')\n")
         self.assertEqual((skipped["result"], skipped["skipped"], skipped["exit_status"]), ("failed", 1, 0))
+
+    def test_an_inherited_selection_cannot_shrink_the_run(self):
+        # Codex review of #256: a -k in PYTEST_ADDOPTS would deselect the failing test (deselected tests are not
+        # skips in JUnit) and record a pass. The child runs every test in the file whatever the caller set.
+        with mock.patch.dict(os.environ, {"PYTEST_ADDOPTS": "-k test_one"}):
+            entry = self.check_in("def test_one():\n    assert True\n\ndef test_two():\n    assert False\n")
+        self.assertEqual((entry["result"], entry["tests"], entry["failures"]), ("failed", 2, 1))
 
     def test_junit_counts_reads_both_report_shapes(self):
         with tempfile.TemporaryDirectory() as folder:

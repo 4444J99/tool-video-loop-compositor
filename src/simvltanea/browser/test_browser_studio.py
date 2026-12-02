@@ -30,6 +30,7 @@ from simvltanea import subprocess_retry as retry
 import sys
 import tempfile
 import threading
+import tomllib
 import unittest
 from fractions import Fraction
 from pathlib import Path
@@ -38,7 +39,8 @@ from urllib.parse import urlsplit
 import simvltanea.authoring.composition as c
 from simvltanea.browser import stage_studio, StudioStagingError
 from simvltanea.browser.browser_runtime import HERE
-from simvltanea.browser.browser_studio import INDEX_HTML, STUDIO_FILES, WELCOME_LINE, studio_files
+from independent_loop_compositor.version import get_version
+from simvltanea.browser.browser_studio import INDEX_HTML, STUDIO_FILES, STUDIO_VERSION, WELCOME_LINE, studio_files
 from simvltanea.browser.layout_bundle import authored_layout_bundle, layout_bundle_v2
 from simvltanea.browser.test_browser_runtime import browser_executable
 from simvltanea.paths import WORK_DIR
@@ -274,6 +276,11 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual(json.loads((output / 'layouts.json').read_text()), layout_bundle_v2())
         html = (output / 'watch.html').read_text()
         self.assertEqual((output / 'watch.html').read_text(), INDEX_HTML)
+        # The help overlay carries the version pyproject.toml declares, escaped, exactly once.
+        project = tomllib.loads((Path(__file__).resolve().parents[3] / 'pyproject.toml').read_text(encoding='utf-8'))
+        self.assertEqual(STUDIO_VERSION, project['project']['version'])
+        self.assertEqual(html.count('<span id="studio-version">'), 1)
+        self.assertIn(f'<span id="studio-version">Version {STUDIO_VERSION}</span>', html)
         self.assertIn('<html lang="en">', html)
         self.assertIn('<title>SIMVLTANEA studio: loops on their own clocks</title>', html)
         for name in ('support.js', 'compiler.js', 'studio.js', 'runtime.js'):
@@ -959,6 +966,9 @@ class StudioBrowserTests(unittest.TestCase):
         # The help overlay lists every key and closes with Escape, returning focus to its button.
         page.keyboard.press('?')
         self.assertTrue(page.is_visible('#about'))
+        # It names the build, from the same single source as `independent-loop-compositor --version`.
+        self.assertTrue(page.is_visible('#studio-version'))
+        self.assertEqual(page.inner_text('#studio-version'), f'Version {get_version()}')
         keys = page.evaluate("""() => [...document.querySelectorAll('#key-list dt')].map((term, index) =>
           [term.textContent, document.querySelectorAll('#key-list dd')[index].textContent])""")
         listed = dict(keys)

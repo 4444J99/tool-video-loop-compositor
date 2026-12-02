@@ -29,8 +29,11 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import html
 import json
 from pathlib import Path
+
+from independent_loop_compositor.version import get_version
 
 from simvltanea.browser.layout_bundle import layout_bundle_v2
 from simvltanea.browser.browser_lab import LAB_FILES, lab_files
@@ -41,6 +44,9 @@ HERE = Path(__file__).resolve().parent
 STUDIO_TITLE = SHARE_TITLE
 # WELCOME_LINE, the one line a first-time visitor reads, is README.md's own description, verbatim (a test holds
 # them equal); browser_share_meta keeps it so link previews describe the page with the same words.
+# The help overlay names the build. It comes from the one version source (pyproject.toml, through the
+# installed metadata), read when the page is staged, so the page and `independent-loop-compositor --version` agree.
+STUDIO_VERSION = get_version()
 STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES)
@@ -537,7 +543,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
-<p>Press ? for these keys at any time; Esc closes.</p>
+<p>Press ? for these keys at any time; Esc closes. <span id="studio-version">Version ''' + html.escape(STUDIO_VERSION) + '''</span></p>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="loading" role="status" aria-live="polite" hidden><span id="loading-text"></span>

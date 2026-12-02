@@ -51,8 +51,10 @@ frames may be tracked.
 
 ## Approved root
 
-The root files are `README.md`, `LICENSE`, `pyproject.toml`, `.gitignore`, and
-`ace-manifest.json`.
+The root files are `README.md`, `CHANGELOG.md`, `LICENSE`, `pyproject.toml`,
+`.gitignore`, and `ace-manifest.json`. `CHANGELOG.md` is the release record; its
+version sections are checked against `pyproject.toml` by
+`python3 -m tools.verification.verify_version`.
 Python packaging, the `verification` optional dependencies, and pytest settings
 share `pyproject.toml`. Install with `python3 -m pip install -e ".[verification]"`.
 

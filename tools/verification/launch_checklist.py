@@ -341,16 +341,18 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="continuous-playback",
             title="Continuous playback, boomerang loops and evolving sound",
-            sources=("#89", "#88", "#95"),
+            sources=("#89", "#88", "#95", "#240"),
             asked="Changing one panel never disturbs its neighbours; loops play forward-reverse without "
-                  "turnaround freezes; panels compete for sound.",
+                  "turnaround freezes, your own clips too; panels compete for sound.",
             status="proven-owner-check",
             proofs=(
                 "src/simvltanea/browser/test_browser_ecosystem.py::EcosystemTests",
                 "src/simvltanea/browser/test_browser_handoff.py",
                 "tools/media/test_build_boomerangs.py",
+                "src/simvltanea/browser/test_browser_boomerang.py",
             ),
-            guides=("docs/authoring/STUDIO_PLAYBACK.md", "docs/authoring/WEBKIT_VERIFICATION.md"),
+            guides=("docs/authoring/STUDIO_PLAYBACK.md", "docs/authoring/BROWSER_STUDIO.md",
+                    "docs/authoring/WEBKIT_VERIFICATION.md"),
             owner="Play the Studio on a physical iPhone and record the run in the WebKit verification guide; "
                   "#89 stays open for that device run only.",
         ),
@@ -416,14 +418,20 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="compositions",
             title="Save, name, reopen and share a composition by link",
-            sources=("#186",),
-            asked="An arrangement can be saved under a name, reopened, and shared as a link.",
+            sources=("#186", "#245"),
+            asked="An arrangement can be saved under a name, reopened, and shared as a link. A composition "
+                  "file can be checked without the Studio, by a second reader held to the Studio's.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests",
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests",
+                "src/simvltanea/browser/test_browser_composition_parity.py::ReaderParityTests",
+                "src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests",
+                "src/simvltanea/authoring/test_composition_file.py::StartingPointTests",
+                "tests/test_composition_check.py",
             ),
-            guides=("docs/authoring/STUDIO_COMPOSITIONS.md",),
+            guides=("docs/authoring/STUDIO_COMPOSITIONS.md", "docs/COMPOSITION_FORMAT.md"),
+            commands=("independent-loop-compositor composition check examples/starting-points/*.simvltanea.json",),
         ),
         Ask(
             key="composition-format",
@@ -684,11 +692,9 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#230", "Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt"),
     ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
     ("#239", "Own-folder compositions: save, name and reopen a composition of your own clips on this device"),
-    ("#240", "Boomerang loops for your own clips: build forward-and-back variants on the device"),
     ("#242", "Viewer safety: measure and limit saturated red flashes"),
     ("#243", "Browser Studio speed on a large library: measure start-up and clip switching in Chromium"),
     ("#244", "Offline and home screen: install the Studio as a web app that works offline"),
-    ("#245", "Composition files in Python: a reader held to parity with the Studio's, and a check command"),
 )
 
 

@@ -93,6 +93,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - A tag coverage report that accounts for every album clip ([#172](https://github.com/4444J99/tool-video-loop-compositor/pull/172))
 - Your own library in the browser: a chosen or dropped folder is read locally and never uploaded ([#203](https://github.com/4444J99/tool-video-loop-compositor/pull/203))
 - A manifest builder turns any folder of clips into a Studio library ([#208](https://github.com/4444J99/tool-video-loop-compositor/pull/208))
+- Boomerang loops for your own clips, built on the device ([#266](https://github.com/4444J99/tool-video-loop-compositor/pull/266))
 - Review fixes to the manifest builder, own library and lab: a full FFmpeg fingerprint for the cache, thumbnail digest checks, a duplicate race, walk caps and fullscreen state ([#247](https://github.com/4444J99/tool-video-loop-compositor/pull/247))
 
 ### Privacy
@@ -137,6 +138,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 
 - The `independent_loop_compositor` package and `independent-loop-compositor preview|render` command, compatible with the existing APIs ([#32](https://github.com/4444J99/tool-video-loop-compositor/pull/32))
 - `doctor`, `--version` and friendly one-line errors ([#45](https://github.com/4444J99/tool-video-loop-compositor/pull/45))
+- `composition check`: a Python reader for composition files, held to parity with the Studio's ([#265](https://github.com/4444J99/tool-video-loop-compositor/pull/265))
 - `proxy`: light, colour-correct proxies of phone clips, running on FFmpeg 6.1 ([#47](https://github.com/4444J99/tool-video-loop-compositor/pull/47), [#54](https://github.com/4444J99/tool-video-loop-compositor/pull/54))
 - The Python tools run on Windows as well as macOS, with UTF-8 text I/O throughout ([#73](https://github.com/4444J99/tool-video-loop-compositor/pull/73), [#78](https://github.com/4444J99/tool-video-loop-compositor/pull/78))
 - The audio screen, lab dataset builder and speech-model fetcher move into the repository ([#74](https://github.com/4444J99/tool-video-loop-compositor/pull/74))

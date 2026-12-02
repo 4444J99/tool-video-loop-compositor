@@ -310,14 +310,15 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Continuous playback, boomerang loops and evolving sound
 
-- **Asked in:** [#89](https://github.com/4444J99/tool-video-loop-compositor/issues/89), [#88](https://github.com/4444J99/tool-video-loop-compositor/issues/88), [#95](https://github.com/4444J99/tool-video-loop-compositor/issues/95)
-- **Ask:** Changing one panel never disturbs its neighbours; loops play forward-reverse without turnaround freezes; panels compete for sound.
+- **Asked in:** [#89](https://github.com/4444J99/tool-video-loop-compositor/issues/89), [#88](https://github.com/4444J99/tool-video-loop-compositor/issues/88), [#95](https://github.com/4444J99/tool-video-loop-compositor/issues/95), [#240](https://github.com/4444J99/tool-video-loop-compositor/issues/240)
+- **Ask:** Changing one panel never disturbs its neighbours; loops play forward-reverse without turnaround freezes, your own clips too; panels compete for sound.
 - **Status:** Proven by tests; a check remains that only the owner can make
-- **Guide:** [docs/authoring/STUDIO_PLAYBACK.md](authoring/STUDIO_PLAYBACK.md), [docs/authoring/WEBKIT_VERIFICATION.md](authoring/WEBKIT_VERIFICATION.md)
+- **Guide:** [docs/authoring/STUDIO_PLAYBACK.md](authoring/STUDIO_PLAYBACK.md), [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md), [docs/authoring/WEBKIT_VERIFICATION.md](authoring/WEBKIT_VERIFICATION.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_ecosystem.py::EcosystemTests`
   - `src/simvltanea/browser/test_browser_handoff.py`
   - `tools/media/test_build_boomerangs.py`
+  - `src/simvltanea/browser/test_browser_boomerang.py`
 - **Only the owner:** Play the Studio on a physical iPhone and record the run in the WebKit verification guide; #89 stays open for that device run only.
 
 <a id="play-modes"></a>
@@ -380,13 +381,19 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Save, name, reopen and share a composition by link
 
-- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186)
-- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link.
+- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186), [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245)
+- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link. A composition file can be checked without the Studio, by a second reader held to the Studio's.
 - **Status:** Proven by tests
-- **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md)
+- **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests`
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests`
+  - `src/simvltanea/browser/test_browser_composition_parity.py::ReaderParityTests`
+  - `src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests`
+  - `src/simvltanea/authoring/test_composition_file.py::StartingPointTests`
+  - `tests/test_composition_check.py`
+- **Run it:**
+  - `independent-loop-compositor composition check examples/starting-points/*.simvltanea.json`
 
 <a id="composition-format"></a>
 
@@ -627,8 +634,6 @@ These asks have their own open issues; each records its proof when it closes.
 - [#230](https://github.com/4444J99/tool-video-loop-compositor/issues/230): Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt
 - [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
 - [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239): Own-folder compositions: save, name and reopen a composition of your own clips on this device
-- [#240](https://github.com/4444J99/tool-video-loop-compositor/issues/240): Boomerang loops for your own clips: build forward-and-back variants on the device
 - [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242): Viewer safety: measure and limit saturated red flashes
 - [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243): Browser Studio speed on a large library: measure start-up and clip switching in Chromium
 - [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244): Offline and home screen: install the Studio as a web app that works offline
-- [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245): Composition files in Python: a reader held to parity with the Studio's, and a check command

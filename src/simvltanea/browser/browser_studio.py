@@ -133,6 +133,8 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px sol
 box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px rgba(0,0,0,.6)}
 .loop[data-muted=true]::before{content:"muted";position:absolute;left:8px;top:8px;z-index:1;pointer-events:none;
 padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:12px}
+.loop-build{position:absolute;right:8px;bottom:8px;z-index:1;pointer-events:none;padding:2px 8px;border-radius:999px;
+background:rgba(0,0,0,.75);color:#fff;font-size:12px;font-variant-numeric:tabular-nums}
 #about:focus-visible,dialog:focus-visible{outline-offset:-2px}
 #filter-settings{color:var(--fg);background:rgba(16,16,18,.97);border:1px solid var(--edge);
 border-radius:18px;padding:18px;width:min(92vw,24rem);max-height:82vh;overflow:auto;
@@ -589,8 +591,10 @@ def studio_files() -> dict[str, bytes]:
                                  'browser.safety.js', 'browser.touch.js', 'browser.live.js')),
         'support.js': (HERE / 'browser.support.js').read_bytes(),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
-        # The export engine (globalThis.SimvltaneaExport) runs first, so the studio controller finds it.
-        'studio.js': (HERE / 'browser.export.js').read_bytes() + b'\n' + (HERE / 'browser.studio.js').read_bytes(),
+        # The export engine (globalThis.SimvltaneaExport) and the boomerang builder (SimvltaneaBoomerang,
+        # which reuses its encoders) run first, so the studio controller finds them.
+        'studio.js': b'\n'.join((HERE / name).read_bytes() for name in
+                                ('browser.export.js', 'browser.boomerang.js', 'browser.studio.js')),
         'layouts.json': layouts.encode(),
         'starting-points.json': starting_points_gallery(),
         **lab_files(),

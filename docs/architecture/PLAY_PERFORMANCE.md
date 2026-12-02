@@ -198,11 +198,13 @@ With five panels on screen (a `?mix=` of five strips; the arrow keys for the fol
 Changes and shuffles are timed with changes held, then the field is let go. Evolving does not wait
 in real time: the benchmark takes over the frame source of the Studio's own simulation clock
 (`MasterSimClock` in `browser.live.js`) and ticks it in 0.1 s steps as fast as the page allows,
-waiting one real animation frame on every step while a clip change is in flight, so fetching and
-decoding keep their real pace. Idle composition time remains accelerated. The earlier one-frame-per-16-step
-pacing could exhaust all ten composition minutes while a replacement was still fetching on CI's emulated
-slow network, producing a run in which no clip changed; the busy phase now follows real browser frames while
-the returned accelerated- and real-tick counts make the pacing visible. The phone timing budget was not
+waiting one real animation frame every 3 steps while a selected clip is still fetching
+(`SimvltaneaStudio.selectionPending()`) and one every 16 steps while it decodes or crossfades. The earlier
+one-frame-per-16-step pacing for every change in flight could exhaust all ten composition minutes while a
+replacement was still fetching on CI's emulated slow network, producing a run in which no clip changed. One
+frame on every step fixed the phone but held the desktop evolve to about 160 s, over a quarter of real time,
+because a selection is pending for most of the run. Ten minutes now evolve in about 70 s on both profiles. The
+returned accelerated- and real-tick counts make the pacing visible. The phone timing budget was not
 regenerated because this repairs the evolve validity check, not any measured timing metric. The ecosystem
 chooses when to replace a clip, as it does for a visitor, so how many clips change varies by run.
 

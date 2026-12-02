@@ -194,10 +194,10 @@ class EvolvePacingTests(unittest.TestCase):
         out = evolve_in_node(sb.PAGE_SCRIPT)
         self.assertEqual(out['result']['changes'], 1, out)
         self.assertIsNone(out['result']['error'])
-        # Every composition tick while the clip was fetching had a real frame of its own: no tick ran ahead.
-        self.assertLessEqual(out['pendingTicks'], out['pendingFrames'], out)
-        # Selection to live took about fetch + decode frames of composition time (0.1 s each), not more.
-        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (40 + 5 + 2) * 0.1, out)
+        # While the clip was fetching, the clock waited a real frame every FETCH_TICKS (3) steps: no run ahead.
+        self.assertLessEqual(out['pendingTicks'], 3 * out['pendingFrames'], out)
+        # Selection to live: three steps per fetch frame, then at most BUSY_TICKS steps per decode frame.
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * 40 + 5 * 16 + 3) * 0.1, out)
         self.assertGreaterEqual(out['result']['composition_seconds'], 60.0)
 
     def test_idle_time_is_still_accelerated(self):
@@ -208,15 +208,15 @@ class EvolvePacingTests(unittest.TestCase):
         self.assertEqual(result['accelerated_ticks'] + result['real_ticks'] >= 600, True, result)
 
     def test_a_long_fetch_completes_instead_of_running_the_clock_out(self):
-        # A fetch of 300 real frames (about 5 s at 60 Hz, a slow-4G clip) inside one minute of composition time.
-        out = evolve_in_node(sb.PAGE_SCRIPT, seconds=60.0, select_at=5.0, fetch_frames=300)
+        # A fetch of 300 real frames (about 5 s at 60 Hz, a slow-4G clip) inside two minutes of composition time.
+        out = evolve_in_node(sb.PAGE_SCRIPT, seconds=120.0, select_at=5.0, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 1, out)
-        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (300 + 5 + 2) * 0.1, out)
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * 300 + 5 * 16 + 3) * 0.1, out)
 
     def test_ignoring_the_pending_selection_reproduces_issue_303(self):
         # The same script reading only node.busy and the fade, as before the fix: the clock runs through the whole
         # minute while the fetch waits for real frames, and no clip changes.
-        before = sb.PAGE_SCRIPT.replace('selectionPending() || ', '')
+        before = sb.PAGE_SCRIPT.replace('const fetching = selectionPending();', 'const fetching = false;')
         self.assertNotEqual(before, sb.PAGE_SCRIPT)
         out = evolve_in_node(before, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 0, out)

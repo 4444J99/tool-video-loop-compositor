@@ -119,7 +119,7 @@ def report_with(first=800.0, change=240.0, shuffle=5000.0, heap=6.0, calibration
 # (``node.busy``) before the panel shows it. Fetching and decoding count only real frames, as in a browser.
 EVOLVE_HARNESS = r'''
 const vm = require('vm');
-const {pageScript, seconds, selectAt, fetchFrames, decodeFrames} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const {pageScript, seconds, selectAt, fetchFrames, decodeFrames, noAccessor} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFrames: 0, pendingTicks: 0};
 const node = {item: {name: 'first'}, busy: false};
 const clock = {simTime: 0, running: true, frameId: 7, requestFrame: () => 7, cancelFrame: () => {}};
@@ -156,6 +156,7 @@ const sandbox = {
   compositionRuntime: {clock, fade: false, nodes: new Map([[1, node]]), report() {}, error: null, running: true},
   SimvltaneaStudio: {selectionPending: () => world.phase === 'fetch', snapshot: () => ({selection: [], panels: 1})},
 };
+if (noAccessor) delete sandbox.SimvltaneaStudio.selectionPending;
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(pageScript, sandbox);
@@ -164,13 +165,14 @@ sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
   process.stdout.write(JSON.stringify({result, selectedAt: world.selectedAt, liveAt: world.liveAt,
     pendingFrames: world.pendingFrames, pendingTicks: world.pendingTicks}));
   process.exit(0);
-}, error => { process.stderr.write(String(error && error.stack || error)); process.exit(1); });
+}, error => { stopped = true; process.stdout.write(JSON.stringify({rejected: String(error && error.message || error)})); process.exit(0); });
 '''
 
 
-def evolve_in_node(page_script: str, *, seconds=60.0, select_at=5.0, fetch_frames=40, decode_frames=5) -> dict:
+def evolve_in_node(page_script: str, *, seconds=60.0, select_at=5.0, fetch_frames=40, decode_frames=5,
+                   no_accessor=False) -> dict:
     payload = {'pageScript': page_script, 'seconds': seconds, 'selectAt': select_at,
-               'fetchFrames': fetch_frames, 'decodeFrames': decode_frames}
+               'fetchFrames': fetch_frames, 'decodeFrames': decode_frames, 'noAccessor': no_accessor}
     completed = subprocess.run(['node', '-e', EVOLVE_HARNESS], input=json.dumps(payload), capture_output=True,
                                text=True, timeout=120, check=False)
     if completed.returncode:
@@ -212,6 +214,19 @@ class EvolvePacingTests(unittest.TestCase):
         out = evolve_in_node(before, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 0, out)
         self.assertIsNone(out['liveAt'])
+
+    def test_a_studio_without_the_accessor_fails_instead_of_pacing_like_issue_303(self):
+        out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)
+        self.assertIn('selectionPending', out.get('rejected', ''), out)
+
+    def test_the_real_studio_exposes_a_live_selection_pending_accessor(self):
+        # The benchmark throws without this accessor (test above); this keeps the Studio publishing it on
+        # SimvltaneaStudio, reading the variable launch() sets before a library fetch, without starting a browser.
+        studio = (Path(sb.__file__).parents[2] / 'src/simvltanea/browser/browser.studio.js').read_text()
+        published = studio[studio.index('root.SimvltaneaStudio = Object.assign({}, api, {'):]
+        published = published[:published.index('snapshot: () => ({')]
+        self.assertIn('selectionPending: () => pendingSelection,', published)
+        self.assertIn('pendingSelection = true;', studio)
 
     def test_both_tick_kinds_are_reported(self):
         raw = {'clips': 10, 'panels': 1, 'first_frame_ms': 1, 'change_ms': [2], 'shuffle_ms': [3],

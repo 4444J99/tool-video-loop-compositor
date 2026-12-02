@@ -391,8 +391,10 @@ PAGE_SCRIPT = r'''
     const yieldNow = () => new Promise(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0); });
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
     // A replacement counts as in flight from its selection, while its clip is still fetching and no node is busy.
-    const studio = window.SimvltaneaStudio;
-    const selectionPending = studio && typeof studio.selectionPending === 'function' ? studio.selectionPending : () => false;
+    // Without it the loop would silently run the clock out while a clip fetches (issue 303), so its absence fails.
+    const selectionPending = window.SimvltaneaStudio?.selectionPending;
+    if (typeof selectionPending !== 'function')
+      throw new Error('the Studio does not expose selectionPending(); evolve cannot pace a fetching replacement');
     const start = clock.simTime, began = performance.now();
     let changes = 0, accelerated = 0, real = 0, previous = bench.names();
     try {

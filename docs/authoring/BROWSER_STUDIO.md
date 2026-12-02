@@ -512,6 +512,65 @@ the manifest and the layouts, removes `structuredClone`, and marks the
 context insecure. It also checks the notices, the loading line, the early
 start, and the feature check as pure functions in Node.
 
+## Install and offline
+
+The Studio installs to a phone's home screen and keeps working without a
+network. On an iPhone, open it in Safari, tap Share, then **Add to Home
+Screen**; on Android or desktop Chrome, choose **Install**. It opens
+full screen (`display: standalone`) on the Studio's own background, with the
+mark drawn in `browser_offline.py` (three upright bars, three loops side by
+side) as its icon.
+
+`stage_studio` writes six files for this beside the Studio:
+
+| File | Role |
+| --- | --- |
+| `manifest.webmanifest` | Name, short name, start URL `./`, standalone display, theme `#0a0a0b`, icons |
+| `apple-touch-icon.png` | The 180-pixel icon Safari uses for the home screen |
+| `icon-192.png`, `icon-512.png` | Manifest icons; the 512-pixel one is also maskable |
+| `offline.js` | Registers the worker for the Studio's folder once the page has loaded |
+| `sw.js` | The offline worker, with every Studio file's SHA-256 and its cache name written in |
+
+`index.html`, `iterations.html` and `watch.html` link the manifest and carry
+the tags Safari reads for a home-screen launch (`apple-mobile-web-app-capable`,
+title and status-bar style, `apple-touch-icon`).
+
+What works offline, once the Studio has been opened online once:
+
+- **The Studio itself.** Every Studio file (HTML, scripts, layouts, starting
+  points, icons) is kept in one cache. The built-in loops are drawn and
+  recorded on the device, so they always play.
+- **Clips that have played here.** A library clip is kept only after it has
+  played on a panel, never prefetched: at most 400 clips and 150 MiB, least
+  recently used first out. Offline, the library offers only the clips kept on
+  this device; with none, the built-in loops play.
+- **Everything else is a missing clip.** A clip that is not kept (a shuffle
+  that needs one while offline) is left out like any clip that cannot load, and
+  the Studio says so in one line: *Offline: a clip not saved on this device was
+  left out.* (or *Offline: 3 clips not saved on this device were left out.*).
+  Offline with no library kept, the built-in loops play without a notice.
+
+Your own videos and folders are read from the device as always; they are not
+copied into any cache.
+
+A deploy never leaves a stale build. Online, the worker fetches every Studio
+file from the network first and uses its cache only when the network fails.
+The cache name is a digest of the Studio files' contents
+(`simvltanea-studio-<16 hex>`), so any change to a file names a new cache: the
+next visit installs the new worker, which checks every file it caches against
+its listed SHA-256 (a half-deployed build fails the install and the old one
+stays), and on activation deletes every older Studio cache. Library clips are
+named by their content, so their cache outlives deploys.
+
+`tests/test_studio_offline.py` proves this in headless Chromium: offline, a
+reload opens the Studio and the built-in loops play, and the home-screen start
+page opens; after a rebuild with a changed file, one online visit serves the new
+page and the old cache is deleted; only clips that played are kept, an offline
+shuffle leaves an unkept clip out with the one line, and an offline reload plays
+only kept clips. `test_browser_offline.py` checks the manifest's required
+fields, that every icon exists at its stated size, and that `check_offline_site`
+refuses a worker whose cache name or digests do not match its files.
+
 ## Privacy
 
 **Your videos never leave this device. Nothing is uploaded.** The page reads,
@@ -520,6 +579,8 @@ content security policy permits only its own scripts, `layouts.json`, and the
 optional `library/` from its own origin. Built-in loops, library clips, and your
 own videos play from local `blob:` URLs. The page uses no analytics, fonts,
 CDNs, or other network requests. Its one typeface is the system UI stack.
+The offline worker only ever requests the page's own files and library clips
+from the same origin.
 
 ## Your own library
 
@@ -710,6 +771,8 @@ gesture it presents that same plan as plan v2 `spatial_loops`, with
 `index.html`, `support.js`, `runtime.js`, `compiler.js`, `studio.js`, `layouts.json`,
 `lab.html`, `lab_model.js`, `lab_engine.js`, `lab_ui.js`, `lab_audio.js`,
 `lab_compiler.js`, and `lab_layouts.js`. It
+It also writes the six install and offline files described under
+[Install and offline](#install-and-offline). It
 refuses a directory that holds anything else, and staging twice yields
 identical bytes. `studio.js` is `browser.export.js`, then
 `browser.boomerang.js`, then `browser.studio.js`, so the export engine and the

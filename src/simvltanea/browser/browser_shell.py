@@ -4,6 +4,7 @@ from html import escape
 import json
 
 from .browser_iterations import ENGINEERED_ITERATIONS
+from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_share_meta import share_meta
 
 
@@ -77,7 +78,8 @@ def _shell_html(default_view: str) -> str:
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         'connect-src \'self\'; script-src \'self\'; style-src \'unsafe-inline\'; '
-        'frame-src \'self\'; object-src \'none\'; base-uri \'none\'">'
+        'frame-src \'self\'; img-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'none\'">'
+        f'<meta name="theme-color" content="{THEME_COLOR}">{OFFLINE_HEAD_TAGS}'
         + ('' if direct else share_meta('')) +
         f'<title>{title}</title><style>{STYLE}</style>'
         '<script src="shell.js" defer></script></head>'

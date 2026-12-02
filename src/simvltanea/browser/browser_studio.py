@@ -15,7 +15,10 @@ builds. Files never leave the device. ``stage_studio(output)`` writes the flat, 
     workspace.html  lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
     lab_compiler.js  lab_layouts.js
     check.html  check.js
+    manifest.webmanifest  apple-touch-icon.png  icon-192.png  icon-512.png  offline.js  sw.js
 
+The last six install the Studio to a home screen and keep it working offline
+(``browser_offline``); ``sw.js`` names a cache derived from every other file's bytes.
 A public clip library (``library/manifest.json`` and ``library/clips/``) is added
 beside these at deploy time by ``tools.publishing.stage_library_site``, never here.
 
@@ -39,6 +42,7 @@ from independent_loop_compositor.version import get_version
 from simvltanea.browser.layout_bundle import layout_bundle_v2
 from simvltanea.browser.browser_lab import LAB_FILES, lab_files
 from simvltanea.browser.browser_check import CHECK_FILES, check_files
+from simvltanea.browser.browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, OFFLINE_FILES, offline_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
 from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, share_meta
 
@@ -51,7 +55,7 @@ STUDIO_TITLE = SHARE_TITLE
 STUDIO_VERSION = get_version()
 STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
-                'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES, *CHECK_FILES)
+                'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES)
 
 STYLE = '''
 :root{color-scheme:dark;--bg:#0a0a0b;--fg:rgba(255,255,255,.88);--dim:rgba(255,255,255,.55);
@@ -306,10 +310,10 @@ max-height:calc(100vh - var(--dock,120px) - 20px - env(safe-area-inset-top))}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 '''
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
-# Same-origin scripts, layouts.json and the optional library/ only; every loop plays from a blob: URL
+# Same-origin scripts, layouts.json, the icons and the optional library/ only; every loop plays from a blob: URL
 # made on this device.
 CONTENT_SECURITY_POLICY = ("default-src 'none'; script-src 'self'; connect-src 'self'; media-src blob:; "
-                           f"img-src blob:; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'none'")
+                           f"img-src blob: 'self'; style-src 'sha256-{STYLE_HASH}'; manifest-src 'self'; base-uri 'none'; form-action 'none'")
 
 
 def _icon(body: str) -> str:
@@ -350,6 +354,7 @@ INDEX_HTML = '''<!doctype html>
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0b">
 ''' + share_meta('watch.html') + '''
+''' + OFFLINE_HEAD_TAGS + '''
 <title>''' + STUDIO_TITLE + '''</title>
 <style>''' + STYLE + '''</style>
 </head>
@@ -589,7 +594,7 @@ class StudioStagingError(ValueError):
 def studio_files() -> dict[str, bytes]:
     """Return the exact bytes of every staged file, keyed by its flat name."""
     layouts = json.dumps(layout_bundle_v2(), indent=2, ensure_ascii=False) + '\n'
-    return {
+    files = {
         'index.html': SHELL_HTML.encode(),
         'watch.html': INDEX_HTML.encode(),
         'shell.js': SHELL_JS.encode(),
@@ -610,6 +615,8 @@ def studio_files() -> dict[str, bytes]:
         **lab_files(),
         **check_files(),
     }
+    # The manifest, icons and offline worker come last: the worker lists every other file's digest.
+    return {**files, **offline_files(files)}
 
 
 def stage_studio(output: Path) -> None:

@@ -1,0 +1,217 @@
+"""The Studio installed for offline use, driven in headless Chromium against a locally served build.
+
+1. **Built-ins offline.** A staged Studio (no library) is opened once online, so its worker installs and
+   keeps every Studio file under the cache its content names. Offline, a reload opens the Studio and the
+   built-in loops play; the home-screen start page (``./``) opens too.
+2. **A new deploy.** The served build changes (``watch.html`` and so the worker's cache name). Online, one
+   reload serves the new page, and the old cache is deleted once the new worker activates.
+3. **Library clips.** With a published library, the clips that played online are kept (and only those).
+   Offline, a shuffle that needs a clip not kept on this device leaves it out with one plain line, and a
+   reload plays only the kept clips.
+
+The server answers with ``Cache-Control: no-cache``, as Pages does for every asset (``max-age=0,
+must-revalidate``). Browsers launch through the silent helper; FFmpeg runs through ``subprocess_retry``
+(inside ``make_library``). Missing tools fail; nothing skips.
+"""
+from __future__ import annotations
+
+import functools
+import http.server
+import json
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+from simvltanea.browser.browser_offline import CACHE_PREFIX, CLIP_CACHE, OFFLINE_FILES, offline_files, read_worker_build
+from simvltanea.browser.browser_studio import stage_studio, studio_files
+from simvltanea.browser.silent_browser import silent_launch
+from simvltanea.browser.test_browser_runtime import browser_executable
+from tests.test_studio_e2e import make_library
+from tools.publishing.stage_library_site import stage_library_site
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+SETTLE_MS = 60000
+# (seconds, hue, tone) as in test_studio_e2e: pairwise different lengths.
+LIBRARY_CLIPS = tuple((round(1.0 + index * 0.15, 2), index * 15, 220 + index * 20) for index in range(24))
+MARKER = '<!-- offline test: second build -->'
+
+
+class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-cache')
+        super().end_headers()
+
+
+def serve(directory: Path):
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(NoCacheHandler, directory=str(directory)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f'http://127.0.0.1:{server.server_port}'
+
+
+def second_build() -> dict[str, bytes]:
+    """The staged Studio with one changed file, and its offline files derived again from that content."""
+    files = {name: body for name, body in studio_files().items() if name not in OFFLINE_FILES}
+    files['watch.html'] = files['watch.html'].replace(b'</body>', MARKER.encode() + b'\n</body>')
+    return {**files, **offline_files(files)}
+
+
+STUDIO_READY = ('() => window.SimvltaneaStudio && window.SimvltaneaStudio.snapshot && window.compositionRuntime && '
+                'SimvltaneaStudio.snapshot().seed !== null')
+PLAYING = '''() => { const r = compositionRuntime;
+  return !r.error && r.running && r.snapshot().compositionTime > 0.3 && r.nodes.size > 0 &&
+    [...r.nodes.values()].every(n => !n.busy && n.media && n.media.readyState >= 2 && !n.media.paused); }'''
+WORKER_ACTIVE = 'async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); }'
+STUDIO_CACHES = f'''async () => (await caches.keys()).filter(name => name.startsWith({json.dumps(CACHE_PREFIX)}))'''
+KEPT_CLIPS = f'''async () => (await (await caches.open({json.dumps(CLIP_CACHE)})).keys())
+  .map(request => new URL(request.url).pathname.split('/').pop().replace('.mp4', '')).sort()'''
+
+
+class StudioOfflineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        cls.temp = tempfile.TemporaryDirectory(prefix='studio-offline-')
+        cls.root = Path(cls.temp.name)
+        cls.pw = sync_playwright().start()
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+                                    args=['--no-sandbox', '--disable-dev-shm-usage'])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.temp.cleanup()
+
+    def start(self, directory: Path) -> str:
+        server, thread, origin = serve(directory)
+
+        def stop():
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+        self.addCleanup(stop)
+        return origin
+
+    def context(self):
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720})
+        self.addCleanup(context.close)
+        page = context.new_page()
+        problems = []
+        page.on('pageerror', lambda error: problems.append(f'page error: {error}'))
+        return context, page, problems
+
+    def studio_caches(self, page) -> list[str]:
+        return page.evaluate(STUDIO_CACHES)
+
+    @staticmethod
+    def until(page, script: str, want, arg=None):
+        """Poll an async page function until it returns ``want`` (wait_for_function takes a promise as truthy)."""
+        deadline = time.monotonic() + SETTLE_MS / 1000
+        while True:
+            got = page.evaluate(script, arg)
+            if got == want or time.monotonic() > deadline:
+                return got
+            page.wait_for_timeout(100)
+
+    def test_built_in_loops_play_offline_and_a_new_deploy_replaces_the_cache(self):
+        site = self.root / 'builtins'
+        stage_studio(site)
+        first = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))['cache']
+        origin = self.start(site)
+        context, page, problems = self.context()
+
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertTrue(page.evaluate(WORKER_ACTIVE))
+        self.assertEqual(self.studio_caches(page), [first])
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().source'), 'builtin')
+
+        # Offline: the Studio opens from the cache and the built-in loops play.
+        context.set_offline(True)
+        page.reload()
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().source'), 'builtin')
+        self.assertFalse(page.evaluate('navigator.onLine'))
+        # The home-screen start page opens offline too, with the Watch view inside it.
+        page.goto(origin + '/')
+        page.wait_for_selector('iframe[title="Watch composition"]', state='attached', timeout=SETTLE_MS)
+        watch = page.frame_locator('iframe[title="Watch composition"]')
+        self.assertEqual(watch.locator('h1').first.text_content(), 'SIMVLTANEA studio')
+
+        # A new deploy: one file changes, so the worker names a new cache.
+        for name, body in second_build().items():
+            (site / name).write_bytes(body)
+        second = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))['cache']
+        self.assertNotEqual(second, first)
+
+        context.set_offline(False)
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertIn(MARKER, page.content(), 'the new build is served on the first online visit')
+        self.assertEqual(self.until(page, STUDIO_CACHES, [second]), [second], 'the old cache is deleted')
+
+        # Offline again, the new build is the one kept.
+        context.set_offline(True)
+        page.reload()
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertIn(MARKER, page.content())
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        self.assertEqual(problems, [])
+
+    def test_only_played_library_clips_are_kept_and_others_are_left_out_offline(self):
+        folder = self.root / 'library-build'
+        # More clips than a roll and its prefetched spares, so an offline shuffle soon needs one never fetched.
+        with patch('tests.test_studio_e2e.CLIPS', LIBRARY_CLIPS):
+            manifest = make_library(folder)
+        stage_studio(folder / 'studio')
+        site = folder / 'site'
+        stage_library_site(folder / 'studio', folder / 'forward', site)
+        origin = self.start(site)
+        context, page, problems = self.context()
+
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().source'), 'library')
+        self.assertTrue(page.evaluate(WORKER_ACTIVE))
+        playing = sorted(page.evaluate('[...compositionRuntime.nodes.values()].map(n => n.item.name)'))
+        # Only the clips that played: the spares prefetched for the next shuffle are not kept.
+        kept = self.until(page, KEPT_CLIPS, playing)
+        self.assertEqual(kept, playing)
+        self.assertLess(len(kept), len(manifest['clips']))
+
+        # Offline mid-session, shuffles soon need clips this device has not kept (the first may still play the
+        # spares already fetched into the page): each is left out, said in one line.
+        context.set_offline(True)
+        notice = ("() => /^Offline: (a clip|[0-9]+ clips) not saved on this device (was|were) left out\\.$/"
+                  ".test(document.querySelector('#toast').textContent)")
+        for _ in range(len(manifest['clips'])):
+            page.click('#shuffle')
+            try:
+                page.wait_for_function(notice, timeout=5000)
+                break
+            except PlaywrightTimeout:
+                continue
+        self.assertTrue(page.evaluate(notice), 'an unkept clip is left out with the offline line')
+
+        # An offline reload offers only the kept clips.
+        page.reload()
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().source'), 'library')
+        names = page.evaluate('[...compositionRuntime.nodes.values()].map(n => n.item.name)')
+        self.assertTrue(set(names) <= set(kept), (names, kept))
+        self.assertEqual(problems, [])
+
+
+if __name__ == '__main__':
+    unittest.main()

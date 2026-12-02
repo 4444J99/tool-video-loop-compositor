@@ -12,7 +12,7 @@ Use these Git build settings:
 | Build output directory | `var/site/deploy` |
 
 The command uses Python's standard library and needs no package installation.
-It stages the five Studio files from the checked-out source and downloads only
+It stages the Studio files from the checked-out source and downloads only
 the existing public library's manifest and listed clips. It never publishes the
 repository root, archives, source material, tests, or build scratch files.
 It also writes `build.json`, which holds only the commit the site was built from:
@@ -96,6 +96,31 @@ checks each file, each header value, the policy comparison and that two builds
 give the same bytes. `tests/test_launch_site_headers.py` serves the staged site
 with its `_headers` applied and checks in headless Chromium that the Studio
 plays four panels with no policy violation.
+
+## Offline worker and cache headers
+
+Every build carries the Studio's offline worker (`sw.js`), its web app
+manifest and icons (see [Install and offline](BROWSER_STUDIO.md#install-and-offline)).
+`sw.js` lists the SHA-256 of every Studio file and a cache name derived from
+them. Before publishing, the build checks that the staged files match the
+worker exactly and refuses the build otherwise
+(`offline worker does not match this build`), so a deploy cannot ship a worker
+that keeps a stale build. `tools.verification.verify_public_site` runs the same
+check (`check_offline_site`) on any site that carries `sw.js`.
+
+The worker needs one header: `sw.js`, `offline.js`, `manifest.webmanifest`
+and every HTML page must be revalidated on each request, never cached for a
+fixed time. `_headers` (see [Launch files](#launch-files)) sends
+`Cache-Control: public, max-age=0, must-revalidate` to all of them:
+
+```text
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+```
+
+A longer `max-age` on `sw.js` would delay the next visit's update check. The
+page also registers the worker with `updateViaCache: 'none'`, so the browser
+bypasses its HTTP cache for the worker script either way.
 
 ## Direct-upload authentication
 

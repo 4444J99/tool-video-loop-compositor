@@ -60,6 +60,7 @@ DENIED_FEATURES = ('accelerometer', 'camera', 'geolocation', 'gyroscope', 'magne
 PERMISSIONS_POLICY = ', '.join(f'{feature}=()' for feature in DENIED_FEATURES)
 IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 REVALIDATE_CACHE = 'public, max-age=0, must-revalidate'
+OFFLINE_REVALIDATED = ('sw.js', 'offline.js', 'manifest.webmanifest')
 
 # Named palette tags (tools.media.tag_clips) as sRGB. Unknown names are ignored.
 PALETTE = {
@@ -231,6 +232,10 @@ def header_rules(site: Path) -> list[tuple[str, list[tuple[str, str]]]]:
         # Historical iterations are pages and their own scripts, none content-addressed.
         ('/iterations/*', [('Cache-Control', REVALIDATE_CACHE)]),
     ]
+    # The offline worker (#244), its registration and the web app manifest: revalidated on every load, so the
+    # next visit after a deploy sees the new worker and its new cache name at once.
+    rules.extend((f'/{name}', [('Cache-Control', REVALIDATE_CACHE)]) for name in OFFLINE_REVALIDATED
+                 if (site / name).is_file())
     pages = sorted(path.relative_to(site).as_posix() for path in site.rglob('*.html') if path.is_file())
     for name in pages:
         policies = meta_policies((site / name).read_text(encoding='utf-8'))

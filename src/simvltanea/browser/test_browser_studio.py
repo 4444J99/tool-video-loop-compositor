@@ -263,7 +263,9 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
-                                           'lab_compiler.js', 'lab_layouts.js', 'check.html', 'check.js'})
+                                           'lab_compiler.js', 'lab_layouts.js', 'check.html', 'check.js',
+                                           'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png',
+                                           'offline.js', 'sw.js'})
         self.assertTrue(all(path.is_file() and not path.is_symlink() for path in output.iterdir()))
         runtime_bytes = (output / 'runtime.js').read_bytes()
         self.assertIn(b'SimvltaneaLive', runtime_bytes)
@@ -369,6 +371,9 @@ class StageStudioTests(unittest.TestCase):
         lab_https_urls['index.html'] = iteration_urls | {'https://loop-compositor-studio.pages.dev/', preview}
         lab_https_urls['watch.html'] = {'https://loop-compositor-studio.pages.dev/watch.html', preview}
         for path in output.iterdir():
+            if path.suffix == '.png':
+                # The icons are drawn in code; they carry only IHDR, IDAT and IEND (test_browser_offline).
+                continue
             text = path.read_text(encoding='utf-8')
             with self.subTest(file=path.name):
                 self.assertEqual(private_path_fragments(text), [])
@@ -639,7 +644,10 @@ class StudioBrowserTests(unittest.TestCase):
     # ---- helpers -----------------------------------------------------------
 
     def open(self, query='', width=1280, height=720, reduced_motion='no-preference', init_script=None):
-        context = self.browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=reduced_motion)
+        # page.route substitutes responses here, and a reload controlled by the offline worker would bypass it;
+        # the worker has its own suite (tests/test_studio_offline.py).
+        context = self.browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=reduced_motion,
+                                           service_workers='block')
         self.addCleanup(context.close)
         page = context.new_page()
         page.requests, page.errors = [], []
@@ -1950,7 +1958,10 @@ class StudioLibraryTests(unittest.TestCase):
     tap = StudioBrowserTests.tap
 
     def open(self, site='good', query='', width=1280, height=720, init_script=None, has_touch=False):
-        context = self.browser.new_context(viewport={'width': width, 'height': height}, has_touch=has_touch)
+        # page.route substitutes responses here, and a reload controlled by the offline worker would bypass it;
+        # the worker has its own suite (tests/test_studio_offline.py).
+        context = self.browser.new_context(viewport={'width': width, 'height': height}, has_touch=has_touch,
+                                           service_workers='block')
         self.addCleanup(context.close)
         page = context.new_page()
         page.requests, page.errors, page.logs, page.compiler_workers = [], [], [], []

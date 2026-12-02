@@ -26,7 +26,7 @@ from urllib.request import Request, urlopen
 
 from tools.paths import REPO_ROOT, SITE_DIR
 from simvltanea import subprocess_retry as retry
-from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, stage_studio
+from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offline_site, stage_studio
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files
 from tools.publishing.iteration_replays import historical_replay_files
@@ -102,6 +102,10 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
+        # The offline worker must name the cache this build's own files derive, or a visit could keep a stale build.
+        problems = check_offline_site(release)
+        if problems:
+            raise LibrarySiteError('offline worker does not match this build: ' + '; '.join(problems))
         (release / BUILD_RECORD).write_bytes(record)
         # _headers, 404.html, robots.txt and the link-preview still, derived from the staged pages.
         write_launch_files(release, clips)

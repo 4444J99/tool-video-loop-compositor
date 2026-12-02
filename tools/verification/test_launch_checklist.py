@@ -193,13 +193,14 @@ class OwnerRunbookTests(unittest.TestCase):
         runbook = lc.render_runbook()
         headings = [line[4:] for line in runbook.splitlines() if line.startswith("### ")]
         self.assertEqual(headings, [title for _, title in lc.PLACES])
-        numbers = [int(line.split(".", 1)[0]) for line in runbook.splitlines() if line[:1].isdigit()]
-        self.assertEqual(numbers, list(range(1, len(lc.OWNER_STEPS) + 1)))
+        steps = [line[5:] for line in runbook.splitlines() if line.startswith("#### ")]
+        self.assertEqual(steps, [f"{n}. {step.title}" for n, step in lc.runbook_steps()])
+        self.assertEqual(len(steps), len(lc.OWNER_STEPS))
         self.assertEqual({step.place for step in lc.OWNER_STEPS}, {place for place, _ in lc.PLACES})
         for n, step in lc.runbook_steps():
             with self.subTest(step=step.key):
-                item = runbook.split(f'{n}. <a id="{step.key}"></a>', 1)[1].split("\n\n")[0]
-                item = item.split(f"\n{n + 1}. ", 1)[0]
+                item = runbook.split(f'<a id="{step.key}"></a>\n\n#### {n}. {step.title}\n', 1)[1]
+                item = item.split("<a id=", 1)[0].split("\n### ", 1)[0]
                 for command in step.commands:
                     self.assertIn(f"- **Run:** `{command}`", item)
                 if step.receipt:

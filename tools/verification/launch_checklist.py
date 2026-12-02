@@ -1002,25 +1002,25 @@ def render_runbook() -> str:
         "asks it closes. Print this section alone with `python3 -m tools.verification.launch_checklist --owner`.",
     ]
     for place, heading in PLACES:
-        lines += ["", f"### {heading}", ""]
+        lines += ["", f"### {heading}"]
         for n, step in steps:
             if step.place != place:
                 continue
-            lines.append(f'{n}. <a id="{step.key}"></a>**{step.title}**')
-            pad = " " * len(f"{n}. ")
-            lines += [f"{pad}- **Run:** `{command}`" for command in step.commands]
-            lines.append(f"{pad}- **Do:** {step.action}")
+            lines.append("")
+            lines += [f'<a id="{step.key}"></a>', "", f"#### {n}. {step.title}", ""]
+            lines += [f"- **Run:** `{command}`" for command in step.commands]
+            lines.append(f"- **Do:** {step.action}")
             if step.receipt:
-                lines.append(f"{pad}- **Receipt:** {step.receipt}; check it with `{step.verify}`")
+                lines.append(f"- **Receipt:** {step.receipt}; check it with `{step.verify}`")
             else:
-                lines.append(f"{pad}- **Receipt:** {NO_RECEIPT}")
-            lines.append(f"{pad}- **Recorded in:** {', '.join(_recorded_link(ref) for ref in step.recorded)}")
+                lines.append(f"- **Receipt:** {NO_RECEIPT}")
+            lines.append(f"- **Recorded in:** {', '.join(_recorded_link(ref) for ref in step.recorded)}")
             if step.instead_of:
                 other_n, other = number[step.instead_of]
-                lines.append(f"{pad}- **Closes:** in place of step {other_n} "
+                lines.append(f"- **Closes:** in place of step {other_n} "
                              f"([{_cell(other.title)}](#{other.key})), the same asks")
             else:
-                lines.append(f"{pad}- **Closes:** " + ", ".join((f"[{_cell(asks[key].title)}](#{key})" if key in asks else f"`{key}`")
+                lines.append(f"- **Closes:** " + ", ".join((f"[{_cell(asks[key].title)}](#{key})" if key in asks else f"`{key}`")
                                                             for key in step.closes))
     lines.append("")
     return "\n".join(lines)

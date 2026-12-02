@@ -10,11 +10,14 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
  */
 (() => {
   'use strict';
-  const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[tabindex],[contenteditable=true],' +
+  // An iframe is one stop here: Tab enters the page inside it, which is audited on its own (the device check
+  // page frames the Studio).
+  const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,iframe,[tabindex],[contenteditable=true],' +
     '[role=button],[role=link],[role=radio],[role=checkbox],[role=switch],[role=slider],[role=spinbutton],[role=tab],' +
     '[role=menuitem],[role=textbox],[role=combobox],[role=option]';
+  // A section that is given a name is a region (the cycle display, the trouble panel), so its name is checked.
   const CONTAINERS = 'dialog,[role=dialog],[role=alertdialog],[role=toolbar],[role=group],[role=radiogroup],[role=region],' +
-    'output,progress,[role=status]';
+    'section[aria-label],section[aria-labelledby],output,progress,[role=status]';
   const REFERENCES = ['aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-activedescendant', 'for'];
 
   // A short, stable name for an element: its id, or its tag with a distinguishing attribute and a parent id.
@@ -189,6 +192,8 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
   function focused() {
     const el = document.activeElement;
     if (!el || el === document.body || el === document.documentElement) return {key: 'body'};
+    // Focus is somewhere in the framed page: its own stops and rings belong to that page's audit.
+    if (el.tagName === 'IFRAME') return {key: describe(el), frame: true, opacity: Math.round(opacity(el) * 100) / 100};
     const style = getComputedStyle(el), rect = el.getBoundingClientRect();
     const outlineWidth = parseFloat(style.outlineWidth) || 0;
     const ring = (style.outlineStyle !== 'none' && outlineWidth >= 2) || (style.boxShadow && style.boxShadow !== 'none');

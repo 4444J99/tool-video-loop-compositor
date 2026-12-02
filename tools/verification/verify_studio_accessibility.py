@@ -22,11 +22,15 @@ DevTools protocol) and the page's computed styles, and fails on:
   hold, filters, next clip in a panel, a panel tapped for a new clip, mute a panel, sound, calm mode) must
   put text into a polite live region; nothing may be ``aria-live=assertive`` or ``role=alert``;
 * **traps**: Tab cycles back to where it began; each dialog (keys, filter settings, your library,
-  compositions, export) opens from the keyboard with focus inside it, keeps its stops named and visible, and
+  compositions, export, clocking) opens from the keyboard with focus inside it, keeps its stops named and visible, and
   closes on Esc with focus back on the control that opened it.
 
 States audited: the first visit (welcome card and flashing notice) and the field after the card is dismissed,
-each at 1280×720 and at a 390×844 phone, and each dialog at 1280×720. The first-visit column may lead the
+each at 1280×720 and at a 390×844 phone, and each dialog at 1280×720; the cycle display (D) of a clocked
+composition, which must not sit in a live region; the trouble panel, with the layouts request failed, which must
+take focus on Try again; and the device check page and the 404 page, each at both sizes. An iframe is one tab
+stop (the device check frames the Studio, audited on its own). Working offline shows nothing beyond the polite
+toast, which the announcements already cover. The first-visit column may lead the
 focus order at every size, as ``docs/authoring/BROWSER_STUDIO.md`` promises, though on a phone it sits below
 the page toolbar; every other region keeps to reading order.
 
@@ -52,6 +56,7 @@ from typing import Any, Callable, Iterator
 
 from simvltanea.browser import silent_launch, stage_studio
 from simvltanea.paths import WORK_DIR
+from tools.publishing.launch_files import NOT_FOUND_FILE, not_found_html
 from tools.verification.studio_accessibility_audit import SCRIPT as AUDIT_SCRIPT
 from tools.verification.verify_library_playback import Unprepared, browser_executable
 
@@ -66,14 +71,23 @@ READY = ('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot && window.c
 SAYABLE = re.compile(r'[^\W_]', re.UNICODE)
 NAMED_CONTAINERS = {'dialog', 'alertdialog', 'toolbar', 'group', 'radiogroup', 'region', 'progressbar'}
 DIALOGS = (('#help', '#about'), ('#filter-tune', '#filter-settings'), ('#library-open', '#library'),
-           ('#compositions-open', '#compositions'), ('#export', '#export-settings'))
+           ('#compositions-open', '#compositions'), ('#export', '#export-settings'), ('#clocking-open', '#clocking-settings'))
 # Each live change a visitor makes, as the key that makes it (the help overlay lists these keys).
 ANNOUNCED_KEYS = (('play or pause', 'Space'), ('shuffle', 'r'), ('more panels', 'ArrowRight'),
                   ('fewer panels', 'ArrowLeft'), ('layout', 'l'), ('hold changes', 'h'), ('filters', 'e'),
-                  ('next clip in a panel', 'n'), ('mute a panel', 'x'), ('sound', 'm'), ('calm mode', 'c'))
+                  ('next clip in a panel', 'n'), ('mute a panel', 'x'), ('sound', 'm'), ('calm mode', 'c'),
+                  ('cycle display', 'd'))
 ANNOUNCE_TIMEOUT_MS = 3000
 FIRST_VISIT_LAYER = '#first-screen'
-PARTS = ('first_visit', 'field', 'dialogs', 'announcements')
+PARTS = ('first_visit', 'field', 'dialogs', 'cycles', 'trouble', 'pages', 'announcements')
+# The other pages the site serves beside the Studio: the device check (#231) and the page for a missing path (#227).
+PAGES = ('check.html', '404.html')
+# The request whose failure leaves nothing to play, so the Studio shows its trouble panel (#212).
+LAYOUTS = '**/layouts.json'
+# The most stops Tab may take inside one framed page before it leaves it.
+FRAME_STOPS = 200
+# A clocked composition, so the cycle display has a row (bar, ratio, cycles) for every panel to audit.
+CLOCKED_QUERY = QUERY + '&clock=sync&ratios=1,3/2,2'
 
 
 class AuditSetupError(RuntimeError):
@@ -113,15 +127,19 @@ class Audit:
 
     # ---- pages -------------------------------------------------------------------------------------------
 
-    def open(self, viewport: dict, welcome: bool) -> Any:
+    def new_page(self, viewport: dict) -> Any:
         context = self.browser.new_context(viewport=viewport, reduced_motion='no-preference')
         page = context.new_page()
         page.errors = []
         page.on('pageerror', lambda error: page.errors.append(str(error)))
         page.add_init_script(self.script)
+        return page
+
+    def open(self, viewport: dict, welcome: bool, query: str = QUERY) -> Any:
+        page = self.new_page(viewport)
         if not welcome:
             page.add_init_script("try { localStorage.setItem('simvltanea.welcome', 'seen'); } catch (error) {}")
-        page.goto(self.url + QUERY)
+        page.goto(self.url + query)
         page.wait_for_function(READY, timeout=60000)
         # The audit is about the controls, not the pictures: wait for the chrome to be rendered.
         page.wait_for_function("() => document.querySelectorAll('#families [role=radio]').length > 0", timeout=60000)
@@ -217,9 +235,13 @@ class Audit:
         order: list[str] = []
         seen: dict[str, dict] = {}
         outside = 0
-        for _ in range(2 * len(expected) + 6):
+        # Tab walks through every stop of a framed page before it leaves the frame.
+        frames = page.evaluate("() => document.querySelectorAll('iframe').length")
+        for _ in range(2 * len(expected) + 6 + FRAME_STOPS * frames):
             page.keyboard.press(key)
             info = self.settled_focus(page)
+            if info.get('frame') and order and order[-1] == info['key']:
+                continue  # still inside the framed page
             if info['key'] == 'body':
                 outside += 1
                 if outside > 2:
@@ -269,6 +291,8 @@ class Audit:
             self.fail(state, f'Shift+Tab reached {backward}, not the Tab stops {forward}')
         for key in stops:
             info = seen[key]
+            if info.get('frame'):
+                continue  # the framed page shows its own rings, audited on its own
             if not (info['ring'] and info['focusVisible']):
                 self.fail(state, f'{key} shows no focus ring')
             if info['ringRatio'] is not None and info['ringRatio'] < 3:
@@ -377,6 +401,62 @@ class Audit:
             self.check_dialog(page, opener, target)
         self.close(page, 'dialogs')
 
+    def cycles(self) -> None:
+        """The cycle display (D): a named region over the moving picture whose text keeps its contrast. It redraws
+        many times a second, so it is not a live region; turning it on or off is announced (see ANNOUNCED_KEYS)."""
+        for viewport in (DESKTOP, PHONE):
+            page = self.open(viewport, welcome=False, query=CLOCKED_QUERY)
+            state = f"cycle display {viewport['width']}x{viewport['height']}"
+            self.wake(page)
+            page.evaluate('document.activeElement && document.activeElement.blur()')
+            page.keyboard.press('d')
+            try:
+                page.wait_for_function("() => { const c = document.querySelector('#cycles'); "
+                                       "return !c.hidden && c.querySelectorAll('li').length > 0; }", timeout=5000)
+            except Exception:  # noqa: BLE001 - reported as a violation, the audit carries on
+                self.fail(state, 'D did not show the cycle display')
+                self.close(page, state)
+                continue
+            if page.evaluate("() => { const c = document.querySelector('#cycles'); "
+                             "return Boolean(c.closest('[aria-live]') || c.querySelector('[aria-live]')); }"):
+                self.fail(state, '#cycles redraws many times a second inside a live region')
+            self.wake(page)
+            self.audit_state(page, state)
+            self.close(page, state)
+
+    def trouble(self) -> None:
+        """The trouble panel: the layouts cannot load, so the page explains why and offers Try again, focused."""
+        for viewport in (DESKTOP, PHONE):
+            page = self.new_page(viewport)
+            state = f"trouble {viewport['width']}x{viewport['height']}"
+            page.context.route(LAYOUTS, lambda route: route.abort())
+            page.goto(self.url + QUERY)
+            try:
+                page.wait_for_function("() => !document.querySelector('#trouble').hidden && "
+                                       "!document.querySelector('#trouble-retry').hidden", timeout=60000)
+            except Exception:  # noqa: BLE001
+                self.fail(state, 'a failed layouts request did not show the trouble panel with Try again')
+                self.close(page, state)
+                continue
+            focused = page.evaluate('StudioAccessibilityAudit.focused().key')
+            if focused != '#trouble-retry':
+                self.fail(state, f'the trouble panel left focus on {focused}, not #trouble-retry')
+            self.audit_state(page, state, start='#trouble-retry')
+            self.close(page, state)
+
+    def pages(self) -> None:
+        """The device check page and the page for a missing path, each on its own, at both sizes."""
+        site = self.url.rsplit('/', 1)[0]
+        for name in PAGES:
+            for viewport in (DESKTOP, PHONE):
+                page = self.new_page(viewport)
+                state = f"{name} {viewport['width']}x{viewport['height']}"
+                page.goto(f'{site}/{name}')
+                page.wait_for_load_state('load')
+                page.wait_for_function('() => window.StudioAccessibilityAudit !== undefined', timeout=10000)
+                self.audit_state(page, state)
+                self.close(page, state)
+
     def check_announced(self, page: Any, state: str, name: str, action: Callable[[], None]) -> bool:
         """Run ``action`` and report whether a polite live region was given new words within the timeout.
 
@@ -443,6 +523,8 @@ def audit_studio(executable: str | None = None, root: Path = ROOT, parts: tuple[
     if site.exists():
         shutil.rmtree(site)
     stage_studio(site)
+    # Pages serves 404.html beside the Studio for any path that does not exist (launch_files, #227).
+    (site / NOT_FOUND_FILE).write_bytes(not_found_html())
     try:
         executable = executable or browser_executable()
     except Unprepared as error:

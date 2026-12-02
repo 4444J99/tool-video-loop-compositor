@@ -121,6 +121,13 @@ class DocLinkTests(unittest.TestCase):
         files["docs/README.md"] += "\n[unused]: authoring/GUIDE.md#first-steps\n"
         self.assertEqual(self.check(files), [])
 
+    def test_an_html_anchor_links_a_guide(self):
+        # Codex review of 2490eb7 on #310: <a href> renders a hyperlink, so it counts toward coverage.
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", '- <a href="authoring/GUIDE.md#first-steps">Guide</a>')
+        self.assertEqual(self.check(files), [])
+
     def test_a_reference_inside_code_links_nothing(self):
         files = dict(HEALTHY)
         files["docs/README.md"] = files["docs/README.md"].replace(

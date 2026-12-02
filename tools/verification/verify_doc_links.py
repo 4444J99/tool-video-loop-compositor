@@ -124,6 +124,7 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
     return [(number, target) for number, _, target in found], anchors
 
 
+HTML_HREF = re.compile(r"<a\b[^>]*?\bhref\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 LABELLED_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)")
 # A reference link: full [text][label], collapsed [label][] or shortcut [label] (GFM). Inline links and
 # definitions are taken out of the text before this runs.
@@ -136,7 +137,7 @@ def label_key(label: str) -> str:
 
 
 def rendered_targets(text: str) -> set[str]:
-    """Return the destination of every hyperlink the page renders: inline links, and each reference
+    """Return the destination of every hyperlink the page renders: inline links, HTML anchors, and each reference
     definition that a full, collapsed or shortcut reference link actually uses. An unused definition
     renders nothing, so its destination is not counted, even when an inline link elsewhere shares it."""
     lines: list[str] = []
@@ -172,6 +173,8 @@ def rendered_targets(text: str) -> set[str]:
             target = target[1:-1]
         targets.add(target.replace("\\)", ")").replace("\\(", "("))
     body = INLINE_LINK.sub(lambda match: " " * len(match.group(0)), body)
+    # An HTML anchor renders a hyperlink too (an <img> does not link anything).
+    targets.update(match.group(1) for match in HTML_HREF.finditer(body))
     for match in REFERENCE_LINK.finditer(body):
         label = match.group(2) if match.group(2) else match.group(1)
         if label_key(label) in definitions:

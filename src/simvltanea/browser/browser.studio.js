@@ -2718,6 +2718,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     let count = selection.loops.length;
     while (count !== target) { count += step; if (offered.includes(count)) break; }
     if (count === selection.loops.length) return;
+    // A clocking whose list goes on past today's panels was checked for these panels only: a panel more
+    // must still play at a rate the browser can play, or the edit is refused with the reason.
+    if (clocking && count > selection.loops.length) {
+      try { clockingApi().resolveClocks(clocking, count, selection.seed); }
+      catch (error) { toast(`Not ${plural(count, 'panel')}: ${String(error && error.message || error)}.`); return; }
+    }
     selection = {...selection, loops: count > selection.loops.length ?
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, selection.family)) :
       selection.loops.slice(0, count), retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
@@ -4253,7 +4259,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The clocks of the panels now on screen, in panel order, or null when clocking is off.
   function currentClocks() {
     // Seeded phases and drift are drawn from the composition's seed: the roll's seed, which the address carries.
-    return clocking && selection ? clockingApi().resolveClocks(clocking, selection.loops.length, selection.seed) : null;
+    if (!clocking || !selection) return null;
+    // Any other change of population (a new roll, a family) that the clocking cannot play leaves every panel
+    // at rate 1 rather than stopping the ticks that call this.
+    try { return clockingApi().resolveClocks(clocking, selection.loops.length, selection.seed); }
+    catch (error) { return null; }
   }
   const rationalNumber = value => { const [num, den = '1'] = String(value).split('/'); return Number(num) / Number(den); };
   const clockSeconds = () => (clockEpoch === null ? 0 : Math.max(0, live.clock.simTime - clockEpoch));

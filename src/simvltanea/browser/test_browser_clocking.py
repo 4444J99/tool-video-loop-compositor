@@ -486,6 +486,19 @@ class StudioClockingBrowserTests(unittest.TestCase):
         record = page.evaluate('() => SimvltaneaStudio.normalizeComposition(SimvltaneaStudio.compositionFromSearch(location.search))')
         self.assertEqual(record['clocking'], state['record'])
 
+    def test_a_panel_more_than_the_clocking_can_play_is_refused_with_the_reason(self):
+        # Codex review of 2490eb7 on #310: the link's third ratio (rate 16) is fine for two panels only.
+        page = self.harness.open(self, query='?seed=99&mix=s0.1&evolve=0&clock=sync&cr=2&ratios=1%2C1%2C8')
+        self.harness.playing(self, page, 2)
+        self.clocked(page)
+        page.evaluate('document.activeElement.blur()')
+        page.keyboard.press('+')
+        page.wait_for_function('() => /^Not 3 panels: .*rate 16/.test(document.querySelector("#toast").textContent)',
+                               timeout=5000)
+        snapshot = self.harness.snapshot(self, page)
+        self.assertEqual(snapshot['panels'], 2)
+        self.assertEqual([media['rate'] for media in self.clocked(page)['media']], [2, 2])
+
     def test_a_voice_made_when_sound_comes_on_later_follows_its_panels_clock(self):
         page = self.harness.open(self, query='?gen=1&seed=5&evolve=0&clock=sync&cr=2')
         self.harness.playing(self, page, None)

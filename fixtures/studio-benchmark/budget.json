@@ -1,0 +1,46 @@
+{
+  "about": "Times are in calibration units (milliseconds divided by the reference workload's milliseconds in the same browser); heap_after_evolve_mib is the JavaScript heap after a garbage collection once the field has evolved. Regenerate with python3 -m tools.media.studio_benchmark --changes 3 --shuffles 1 --parallel --write-budget fixtures/studio-benchmark/budget.json; see docs/architecture/PLAY_PERFORMANCE.md.",
+  "kinds": {
+    "folder": {
+      "heap_after_evolve_mib": 8.0,
+      "time_units": {
+        "change_median_ms": 32.422,
+        "first_frame_ms": 2214.194,
+        "shuffle_median_ms": 556.606
+      }
+    },
+    "library": {
+      "heap_after_evolve_mib": 8.0,
+      "time_units": {
+        "change_median_ms": 30.084,
+        "first_frame_ms": 114.052,
+        "shuffle_median_ms": 535.112
+      }
+    }
+  },
+  "margins": {
+    "heap": 1.25,
+    "heap_floor_mib": 8.0,
+    "time": 2.0,
+    "time_floor_units": 2.0
+  },
+  "parameters": {
+    "changes": 3,
+    "evolve_seconds": 600,
+    "folder_size": 500,
+    "library_size": 5000,
+    "panels": 5,
+    "parallel": true,
+    "seed": 11,
+    "shuffles": 1
+  },
+  "recorded_with": {
+    "browser": "158.0.8127.36",
+    "calibration_ms": {
+      "folder": 18.5,
+      "library": 18.9
+    },
+    "cpus": 4
+  },
+  "schema": "simvltanea.studio-benchmark-budget/1"
+}

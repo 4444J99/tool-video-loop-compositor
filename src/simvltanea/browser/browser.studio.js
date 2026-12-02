@@ -558,7 +558,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* One accident from the library under a play mode: the family, the panel count and the strips framing drawn as
    * rollLibrary draws them, from the counts a play mode plays, then the clips the mode chooses (modeLoops) in
    * place of the tag-guided ones. A mode this library cannot play keeps the roll's clips and says why in
-   * `modeRefusal`; nothing else is substituted. */
+   * `modeRefusal`; nothing else is substituted. A library with no field a mode plays (one clip that can play)
+   * keeps the ordinary roll over every family, with the refusal, so something still plays. */
   function playableFamilies(families) {
     const playable = {};
     for (const [name, [low, high]] of Object.entries(PLAY_FAMILY_COUNTS)) {
@@ -568,7 +569,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   function rollLibraryMode(mode, seed, families, clips, layoutsFor, exclude = [], version = 1, seconds = DEFAULT_SECONDS) {
     const rolled = rollLibrary(seed, playableFamilies(families), clips, exclude, version);
-    if (!rolled) return null;
+    if (!rolled) {
+      const plain = rollLibrary(seed, families, clips, exclude, version);
+      return plain && {...plain, mode, modeRefusal: `it plays a field of ${PLAY_FAMILY_COUNTS.strips[0]} or more panels, ` +
+        `and ${clips.length - new Set(exclude).size} clip${clips.length - new Set(exclude).size === 1 ? '' : 's'} can play here`};
+    }
     try {
       return {...rolled, mode, loops: modeLoops(mode, rolled.seed, rolled.family, rolled.panels, clips, layoutsFor, exclude, seconds)};
     } catch (error) {

@@ -33,12 +33,12 @@ is then let go to evolve.
 
 Evolving does not wait in real time. The Studio runs on its own simulation clock (``MasterSimClock`` in
 ``browser.live.js``, which advances at most 0.1 s per animation frame); the benchmark takes over that clock's
-frame source and ticks it in 0.1 s steps. Between changes it ticks as fast as the page allows. While a selected
-clip is still fetching (``SimvltaneaStudio.selectionPending()``) it waits one real animation frame every
-``FETCH_TICKS`` (3) steps, so a throttled network keeps enough wall time to deliver the clip (issue 303); once the
-clip is in hand, decoding and the crossfade wait one real frame every ``BUSY_TICKS`` (16) steps, as the Studio counts
-those waits on its own clock. Ten minutes evolve in roughly 70 s on the desktop and the emulated phone; wall time
-depends on the emulated network and decoder. The page evolves by its own rules: the ecosystem chooses
+frame source and ticks it in 0.1 s steps. Between changes it ticks as fast as the page allows. While a replacement
+is in flight (``SimvltaneaStudio.selectionPending()``, true from the selection through the fetch, the decode, the
+crossfade and the promotion) it waits one real animation frame every ``REPLACE_TICKS`` (3) steps, so a throttled
+network keeps enough wall time to deliver the clip (issue 303). Any other busy state (a node busy or a fade with no
+selection pending) waits one real frame every ``BUSY_TICKS`` (16) steps. Ten minutes evolve in roughly 70 s on the
+desktop and the emulated phone; wall time depends on the emulated network and decoder. The page evolves by its own rules: the ecosystem chooses
 when to replace a clip and which one, so how many clips change varies by run.
 
 Times vary between runs and machines, so each one is also divided by the time of a fixed pure-JavaScript
@@ -374,7 +374,7 @@ PAGE_SCRIPT = r'''
     requestAnimationFrame(watchFirst);
   })();
   // Evolve for `seconds` of composition time on the Studio's own clock, without waiting in real time.
-  const BUSY_TICKS = 16, FETCH_TICKS = 3;
+  const BUSY_TICKS = 16, REPLACE_TICKS = 3;
   bench.evolve = async (seconds, limitMs) => {
     const r = runtime(), clock = r.clock;
     // A replacement counts as in flight from its selection, while its clip is still fetching and no node is busy.
@@ -404,16 +404,17 @@ PAGE_SCRIPT = r'''
       while (clock.simTime - start < seconds) {
         if (performance.now() - began > limitMs)
           throw new Error(`evolving stopped at ${(clock.simTime - start).toFixed(1)} s`);
-        // While a selected clip is still fetching, the clock waits a real animation frame every FETCH_TICKS steps:
-        // the network advances in wall time, and the sparser BUSY_TICKS pacing can run the composition clock out
-        // before a throttled request delivers the clip (issue 303). One frame per step instead costs the desktop
-        // more than a quarter of real time, since a selection is pending most of the run. Once the clip is in hand,
-        // decoding (a node busy) and the crossfade wait one real frame per BUSY_TICKS steps, as the Studio counts
-        // them on its own clock; idle time waits only for the page's other tasks.
-        const fetching = selectionPending();
-        const busy = fetching || !!r.fade || [...r.nodes.values()].some(n => n.busy);
+        // While a replacement is in flight (the Studio's pendingSelection: set when launch() selects the clip and
+        // cleared in its finish(), after the fetch, decode, crossfade and promotion), the clock waits a real
+        // animation frame every REPLACE_TICKS steps: the network advances in wall time, and the sparser BUSY_TICKS
+        // pacing can run the composition clock out before a throttled request delivers the clip (issue 303). One
+        // frame per step instead costs the desktop more than a quarter of real time, since a replacement is in
+        // flight most of the run. Any other busy state waits one real frame per BUSY_TICKS steps; idle time waits
+        // only for the page's other tasks.
+        const replacing = selectionPending();
+        const busy = replacing || !!r.fade || [...r.nodes.values()].some(n => n.busy);
         if (busy) busyTicks += 1;
-        if (busy ? busyTicks % (fetching ? FETCH_TICKS : BUSY_TICKS) === 0 : !pending) { await nextFrame(); real += 1; }
+        if (busy ? busyTicks % (replacing ? REPLACE_TICKS : BUSY_TICKS) === 0 : !pending) { await nextFrame(); real += 1; }
         else accelerated += 1;
         stamp += 100;
         if (pending) { const tick = pending; pending = null; tick(stamp); }

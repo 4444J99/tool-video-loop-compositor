@@ -121,18 +121,22 @@ EVOLVE_HARNESS = r'''
 const vm = require('vm');
 const {pageScript, seconds, selectAt, fetchFrames, decodeFrames, noAccessor, fadeTicks = 0} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFrames: 0, pendingTicks: 0,
-  fadeLeft: 0, fadeTicksRun: 0, fadeFrames: 0};
+  fadeLeft: 0, fadeTicksRun: 0, fadeFrames: 0, selection: false};
 const node = {item: {name: 'first'}, busy: false};
 const clock = {simTime: 0, running: true, frameId: 7, requestFrame: () => 7, cancelFrame: () => {}};
 const runtime = {clock, fade: null, nodes: new Map([[1, node]]), report() {}, error: null, running: true};
 clock.boundTick = () => {
   clock.simTime += 0.1;
   if (world.phase === 'idle' && world.selectedAt === null && clock.simTime >= selectAt) {
-    world.phase = 'fetch'; world.left = fetchFrames; world.selectedAt = clock.simTime;
+    world.phase = 'fetch'; world.left = fetchFrames; world.selectedAt = clock.simTime; world.selection = true;
   } else if (world.phase === 'fetch') world.pendingTicks += 1;
   // After the clip goes live, its crossfade runs for fadeTicks steps of the Studio's own clock.
   // As in Session.replacePrepared, the node stays busy until its crossfade ends.
-  if (world.fadeLeft > 0) { world.fadeTicksRun += 1; if (--world.fadeLeft === 0) { runtime.fade = null; node.busy = false; } }
+  // launch() clears pendingSelection in its finish(), after the crossfade and promotion.
+  if (world.fadeLeft > 0) {
+    world.fadeTicksRun += 1;
+    if (--world.fadeLeft === 0) { runtime.fade = null; node.busy = false; world.selection = false; }
+  }
   clock.frameId = clock.requestFrame(clock.boundTick);
 };
 const onFrame = () => {
@@ -141,7 +145,7 @@ const onFrame = () => {
     if (--world.left <= 0) { world.phase = 'decode'; world.left = decodeFrames; node.busy = true; }
   } else if (world.phase === 'decode' && --world.left <= 0) {
     world.phase = 'idle'; node.item = {name: 'second'}; world.liveAt = clock.simTime;
-    if (fadeTicks) { world.fadeLeft = fadeTicks; runtime.fade = {}; } else node.busy = false;
+    if (fadeTicks) { world.fadeLeft = fadeTicks; runtime.fade = {}; } else { node.busy = false; world.selection = false; }
   }
   if (world.fadeLeft > 0 && world.phase === 'idle' && world.liveAt !== null) world.fadeFrames += 1;
 };
@@ -161,7 +165,8 @@ const sandbox = {
     return queued.length;
   },
   compositionRuntime: runtime,
-  SimvltaneaStudio: {selectionPending: () => world.phase === 'fetch', snapshot: () => ({selection: [], panels: 1})},
+  // As in browser.studio.js: pendingSelection holds from the selection until the replacement has finished.
+  SimvltaneaStudio: {selectionPending: () => world.selection, snapshot: () => ({selection: [], panels: 1})},
 };
 if (noAccessor) delete sandbox.SimvltaneaStudio.selectionPending;
 sandbox.window = sandbox;
@@ -195,10 +200,10 @@ class EvolvePacingTests(unittest.TestCase):
         out = evolve_in_node(sb.PAGE_SCRIPT)
         self.assertEqual(out['result']['changes'], 1, out)
         self.assertIsNone(out['result']['error'])
-        # While the clip was fetching, the clock waited a real frame every FETCH_TICKS (3) steps: no run ahead.
+        # While the clip was fetching, the clock waited a real frame every REPLACE_TICKS (3) steps: no run ahead.
         self.assertLessEqual(out['pendingTicks'], 3 * out['pendingFrames'], out)
-        # Selection to live: three steps per fetch frame, then at most BUSY_TICKS steps per decode frame.
-        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * 40 + 5 * 16 + 3) * 0.1, out)
+        # Selection to live: three steps per real frame, for the fetch and the decode alike.
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * (40 + 5) + 3) * 0.1, out)
         self.assertGreaterEqual(out['result']['composition_seconds'], 60.0)
 
     def test_idle_time_is_still_accelerated(self):
@@ -212,25 +217,26 @@ class EvolvePacingTests(unittest.TestCase):
         # A fetch of 300 real frames (about 5 s at 60 Hz, a slow-4G clip) inside two minutes of composition time.
         out = evolve_in_node(sb.PAGE_SCRIPT, seconds=120.0, select_at=5.0, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 1, out)
-        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * 300 + 5 * 16 + 3) * 0.1, out)
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * (300 + 5) + 3) * 0.1, out)
 
     def test_ignoring_the_pending_selection_reproduces_issue_303(self):
         # The same script reading only node.busy and the fade, as before the fix: the clock runs through the whole
         # minute while the fetch waits for real frames, and no clip changes.
-        before = sb.PAGE_SCRIPT.replace('const fetching = selectionPending();', 'const fetching = false;')
+        before = sb.PAGE_SCRIPT.replace('const replacing = selectionPending();', 'const replacing = false;')
         self.assertNotEqual(before, sb.PAGE_SCRIPT)
         out = evolve_in_node(before, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 0, out)
         self.assertIsNone(out['liveAt'])
 
-    def test_a_crossfade_runs_on_the_studio_clock(self):
-        # A 30 s crossfade (300 steps) after the clip is live, with its node still busy as in the runtime, waits
-        # about one real frame per 16 steps, so a ten-minute evolve full of crossfades stays well under real time
-        # (StudioBudgetTests' wall bound).
+    def test_a_crossfade_is_paced_with_the_rest_of_its_replacement(self):
+        # A 30 s crossfade (300 steps) after the clip is live, with its node busy and the selection still pending
+        # as in the runtime, waits one real frame per 3 steps: faster than real time by the same factor as the
+        # fetch, which is what keeps a ten-minute evolve under StudioBudgetTests' wall bound.
         out = evolve_in_node(sb.PAGE_SCRIPT, fade_ticks=300)
         self.assertEqual(out['result']['changes'], 1, out)
         self.assertEqual(out['fadeTicksRun'], 300, out)
-        self.assertLessEqual(out['fadeFrames'], 300 // 16 + 2, out)
+        self.assertLessEqual(out['fadeFrames'], 300 // 3 + 2, out)
+        self.assertGreaterEqual(out['fadeFrames'], 300 // 3 - 2, out)
 
     def test_a_studio_without_the_accessor_fails_instead_of_pacing_like_issue_303(self):
         out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)

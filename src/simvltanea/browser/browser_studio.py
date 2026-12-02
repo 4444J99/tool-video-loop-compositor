@@ -579,8 +579,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
-<h2 id="modes-title">Play modes</h2>
-<p id="modes-note">A play mode chooses the public library's clips. Add <code>?mode=</code> and its name to the address, like <code>?mode=magnetic</code>.</p>
+<h2 id="modes-title">Play modes: add <code>?mode=</code> and a name to the address</h2>
 <dl id="mode-list" aria-labelledby="modes-title"></dl>
 <p>Press ? for these keys at any time; Esc closes. <span id="studio-version">Version ''' + html.escape(STUDIO_VERSION) + '''</span></p>
 </div>

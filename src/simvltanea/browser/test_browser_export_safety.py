@@ -104,6 +104,11 @@ const value = {
   fade: f => Math.round(255 * f / 96),
   // Saturated red and a grey of the same luminance at 6 Hz: a red flash with no luminance flash.
   red6: f => (Math.floor(f / 2) % 2 ? [127, 127, 127] : [255, 0, 0]),
+  // Colour pairs whose flashing sits at a red or luminance bound once the limiter reduces contrast: the
+  // unrounded model of contrast() and the rounded bytes written to the file fall either side of it.
+  edgeRed: f => (f % 2 ? [112, 94, 30] : [238, 8, 32]),
+  edgeLuminance: f => (f % 2 ? [70, 195, 104] : [232, 35, 48]),
+  edgeCodex: f => (Math.floor(f / 2) % 2 ? [115, 145, 33] : [255, 24, 15]),
 }[scene];
 const guard = new E.ExportFlashGuard({calm, limit}), check = new S.FlashMeter();
 const contrasts = [], cuts = [];
@@ -136,6 +141,20 @@ console.log(JSON.stringify({contrasts, cuts, worst, worstLuminance, summary: gua
                 self.assertGreaterEqual(result['summary']['clamps'], 1, result['summary'])
                 self.assertLessEqual(result['summary']['peakTransitions'], most, result['summary'])
         self.assertEqual(self.run_guard('red6'), self.run_guard('red6'))
+
+    def test_the_limit_holds_on_the_rounded_bytes_written_to_the_file(self):
+        # Regression: the guard measured an unrounded model of the contrast it wrote while the file holds
+        # applyContrast's rounded bytes, so flashing at a bound could pass in the file (up to 25
+        # transitions a second for edgeLuminance at 12 Hz) while the guard reported six or fewer. The
+        # independent meter here measures exactly what is written; twenty seconds covers several
+        # rounds of greying and recovery.
+        for scene in ('edgeRed', 'edgeLuminance', 'edgeCodex'):
+            for calm, most in ((False, 6), (True, 3)):
+                with self.subTest(scene=scene, calm=calm):
+                    result = self.run_guard(scene, calm=calm, frames=480)
+                    self.assertLessEqual(result['worst'], most, result['summary'])
+                    self.assertLessEqual(result['summary']['peakTransitions'], most, result['summary'])
+                    self.assertGreaterEqual(result['summary']['clamps'], 1, result['summary'])
 
     def test_flashing_frames_are_written_under_three_flashes_a_second(self):
         result = self.run_guard('flash6')

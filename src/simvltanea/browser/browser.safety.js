@@ -314,7 +314,7 @@
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black. */
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 100} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});

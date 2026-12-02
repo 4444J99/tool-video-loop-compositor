@@ -26,8 +26,7 @@ import argparse
 import json
 from pathlib import Path
 
-from simvltanea.authoring import composition_file_text, normalize_composition
-from simvltanea.authoring.composition_file import COMPOSITION_FORMAT as CURRENT_FORMAT
+from simvltanea.authoring import COMPOSITION_FORMAT as CURRENT_FORMAT, composition_file_text, normalize_composition
 
 COMPOSITION_FORMAT = 'simvltanea.composition/2'
 GALLERY_FORMAT = 'simvltanea.starting-points/1'

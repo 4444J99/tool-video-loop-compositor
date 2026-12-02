@@ -377,18 +377,22 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="play-speed",
             title="Speed on a large library: start-up and clip switching held to a budget",
-            sources=("#180",),
-            asked="Measure start-up and clip switching on a large library for every play mode, and fail when a "
-                  "mode goes over its budget.",
+            sources=("#180", "#243"),
+            asked="Measure start-up and clip switching on a large library for every play mode and in the browser "
+                  "Studio, and fail when either goes over its budget.",
             status="proven",
             proofs=(
                 "tools/media/test_play_benchmark.py::PlayBudgetTests",
                 "tools/media/test_play_benchmark.py::ReportTests",
                 "tools/media/test_play_benchmark.py::SyntheticLibraryTests",
                 "src/simvltanea/authoring/test_play_switch_cost.py",
+                "tools/media/test_studio_benchmark.py::StudioBudgetTests",
+                "tools/media/test_studio_benchmark.py::BudgetArithmeticTests",
+                "tools/media/test_studio_benchmark.py::FixtureTests",
             ),
             guides=("docs/architecture/PLAY_PERFORMANCE.md",),
-            commands=("python3 -m tools.media.play_benchmark --check-budget",),
+            commands=("python3 -m tools.media.play_benchmark --check-budget",
+                      "python3 -m tools.media.studio_benchmark --check-budget"),
         ),
         Ask(
             key="clocking",
@@ -701,7 +705,6 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#230", "Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt"),
     ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
     ("#242", "Viewer safety: measure and limit saturated red flashes"),
-    ("#243", "Browser Studio speed on a large library: measure start-up and clip switching in Chromium"),
     ("#244", "Offline and home screen: install the Studio as a web app that works offline"),
 )
 

@@ -340,8 +340,8 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Speed on a large library: start-up and clip switching held to a budget
 
-- **Asked in:** [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180)
-- **Ask:** Measure start-up and clip switching on a large library for every play mode, and fail when a mode goes over its budget.
+- **Asked in:** [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180), [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243)
+- **Ask:** Measure start-up and clip switching on a large library for every play mode and in the browser Studio, and fail when either goes over its budget.
 - **Status:** Proven by tests
 - **Guide:** [docs/architecture/PLAY_PERFORMANCE.md](architecture/PLAY_PERFORMANCE.md)
 - **Proof:**
@@ -349,8 +349,12 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `tools/media/test_play_benchmark.py::ReportTests`
   - `tools/media/test_play_benchmark.py::SyntheticLibraryTests`
   - `src/simvltanea/authoring/test_play_switch_cost.py`
+  - `tools/media/test_studio_benchmark.py::StudioBudgetTests`
+  - `tools/media/test_studio_benchmark.py::BudgetArithmeticTests`
+  - `tools/media/test_studio_benchmark.py::FixtureTests`
 - **Run it:**
   - `python3 -m tools.media.play_benchmark --check-budget`
+  - `python3 -m tools.media.studio_benchmark --check-budget`
 
 <a id="clocking"></a>
 
@@ -637,5 +641,4 @@ These asks have their own open issues; each records its proof when it closes.
 - [#230](https://github.com/4444J99/tool-video-loop-compositor/issues/230): Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt
 - [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
 - [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242): Viewer safety: measure and limit saturated red flashes
-- [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243): Browser Studio speed on a large library: measure start-up and clip switching in Chromium
 - [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244): Offline and home screen: install the Studio as a web app that works offline

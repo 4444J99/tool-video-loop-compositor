@@ -2,7 +2,9 @@
 
 How long a play mode takes to start on a large library and to switch clips, how that is measured,
 and the budget that stops a later change from making it materially slower. The play modes
-themselves are described in [PLAY_MODES](PLAY_MODES.md).
+themselves are described in [PLAY_MODES](PLAY_MODES.md). Two halves are measured: the Python play
+engine (most of this page) and the [browser Studio](#browser-studio), the page the public and the
+owner use.
 
 | Piece | Location |
 | --- | --- |
@@ -10,6 +12,9 @@ themselves are described in [PLAY_MODES](PLAY_MODES.md).
 | Budget (recorded limits per mode) | `fixtures/play-benchmark/budget.json` |
 | Budget test (part of the suite) | `tools/media/test_play_benchmark.py`, `PlayBudgetTests` |
 | Proof that the speed-ups change no output | `src/simvltanea/authoring/test_play_switch_cost.py` |
+| Browser Studio benchmark and its fixture libraries | `tools/media/studio_benchmark.py` |
+| Browser Studio budget | `fixtures/studio-benchmark/budget.json` |
+| Browser Studio budget test (part of the suite) | `tools/media/test_studio_benchmark.py`, `StudioBudgetTests` |
 
 ## What is measured
 
@@ -159,5 +164,129 @@ python3 -m tools.media.play_benchmark --size 20000 --duration 20 --write-budget 
   others. CI runs Python 3.12.
 - Synthetic records: real tag records have similar fields but different vocabularies and
   palette sizes; the switch cost of scored modes depends on palette size (five colours here).
-- The benchmark measures the Python play engine (`schedule_play`). It does not measure the
-  browser Studio, decoding video, or the time media take to load.
+- This benchmark measures the Python play engine (`schedule_play`). The browser Studio, decoding
+  video and the time media take to load are measured by the
+  [browser Studio benchmark](#browser-studio) below, with its own limits.
+
+## Browser Studio
+
+`tools/media/studio_benchmark.py` drives the real Studio (`watch.html`, staged by `stage_studio`) in
+a silent headless Chromium over two synthetic libraries:
+
+- **a public library**: a `simvltanea.public-demo/1` manifest of 5,000 clips beside the page, as a
+  deployed site serves one (5,000 is the Studio's own limit);
+- **your library** ([#193](https://github.com/4444J99/tool-video-loop-compositor/issues/193)): a
+  folder of 500 clips chosen through the Studio's folder input from that page, listed, probed and
+  read in the browser, never uploaded.
+
+No personal media is read. Twenty-four small clips (a test pattern with its own tone, 144×192 or
+192×144, 2 to 3 seconds) are encoded once with FFmpeg into `var/work/studio-benchmark/raw`. Every
+entry is one of them followed by a small ISO BMFF `free` box naming the entry, so thousands of
+entries share two dozen encodes yet each has its own bytes and SHA-256, which the Studio checks for
+every clip it fetches. The public library is served from memory; the folder is written with a fixed
+modification time. The same parameters give the same manifest and folder bytes (tested).
+
+With five panels on screen (a `?mix=` of five strips; the arrow keys for the folder) it measures:
+
+| Metric | From | Until |
+| --- | --- | --- |
+| First frame | navigation starts (public library), or the folder is chosen | every panel shows a decoded frame of its clip |
+| Clip change | the `n` key (next clip in panel 1) | panel 1 reveals a decoded frame of its new clip (its crossfade has begun) |
+| Shuffle | the `r` key | every panel of the new roll has revealed its new clip |
+| Heap | | the JavaScript heap after a garbage collection, before and after ten minutes of evolving |
+
+Changes and shuffles are timed with changes held, then the field is let go. Evolving does not wait
+in real time: the benchmark takes over the frame source of the Studio's own simulation clock
+(`MasterSimClock` in `browser.live.js`) and ticks it in 0.1 s steps as fast as the page allows,
+waiting one real animation frame every 16 steps while a clip change is in flight, so fetching and
+decoding keep their real pace. Ten minutes of composition time take 5 to 15 seconds; the ecosystem
+chooses when to replace a clip, as it does for a visitor, so how many clips change varies by run.
+
+Times are also given in calibration units: the milliseconds divided by those of a fixed
+pure-JavaScript reference workload run in the same browser (about 20 ms here).
+
+```bash
+python3 -m tools.media.studio_benchmark                     # both libraries, a table
+python3 -m tools.media.studio_benchmark --kind folder --folder-size 1000
+python3 -m tools.media.studio_benchmark --json --out var/work/studio-benchmark.json
+python3 -m tools.media.studio_benchmark --check-budget      # exit 1 when a metric is over budget
+```
+
+### Measured numbers in the browser
+
+Measured on 2026-12-01 in one Linux container (4 CPUs, Intel Xeon at 2.30 GHz, 15 GiB), headless
+Chromium 158.0.8127.36, with the default parameters: seed 11, five panels, five changes and five
+shuffles, ten minutes of evolving, the libraries one after the other. These numbers are hand-written
+from that run; they are not regenerated by any check.
+
+| Library | Calibration | First frame | Change, median | Change, slowest | Shuffle, median | Shuffle, slowest | Heap at start | Heap after 10 min |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Public, 5,000 clips | 25.3 ms | 1,110 ms (43.9 units) | 230 ms | 252 ms | 5,050 ms | 5,279 ms | 5.1 MiB | 6.0 MiB |
+| Folder, 500 clips | 17.8 ms | 20,272 ms (1,139 units) | 247 ms | 283 ms | 5,150 ms | 5,155 ms | 4.7 MiB | 5.0 MiB |
+
+During the ten minutes 32 clips changed on their own in the public library and 8 in the folder, with
+no page error.
+
+How to read them:
+
+- **Start-up does not grow with the public library.** The first frame took 865 ms with 50
+  clips, 1,047 ms with 1,000 and 1,110 ms with 5,000 (one run each): the manifest is read and checked
+  once, and only the five clips on screen are fetched.
+- **A folder's first frame is linear in its files**: 7.6 s for 100, 11.1 s for 250 and 20.3 s for
+  500 (one run each), about 32 ms a file plus about 4 s. Every file is probed once, one at a time,
+  for its picture size, duration and thumbnail (a video element loads it, seeks a quarter of the way
+  in and draws a frame). On the next visit the remembered facts are reused and nothing is probed
+  again. This is the slowest thing measured; it is linear, not a defect, and it is by design that
+  only one file is probed at a time (the probe shares the Studio's preparation gate with the panels).
+- **A clip change is about a quarter of a second**: fetching (or reading) and checking the clip,
+  decoding its first frames and revealing it. The crossfade then runs on.
+- **A shuffle of five panels takes four to five seconds, and almost all of it is the viewer-safety
+  guard.** The panels are replaced one after another; the clips are fetched in the first 30 ms. On
+  these high-contrast test patterns the guard (`browser.safety.js`, issues
+  [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241) and
+  [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242)) lengthens every cut to
+  one second to keep flashing under three a second, so five panels take about five seconds. Calmer
+  footage keeps the shorter 0.2 s cuts.
+- **The heap does not grow while the field evolves**: about 5 to 6 MiB before and after ten minutes,
+  through up to some thirty clip changes.
+
+No defect was found to fix: nothing measured grows faster than linearly with the library, and the
+slow parts are deliberate (probing one file at a time, safety-lengthened cuts).
+
+### The budget in the browser
+
+`fixtures/studio-benchmark/budget.json` records, for each library, the first-frame, median-change
+and median-shuffle times in calibration units and the heap after ten minutes of evolving, measured
+with the gate's parameters: 5,000 and 500 clips, five panels, three changes, one shuffle, ten
+minutes, both libraries at the same time in two processes (`--parallel`). A library is over budget
+when a time is more than **twice** what was recorded (no time limit is tighter than 2 units, about
+40 ms) or the heap is more than **a quarter** larger (no heap limit is tighter than 8 MiB). A failure
+while evolving, a page error or a missing budget entry also fails.
+
+`StudioBudgetTests` in `tools/media/test_studio_benchmark.py` measures both libraries with those
+parameters as part of the normal suite and fails, naming each metric, when one is over. A library
+over budget is measured again before the test fails. The whole file adds 45 to 60 seconds to the
+gate on the machine above (the folder's 500 probes are about 20 of them); measuring the two
+libraries at once is what keeps it under a minute. `BudgetArithmeticTests` shows that a slower run,
+a larger heap, a failure while evolving and a page error each fail the budget.
+
+To record a new budget after a deliberate change:
+
+```bash
+python3 -m tools.media.studio_benchmark --changes 3 --shuffles 1 --parallel \
+  --write-budget fixtures/studio-benchmark/budget.json
+```
+
+### Limits of the browser numbers
+
+- One machine and one headless Chromium. Calibration units carry the budget between machines, not
+  between browsers; Safari/WebKit, Firefox and phones are not measured. Headless Chromium decodes
+  in software and draws without a display.
+- Small synthetic clips (144×192, 2 to 3 s) served from the same machine: no network latency, no
+  large decodes. Real footage takes longer to fetch, read and decode, and longer clips change less
+  often while evolving.
+- The two libraries measured at once in the gate share four CPUs, so the gate's numbers are a little
+  slower than the table above; the budget was recorded the same way.
+- The evolving phase runs the Studio's clock faster than real time between and during changes;
+  frame decoding and fetching still take their real time, but the field does not play ten real
+  minutes of video. The heap reading is the JavaScript heap only, not decoded video memory.

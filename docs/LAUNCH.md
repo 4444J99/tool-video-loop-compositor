@@ -479,13 +479,14 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Viewer safety: flash limits and a calm mode
 
-- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198), [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241)
+- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198), [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241), [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242)
 - **Ask:** Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; an exported video holds the same limit as the screen.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/VIEWER_SAFETY.md](authoring/VIEWER_SAFETY.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_safety.py::FlashMeterTests`
   - `src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests`
+  - `src/simvltanea/browser/test_browser_safety.py::RedFlashTests`
   - `src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests`
   - `src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests`
   - `src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests`
@@ -640,5 +641,4 @@ These asks have their own open issues; each records its proof when it closes.
 - [#229](https://github.com/4444J99/tool-video-loop-compositor/issues/229): Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app
 - [#230](https://github.com/4444J99/tool-video-loop-compositor/issues/230): Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt
 - [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
-- [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242): Viewer safety: measure and limit saturated red flashes
 - [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244): Offline and home screen: install the Studio as a web app that works offline

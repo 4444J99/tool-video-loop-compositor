@@ -75,15 +75,15 @@ const {path, width, height, fps} = JSON.parse(fs.readFileSync(0, 'utf8'));
 const data = fs.readFileSync(path), size = width * height * 4, meter = new S.FlashMeter();
 let worst = 0, frames = 0;
 for (let at = 0; at + size <= data.length; at += size, frames++) {
-  meter.push(frames * 1000 / fps, S.cellLuminance(data.subarray(at, at + size), width, height));
-  worst = Math.max(worst, meter.transitions());
+  meter.push(frames * 1000 / fps, S.cellColour(data.subarray(at, at + size), width, height));
+  worst = Math.max(worst, meter.worstTransitions());
 }
 console.log(JSON.stringify({worst, frames}));'''
 
 
 def measure_file(path: Path) -> dict:
     """Decode every frame of an exported file with FFmpeg and run the screen's rule over them: the most
-    transitions any region made in any one second, and the number of frames."""
+    transitions of either kind (luminance or red) any region made in any one second, and the number of frames."""
     raw = path.with_suffix('.rgba')
     retry.run([tool('ffmpeg'), '-v', 'error', '-y', '-i', str(path), '-vf', 'scale=72:54:flags=area',
                '-pix_fmt', 'rgba', '-f', 'rawvideo', str(raw)], check=True, timeout=300)
@@ -102,23 +102,40 @@ const value = {
   flash6: f => (Math.floor(f / 2) % 2 ? 0 : 255),
   still: () => 128,
   fade: f => Math.round(255 * f / 96),
+  // Saturated red and a grey of the same luminance at 6 Hz: a red flash with no luminance flash.
+  red6: f => (Math.floor(f / 2) % 2 ? [127, 127, 127] : [255, 0, 0]),
 }[scene];
 const guard = new E.ExportFlashGuard({calm, limit}), check = new S.FlashMeter();
 const contrasts = [], cuts = [];
-let worst = 0;
+let worst = 0, worstLuminance = 0;
 for (let f = 0; f < frames; f++) {
   cuts.push(guard.cutFrames());
-  const rgba = new Uint8ClampedArray(W * H * 4).fill(value(f));
-  for (let at = 3; at < rgba.length; at += 4) rgba[at] = 255;
+  const v = value(f), [r, g, b] = Array.isArray(v) ? v : [v, v, v];
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let at = 0; at < rgba.length; at += 4) { rgba[at] = r; rgba[at + 1] = g; rgba[at + 2] = b; rgba[at + 3] = 255; }
   const contrast = guard.measure(f, rgba);
   contrasts.push(contrast);
   // What the file holds: the frame written at that contrast, re-measured independently.
   S.applyContrast(rgba, contrast);
-  check.push(f * 1000 / 24, S.cellLuminance(rgba, W, H));
-  worst = Math.max(worst, check.transitions());
+  check.push(f * 1000 / 24, S.cellColour(rgba, W, H));
+  worst = Math.max(worst, check.worstTransitions()); worstLuminance = Math.max(worstLuminance, check.transitions());
 }
-console.log(JSON.stringify({contrasts, cuts, worst, summary: guard.summary(), line: E.flashSummaryLine(guard.summary())}));''',
+console.log(JSON.stringify({contrasts, cuts, worst, worstLuminance, summary: guard.summary(), line: E.flashSummaryLine(guard.summary())}));''',
                     {'scene': scene, 'calm': calm, 'limit': limit, 'frames': frames})
+
+    def test_red_flashing_frames_are_held_by_the_same_rule_as_the_screen(self):
+        # Saturated red against an equal-luminance grey: no luminance flash, so only the red rule acts.
+        unlimited = self.run_guard('red6', limit=False)
+        self.assertEqual(unlimited['worstLuminance'], 0, unlimited)
+        self.assertGreater(unlimited['worst'], 6, unlimited)
+        self.assertGreater(unlimited['summary']['peakTransitions'], 6, unlimited['summary'])
+        for calm, most in ((False, 6), (True, 3)):
+            with self.subTest(calm=calm):
+                result = self.run_guard('red6', calm=calm)
+                self.assertLessEqual(result['worst'], most, result['summary'])
+                self.assertGreaterEqual(result['summary']['clamps'], 1, result['summary'])
+                self.assertLessEqual(result['summary']['peakTransitions'], most, result['summary'])
+        self.assertEqual(self.run_guard('red6'), self.run_guard('red6'))
 
     def test_flashing_frames_are_written_under_three_flashes_a_second(self):
         result = self.run_guard('flash6')

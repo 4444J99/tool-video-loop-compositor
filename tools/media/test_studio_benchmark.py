@@ -5,6 +5,11 @@ folder, drives it in a silent headless Chromium, and fails when the time to the 
 change or the median shuffle (in calibration units) or the heap after ten minutes of evolving is over
 ``fixtures/studio-benchmark/budget.json``. A library over budget is measured once more before the test fails.
 
+``PhoneBudgetTests`` holds the phone profile (issue 290) to ``fixtures/studio-benchmark/budget-phone.json`` the
+same way: the public library at four panels in a 390x844 touch viewport at device scale factor 3, the CPU
+slowed four times and the network held to slow 4G through the DevTools protocol. It is emulation on a desktop
+CPU, not a phone.
+
 Requires FFmpeg, Python Playwright and a Chromium (``PORTVS_BROWSER_EXECUTABLE`` or one on PATH). Missing tools
 fail; nothing skips.
 """
@@ -153,6 +158,100 @@ class BudgetArithmeticTests(unittest.TestCase):
         self.assertIn('--library-size', err.getvalue())
 
 
+def phone_report(first=11000.0, change=1800.0, shuffle=8000.0, heap=6.0, calibration=20.0, counts=(4,)):
+    report = report_with(first=first, change=change, shuffle=shuffle, heap=heap, calibration=calibration)
+    kind = report['kinds']['library']
+    kind.update({'panels': counts[0], 'host_calibration_ms': calibration / 4, 'cpu_throttling_rate': 4.0})
+    report['kinds'] = {sb.phone_kind(count): {**copy.deepcopy(kind), 'panels': count} for count in counts}
+    report['parameters'].update({'profile': 'phone', 'parallel': False, 'panels': counts[0], **sb.phone_parameters(counts)})
+    return report
+
+
+class PhoneProfileTests(unittest.TestCase):
+    """The phone profile's settings, report and budget, without a browser."""
+
+    def test_slow_4g_is_lighthouses_preset_as_devtools_applies_it(self):
+        conditions = sb.network_conditions()
+        # 150 ms round trip x 3.75; 1,638.4 and 750 kbit/s x 0.9, in bytes a second.
+        self.assertEqual(conditions, {'offline': False, 'latency': 562.5, 'downloadThroughput': 188743.68,
+                                      'uploadThroughput': 86400.0, 'connectionType': 'cellular4g'})
+        self.assertEqual(sb.network_conditions(), conditions)
+
+    def test_the_phone_is_a_touch_viewport_with_a_four_times_slower_cpu(self):
+        params = sb.phone_parameters()
+        self.assertEqual(params['viewport'], {'width': 390, 'height': 844})
+        self.assertEqual((params['device_scale_factor'], params['touch'], params['phone_calibration_ms']), (3, True, 75.0))
+        self.assertEqual(params['panel_counts'], [4])
+        self.assertEqual(sb.phone_kind(4), 'library-4-panels')
+        low, high = sb.PHONE_CPU_TOLERANCE
+        self.assertTrue(low < 1 < high)
+
+    def test_the_cpu_is_slowed_to_a_fixed_reference_time_not_by_a_fixed_factor(self):
+        # Four times the gate machine's ~19 ms: Lighthouse's mid-tier phone, in calibration units.
+        self.assertEqual(sb.PHONE_CALIBRATION_MS, 75.0)
+        self.assertEqual(sb.throttling_rate(18.75), 4.0)
+        self.assertEqual(sb.throttling_rate(7.5), 10.0)   # a faster machine is slowed more
+        self.assertEqual(sb.throttling_rate(75.0), 1.0)
+        with self.assertRaises(sb.Unprepared):
+            sb.throttling_rate(80.0)                       # a machine slower than the phone cannot emulate it
+        with self.assertRaises(ValueError):
+            sb.throttling_rate(0)
+
+    def test_a_phone_budget_records_its_profile_and_holds_like_the_desktop_one(self):
+        report = phone_report(counts=(4, 3))
+        budget = sb.budget_from_report(report)
+        self.assertEqual(budget['parameters']['profile'], 'phone')
+        self.assertEqual(budget['parameters']['panel_counts'], [4, 3])
+        self.assertEqual(budget['parameters']['network'], sb.network_conditions())
+        self.assertEqual(sorted(budget['kinds']), ['library-3-panels', 'library-4-panels'])
+        self.assertEqual(budget['recorded_with']['host_calibration_ms']['library-4-panels'], 5.0)
+        self.assertEqual(budget['recorded_with']['cpu_throttling_rate']['library-4-panels'], 4.0)
+        self.assertIn('--profile phone', budget['about'])
+        self.assertIn('on the emulated phone', budget['about'])
+        self.assertEqual(budget['kinds']['library-4-panels']['time_units']['first_frame_ms'], 1100.0)
+        self.assertEqual(sb.over_budget(report, budget), [])
+        self.assertEqual(len(sb.over_budget(phone_report(counts=(4, 3), shuffle=20000.0), budget)), 2)
+        self.assertEqual(json.dumps(budget, sort_keys=True), json.dumps(sb.budget_from_report(report), sort_keys=True))
+
+    def test_a_phone_budget_must_name_every_panel_count(self):
+        budget = sb.budget_from_report(phone_report())
+        budget['parameters']['panel_counts'] = [4, 12]
+        with self.assertRaises(ValueError):
+            sb.check_budget(budget)
+
+    def test_the_phone_table_names_the_emulation(self):
+        text = sb.format_table(phone_report())
+        self.assertIn('emulated phone (390x844 @3x, touch, CPU slowed to a 75 ms reference, slow 4G)', text)
+        self.assertIn('library-4-panels', text)
+        header, row = text.splitlines()[1:]
+        self.assertEqual(header.index('calib') + len('calib'), row.index('ms', len('library-4-panels')) + len('ms'))
+
+    def test_the_phone_profile_refuses_bad_settings_before_measuring(self):
+        with self.assertRaises(ValueError):
+            sb.run_benchmark(profile='tablet')
+        with self.assertRaises(ValueError):
+            sb.run_benchmark(profile='phone', panel_counts=())
+        with self.assertRaises(ValueError):
+            sb.run_benchmark(profile='phone', panel_counts=(4, 4))
+        self.assertEqual(sb.build_parser().parse_args(['--profile', 'phone', '--check-budget']).check_budget, '')
+
+    def test_the_phone_budget_file_loads_and_measures_the_public_library_at_four_panels(self):
+        budget = sb.load_budget(sb.PHONE_BUDGET_FILE)
+        params = budget['parameters']
+        self.assertEqual(params['profile'], 'phone')
+        self.assertEqual(params['panel_counts'], list(sb.PHONE_PANEL_COUNTS))
+        self.assertEqual(sorted(budget['kinds']), sorted(sb.phone_kind(count) for count in sb.PHONE_PANEL_COUNTS))
+        self.assertEqual({key: params[key] for key in ('viewport', 'device_scale_factor', 'touch', 'phone_calibration_ms',
+                                                       'network')},
+                         {key: value for key, value in sb.phone_parameters().items() if key != 'panel_counts'})
+        self.assertGreaterEqual(params['library_size'], 5000)
+        self.assertGreaterEqual(params['evolve_seconds'], 600)
+        desktop = sb.load_budget()
+        # The phone is held to its own budget, beside the desktop one and in the same units.
+        self.assertEqual(budget['margins'], desktop['margins'])
+        self.assertEqual(budget['schema'], desktop['schema'])
+
+
 class StudioBudgetTests(unittest.TestCase):
     """The real Studio on 5,000 public clips and a 500-clip folder, held to the recorded budget."""
 
@@ -188,6 +287,41 @@ class StudioBudgetTests(unittest.TestCase):
                          self.report['fixture']['library_manifest_sha256'])
         self.assertEqual(sb.build_folder(bases, self.budget['parameters']['folder_size'],
                                          TEST_ROOT / 'folder-repeat'), self.report['fixture']['folder_sha256'])
+
+
+
+class PhoneBudgetTests(unittest.TestCase):
+    """The real Studio on 5,000 public clips on the emulated phone, held to the recorded phone budget."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.budget = sb.load_budget(sb.PHONE_BUDGET_FILE)
+        cls.report, cls.problems = sb.check_budget(cls.budget)
+
+    def test_the_phone_is_within_budget(self):
+        self.assertEqual(self.problems, [], json.dumps(self.report['kinds'], indent=1, sort_keys=True))
+
+    def test_the_run_did_what_it_measures_on_the_emulated_phone(self):
+        params = self.budget['parameters']
+        self.assertEqual(self.report['parameters']['profile'], 'phone')
+        self.assertEqual(sorted(self.report['kinds']), sorted(sb.phone_kind(count) for count in params['panel_counts']))
+        low, high = (sb.PHONE_CALIBRATION_MS * bound for bound in sb.PHONE_CPU_TOLERANCE)
+        for count in params['panel_counts']:
+            kind = self.report['kinds'][sb.phone_kind(count)]
+            self.assertEqual(kind['clips'], params['library_size'])
+            self.assertEqual(kind['panels'], count)
+            self.assertEqual(kind['page_errors'], [])
+            self.assertIsNone(kind['evolve']['error'])
+            self.assertEqual(kind['evolve']['failures'], 0)
+            self.assertGreaterEqual(kind['evolve']['composition_seconds'], params['evolve_seconds'])
+            self.assertGreater(kind['evolve']['clips_changed'], 0)
+            # The CPU was slowed until the reference workload took the emulated phone's time.
+            self.assertTrue(low <= kind['calibration_ms'] <= high, kind['calibration_ms'])
+            self.assertGreater(kind['cpu_throttling_rate'], 1)
+            self.assertGreater(kind['calibration_ms'], kind['host_calibration_ms'])
+            # The network was slowed: the page, the manifest and a clip are three round trips of 562.5 ms.
+            self.assertGreater(kind['first_frame_ms'], 3 * sb.network_conditions()['latency'])
+            self.assertTrue(all(kind['units'][key] > 0 for key in sb.REPORTED_TIMES))
 
 
 if __name__ == '__main__':

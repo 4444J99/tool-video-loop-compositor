@@ -344,8 +344,8 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Speed on a large library: start-up and clip switching held to a budget
 
-- **Asked in:** [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180), [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243)
-- **Ask:** Measure start-up and clip switching on a large library for every play mode and in the browser Studio, and fail when either goes over its budget.
+- **Asked in:** [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180), [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243), [#290](https://github.com/4444J99/tool-video-loop-compositor/issues/290)
+- **Ask:** Measure start-up and clip switching on a large library for every play mode and in the browser Studio, on a desktop and on an emulated phone, and fail when either goes over its budget.
 - **Status:** Proven by tests
 - **Guide:** [docs/architecture/PLAY_PERFORMANCE.md](architecture/PLAY_PERFORMANCE.md)
 - **Proof:**
@@ -356,9 +356,12 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `tools/media/test_studio_benchmark.py::StudioBudgetTests`
   - `tools/media/test_studio_benchmark.py::BudgetArithmeticTests`
   - `tools/media/test_studio_benchmark.py::FixtureTests`
+  - `tools/media/test_studio_benchmark.py::PhoneBudgetTests`
+  - `tools/media/test_studio_benchmark.py::PhoneProfileTests`
 - **Run it:**
   - `python3 -m tools.media.play_benchmark --check-budget`
   - `python3 -m tools.media.studio_benchmark --check-budget`
+  - `python3 -m tools.media.studio_benchmark --profile phone --check-budget`
 
 <a id="clocking"></a>
 

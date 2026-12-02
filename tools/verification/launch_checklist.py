@@ -382,9 +382,9 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="play-speed",
             title="Speed on a large library: start-up and clip switching held to a budget",
-            sources=("#180", "#243"),
+            sources=("#180", "#243", "#290"),
             asked="Measure start-up and clip switching on a large library for every play mode and in the browser "
-                  "Studio, and fail when either goes over its budget.",
+                  "Studio, on a desktop and on an emulated phone, and fail when either goes over its budget.",
             status="proven",
             proofs=(
                 "tools/media/test_play_benchmark.py::PlayBudgetTests",
@@ -394,10 +394,13 @@ GROUPS: tuple[Group, ...] = (
                 "tools/media/test_studio_benchmark.py::StudioBudgetTests",
                 "tools/media/test_studio_benchmark.py::BudgetArithmeticTests",
                 "tools/media/test_studio_benchmark.py::FixtureTests",
+                "tools/media/test_studio_benchmark.py::PhoneBudgetTests",
+                "tools/media/test_studio_benchmark.py::PhoneProfileTests",
             ),
             guides=("docs/architecture/PLAY_PERFORMANCE.md",),
             commands=("python3 -m tools.media.play_benchmark --check-budget",
-                      "python3 -m tools.media.studio_benchmark --check-budget"),
+                      "python3 -m tools.media.studio_benchmark --check-budget",
+                      "python3 -m tools.media.studio_benchmark --profile phone --check-budget"),
         ),
         Ask(
             key="clocking",

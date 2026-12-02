@@ -20,13 +20,13 @@ import hashlib
 import io
 import json
 import struct
-import subprocess
 import tempfile
 import unittest
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from simvltanea import subprocess_retry as retry
 from tools.media import studio_benchmark as sb
 from tools.paths import WORK_DIR
 
@@ -119,15 +119,19 @@ def report_with(first=800.0, change=240.0, shuffle=5000.0, heap=6.0, calibration
 # (``node.busy``) before the panel shows it. Fetching and decoding count only real frames, as in a browser.
 EVOLVE_HARNESS = r'''
 const vm = require('vm');
-const {pageScript, seconds, selectAt, fetchFrames, decodeFrames, noAccessor} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFrames: 0, pendingTicks: 0};
+const {pageScript, seconds, selectAt, fetchFrames, decodeFrames, noAccessor, fadeTicks = 0} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFrames: 0, pendingTicks: 0,
+  fadeLeft: 0, fadeTicksRun: 0, fadeFrames: 0};
 const node = {item: {name: 'first'}, busy: false};
 const clock = {simTime: 0, running: true, frameId: 7, requestFrame: () => 7, cancelFrame: () => {}};
+const runtime = {clock, fade: null, nodes: new Map([[1, node]]), report() {}, error: null, running: true};
 clock.boundTick = () => {
   clock.simTime += 0.1;
   if (world.phase === 'idle' && world.selectedAt === null && clock.simTime >= selectAt) {
     world.phase = 'fetch'; world.left = fetchFrames; world.selectedAt = clock.simTime;
   } else if (world.phase === 'fetch') world.pendingTicks += 1;
+  // After the clip goes live, its crossfade runs for fadeTicks steps of the Studio's own clock.
+  if (world.fadeLeft > 0) { world.fadeTicksRun += 1; if (--world.fadeLeft === 0) runtime.fade = null; }
   clock.frameId = clock.requestFrame(clock.boundTick);
 };
 const onFrame = () => {
@@ -136,7 +140,9 @@ const onFrame = () => {
     if (--world.left <= 0) { world.phase = 'decode'; world.left = decodeFrames; node.busy = true; }
   } else if (world.phase === 'decode' && --world.left <= 0) {
     world.phase = 'idle'; node.busy = false; node.item = {name: 'second'}; world.liveAt = clock.simTime;
+    if (fadeTicks) { world.fadeLeft = fadeTicks; runtime.fade = {}; }
   }
+  if (world.fadeLeft > 0 && world.phase === 'idle' && world.liveAt !== null) world.fadeFrames += 1;
 };
 let stopped = false;
 const queued = [];
@@ -153,7 +159,7 @@ const sandbox = {
     queued.push(fn);
     return queued.length;
   },
-  compositionRuntime: {clock, fade: false, nodes: new Map([[1, node]]), report() {}, error: null, running: true},
+  compositionRuntime: runtime,
   SimvltaneaStudio: {selectionPending: () => world.phase === 'fetch', snapshot: () => ({selection: [], panels: 1})},
 };
 if (noAccessor) delete sandbox.SimvltaneaStudio.selectionPending;
@@ -163,18 +169,19 @@ vm.runInContext(pageScript, sandbox);
 sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
   stopped = true;
   process.stdout.write(JSON.stringify({result, selectedAt: world.selectedAt, liveAt: world.liveAt,
-    pendingFrames: world.pendingFrames, pendingTicks: world.pendingTicks}));
+    pendingFrames: world.pendingFrames, pendingTicks: world.pendingTicks, fadeTicksRun: world.fadeTicksRun,
+    fadeFrames: world.fadeFrames}));
   process.exit(0);
 }, error => { stopped = true; process.stdout.write(JSON.stringify({rejected: String(error && error.message || error)})); process.exit(0); });
 '''
 
 
 def evolve_in_node(page_script: str, *, seconds=60.0, select_at=5.0, fetch_frames=40, decode_frames=5,
-                   no_accessor=False) -> dict:
-    payload = {'pageScript': page_script, 'seconds': seconds, 'selectAt': select_at,
-               'fetchFrames': fetch_frames, 'decodeFrames': decode_frames, 'noAccessor': no_accessor}
-    completed = subprocess.run(['node', '-e', EVOLVE_HARNESS], input=json.dumps(payload), capture_output=True,
-                               text=True, timeout=120, check=False)
+                   no_accessor=False, fade_ticks=0) -> dict:
+    payload = {'pageScript': page_script, 'seconds': seconds, 'selectAt': select_at, 'fetchFrames': fetch_frames,
+               'decodeFrames': decode_frames, 'noAccessor': no_accessor, 'fadeTicks': fade_ticks}
+    completed = retry.run(['node', '-e', EVOLVE_HARNESS], input=json.dumps(payload), capture_output=True,
+                          text=True, timeout=120, check=False)
     if completed.returncode:
         raise AssertionError(f'node failed: {completed.stderr}')
     return json.loads(completed.stdout)
@@ -214,6 +221,14 @@ class EvolvePacingTests(unittest.TestCase):
         out = evolve_in_node(before, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 0, out)
         self.assertIsNone(out['liveAt'])
+
+    def test_a_crossfade_with_nothing_left_to_load_runs_on_the_studio_clock(self):
+        # A 30 s crossfade (300 steps) after the clip is live waits about one real frame per 16 steps, so a
+        # ten-minute evolve full of crossfades stays well under real time (StudioBudgetTests' wall bound).
+        out = evolve_in_node(sb.PAGE_SCRIPT, fade_ticks=300)
+        self.assertEqual(out['result']['changes'], 1, out)
+        self.assertEqual(out['fadeTicksRun'], 300, out)
+        self.assertLessEqual(out['fadeFrames'], 300 // 16 + 2, out)
 
     def test_a_studio_without_the_accessor_fails_instead_of_pacing_like_issue_303(self):
         out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)

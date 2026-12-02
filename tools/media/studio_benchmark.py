@@ -373,8 +373,15 @@ PAGE_SCRIPT = r'''
     requestAnimationFrame(watchFirst);
   })();
   // Evolve for `seconds` of composition time on the Studio's own clock, without waiting in real time.
+  const FADE_TICKS = 16;
   bench.evolve = async (seconds, limitMs) => {
     const r = runtime(), clock = r.clock;
+    // A replacement counts as in flight from its selection, while its clip is still fetching and no node is busy.
+    // Without it the loop would silently run the clock out while a clip fetches (issue 303), so its absence fails.
+    // Checked before anything on the page is hooked, so a refusal leaves playback untouched.
+    const selectionPending = window.SimvltaneaStudio?.selectionPending;
+    if (typeof selectionPending !== 'function')
+      throw new Error('the Studio does not expose selectionPending(); evolve cannot pace a fetching replacement');
     const requestFrame = clock.requestFrame, cancelFrame = clock.cancelFrame;
     let pending = null, stamp = performance.now();
     // A failed replacement is handled by the runtime (Session.report: a toast, never r.error or a page error),
@@ -390,24 +397,22 @@ PAGE_SCRIPT = r'''
     const channel = new MessageChannel();
     const yieldNow = () => new Promise(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0); });
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
-    // A replacement counts as in flight from its selection, while its clip is still fetching and no node is busy.
-    // Without it the loop would silently run the clock out while a clip fetches (issue 303), so its absence fails.
-    const selectionPending = window.SimvltaneaStudio?.selectionPending;
-    if (typeof selectionPending !== 'function')
-      throw new Error('the Studio does not expose selectionPending(); evolve cannot pace a fetching replacement');
     const start = clock.simTime, began = performance.now();
-    let changes = 0, accelerated = 0, real = 0, previous = bench.names();
+    let changes = 0, accelerated = 0, real = 0, fadeTicks = 0, previous = bench.names();
     try {
       while (clock.simTime - start < seconds) {
         if (performance.now() - began > limitMs)
           throw new Error(`evolving stopped at ${(clock.simTime - start).toFixed(1)} s`);
-        const busy = selectionPending() || r.fade || [...r.nodes.values()].some(n => n.busy);
-        // Once a change starts, give every simulated tick a real animation frame. Fetching and decoding advance
-        // in wall time, not composition time: sparsely yielding here can run the remaining composition clock out
-        // before a throttled request gets even one decoded frame. The seam and crossfade still advance at 0.1 s
-        // a frame; only idle time is accelerated.
-        if (busy || !pending) { await nextFrame(); real += 1; }
-        else if (!busy) accelerated += 1;
+        // While a clip is fetching or decoding (selected, or a node busy), every simulated tick waits for a real
+        // animation frame: fetching and decoding advance in wall time, and sparser yielding can run the composition
+        // clock out before a throttled request delivers one decoded frame (issue 303). A crossfade with nothing
+        // left to load is counted on the Studio's own clock, so it waits one real frame per FADE_TICKS steps;
+        // idle time waits only for the page's other tasks.
+        const loading = selectionPending() || [...r.nodes.values()].some(n => n.busy);
+        const busy = loading || !!r.fade;
+        if (busy && !loading) fadeTicks += 1;
+        if (loading || (busy ? fadeTicks % FADE_TICKS === 0 : !pending)) { await nextFrame(); real += 1; }
+        else accelerated += 1;
         stamp += 100;
         if (pending) { const tick = pending; pending = null; tick(stamp); }
         await yieldNow();

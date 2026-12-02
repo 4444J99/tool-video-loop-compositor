@@ -474,7 +474,8 @@ class CompositionBrowserTests(unittest.TestCase):
         expected = self.panel_fingerprints(page, self.fingerprints(videos))
         self.open_dialog(page)
         link = page.input_value('#cmp-link')
-        fresh = self.open('?' + urlsplit(link).query)
+        # Clocked, one ratio per panel: the panels left keep their own clocks, not their new places' (#267).
+        fresh = self.open('?' + urlsplit(link).query + '&clock=sync&ratios=1,2,3,4')
         # Three of the four, and a fifth video named like the missing one: the missing panel is left out.
         missing = next(path for path in videos if self.fingerprints([path])[Path(path).name] == expected[1])
         kept = [path for path in videos if path != missing]
@@ -492,6 +493,10 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(opened['ownComposition'], {'pending': False, 'clips': 4, 'found': 3, 'missing': 1, 'read': 4})
         self.assertNotIn(by_name[impostor.name], self.panel_fingerprints(fresh, by_name))
         self.assertIn('1 of 4 clips are missing from the videos you added', self.snapshot(fresh)['toast'])
+        clocking = self.snapshot(fresh)['clocking']
+        self.assertEqual(clocking['record']['ratios'], ['1', '3', '4'])
+        self.assertEqual([clock['rate'] for clock in clocking['clocks']], ['1', '3', '4'])
+        self.assertEqual(parse_qs(urlsplit(fresh.url).query)['ratios'], ['1,3,4'])
 
 
 if __name__ == '__main__':

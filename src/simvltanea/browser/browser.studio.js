@@ -2569,8 +2569,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       // Only slots whose own handoff was deferred and which still hold that very
       // entry: a sibling that failed to decode or play is not transient and is
       // left alone, and a slot replaced since has nothing left to repair.
-      const stale = [...owned].filter(([slot, item]) => selection?.retained?.get(slot) === item &&
-        item.clip && (item.asset ? item.asset.id : item.clip.id) !== assetFor(item).id);
+      const stale = [...owned].filter(([slot, item]) => selection?.retained?.get(slot) === item && playsOtherAsset(item));
       if (!stale.length) return;
       // Paused, held or hidden pages cannot present fresh frames: wait, without
       // spending an attempt, until the studio is running again.
@@ -3161,6 +3160,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const variant = item.clip.variants ? item.clip.variants.boomerang : localBoomerangAsset(item.clip);
     return variant && !library.failedAssets.has(variant.id) ? variant : item.clip;
   };
+  /* Whether a resident plays something other than the asset its loop direction asks for. A forward clip of your
+   * own is held with no asset (#266): it plays its clip itself, which a boomerang direction has replaced. */
+  const playsOtherAsset = item => Boolean(item.clip) && (item.asset ? item.asset.id : item.clip.id) !== assetFor(item).id;
+  // A boomerang of your own clip is built only when a panel needs it; the clip itself is prepared like any other.
+  const builtOnDemand = (item, asset) => Boolean(asset.local) && asset !== item.clip;
 
   function useLibrary(clips) {
     library.active = true;
@@ -3272,8 +3276,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return running.promise;
     }
     const controller = new AbortController(), asset = assetFor(item);
-    // A boomerang of your own clip is built only when a panel needs it, never for a spare.
-    if (priority !== 'panel' && asset.local && asset !== item.clip) return Promise.resolve(false);
+    // A boomerang of your own clip is built only when a panel needs it, never for a spare (#266).
+    if (priority !== 'panel' && builtOnDemand(item, asset)) return Promise.resolve(false);
     const job = {controller, promise: null};
     job.promise = fetchQueue.run(item.name, async () => {
       try { return await fetchAsset(item, asset, controller); }
@@ -3780,14 +3784,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   async function findOwnClips(record, clips, sources, digests, token) {
     const wanted = new Set(record.own_clips), at = new Map(), hashed = new Map();
     const claim = (index, sha256) => { if (wanted.has(sha256) && !at.has(sha256)) at.set(sha256, index); };
-    // Remembered digests are lookup hints only: a different folder may contain
-    // different bytes with identical path, size and mtime metadata.
-    for (let index = 0; index < clips.length && at.size < wanted.size; index++) {
-      const clip = clips[index], source = sources.get(clip.id);
+    /* A remembered fingerprint is a hint, never a match (#267): a clip's id is its path, size and modification
+     * time, which another folder's different video can share. The clips whose remembered fingerprint is wanted
+     * are read first, so the composition's own clips are usually all that is read; each is admitted only by the
+     * fingerprint of the bytes read now. Then every other clip is read until all are found. */
+    const hinted = clips.map((clip, index) => index).filter(index => wanted.has(digests.get(clips[index].id)));
+    const hintedSet = new Set(hinted);
+    const order = [...hinted, ...clips.map((clip, index) => index).filter(index => !hintedSet.has(index))];
+    for (let step = 0; step < order.length && at.size < wanted.size; step++) {
+      const index = order[step], clip = clips[index], source = sources.get(clip.id);
       if (!source || !source.file) continue;
       if (token !== localOpening) return null;
-      localProgress = {phase: 'finding', done: index, total: clips.length};
-      localStatus(`Looking for this composition’s clips: ${index + 1} of ${clips.length}.`);
+      localProgress = {phase: 'finding', done: step, total: clips.length};
+      localStatus(`Looking for this composition’s clips: ${step + 1} of ${clips.length}.`);
       let sha256;
       try { sha256 = hex(await crypto.subtle.digest('SHA-256', await source.file.arrayBuffer())); } catch (error) { continue; }
       hashed.set(clip.id, sha256);

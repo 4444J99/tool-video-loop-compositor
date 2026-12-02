@@ -75,6 +75,15 @@ class CompositionCheckTests(unittest.TestCase):
         self.assertEqual(completed.stdout.splitlines(), [f'ok {bom}'])
         self.assertEqual(completed.stderr.splitlines(), [f'{large}: {reader.REFUSAL_PREFIX}the file is too large.'])
 
+    def test_an_enormous_numeric_key_is_a_normal_refusal_and_the_next_file_is_checked(self):
+        bad = self.write('huge-key.json', json.dumps({'format': 'simvltanea.composition/1', 'seed': 1,
+            'filter_settings': {'9' * 5000: 1}}))
+        good = self.write('good.json', '{"format":"simvltanea.composition/1","seed":1}')
+        completed = run('check', bad, good)
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(completed.stdout.splitlines(), [f'ok {good}'])
+        self.assertIn('unknown filter setting', completed.stderr)
+
     def test_json_prints_the_normalised_record_one_line_per_file(self):
         sparse = str(FIXTURES / 'studio-186-sparse.simvltanea.json')
         full = str(FIXTURES / 'studio-186-full.simvltanea.json')
@@ -123,6 +132,15 @@ class CompositionCheckTests(unittest.TestCase):
                               cwd=ROOT, env=env, capture_output=True, timeout=120)
         self.assertEqual(completed.returncode, 1)
         self.assertIn(b'unknown field "' + b'k' * 38 + b'\\ud83d.', completed.stderr)
+
+    def test_json_stays_json_on_an_ascii_console(self):
+        named = self.write('named.json', json.dumps({'format': 'simvltanea.composition/1', 'seed': 3,
+                                                     'name': 'café \U0001f600'}, ensure_ascii=False))
+        env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'), PYTHONIOENCODING='ascii')
+        completed = retry.run([sys.executable, '-m', 'independent_loop_compositor', 'composition',
+                               'check', '--json', named], cwd=ROOT, env=env, capture_output=True, timeout=120)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)['name'], 'café \U0001f600')
 
 
 if __name__ == '__main__':

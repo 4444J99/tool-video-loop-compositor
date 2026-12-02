@@ -12,6 +12,7 @@ is 0 when every file opens, 1 when any is refused and 2 for a usage error.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -45,17 +46,25 @@ def check_file(path: Path) -> dict:
     """The normalised record of one file, or :class:`CompositionFileError` with the Studio's message."""
     from simvltanea.authoring import CompositionFileError, read_composition_bytes
     try:
-        data = path.read_bytes()
+        from simvltanea.authoring.composition_file import COMPOSITION_FILE_MAX_UNITS
+        with path.open('rb') as source:
+            data = source.read(COMPOSITION_FILE_MAX_UNITS + 1)
     except OSError:
         raise CompositionFileError("it is not text") from None
     return read_composition_bytes(data)
 
 
-def _print(text: str, stream) -> None:
+def _print(text: str, stream, *, json_output: bool = False) -> None:
     """One line, with any character the stream cannot encode (a lone surrogate, or non-ASCII on a legacy
     Windows console) written as a backslash escape instead of failing."""
     encoding = getattr(stream, "encoding", None) or "utf-8"
-    print(text.encode(encoding, "backslashreplace").decode(encoding), file=stream, flush=True)
+    errors = "backslashreplace"
+    if json_output:
+        # Re-serializing with ensure_ascii is the only portable way to keep a
+        # JSON line valid on an ASCII/legacy console (including surrogate pairs).
+        text = json.dumps(json.loads(text), ensure_ascii=True, separators=(',', ':'))
+        errors = "strict"
+    print(text.encode(encoding, errors).decode(encoding), file=stream, flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
             refused += 1
             _print(f"{path}: {error}", sys.stderr)
             continue
-        _print(json_stringify(record) if args.json else f"ok {path}", sys.stdout)
+        _print(json_stringify(record) if args.json else f"ok {path}", sys.stdout, json_output=args.json)
     return 1 if refused else 0
 
 

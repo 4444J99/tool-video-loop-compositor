@@ -329,7 +329,9 @@ PAGE_SCRIPT = r'''
 (() => {
   try { localStorage.setItem('simvltanea.welcome', 'seen'); localStorage.setItem('simvltanea.safety-notice', 'seen'); }
   catch (error) { /* private mode */ }
-  const bench = window.StudioBenchmark = {key: null, chosen: null, first: null};
+  const initialMix = new URLSearchParams(location.search).get('mix');
+  const requested = initialMix ? initialMix.slice(1).split('.').length : null;
+  const bench = window.StudioBenchmark = {key: null, chosen: null, first: null, requested};
   addEventListener('keydown', event => { bench.key = {key: event.key, at: performance.now()}; }, true);
   addEventListener('change', event => {
     if (event.target && event.target.id === 'lib-folder-input') bench.chosen = performance.now();
@@ -367,7 +369,7 @@ PAGE_SCRIPT = r'''
   // composition the Studio may start early while slower clips load.
   (function watchFirst() {
     const studio = window.SimvltaneaStudio && SimvltaneaStudio.snapshot ? SimvltaneaStudio.snapshot() : null;
-    if (studio && studio.selection.length && studio.panels === studio.selection.length &&
+    if (studio && studio.selection.length && (!bench.requested || studio.panels === bench.requested) &&
         bench.showing(studio.selection)) { bench.first = performance.now(); return; }
     requestAnimationFrame(watchFirst);
   })();
@@ -409,6 +411,12 @@ PAGE_SCRIPT = r'''
         const names = bench.names();
         for (let i = 0; i < Math.min(names.length, previous.length); i++) if (names[i] !== previous[i]) changes += 1;
         previous = names;
+      }
+      // A replacement begun inside the measured interval belongs to it.  Keep
+      // the reporter installed until every decoder/fade it started settles.
+      while (r.fade || [...r.nodes.values()].some(n => n.busy)) {
+        if (performance.now() - began > limitMs) throw new Error('evolution replacement did not settle');
+        await nextFrame();
       }
     } finally {
       r.report = report;

@@ -934,6 +934,7 @@
           }
           if (fading) {
             g.save(); g.rect(box.x, box.y, box.w, box.h); g.clip();
+            g.globalAlpha = 1 - fadeAlpha(step, fade.length);
             g.drawImage(fade.still, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
             g.restore(); g.beginPath();
             g.globalAlpha = fadeAlpha(step, fade.length);

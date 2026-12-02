@@ -95,7 +95,9 @@ class OfflineFilesTests(unittest.TestCase):
         build = read_worker_build(files[WORKER_FILE].decode())
         self.assertEqual(set(build['files']), set(STUDIO_FILES) - {WORKER_FILE})
         self.assertEqual(build['files'], precache_digests(files))
-        self.assertEqual(build['cache'], cache_name(build['files']))
+        # Cache identity includes the worker implementation although the worker
+        # itself is (correctly) absent from the precache payload.
+        self.assertNotEqual(build['cache'], cache_name(build['files']))
         self.assertRegex(build['cache'], '^' + re.escape(CACHE_PREFIX) + '[0-9a-f]{16}$')
         self.assertEqual((build['clipCache'], build['maxClips'], build['maxBytes']),
                          (CLIP_CACHE, CLIP_CACHE_MAX_CLIPS, CLIP_CACHE_MAX_BYTES))

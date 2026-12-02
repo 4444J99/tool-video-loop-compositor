@@ -2383,7 +2383,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         // Even if export compilation fails, describe the actual mixed field.
         if (pendingRollVersion) { rollVersion = pendingRollVersion; pendingRollVersion = null; }
         selection = residentSelection(requested, settledCohort.cohort.map(({item}) => item), sourcePool);
-        writeUrl(formatMix(selection.family, selection.loops));
+        writeUrl(formatSelectionMix(selection.family, selection.loops));
         renderControls();
       }
       pendingSelection = false;
@@ -2482,7 +2482,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (pendingRollVersion) { rollVersion = pendingRollVersion; pendingRollVersion = null; }
       promoteAudioPlan(); refreshVoiceClock();
       if (!provisional && (shareMix !== undefined || changed || reordered))
-        writeUrl(shareMix || changed || reordered ? formatMix(selection.family, selection.loops) : null);
+        writeUrl(shareMix || changed || reordered ? formatSelectionMix(selection.family, selection.loops) : null);
       session.mix = new URLSearchParams(root.location.search).get('mix');
       published = true;
       keepPlayedOffline(actualItems);
@@ -2570,7 +2570,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       // entry: a sibling that failed to decode or play is not transient and is
       // left alone, and a slot replaced since has nothing left to repair.
       const stale = [...owned].filter(([slot, item]) => selection?.retained?.get(slot) === item &&
-        item.clip && item.asset && item.asset.id !== assetFor(item).id);
+        item.clip && (item.asset ? item.asset.id : item.clip.id) !== assetFor(item).id);
       if (!stale.length) return;
       // Paused, held or hidden pages cannot present fresh frames: wait, without
       // spending an attempt, until the studio is running again.
@@ -3167,6 +3167,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     library.items = clips.map((clip, index) => ({name: clip.id, index, clip, file: null, sha256: null}));
     recordMode = 'library';
   }
+  const formatSelectionMix = (family, loops) => formatMix(family, loops.map(index =>
+    usingLibrary() && library.items[index]?.clip.sourceIndex !== undefined ? library.items[index].clip.sourceIndex : index));
 
   // Clips the page must keep: on screen, in the playing plan, or prefetched for the next shuffle.
   function keptIds() {
@@ -3270,7 +3272,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     const controller = new AbortController(), asset = assetFor(item);
     // A boomerang of your own clip is built only when a panel needs it, never for a spare.
-    if (priority !== 'panel' && asset.local) return Promise.resolve(false);
+    if (priority !== 'panel' && asset.local && asset !== item.clip) return Promise.resolve(false);
     const job = {controller, promise: null};
     job.promise = fetchQueue.run(item.name, async () => {
       try { return await fetchAsset(item, asset, controller); }
@@ -3318,7 +3320,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const cache = await caches.open(OFFLINE_CLIP_CACHE);
     const kept = new Set((await cache.keys()).map(request => request.url));
     const url = asset => new URL(`library/${asset.file}`, document.baseURI).href;
-    const saved = clips.filter(clip => kept.has(url(clip)) ||
+    const saved = clips.map((clip, sourceIndex) => ({...clip, sourceIndex})).filter(clip => kept.has(url(clip)) ||
       (clip.variants && clip.variants.boomerang && kept.has(url(clip.variants.boomerang))));
     return saved.length ? saved : null;
   }
@@ -3582,6 +3584,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (total <= Boomerang.CACHE_BYTES) break;
       if (onScreen.has(id)) continue;
       local.boomerangs.delete(id); total -= built.size;
+      // The item/cache also held the same Blob after readLocalBoomerang.
+      const item = library.items.find(entry => entry.clip && entry.clip.id === id);
+      if (item && item.asset && item.asset.id === `boomerang-${id}`) {
+        library.cache.delete(item.name);
+        Object.assign(item, {file: null, sha256: null, asset: null});
+      }
     }
     return total <= Boomerang.CACHE_BYTES;
   }
@@ -3771,10 +3779,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   async function findOwnClips(record, clips, sources, digests, token) {
     const wanted = new Set(record.own_clips), at = new Map(), hashed = new Map();
     const claim = (index, sha256) => { if (wanted.has(sha256) && !at.has(sha256)) at.set(sha256, index); };
-    clips.forEach((clip, index) => { if (digests.has(clip.id)) claim(index, digests.get(clip.id)); });
+    // Remembered digests are lookup hints only: a different folder may contain
+    // different bytes with identical path, size and mtime metadata.
     for (let index = 0; index < clips.length && at.size < wanted.size; index++) {
       const clip = clips[index], source = sources.get(clip.id);
-      if (digests.has(clip.id) || !source || !source.file) continue;
+      if (!source || !source.file) continue;
       if (token !== localOpening) return null;
       localProgress = {phase: 'finding', done: index, total: clips.length};
       localStatus(`Looking for this composition’s clips: ${index + 1} of ${clips.length}.`);
@@ -3805,7 +3814,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // Muted panels follow their clips when panels are left out.
     const muted = new Set(record.muted_panels.map(panel => panel - 1));
     const slots = kept.slice(0, chosen.loops.length).map(({slot}, at) => (muted.has(slot) ? at : null)).filter(at => at !== null);
-    return {selection: chosen, muted: slots};
+    let keptClocking = record.clocking;
+    if (record.clocking && kept.length !== found.length) {
+      const original = clockingApi().resolveClocks(record.clocking, found.length, record.seed);
+      const clocks = kept.slice(0, chosen.loops.length).map(({slot}) => original[slot]);
+      keptClocking = {...record.clocking, ratios: clocks.map(value => value.ratio),
+        phases: clocks.map(value => value.phase), drift: clocks.map(value => value.drift)};
+    }
+    return {selection: chosen, muted: slots, clocking: keptClocking};
   }
 
   function useLocalLibrary(manifest, clips, sources, choice, counts, opening = null) {
@@ -3819,6 +3835,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
     // Any choice of a folder settles a composition that was waiting for one.
     pendingOwn = null; renderOwnWait();
+    // rollFor must see the chosen library: library rolls consume randomness
+    // differently from the built-in composition roll.
+    useLibrary(clips);
     const opened = opening ? ownSelection(opening) : null;
     /* Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
      * An opened composition of them keeps the loop direction it was saved with. */
@@ -3830,13 +3849,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         history.replaceState(null, '', `${root.location.pathname}?${params}`);
       }
     }
-    useLibrary(clips);
     manualPopulation = false;
     if (opened) {
       // The opened composition: its seed, roll version, family and clips, as hand edits.
       selection = opened.selection;
       pendingRollVersion = opening.record.roll;
       manualPopulation = true;
+      clocking = opened.clocking;
       mutedPanels.clear();
       for (const slot of opened.muted) mutedPanels.add(slot);
       writeLevels();
@@ -5358,9 +5377,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     succession = createSuccession(seed);
     const sourceCounts = Object.fromEntries(Object.entries(layout.families).map(([name, family]) => [name, family.sourceCounts]));
     // A composition of own clips numbers its panels from 0: they are not loops of this pool.
-    const mix = pendingOwn ? null : parseMix(new URLSearchParams(search).get('mix'), sourceCounts, pool().length);
+    let mix = pendingOwn ? null : parseMix(new URLSearchParams(search).get('mix'), sourceCounts,
+      usingLibrary() && library.items.some(item => item.clip.sourceIndex !== undefined) ? 10000 : pool().length);
+    if (mix && usingLibrary() && library.items.some(item => item.clip.sourceIndex !== undefined)) {
+      const positions = new Map(library.items.map((item, index) => [item.clip.sourceIndex, index]));
+      mix = mix.loops.every(index => positions.has(index)) ? {...mix, loops: mix.loops.map(index => positions.get(index))} : null;
+    }
     if (selection && mix) selection = boundedSelection({...selection, ...mix});
-    writeUrl(mix ? formatMix(selection.family, selection.loops) : null);
+    writeUrl(mix ? formatSelectionMix(selection.family, selection.loops) : null);
     renderControls();
     renderPreview();
     sync();

@@ -5181,7 +5181,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // With no choice made here, calm mode follows the system setting as it changes.
   reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });
   renderSafety();
-  // DIAGNOSTIC ONLY: guard sampling disabled to test the WebKit stall hypothesis
+  guard?.start();
 
   // On a phone too narrow for every page control, the corner scrolls sideways; it starts at its end, with help in view.
   const showCornerEnd = () => { if (ui.corner.scrollWidth > ui.corner.clientWidth) ui.corner.scrollLeft = ui.corner.scrollWidth; };

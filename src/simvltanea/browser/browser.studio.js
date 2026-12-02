@@ -1050,7 +1050,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (has('filter_settings')) {
       const settings = input.filter_settings;
       if (!settings || typeof settings !== 'object' || Array.isArray(settings)) fail('the filter settings must be a record');
-      for (const key of Object.keys(settings)) if (!(key in EFFECT_PARAMS)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
+      // Own keys only: a name such as "toString" or "__proto__" is not a filter setting.
+      for (const key of Object.keys(settings)) if (!Object.prototype.hasOwnProperty.call(EFFECT_PARAMS, key)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
       for (const key of Object.keys(EFFECT_PARAMS)) {
         if (!(key in settings)) continue;
         const value = settings[key];
@@ -2890,8 +2891,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Library clips: fetched per roll, checked like the visitor's files, kept in a small LRU ----
 
-  const assetFor = item => loopMode === 'boomerang' && item.clip.variants &&
-    !library.failedAssets.has(item.clip.variants.boomerang.id) ? item.clip.variants.boomerang : item.clip;
+  /* The asset a library item plays: its boomerang variant in boomerang mode (a published one, or for
+   * your own clips one built on this device where WebCodecs exists), unless that variant failed. */
+  const assetFor = item => {
+    if (loopMode !== 'boomerang') return item.clip;
+    const variant = item.clip.variants ? item.clip.variants.boomerang : localBoomerangAsset(item.clip);
+    return variant && !library.failedAssets.has(variant.id) ? variant : item.clip;
+  };
 
   function useLibrary(clips) {
     library.active = true;
@@ -2935,7 +2941,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const fetchQueue = createFetchQueue(2);
   async function fetchAsset(item, asset, controller) {
     if (controller.signal.aborted) return false;
-    if (item.clip.local) return readLocal(item, controller);
+    if (item.clip.local) return readLocal(item, controller, asset);
     library.requested += 1;
     const requestUrl = new URL(`library/${asset.file}`, document.baseURI).href;
     const recordAbort = () => live.record('asset-request-aborted', null, {url: requestUrl});
@@ -3001,6 +3007,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return running.promise;
     }
     const controller = new AbortController(), asset = assetFor(item);
+    // A boomerang of your own clip is built only when a panel needs it, never for a spare.
+    if (priority !== 'panel' && asset.local) return Promise.resolve(false);
     const job = {controller, promise: null};
     job.promise = fetchQueue.run(item.name, async () => {
       try { return await fetchAsset(item, asset, controller); }
@@ -3193,8 +3201,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   /* A panel needs a local clip: it is read from its File, hashed once and checked like a dropped
-   * video. Two files with the same bytes are never both played: the second is left out. */
-  async function readLocal(item, controller) {
+   * video. Two files with the same bytes are never both played: the second is left out. With `asset`
+   * a local boomerang (see localBoomerangAsset), the panel gets that clip's boomerang variant. */
+  async function readLocal(item, controller, asset = item.clip) {
     const local = library.local, clip = item.clip, source = local && local.files.get(clip.id);
     if (!source) throw new Error('not in the chosen library');
     let known = local.checked.get(clip.id);
@@ -3218,9 +3227,112 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       local.checked.set(clip.id, known);
     }
     if (controller.signal.aborted || library.local !== local) return false;
+    if (asset !== clip) return readLocalBoomerang(item, controller, asset, local, source, known);
     Object.assign(item, {file: source.file.slice(0, source.file.size, known.type), type: known.type, suffix: known.suffix,
       size: clip.bytes, sha256: known.sha256, audioStream: known.audioStream, codec: known.codec, asset: null,
       ...known.facts, quantized: known.quantized});
+    remember(item);
+    return true;
+  }
+
+  // ---- Boomerang loops of your own clips, built on this device ----
+
+  /* browser.boomerang.js builds a clip's forward-and-back variant from its File with WebCodecs, only
+   * when a panel needs it, one clip at a time, with the progress on that panel. Built variants are kept
+   * for the visit (local.boomerangs), up to Boomerang.CACHE_BYTES; past that, the variants of clips not
+   * on screen are let go first and built again if a panel needs them. A clip over a cap, or a build
+   * that fails, is said in one line and the clip keeps playing forward (library.failedAssets). */
+  const Boomerang = root.SimvltaneaBoomerang;
+  // A declaration, so the controls can ask before this part of the controller has run.
+  function boomerangsAvailable() {
+    return Boolean(root.SimvltaneaBoomerang && root.SimvltaneaBoomerang.supported());
+  }
+  let boomerangQueue = Promise.resolve(), boomerangBuild = null;
+  function localBoomerangAsset(clip) {
+    const local = library.local;
+    if (!clip.local || !local || !boomerangsAvailable()) return null;
+    let asset = local.boomerangAssets.get(clip.id);
+    if (!asset) { asset = Object.freeze({id: `boomerang-${clip.id}`, local: true}); local.boomerangAssets.set(clip.id, asset); }
+    return asset;
+  }
+  // One build at a time: each waits for the one before it, whatever its outcome.
+  function oneBoomerangAtATime(task) {
+    const run = boomerangQueue.then(task, task);
+    boomerangQueue = run.catch(() => {});
+    return run;
+  }
+  // The build's progress on every panel that shows the clip (only one does, since nothing is duplicated).
+  function renderBoomerangProgress() {
+    for (const box of stage.querySelectorAll('.loop[data-loop-id]')) {
+      const slot = Number(String(box.dataset.loopId).replace('loop-', '')) - 1;
+      const item = selection && usingLibrary() ? pool()[selection.loops[slot]] : null;
+      const showing = boomerangBuild && item && item.clip && item.clip.id === boomerangBuild.id;
+      let badge = box.querySelector(':scope > .loop-build');
+      if (!showing) { if (badge) badge.remove(); continue; }
+      if (!badge) {
+        badge = document.createElement('span'); badge.className = 'loop-build'; badge.setAttribute('role', 'progressbar');
+        badge.setAttribute('aria-label', `Panel ${slot + 1}: building its boomerang loop`);
+        box.append(badge);
+      }
+      const percent = boomerangBuild.total ? Math.floor(100 * boomerangBuild.done / boomerangBuild.total) : 0;
+      badge.setAttribute('aria-valuenow', String(percent));
+      badge.textContent = `Boomerang ${percent}%`;
+    }
+  }
+  // Keep the visit's variants under the cap: the least recently used clips not on screen go first.
+  function trimBoomerangs(local) {
+    const onScreen = new Set(selectedItems().map(item => item.clip && item.clip.id));
+    let total = [...local.boomerangs.values()].reduce((sum, built) => sum + built.size, 0);
+    for (const [id, built] of local.boomerangs) {
+      if (total <= Boomerang.CACHE_BYTES) break;
+      if (onScreen.has(id)) continue;
+      local.boomerangs.delete(id); total -= built.size;
+    }
+    return total <= Boomerang.CACHE_BYTES;
+  }
+  async function readLocalBoomerang(item, controller, asset, local, source, known) {
+    const clip = item.clip;
+    let built = local.boomerangs.get(clip.id);
+    if (!built) {
+      const refusal = Boomerang.boomerangRefusal({name: clip.path, frames: known.quantized.frames, bytes: clip.bytes});
+      if (refusal) { toast(refusal); throw new Error(refusal); }
+      built = await oneBoomerangAtATime(async () => {
+        if (controller.signal.aborted || library.local !== local) return null;
+        if (local.boomerangs.has(clip.id)) return local.boomerangs.get(clip.id);
+        boomerangBuild = {id: clip.id, path: clip.path, done: 0, total: 0};
+        renderBoomerangProgress();
+        try {
+          const result = await Boomerang.buildBoomerang({blob: source.file.slice(0, source.file.size, known.type),
+            frames: known.quantized.frames, width: known.facts.width, height: known.facts.height, signal: controller.signal,
+            onProgress: ({done, total}) => { Object.assign(boomerangBuild, {done, total}); renderBoomerangProgress(); }});
+          const buffer = await result.blob.arrayBuffer();
+          const variant = {blob: result.blob, size: buffer.byteLength, sha256: hex(await crypto.subtle.digest('SHA-256', buffer)),
+            frames: result.frames, seconds: result.seconds, width: result.width, height: result.height, hasAudio: result.hasAudio};
+          if (library.local !== local) return null;
+          local.boomerangs.delete(clip.id); local.boomerangs.set(clip.id, variant);
+          if (!trimBoomerangs(local)) {
+            local.boomerangs.delete(clip.id);
+            throw new Error(`${clip.path} keeps playing forward: the boomerang loops on screen already use the ` +
+              `${Boomerang.CACHE_BYTES / MIB} MiB kept for them.`);
+          }
+          return variant;
+        } catch (error) {
+          if (error.name !== 'AbortError' && !controller.signal.aborted) toast(oneLine(error.message || error));
+          throw error;
+        } finally {
+          boomerangBuild = null;
+          renderBoomerangProgress();
+        }
+      });
+      if (!built || controller.signal.aborted || library.local !== local) return false;
+    } else {
+      // Most recently used last, so the cap lets go of the oldest first.
+      local.boomerangs.delete(clip.id); local.boomerangs.set(clip.id, built);
+    }
+    Object.assign(item, {file: built.blob, type: 'video/webm', suffix: 'webm', size: built.size, sha256: built.sha256,
+      audioStream: null, codec: null, width: built.width, height: built.height, duration: built.seconds,
+      quantized: quantizeDuration(built.seconds, FPS),
+      asset: {...asset, fps: FPS, frame_count: built.frames, duration_seconds: built.seconds, has_audio: built.hasAudio}});
     remember(item);
     return true;
   }
@@ -3352,7 +3464,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     own.length = 0;
     Object.assign(library, {broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
       next: null, prefetch: [], local: {name: manifest.name, kind: choice.kind, manifest, files: sources, thumbs,
-        checked: new Map(), owners: new Map(), ...counts}});
+        checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
+    // Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
+    if (loopMode !== 'forward') {
+      loopMode = 'forward';
+      if (root.history && history.replaceState) {
+        const params = new URLSearchParams(root.location.search); params.set('loop', loopMode);
+        history.replaceState(null, '', `${root.location.pathname}?${params}`);
+      }
+    }
     useLibrary(clips);
     manualPopulation = false;
     // A modest first field, as on load: four strips when the library has them.
@@ -3643,7 +3763,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.activity.setAttribute('aria-pressed', String(!evolving));
     ui.activity.title = evolving ? 'Hold changes' : 'Let it evolve';
     ui.activity.textContent = evolving ? '∞' : 'Ⅱ';
-    ui.loopMode.hidden = !usingLibrary() || !library.clips.some(clip => clip.variants);
+    ui.loopMode.hidden = !usingLibrary() ||
+      !(library.local ? boomerangsAvailable() : library.clips.some(clip => clip.variants));
     ui.loopMode.setAttribute('aria-label', loopMode === 'boomerang' ? 'Play forward loops' : 'Play boomerang loops');
     ui.loopMode.title = loopMode === 'boomerang' ? 'Boomerang loops' : 'Forward loops';
     ui.loopMode.textContent = loopMode === 'boomerang' ? '↔' : '→';
@@ -4847,6 +4968,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       families: Object.entries(layout.families).map(([name, family]) => ({name, label: family.label, counts: family.counts.slice()})),
       source: own.length ? 'own' : library.local ? 'local' : library.active ? 'library' : 'builtin', record: recordMode, held: hold, paused,
       local: library.local ? localSnapshot() : null,
+      // Your own clips' boomerang loops: which clip is being built and how far, and which are kept for the visit.
+      boomerangs: library.local ? {available: boomerangsAvailable(), building: boomerangBuild ? {...boomerangBuild} : null,
+        built: [...library.local.boomerangs.keys()], failed: [...library.local.boomerangAssets.values()]
+          .filter(asset => library.failedAssets.has(asset.id)).map(asset => asset.id.slice('boomerang-'.length))} : null,
       // Clip ids and counts only; the clips' tags are never exposed.
       library: library.active ? {clips: library.items.length, broken: library.broken.size,
         cached: [...library.cache.keys()], inflight: [...library.inflight.keys()], prefetch: library.prefetch.slice(),

@@ -23,7 +23,8 @@ their metadata before entering the local pool.
 Tapping a panel replaces its clip. Untouched residents keep their elements,
 playback positions and audio bindings. Shuffle queues replacements and compresses
 queued crossfades to 0.2 seconds. The old clip keeps looping if its successor fails.
-Failed boomerang derivatives fall back to their admitted forward source.
+Failed boomerang derivatives fall back to their admitted forward source, whether
+published or built on the device from your own clip.
 When a primed successor must wait for a future loop boundary, its hidden video
 pauses without seeking. The preparation permit remains held, while the outgoing
 clip and its neighbors continue playing. This reduces unnecessary concurrent
@@ -132,8 +133,15 @@ including resting ones. A manual panel count disables automatic resting and
 survives shuffle; finite replacements continue.
 
 The infinity button holds automatic changes after any current handoff completes.
-The direction button switches published forward and boomerang playback. Local
-uploads remain forward loops and never leave the device. Reduced-motion settings
+The direction button switches published forward and boomerang playback. For your
+own library (a folder or files chosen in Your library), it builds each panel's
+boomerang variant on the device with WebCodecs, one at a time, only when a panel
+needs it, with the progress on that panel; the panels keep their forward loops
+until the variants are ready. A clip over 20 seconds or 256 MiB, or a failed
+build, is said in one line and keeps its forward loop, so turning the direction
+off does not restart its panel. Where WebCodecs is missing the button stays
+hidden. Dropped videos remain forward loops. Nothing leaves the device. See
+[Boomerang loops of your own clips](BROWSER_STUDIO.md#boomerang-loops-of-your-own-clips). Reduced-motion settings
 start paused and disable automatic evolution and territorial motion.
 
 Sound unlocks on a gesture. Source energy, age, neighboring prominence and fatigue

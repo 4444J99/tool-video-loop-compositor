@@ -34,7 +34,8 @@ function serial(task) {
 async function precache() {
   const cache = await caches.open(BUILD.cache);
   await Promise.all(Object.entries(BUILD.files).map(async ([name, digest]) => {
-    const response = await fetch(new Request(urlFor(name), {cache: 'reload', redirect: 'error'}));
+    const response = await fetch(new Request(urlFor(name), {cache: 'reload', redirect: 'follow'}));
+    if (new URL(response.url).origin !== BASE.origin) throw new Error(`${name}: redirected off site`);
     if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
     const bytes = await response.arrayBuffer();
     if (hex(await crypto.subtle.digest('SHA-256', bytes)) !== digest) throw new Error(`${name}: not this build`);

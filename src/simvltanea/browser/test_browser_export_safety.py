@@ -336,9 +336,7 @@ class ExportSafetyBrowserTests(unittest.TestCase):
         self.assertEqual(snapshot['flashes'], line)
         self.assertTrue(snapshot['safety']['limited'])
 
-    def test_a_cut_becomes_a_crossfade_in_calm_mode_and_stays_a_cut_otherwise(self):
-        page = self.open('?seed=3')
-        script = '''async ([calm, limitFlashes]) => {
+    CUT_SCRIPT = '''async ([calm, limitFlashes, greys]) => {
           const E = SimvltaneaExport, C = SimvltaneaCompiler;
           const sources = [{id: 'dark', path: 'media/dark.webm', sha256: 'd'.repeat(64), duration: '1'},
                            {id: 'mid', path: 'media/mid.webm', sha256: 'f'.repeat(64), duration: '1'}];
@@ -348,7 +346,7 @@ class ExportSafetyBrowserTests(unittest.TestCase):
           state.events = [{op: 'swap', frame: 24, a: 'loop-1', b: 'loop-2'}];
           const plan = C.compilePlan(state);
           const solid = grey => (context, size) => { context.fillStyle = `rgb(${grey},${grey},${grey})`; context.fillRect(0, 0, size, size); };
-          const drawings = new Map([['dark', solid(20)], ['mid', solid(160)]]);
+          const drawings = new Map([['dark', solid(greys[0])], ['mid', solid(greys[1])]]);
           const used = new Map(plan.sources.map(source => [source.id, {draw: drawings.get(source.id), period: 1}]));
           const request = E.exportRequest({seconds: 3, width: 160, height: 90});
           const r = await E.renderExport({plan, sources: used, request, mix: {volume: 0, gains: [0, 0]}, seed: 1, calm, limitFlashes});
@@ -357,9 +355,13 @@ class ExportSafetyBrowserTests(unittest.TestCase):
           const left = f => E.sampleFrame(plan, f)[0].source;
           return {safety: r.safety, bytes: btoa(text), sources: [left(23), left(24)]};
         }'''
+
+    def test_a_cut_becomes_a_crossfade_in_calm_mode_and_stays_a_cut_otherwise(self):
+        page = self.open('?seed=3')
+        script = self.CUT_SCRIPT
         runs = {}
         for name, calm, limit in (('calm', True, True), ('standard', False, True), ('unlimited', False, False)):
-            result = page.evaluate(script, [calm, limit])
+            result = page.evaluate(script, [calm, limit, [20, 160]])
             path = OUTPUT / f'cut-{name}.webm'
             path.write_bytes(base64.b64decode(result.pop('bytes')))
             runs[name] = (path, result)
@@ -381,6 +383,19 @@ class ExportSafetyBrowserTests(unittest.TestCase):
         self.assertLess(max(abs(soft[at + 1] - soft[at]) for at in range(71)), jump / 2)
         self.assertTrue(all(soft[at + 1] >= soft[at] - 2 for at in range(23, 71)), soft)
         self.assertTrue(soft[23] + 2 < soft[30] < cut[24] - 20, soft)
+
+    def test_a_crossfade_between_equal_pictures_keeps_their_brightness(self):
+        # #263 follow-up: drawing the outgoing still at 1 - a under the incoming picture at a dimmed every softened
+        # cut (still * (1 - a)^2 + incoming * a: 75% at the midpoint), even between two identical pictures.
+        page = self.open('?seed=3')
+        result = page.evaluate(self.CUT_SCRIPT, [True, True, [160, 160]])
+        self.assertEqual(result['sources'], ['dark', 'mid'])
+        self.assertEqual(result['safety']['softenedCuts'], 2)
+        path = OUTPUT / 'cut-equal.webm'
+        path.write_bytes(base64.b64decode(result.pop('bytes')))
+        means = self.left_means(path)
+        self.assertEqual(len(means), 72)
+        self.assertLessEqual(max(means) - min(means), 4, means)
 
     def left_means(self, path: Path) -> list[float]:
         """The mean grey of the left quarter of every decoded frame (inside the left panel)."""

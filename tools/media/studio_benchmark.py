@@ -330,7 +330,9 @@ PAGE_SCRIPT = r'''
 (() => {
   try { localStorage.setItem('simvltanea.welcome', 'seen'); localStorage.setItem('simvltanea.safety-notice', 'seen'); }
   catch (error) { /* private mode */ }
-  const bench = window.StudioBenchmark = {key: null, chosen: null, first: null};
+  const initialMix = new URLSearchParams(location.search).get('mix');
+  const requested = initialMix ? initialMix.slice(1).split('.').length : null;
+  const bench = window.StudioBenchmark = {key: null, chosen: null, first: null, requested};
   addEventListener('keydown', event => { bench.key = {key: event.key, at: performance.now()}; }, true);
   addEventListener('change', event => {
     if (event.target && event.target.id === 'lib-folder-input') bench.chosen = performance.now();
@@ -368,7 +370,7 @@ PAGE_SCRIPT = r'''
   // composition the Studio may start early while slower clips load.
   (function watchFirst() {
     const studio = window.SimvltaneaStudio && SimvltaneaStudio.snapshot ? SimvltaneaStudio.snapshot() : null;
-    if (studio && studio.selection.length && studio.panels === studio.selection.length &&
+    if (studio && studio.selection.length && (!bench.requested || studio.panels === bench.requested) &&
         bench.showing(studio.selection)) { bench.first = performance.now(); return; }
     requestAnimationFrame(watchFirst);
   })();
@@ -399,31 +401,45 @@ PAGE_SCRIPT = r'''
     const yieldNow = () => new Promise(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0); });
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
     const start = clock.simTime, began = performance.now();
-    let changes = 0, accelerated = 0, real = 0, busyTicks = 0, previous = bench.names();
+    let changes = 0, accelerated = 0, real = 0, busyTicks = 0, previous = bench.names(), evolved = null;
     try {
-      while (clock.simTime - start < seconds) {
-        if (performance.now() - began > limitMs)
-          throw new Error(`evolving stopped at ${(clock.simTime - start).toFixed(1)} s`);
-        const busy = r.fade || [...r.nodes.values()].some(n => n.busy) || loading();
-        // A change in flight waits one real animation frame per BUSY_TICKS steps, so fetching and decoding keep
-        // their real pace while the waits the Studio counts on its own clock (a loop seam, a crossfade) pass
-        // quickly; between changes the clock waits only for the page's other tasks.
-        if (busy) busyTicks += 1;
-        if (busy ? busyTicks % BUSY_TICKS === 0 : !pending) { await nextFrame(); real += 1; }
-        else if (!busy) accelerated += 1;
-        stamp += 100;
-        if (pending) { const tick = pending; pending = null; tick(stamp); }
-        await yieldNow();
-        const names = bench.names();
-        for (let i = 0; i < Math.min(names.length, previous.length); i++) if (names[i] !== previous[i]) changes += 1;
-        previous = names;
+      try {
+        while (clock.simTime - start < seconds) {
+          if (performance.now() - began > limitMs)
+            throw new Error(`evolving stopped at ${(clock.simTime - start).toFixed(1)} s`);
+          const busy = r.fade || [...r.nodes.values()].some(n => n.busy) || loading();
+          // A change in flight waits one real animation frame per BUSY_TICKS steps, so fetching and decoding keep
+          // their real pace while the waits the Studio counts on its own clock (a loop seam, a crossfade) pass
+          // quickly; between changes the clock waits only for the page's other tasks.
+          if (busy) busyTicks += 1;
+          if (busy ? busyTicks % BUSY_TICKS === 0 : !pending) { await nextFrame(); real += 1; }
+          else if (!busy) accelerated += 1;
+          stamp += 100;
+          if (pending) { const tick = pending; pending = null; tick(stamp); }
+          await yieldNow();
+          const names = bench.names();
+          for (let i = 0; i < Math.min(names.length, previous.length); i++) if (names[i] !== previous[i]) changes += 1;
+          previous = names;
+        }
+        evolved = clock.simTime - start;
+      } finally {
+        // The clock runs on its own again (its next tick rescheduled), so whatever is still in flight can finish:
+        // a crossfade completes only as the Studio's clock advances.
+        clock.requestFrame = requestFrame; clock.cancelFrame = cancelFrame;
+        if (pending && clock.running) clock.frameId = requestFrame(pending);
+        pending = null;
+      }
+      // A replacement begun inside the measured interval belongs to it: keep collecting its failures until every
+      // fetch, decode and crossfade it started has settled, on the restored clock.
+      while (r.fade || [...r.nodes.values()].some(n => n.busy)) {
+        if (performance.now() - began > limitMs) throw new Error('evolution replacement did not settle');
+        await nextFrame();
       }
     } finally {
       r.report = report;
-      clock.requestFrame = requestFrame; clock.cancelFrame = cancelFrame;
-      if (pending && clock.running) clock.frameId = requestFrame(pending);
     }
-    return {composition_seconds: clock.simTime - start, changes, accelerated_ticks: accelerated, real_ticks: real,
+    // The composition time evolved on the accelerated clock (the settling after it is not part of the interval).
+    return {composition_seconds: evolved, changes, accelerated_ticks: accelerated, real_ticks: real,
       wall_ms: performance.now() - began, error: r.error ? String(r.error) : failures.length ? failures.slice(0, 3).join('; ') : null,
       failures: failures.length};
   };

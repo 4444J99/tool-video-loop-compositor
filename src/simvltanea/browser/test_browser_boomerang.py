@@ -28,6 +28,7 @@ from pathlib import Path
 
 import simvltanea.browser.test_browser_studio as harness
 from simvltanea import subprocess_retry as retry
+from simvltanea import subprocess_retry as retry
 
 HERE = Path(__file__).resolve().parent
 BOOMERANG = HERE / 'browser.boomerang.js'
@@ -192,6 +193,82 @@ process.stdout.write(JSON.stringify({black: pixel(0, 0, 0), white: pixel(255, 25
         guide = (HERE.parents[2] / 'docs' / 'authoring' / 'BROWSER_STUDIO.md').read_text()
         for words in ('20 seconds', '256 MiB', '512 MiB', '1920'):
             self.assertIn(words, guide)
+
+
+STUDIO = Path(__file__).with_name('browser.studio.js')
+
+
+class OwnBoomerangBookkeepingTests(unittest.TestCase):
+    """The Studio's bookkeeping for boomerangs of your own clips (#266), run in Node on the Studio's own source."""
+
+    def run_js(self, body):
+        script = r'''
+const fs = require('node:fs'), assert = require('node:assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const extract = (start, end) => { const at = source.indexOf(start); assert.ok(at >= 0, start);
+  const until = source.indexOf(end, at); assert.ok(until > at, end); return source.slice(at, until); };
+const assets = extract('  const assetFor = item =>', '\n\n  function useLibrary');
+const trim = extract('  function trimBoomerangs(local)', '\n  async function readLocalBoomerang');
+''' + body + "\nconsole.log('complete');"
+        result = retry.run(['node', '-e', script, str(STUDIO)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('complete', result.stdout)
+
+    def test_a_forward_clip_of_your_own_is_repaired_once_boomerang_is_chosen_and_prefetched_while_forward(self):
+        self.run_js(r'''
+const run = Function('assert', `
+let loopMode = 'forward';
+const library = {failedAssets: new Set()}, made = new Map();
+const localBoomerangAsset = clip => (clip.local ? made.get(clip.id) || made.set(clip.id, {id: 'boomerang-' + clip.id, local: true}).get(clip.id) : null);
+${assets}
+const own = {id: 'c1', local: true}, published = {id: 'p1', variants: {boomerang: {id: 'p1-b'}}};
+// A forward resident of your own clip is held with no asset; a published one with its clip.
+const ownForward = {clip: own, asset: null}, publishedForward = {clip: published, asset: published};
+assert.equal(playsOtherAsset(ownForward), false);
+assert.equal(playsOtherAsset(publishedForward), false);
+// Spares: your own clip itself is prepared in forward mode (prefetching it is not building anything).
+assert.equal(builtOnDemand(ownForward, assetFor(ownForward)), false);
+loopMode = 'boomerang';
+// Boomerang chosen: both residents now play the wrong asset, so a deferred handoff is retried for both.
+assert.equal(playsOtherAsset(ownForward), true);
+assert.equal(playsOtherAsset(publishedForward), true);
+// ...and a boomerang of your own clip is built only for a panel, never for a spare.
+assert.equal(builtOnDemand(ownForward, assetFor(ownForward)), true);
+assert.equal(builtOnDemand(publishedForward, assetFor(publishedForward)), false);
+const ownBoomerang = {clip: own, asset: assetFor(ownForward)};
+assert.equal(playsOtherAsset(ownBoomerang), false);
+library.failedAssets.add('boomerang-c1');
+assert.equal(playsOtherAsset(ownBoomerang), true, 'a failed variant returns the panel to its clip');
+`); run(assert);''')
+
+    def test_evicting_a_boomerang_lets_go_of_every_copy_of_it(self):
+        self.run_js(r'''
+const run = Function('assert', `
+const Boomerang = {CACHE_BYTES: 100};
+const clips = ['a', 'b', 'c'].map(id => ({id, local: true}));
+const library = {items: clips.map(clip => ({name: clip.id, clip, file: null, sha256: null, asset: null})), cache: new Map()};
+const local = {boomerangs: new Map()};
+// Three built boomerangs of 60 bytes each, read into their items and the item cache; c is on screen.
+for (const item of library.items) {
+  const built = {size: 60, blob: {bytes: 60}};
+  local.boomerangs.set(item.clip.id, built);
+  Object.assign(item, {file: built.blob, sha256: 'x' + item.name, asset: {id: 'boomerang-' + item.clip.id, local: true}});
+  library.cache.set(item.name, item);
+}
+// b plays forward now: its item holds its clip, not the variant, and keeps it.
+Object.assign(library.items[1], {asset: null, file: {bytes: 10}});
+const selectedItems = () => [library.items[2]];
+${trim}
+assert.equal(trimBoomerangs(local), true);
+assert.deepEqual([...local.boomerangs.keys()], ['c']);
+const [a, b, c] = library.items;
+// a's variant is gone from the item and the cache too, so nothing still holds its bytes.
+assert.equal(a.file, null); assert.equal(a.sha256, null); assert.equal(a.asset, null);
+assert.equal(library.cache.has('a'), false);
+// b's item holds its own clip, which eviction of the variant leaves alone; c is on screen and kept.
+assert.deepEqual(b.file, {bytes: 10}); assert.equal(library.cache.has('b'), true);
+assert.equal(c.asset.id, 'boomerang-c'); assert.equal(library.cache.has('c'), true);
+`); run(assert);''')
 
 
 class BoomerangBrowserTests(unittest.TestCase):

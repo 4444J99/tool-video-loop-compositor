@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from simvltanea import subprocess_retry as retry
 from simvltanea.authoring import composition_file as reader
@@ -75,6 +76,48 @@ class CompositionCheckTests(unittest.TestCase):
         self.assertEqual(completed.stdout.splitlines(), [f'ok {bom}'])
         self.assertEqual(completed.stderr.splitlines(), [f'{large}: {reader.REFUSAL_PREFIX}the file is too large.'])
 
+    def test_an_oversized_file_is_refused_after_reading_at_most_the_limit_and_one_byte(self):
+        # A sparse 4 GiB file: reading it whole would exhaust memory before the size refusal.
+        huge = Path(self.write('huge.simvltanea.json', b'{'))
+        os.truncate(huge, 4 << 30)
+        reads, real_open = [], Path.open
+
+        class Counted:
+            def __init__(self, source):
+                self.source = source
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.source.close()
+
+            def read(self, size=-1):
+                data = self.source.read(size)
+                reads.append((size, len(data)))
+                return data
+
+        def counted_open(path, *args, **kwargs):
+            return Counted(real_open(path, *args, **kwargs))
+
+        with mock.patch.object(Path, 'open', counted_open), \
+                mock.patch.object(Path, 'read_bytes', side_effect=AssertionError('read whole')):
+            with self.assertRaises(reader.CompositionFileError) as refused:
+                composition.check_file(huge)
+        self.assertEqual(str(refused.exception), f'{reader.REFUSAL_PREFIX}the file is too large.')
+        self.assertTrue(reads)
+        self.assertLessEqual(sum(length for _, length in reads), reader.COMPOSITION_FILE_MAX_UNITS + 1)
+        self.assertTrue(all(0 <= size <= reader.COMPOSITION_FILE_MAX_UNITS + 1 for size, _ in reads), reads)
+
+    def test_an_enormous_numeric_key_is_a_normal_refusal_and_the_next_file_is_checked(self):
+        bad = self.write('huge-key.json', json.dumps({'format': 'simvltanea.composition/1', 'seed': 1,
+            'filter_settings': {'9' * 5000: 1}}))
+        good = self.write('good.json', '{"format":"simvltanea.composition/1","seed":1}')
+        completed = run('check', bad, good)
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(completed.stdout.splitlines(), [f'ok {good}'])
+        self.assertIn('unknown filter setting', completed.stderr)
+
     def test_json_prints_the_normalised_record_one_line_per_file(self):
         sparse = str(FIXTURES / 'studio-186-sparse.simvltanea.json')
         full = str(FIXTURES / 'studio-186-full.simvltanea.json')
@@ -123,6 +166,30 @@ class CompositionCheckTests(unittest.TestCase):
                               cwd=ROOT, env=env, capture_output=True, timeout=120)
         self.assertEqual(completed.returncode, 1)
         self.assertIn(b'unknown field "' + b'k' * 38 + b'\\ud83d.', completed.stderr)
+
+    def test_json_stays_json_on_an_ascii_console(self):
+        named = self.write('named.json', json.dumps({'format': 'simvltanea.composition/1', 'seed': 3,
+                                                     'name': 'café \U0001f600'}, ensure_ascii=False))
+        env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'), PYTHONIOENCODING='ascii')
+        completed = retry.run([sys.executable, '-m', 'independent_loop_compositor', 'composition',
+                               'check', '--json', named], cwd=ROOT, env=env, capture_output=True, timeout=120)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)['name'], 'café \U0001f600')
+
+    def test_json_on_a_utf8_stream_is_written_as_json_stringify_writes_it(self):
+        # Escaping is only for a stream that cannot encode a character: on UTF-8 the line is json_stringify's own,
+        # with its characters and its number forms (1e-7, never Python's 1e-07).
+        named = self.write('utf8.json', json.dumps({'format': 'simvltanea.composition/1', 'seed': 3, 'name': 'café \U0001f600',
+                                                    'filter_settings': {'gainDepth': 1e-7}}, ensure_ascii=False))
+        env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'), PYTHONIOENCODING='utf-8')
+        completed = retry.run([sys.executable, '-m', 'independent_loop_compositor', 'composition',
+                               'check', '--json', named], cwd=ROOT, env=env, capture_output=True, timeout=120)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        line = completed.stdout.decode('utf-8').rstrip('\n')
+        self.assertIn('"name":"café \U0001f600"', line)
+        self.assertIn('"gainDepth":1e-7,', line)
+        from simvltanea.authoring import json_stringify, read_composition_bytes
+        self.assertEqual(line, json_stringify(read_composition_bytes(Path(named).read_bytes())))
 
 
 if __name__ == '__main__':

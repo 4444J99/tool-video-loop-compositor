@@ -131,7 +131,8 @@ clock.boundTick = () => {
     world.phase = 'fetch'; world.left = fetchFrames; world.selectedAt = clock.simTime;
   } else if (world.phase === 'fetch') world.pendingTicks += 1;
   // After the clip goes live, its crossfade runs for fadeTicks steps of the Studio's own clock.
-  if (world.fadeLeft > 0) { world.fadeTicksRun += 1; if (--world.fadeLeft === 0) runtime.fade = null; }
+  // As in Session.replacePrepared, the node stays busy until its crossfade ends.
+  if (world.fadeLeft > 0) { world.fadeTicksRun += 1; if (--world.fadeLeft === 0) { runtime.fade = null; node.busy = false; } }
   clock.frameId = clock.requestFrame(clock.boundTick);
 };
 const onFrame = () => {
@@ -139,8 +140,8 @@ const onFrame = () => {
     world.pendingFrames += 1;
     if (--world.left <= 0) { world.phase = 'decode'; world.left = decodeFrames; node.busy = true; }
   } else if (world.phase === 'decode' && --world.left <= 0) {
-    world.phase = 'idle'; node.busy = false; node.item = {name: 'second'}; world.liveAt = clock.simTime;
-    if (fadeTicks) { world.fadeLeft = fadeTicks; runtime.fade = {}; }
+    world.phase = 'idle'; node.item = {name: 'second'}; world.liveAt = clock.simTime;
+    if (fadeTicks) { world.fadeLeft = fadeTicks; runtime.fade = {}; } else node.busy = false;
   }
   if (world.fadeLeft > 0 && world.phase === 'idle' && world.liveAt !== null) world.fadeFrames += 1;
 };
@@ -222,9 +223,10 @@ class EvolvePacingTests(unittest.TestCase):
         self.assertEqual(out['result']['changes'], 0, out)
         self.assertIsNone(out['liveAt'])
 
-    def test_a_crossfade_with_nothing_left_to_load_runs_on_the_studio_clock(self):
-        # A 30 s crossfade (300 steps) after the clip is live waits about one real frame per 16 steps, so a
-        # ten-minute evolve full of crossfades stays well under real time (StudioBudgetTests' wall bound).
+    def test_a_crossfade_runs_on_the_studio_clock(self):
+        # A 30 s crossfade (300 steps) after the clip is live, with its node still busy as in the runtime, waits
+        # about one real frame per 16 steps, so a ten-minute evolve full of crossfades stays well under real time
+        # (StudioBudgetTests' wall bound).
         out = evolve_in_node(sb.PAGE_SCRIPT, fade_ticks=300)
         self.assertEqual(out['result']['changes'], 1, out)
         self.assertEqual(out['fadeTicksRun'], 300, out)

@@ -451,6 +451,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     return asset;
   }
+  // A library clip's published tags, by clip id: what a play mode reads (libraryClips fills it).
+  const PLAY_TAGS = new Map();
   function libraryClips(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data) || data.schema !== LIBRARY_SCHEMA) return null;
     if (!Array.isArray(data.clips) || !data.clips.length || data.clips.length > LIBRARY_MAX_CLIPS) return null;
@@ -476,11 +478,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         }
       }
       // The manifest's public tag fields as published (a key only where it is a list, shot only as text), read
-      // by a play mode (#285, browser.play.js libraryRecord) and never shown, logged or written.
+      // by a play mode (#285, browser.play.js libraryRecord) and never shown, logged or written. They stay in
+      // PLAY_TAGS, by clip id, rather than on the clip, so only the comparison keys travel with a clip.
       const published = {};
       for (const key of ['keywords', 'mood', 'palette']) if (Array.isArray(tags[key])) published[key] = words(tags[key]);
       if (typeof tags.shot === 'string') published.shot = tags.shot;
-      clips.push({...asset, look: lookKey(tags), mood: words(tags.mood), tags: published});
+      PLAY_TAGS.set(asset.id, published);
+      clips.push({...asset, look: lookKey(tags), mood: words(tags.mood)});
     }
     return clips.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
@@ -550,7 +554,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * PlayError when the mode cannot play this library (an order the manifest has no data for, too few clips). */
   function modeLoops(mode, seed, family, count, clips, layoutsFor, exclude = [], seconds = DEFAULT_SECONDS) {
     const P = playApi(), skip = new Set(exclude);
-    const result = P.schedulePlay(P.libraryPool(clips.filter((_, index) => !skip.has(index))), count, P.libraryConfig(mode),
+    const playable = clips.filter((_, index) => !skip.has(index))
+      .map(clip => ({...clip, tags: PLAY_TAGS.get(clip.id) || {}}));
+    const result = P.schedulePlay(P.libraryPool(playable), count, P.libraryConfig(mode),
       {seed, durationSeconds: seconds, fps: FPS, family, layouts: layoutsFor(family, count)});
     const index = new Map(clips.map((clip, at) => [clip.id, at]));
     return result.loop_ids.map(loop => index.get(result.schedule.initial[loop]));

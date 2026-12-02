@@ -877,7 +877,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * is waiting or downloading, so a prefetch never delays a clip a panel is waiting for. A spare
    * still queued is promoted when a panel comes to need the same clip. */
   function createFetchQueue(limit = 2) {
-    const queue = [];
+    const queue = [], activeJobs = new Set();
     let active = 0, activePanels = 0, order = 0;
     const rank = job => (job.priority === 'panel' ? 0 : 1);
     function pump() {
@@ -887,12 +887,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         if (job.priority === 'spare' && activePanels > 0) return;
         queue.shift();
         active++;
-        const panel = job.priority === 'panel';
-        if (panel) activePanels++;
+        activeJobs.add(job);
+        if (job.priority === 'panel') activePanels++;
         job.started = true;
         Promise.resolve().then(job.task).then(job.resolve, job.reject).finally(() => {
           active--;
-          if (panel) activePanels--;
+          activeJobs.delete(job);
+          if (job.priority === 'panel') activePanels--;
           pump();
         });
       }
@@ -907,9 +908,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       },
       // A queued spare becomes a panel job; returns whether one was waiting.
       promote(key) {
-        const job = queue.find(item => item.key === key && item.priority === 'spare');
+        const job = [...queue, ...activeJobs].find(item => item.key === key && item.priority === 'spare');
         if (!job) return false;
         job.priority = 'panel';
+        if (job.started) activePanels++;
         job.order = order++;
         pump();
         return true;
@@ -1290,10 +1292,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * are left out, never repaired. A name saved again replaces the earlier entry. */
   const SHELF_KEY = 'simvltanea.compositions/1', SHELF_MAX = 200;
   function createCompositionShelf(storage) {
-    let memory = [];
+    let memory = [], memoryOnly = !storage;
     const read = () => {
       let raw = null;
-      try { raw = storage ? storage.getItem(SHELF_KEY) : null; } catch (error) { raw = null; }
+      if (memoryOnly) return memory.slice();
+      try { raw = storage.getItem(SHELF_KEY); } catch (error) { memoryOnly = true; return memory.slice(); }
       if (raw === null) return memory.slice();
       let list;
       try { list = JSON.parse(raw); } catch (error) { return memory.slice(); }
@@ -1305,12 +1308,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           if (record.name && !out.some(item => item.name === record.name)) out.push(record);
         } catch (error) { /* left out */ }
       }
+      memory = out.slice();                     // the last good read stays if storage later refuses
       return out;
     };
     const write = list => {
       memory = list.slice();
       const text = JSON.stringify(list.map(record => JSON.parse(compositionFile(record))));
-      try { if (storage) storage.setItem(SHELF_KEY, text); return true; } catch (error) { return false; }
+      if (memoryOnly) return false;
+      try { storage.setItem(SHELF_KEY, text); return true; } catch (error) { memoryOnly = true; return false; }
     };
     const sorted = list => list.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return {
@@ -1730,6 +1735,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * built-ins. Only the clips a roll uses are fetched; a small LRU keeps recent ones for rerolls. */
   const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
     requested: 0, next: null, prefetch: [], probe: null, local: null,
+    // The public manifest's clips as loaded at start (null until then): a folder of your own replaces `clips`, not this.
+    publicClips: null,
     // Why each skipped clip failed (by id), and the bytes expected and received for each fetch in flight.
     failures: new Map(), expected: new Map(), received: new Map()};
   const digests = new WeakMap();
@@ -1843,6 +1850,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function showTrouble(text, retry = true) {
     ui.troubleText.textContent = text;
     ui.troubleRetry.hidden = !retry;
+    if (!ui.about.hidden) setAbout(false);       // About would otherwise cover the explanation and its retry
     for (const node of studio.children) {
       if (node !== ui.trouble && !node.matches('[aria-live]')) node.inert = true;
     }
@@ -3755,13 +3763,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (token !== localOpening) return false;
       useLocalLibrary(manifest, clips, sources, choice, {skipped, reused, read}, opening);
       const local = library.local;
-      if (epoch === memoryEpoch) {
-        for (const [id, facts] of fresh) if (epoch === memoryEpoch) await writeStored('facts', id, facts);
-        if (epoch === memoryEpoch) await rememberChoice(choice, manifest, epoch);
+      if (epoch === memoryEpoch && token === localOpening) {
+        for (const [id, facts] of fresh) if (epoch === memoryEpoch && token === localOpening) await writeStored('facts', id, facts);
+        if (epoch === memoryEpoch && token === localOpening) await rememberChoice(choice, manifest, epoch, token);
         // Fingerprints learned while opening, or by panels that read their clips meanwhile.
         const learned = new Map(opening ? opening.hashed : []);
         if (library.local === local) for (const [id, known] of local.checked) learned.set(id, known.sha256);
-        for (const [id, sha256] of learned) if (epoch === memoryEpoch) await rememberDigest(id, sha256);
+        for (const [id, sha256] of learned) if (epoch === memoryEpoch && token === localOpening) await rememberDigest(id, sha256);
       }
       return true;
     } finally {
@@ -3878,13 +3886,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Remembering ----
 
-  async function rememberChoice(choice, manifest, epoch) {
+  async function rememberChoice(choice, manifest, epoch, token = localOpening) {
     const record = {kind: choice.kind, name: manifest.name, count: manifest.clips.length};
     if (handlesAllowed() && choice.handle) record.handle = choice.handle;
     if (handlesAllowed() && choice.handles) record.handles = choice.handles;
     let kept = await writeStored('choice', 'last', record);
     // A browser that cannot store handles still keeps the name, so it can say what to choose again.
-    if (kept === null && (record.handle || record.handles) && epoch === memoryEpoch) {
+    if (kept === null && (record.handle || record.handles) && epoch === memoryEpoch && token === localOpening) {
       kept = await writeStored('choice', 'last', {kind: record.kind, name: record.name, count: record.count});
     }
     if (epoch !== memoryEpoch) {
@@ -3892,6 +3900,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       await stored('choice', 'readwrite', objects => objects.delete('last'));
       return;
     }
+    // A newer opening started meanwhile: its own record (queued after this one) is the one that stays, so
+    // this stale opening neither deletes the stored choice nor shows itself as the remembered one.
+    if (token !== localOpening) return;
     rememberedChoice = kept === null ? null : record;
     renderLocal();
   }
@@ -4014,6 +4025,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
   lib.forget.addEventListener('click', async () => {
     memoryEpoch += 1;
+    localOpening += 1;
     await stored('choice', 'readwrite', objects => objects.delete('last'));
     await stored('facts', 'readwrite', objects => objects.clear());
     rememberedChoice = null;
@@ -4140,7 +4152,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         const next = replaceSelectionItem(previous, index, fresh);
         rememberPanelClip(index, previous.loops[index]);
         selection = next; renderControls();
-        launch({atLoopBoundary: true}).then(ok => {
+        launch({atLoopBoundary: true, shareMix: true}).then(ok => {
           ecosystem.settle(request, ok, live.clock.simTime);
         }).finally(() => { if (ecologicalRequest === request) ecologicalRequest = null; });
       } else {
@@ -4838,7 +4850,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const label = `Panel ${chosenPanel + 1} volume`, value = String(Math.round(panelLevel(chosenPanel) * 100));
     if (ui.panelVolume.getAttribute('aria-label') !== label) ui.panelVolume.setAttribute('aria-label', label);
     if (ui.panelVolume.title !== label) ui.panelVolume.title = label;
-    if (document.activeElement !== ui.panelVolume && ui.panelVolume.value !== value) ui.panelVolume.value = value;
+    if (ui.panelVolume.value !== value) ui.panelVolume.value = value;
   }
   // Levels are kept on the 0.1 grid, so repeated steps never drift and the same keys give the same mix.
   function setPanelLevel(index, level, announce = true) {
@@ -5133,7 +5145,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     owner.location.assign(`${owner.location.pathname}?${compositionSearch(record)}${ownerHash(owner)}`);
   }
   function openCompositionText(text) {
-    try { openComposition(parseCompositionFile(text)); } catch (error) {
+    try {
+      const record = parseCompositionFile(text);
+      if (record.mix && !record.own_clips) {
+        /* Opening reloads the page on the public library (a folder of your own is not restored under a
+         * composition's address), so a public composition is checked against the public manifest, not
+         * against a folder that happens to be playing. Unknown (it never loaded): the opened page decides. */
+        const limit = record.builtin ? builtins.length : library.publicClips ? library.publicClips.length : Infinity;
+        if (record.mix.slice(1).split('.').map(Number).some(index => index >= limit))
+          throw new Error('The composition names a loop that is not in this library.');
+      }
+      openComposition(record);
+    } catch (error) {
       const message = oneLine(error.message || error);
       toast(message); compositionStatus(message);
     }
@@ -5344,6 +5367,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       toast('This address is not secure, so the clip library and your own videos are off; the built-in loops play. ' +
         'Open it over HTTPS, or on localhost, for both.');
     }
+    if (clips) library.publicClips = clips;
     if (clips && Object.values(familyCounts()).some(counts => counts.some(count => count <= clips.length))) useLibrary(clips);
     let seed = parseSeed(search) ?? freshSeed();
     // While looking for the opening seed, a play mode's field is drawn without its clips (they are chosen once, below).

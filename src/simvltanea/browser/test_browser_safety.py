@@ -172,6 +172,15 @@ process.stdout.write(JSON.stringify({cols: S.COLS, rows: S.ROWS, full, flat, hal
 
 
 class FlashMeterTests(unittest.TestCase):
+    def test_initial_mid_grey_cannot_hide_later_flashing_extremes(self):
+        out = node_json(r'''
+const meter = new S.FlashMeter({cols: 1, rows: 1, regionCols: 1, regionRows: 1});
+const linear = byte => { const v = byte / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+meter.push(0, [linear(188)]);
+for (let t = 50; t <= 1000; t += 50) meter.push(t, [linear((t / 50) % 2 ? 174 : 200)]);
+process.stdout.write(JSON.stringify(meter.transitions()));''')
+        self.assertGreaterEqual(out, 10)
+
     def test_full_screen_flicker_counts_two_transitions_per_cycle(self):
         out = node_json(r'''process.stdout.write(JSON.stringify(
           ['flicker1', 'flicker3', 'flicker5', 'flicker10'].map(name => measured(name))));''')
@@ -663,6 +672,63 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertIsNotNone(result['greyedAt'], result)
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_videos_presenting_in_one_update_are_measured_together(self):
+        """A crossfade of two complementary flashing decks is a steady grey: no phantom flash between their frames."""
+        page = self.open()
+        result = page.evaluate(r"""async () => {
+          // Two stacked decks: the lower one opaque, the upper at half opacity. Each update the lower turns white
+          // while the upper turns black, and back, so the composed picture is the same grey every time.
+          const host = document.createElement('div'), layer = document.createElement('div'), videos = [];
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          for (const opacity of ['1', '.5']) {
+            const box = document.createElement('div'), canvas = document.createElement('canvas'), video = document.createElement('video');
+            box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0', opacity});
+            canvas.width = 64; canvas.height = 48; canvas.getContext('2d').fillRect(0, 0, 64, 48);
+            video.muted = true; video.playsInline = true; video.srcObject = canvas.captureStream(30);
+            Object.assign(video.style, {width: '100%', height: '100%'});
+            box.append(video); layer.append(box); videos.push(video);
+          }
+          host.append(layer); document.body.append(host);
+          for (const video of videos) await video.play();
+          await new Promise(resolve => { const wait = () => videos.every(video => video.readyState >= 2) ? resolve() : setTimeout(wait, 20); wait(); });
+          // Presentation is driven by hand: each video's frame callbacks wait in a queue until an update runs them.
+          const queue = [];
+          for (const video of videos) {
+            video.requestVideoFrameCallback = callback => { queue.push(callback); return queue.length; };
+            video.cancelVideoFrameCallback = () => {};
+          }
+          const solid = grey => { const canvas = new OffscreenCanvas(64, 48), context = canvas.getContext('2d');
+            context.fillStyle = grey; context.fillRect(0, 0, 64, 48); return canvas; };
+          const white = solid('#fff'), black = solid('#000');
+          let phase = 0;
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          guard.take = (media, record, now) => {
+            const lowerWhite = phase % 2 === 0, lower = media === videos[0];
+            record.frame?.close();
+            record.frame = new VideoFrame(lower === lowerWhite ? white : black, {timestamp: phase});
+            record.time = media.currentTime; record.at = now; guard.framesTaken++;
+            return true;
+          };
+          guard.running = true;
+          guard.tick(0);                                     // takes both first frames and starts watching
+          for (let update = 1; update <= 60; update++) {
+            phase = update;
+            const now = update * 1000 / 60;
+            for (const callback of queue.splice(0)) callback(now);   // both videos present in this update
+            guard.tick(now);                                 // then the animation frame measures
+          }
+          guard.stop();
+          const state = guard.state(); host.remove();
+          return {state, filter: host.style.filter, taken: guard.framesTaken};
+        }""")
+        state = result['state']
+        self.assertEqual(state['videoSource'], 'frames', result)
+        self.assertEqual(state['samples'], 61, result)      # once per update, not once per video
+        self.assertEqual(result['taken'], 2 * 61, result)
+        self.assertEqual(state['peakTransitions'], 0, result)
+        self.assertEqual(state['clamps'], 0, result)
+        self.assertEqual(result['filter'], '', result)
 
     def test_without_video_frames_each_sample_reads_at_most_the_budget(self):
         result = self.flashing_videos({'videoFrames': False})

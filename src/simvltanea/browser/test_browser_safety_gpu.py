@@ -144,31 +144,59 @@ class GpuSafetyBrowserTests(unittest.TestCase):
           let finished = false; guard.gpu.ready = () => finished;
           const log = [];
           const step = now => { guard.sample(now); log.push({now, samples: guard.samples, pending: Boolean(guard.pending)}); };
+          const wait = ms => new Promise(resolve => setTimeout(resolve, ms));  // the live video moves on
           step(1000);                        // begins a read, measures nothing yet
           step(1016); step(1050);            // the read has not arrived: still nothing measured, no new read
-          finished = true;
-          step(1066);                        // arrived: measured at this time
-          const afterArrival = guard.samples, uploads = guard.gpu.uploads, readbacks = guard.gpu.readbacks;
-          finished = false;                  // a later read never reports finished
-          await new Promise(resolve => setTimeout(resolve, 100));  // the live video moves on
-          step(1100);
-          step(1100 + S.GPU_WAIT_MS - 1);    // still waiting
+          finished = true; await wait(100);
+          step(1066);                        // arrived: measured now, and the next read begins on the same frame
+          const afterArrival = guard.samples, nextBegun = Boolean(guard.pending), uploads = guard.gpu.uploads;
+          finished = false;                  // the next read never reports finished
+          step(1066 + S.GPU_WAIT_MS - 1);    // still waiting
           const beforeBackstop = guard.samples;
-          step(1100 + S.GPU_WAIT_MS);        // the reader waits for the GPU once GPU_WAIT_MS has passed
+          step(1066 + S.GPU_WAIT_MS);        // the reader waits for the GPU once GPU_WAIT_MS has passed
           const state = guard.state();
+          // Animation frames at 30 Hz: every frame measures the read begun on the frame before and begins the next.
+          const before = {samples: guard.samples, uploads: guard.gpu.uploads};
+          finished = true;
+          let t = 2000;
+          for (let frame = 0; frame < 6; frame++) { await wait(40); step(t); t += 1000 / 30; }
+          const at30 = {samples: guard.samples - before.samples, uploads: guard.gpu.uploads - before.uploads};
           guard.stop(); host.remove();
-          return {log, afterArrival, uploads, readbacks, beforeBackstop, state, limit: S.GPU_WAIT_MS};
+          return {log, afterArrival, nextBegun, uploads, beforeBackstop, state, at30, limit: S.GPU_WAIT_MS};
         }""")
         log = result['log']
         self.assertEqual(result['limit'], 100)
         self.assertEqual([entry['samples'] for entry in log[:3]], [0, 0, 0], result)
         self.assertEqual([entry['pending'] for entry in log[:3]], [True, True, True], result)
         self.assertEqual(result['afterArrival'], 1, result)
-        self.assertEqual((result['uploads'], result['readbacks']), (1, 1), result)
+        self.assertTrue(result['nextBegun'], result)
+        self.assertEqual(result['uploads'], 2, result)
         self.assertEqual(result['beforeBackstop'], 1, result)
-        self.assertEqual(result['state']['samples'], 2, result)
+        self.assertGreaterEqual(result['state']['samples'], 2, result)
+        # Sampling keeps the animation frame rate: six 30 Hz frames, six uploads, a measurement on each but the
+        # first (whose read was begun on that frame) or on all six (the backstop's read is measured on the first).
+        self.assertEqual(result['at30']['uploads'], 6, result)
+        self.assertIn(result['at30']['samples'], (5, 6), result)
         self.assertEqual(result['state']['videoSource'], 'gl', result)
         self.assertTrue(result['state']['measurable'], result)
+
+    def test_the_gpu_keeps_a_videos_transparency_as_the_2d_canvas_does(self):
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          // A source whose left half is white at half opacity and right half fully transparent.
+          const source = document.createElement('canvas'); source.width = 64; source.height = 32;
+          const paint = source.getContext('2d');
+          paint.fillStyle = 'rgba(255, 255, 255, 0.5)'; paint.fillRect(0, 0, 32, 32);
+          const reader = new SimvltaneaSafety.VideoTileReader();
+          const [tile] = reader.read([{media: source, natural: [64, 32], w: 8, h: 4, crop: [0, 0, 64, 32]}]);
+          reader.release();
+          const at = (x, y) => Array.from(tile.slice((y * 8 + x) * 4, (y * 8 + x) * 4 + 4));
+          return {left: at(1, 1), right: at(6, 2)};
+        }""")
+        red, green, blue, alpha = result['left']
+        self.assertTrue(all(value >= 250 for value in (red, green, blue)), result)  # white, not darkened
+        self.assertLessEqual(abs(alpha - 128), 2, result)                          # half opacity kept
+        self.assertEqual(result['right'][3], 0, result)                             # transparent stays transparent
 
     def test_a_lost_webgl_context_falls_back_to_presented_frames_and_keeps_measuring(self):
         page = self.open()

@@ -351,7 +351,8 @@ in vec2 corner; uniform vec4 crop; out vec2 uv;
 void main() { uv = crop.xy + (corner + 1.0) * 0.5 * crop.zw; gl_Position = vec4(corner, 0.0, 1.0); }`;
   const FRAGMENT = `#version 300 es
 precision highp float; in vec2 uv; uniform sampler2D picture; out vec4 colour;
-void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
+// The texture is premultiplied, so mipmaps average light, not colour; alpha is kept, as the 2D canvas keeps it.
+void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0); }`;
   class VideoTileReader {
     constructor(doc = root.document) {
       const canvas = doc.createElement('canvas'); canvas.width = 1; canvas.height = 1;
@@ -377,7 +378,7 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
       const corner = gl.getAttribLocation(program, 'corner');
       gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
       gl.activeTexture(gl.TEXTURE0);
       this.picture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.picture);
@@ -711,7 +712,8 @@ void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
       tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
     }
     sample(now) {
-      if (this.pending) { this.settle(now); return; }
+      // A read that has arrived is measured, and the next one may begin on the same frame.
+      if (this.pending) { this.settle(now); if (this.pending) return; }
       if (now - this.lastSample < this.intervalMs) return;
       this.lastSample = now;
       if (this.source === 'gl') {

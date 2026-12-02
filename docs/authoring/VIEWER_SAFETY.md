@@ -90,7 +90,10 @@ same copy (run 46811485000). So the guard samples videos one of three ways:
   picture (72 by 54 pixels at most). The page does not wait for it: the read is
   fenced, and the sample is composed and measured on the first animation frame
   after the GPU has finished (usually the next one), with the small pictures
-  drawn exactly as on the element path below. If the GPU has not finished after
+  drawn exactly as on the element path below. The next read begins on that
+  same frame once the interval has passed, so sampling keeps pace with
+  animation frames at 30 Hz as well as at 60 Hz. A video's transparency is
+  kept, as the 2D canvas keeps it. If the GPU has not finished after
   100 ms (`GPU_WAIT_MS`), the guard waits for it, so measuring never stops.
   Every video is measured every sample at the 30 ms interval, as it was when
   the sample began; a paused video whose time has not moved is not uploaded

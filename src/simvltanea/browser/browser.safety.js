@@ -373,7 +373,7 @@
       let pixels;
       try {
         if (!this.draw()) return;
-        pixels = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
+        pixels = new Uint8ClampedArray(this.canvas.width * this.canvas.height * 4);
       } catch (error) {
         // A picture that cannot be read cannot be measured: stop, and keep every cut soft instead.
         this.measurable = false; this.stop(); this.onChange?.(this.state()); return;

@@ -30,13 +30,15 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .composition import MAX_FRAMES, MAX_SEGMENTS, StateError, validate_state
 from .layout_presets import build_strips
 from .play_clock import apply_clocking
 from .play_config import CLIP_ID, PlayError, check_seed, config_digest, validate_config
-from .play_encode import Schedule, base_state_for, check_base_state, count_plan_spans, encode_state
+from .play_encode import (Schedule, base_state_for, check_base_state, count_plan_spans, encode_state,
+                          estimate_render_segments)
 from .play_pool import eligible_pool
 
 SESSION_SCHEMA = "simvltanea.play-session/1"
@@ -258,6 +260,8 @@ def reopen_session(session: Any, pool: list[dict[str, Any]], extra_excluded_shas
     excluded = [c for c in session["clips"] if c in present and c not in records]
     playable = {c for c in session["clips"] if c in records}
     preset = layout_preset if layout_preset is not None else session["layout_preset"]
+    if layout_preset is None and isinstance(preset, str) and Path(preset).is_file():
+        preset = Path(preset)
     try:
         base = build_strips(n, preset) if preset is not None else base_state_for(n)
     except (StateError, ValueError, OSError) as exc:
@@ -272,6 +276,11 @@ def reopen_session(session: Any, pool: list[dict[str, Any]], extra_excluded_shas
     span_limit = MAX_SEGMENTS * n
     if count_plan_spans(schedule, state, span_limit) > span_limit:
         raise PlayError(f"the reopened session needs more than {span_limit} browser spans; nothing was written")
+    render_segments = estimate_render_segments(schedule, state)
+    render_limit = cfg["limits"]["max_render_segments"]
+    if cfg["limits"]["refuse_unrenderable"] and render_segments > render_limit:
+        raise PlayError(f"the reopened session needs {render_segments} render segments; "
+                        f"limits.max_render_segments allows {render_limit}; nothing was written")
     validate_state(state)
     return Reopened(state=state, schedule=schedule, missing=missing, excluded=excluded, dropped_shows=dropped,
                     collisions=collisions, restarted_loops=restarted)

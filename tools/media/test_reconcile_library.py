@@ -145,6 +145,12 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(code, rec.EXIT_BAD_INPUT)
         self.assertNotIn(str(self.fx.folder), err)
 
+    def test_a_library_without_an_import_index_is_refused(self):
+        self.fx.write([pid(1)], clips=[clip(1)])
+        code, stdout, err = self.fx.run("--library", str(self.fx.library))
+        self.assertEqual((code, stdout), (rec.EXIT_BAD_INPUT, ""))
+        self.assertIn("--library requires --index", err)
+
     def test_reconcile_never_writes(self):
         album = [pid(1)]
         self.fx.write(album, imported={pid(1): cid(1)}, clips=[clip(1)], tag_uuids=[rec.uuid_of(pid(1))])

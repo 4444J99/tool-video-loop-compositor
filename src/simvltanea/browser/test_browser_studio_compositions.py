@@ -198,9 +198,13 @@ let unnamed; try { shelf.save(record('')); } catch (error) { unnamed = error.mes
 const refusing = {getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }};
 const memory = S.createCompositionShelf(refusing);
 const memoryKept = memory.save(record('only now'));
+const quota = {getItem() { return JSON.stringify([{...record('old'), format: 'simvltanea.composition/1'}]); },
+  setItem() { throw new Error('quota'); }};
+const quotaShelf = S.createCompositionShelf(quota), quotaKept = quotaShelf.save(record('new'));
 store.set('simvltanea.compositions/1', 'not json');
 process.stdout.write(JSON.stringify({kept, listed, reread, afterRemove, unnamed, memoryKept,
-  memoryList: memory.list().map(r => r.name), corrupt: S.createCompositionShelf(storage).list(),
+  memoryList: memory.list().map(r => r.name), quotaKept, quotaList: quotaShelf.list().map(r => r.name),
+  corrupt: S.createCompositionShelf(storage).list(),
   stored: raw.slice(0, 2).map(entry => Object.keys(entry))}));''')
         self.assertEqual(out['kept'], [True, True, True])
         self.assertEqual(out['listed'], [['a dawn', 70], ['b night', 10]])
@@ -208,6 +212,7 @@ process.stdout.write(JSON.stringify({kept, listed, reread, afterRemove, unnamed,
         self.assertEqual(out['afterRemove'], ['b night'])
         self.assertEqual(out['unnamed'], 'A composition needs a name to be saved.')
         self.assertEqual((out['memoryKept'], out['memoryList']), (False, ['only now']))
+        self.assertEqual((out['quotaKept'], out['quotaList']), (False, ['new', 'old']))
         self.assertEqual(out['corrupt'], [])
         self.assertEqual(out['stored'][0], ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop',
                                             'evolve', 'filters', 'filter_settings', 'volume', 'muted_panels'])

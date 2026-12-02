@@ -172,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.index or args.library or args.tags):
         print("give at least one of --index, --library or --tags to reconcile against the album.", file=sys.stderr)
         return EXIT_BAD_INPUT
+    if args.library and not args.index:
+        print("--library requires --index so manifest clips can be matched to album items.", file=sys.stderr)
+        return EXIT_BAD_INPUT
     try:
         album, malformed_album = load_album(args.album)
         imported = skipped = manifest = tag_records = None

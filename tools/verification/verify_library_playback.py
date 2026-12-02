@@ -203,12 +203,24 @@ def library_size(site: Path) -> int:
     return len(manifest['clips'])
 
 
+def asset_owners(manifest: dict) -> dict[str, str]:
+    """Map every original and variant asset basename to its logical clip id."""
+    owners = {}
+    for clip in manifest['clips']:
+        owners[Path(clip['file']).stem] = clip['id']
+        for variant in (clip.get('variants') or {}).values():
+            owners[Path(variant['file']).stem] = clip['id']
+    return owners
+
+
 def check_site(site: Path, executable: str | None = None, timeout_ms: int = TIMEOUT_MS) -> dict:
     """Play the site's library in four panels and listen to each; returns a report with ``passed``."""
     site = Path(site).resolve()
     if not (site / 'watch.html').is_file():
         raise Unprepared('the site has no watch.html (stage it with stage_library_site)')
     clips_in_library = library_size(site)
+    manifest = json.loads((site / 'library' / 'manifest.json').read_text(encoding='utf-8'))
+    asset_owner = asset_owners(manifest)
     from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(_Quiet, directory=str(site)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -280,7 +292,9 @@ def check_site(site: Path, executable: str | None = None, timeout_ms: int = TIME
                     page.wait_for_function('() => { const l = SimvltaneaStudio.snapshot().library; '
                                            'return l && !l.inflight.length; }', timeout=timeout_ms)
                     library = page.evaluate('SimvltaneaStudio.snapshot().library')
-                    fetched = [url.rsplit('/', 1)[1][:-4] for url in requests if '/library/clips/' in url]
+                    fetched_assets = [Path(url.rsplit('/', 1)[1]).stem for url in requests
+                                      if '/library/clips/' in url]
+                    fetched = [asset_owner.get(asset, asset) for asset in fetched_assets]
                     report['requests'] = {'clips': len(fetched), 'distinct': len(set(fetched)),
                                           'first': fetched[:PANELS], 'prefetch': library['prefetch']}
                     if sorted(fetched[:PANELS]) != sorted(visible):

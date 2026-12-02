@@ -17,6 +17,11 @@ ROOT = PROOFS_DIR / 'library-playback-tests'
 
 @needs_ffmpeg
 class LibraryPlaybackCheckTests(unittest.TestCase):
+    def test_variant_requests_are_attributed_to_the_logical_clip(self):
+        manifest = {'clips': [{'id': 'logical', 'file': 'clips/original.mp4',
+                               'variants': {'boomerang': {'file': 'clips/reversed.mp4'}}}]}
+        self.assertEqual(check.asset_owners(manifest), {'original': 'logical', 'reversed': 'logical'})
+
     def test_four_fixture_panels_play_and_each_is_heard(self):
         site = check.build_fixture_site(ROOT / 'sound', count=check.FIXTURE_CLIPS)
         report = check.check_site(site)

@@ -172,6 +172,15 @@ process.stdout.write(JSON.stringify({cols: S.COLS, rows: S.ROWS, full, flat, hal
 
 
 class FlashMeterTests(unittest.TestCase):
+    def test_initial_mid_grey_cannot_hide_later_flashing_extremes(self):
+        out = node_json(r'''
+const meter = new S.FlashMeter({cols: 1, rows: 1, regionCols: 1, regionRows: 1});
+const linear = byte => { const v = byte / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+meter.push(0, [linear(188)]);
+for (let t = 50; t <= 1000; t += 50) meter.push(t, [linear((t / 50) % 2 ? 174 : 200)]);
+process.stdout.write(JSON.stringify(meter.transitions()));''')
+        self.assertGreaterEqual(out, 10)
+
     def test_full_screen_flicker_counts_two_transitions_per_cycle(self):
         out = node_json(r'''process.stdout.write(JSON.stringify(
           ['flicker1', 'flicker3', 'flicker5', 'flicker10'].map(name => measured(name))));''')

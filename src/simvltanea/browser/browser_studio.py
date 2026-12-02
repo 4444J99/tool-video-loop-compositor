@@ -70,7 +70,8 @@ clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 #studio.idle{cursor:none}
 #frame,#stage,#preview,#ghost{position:absolute;inset:0}
 #frame{z-index:0}
-#bar,#corner,#start,#toast,#about,#drop{z-index:2}
+#bar,#corner,#start,#toast,#drop{z-index:2}
+#about{z-index:4}
 #stage{overflow:hidden;background:#000}
 #stage:focus-visible{outline:none}
 #preview,#ghost{pointer-events:none;opacity:0;transition:opacity 220ms var(--ease)}

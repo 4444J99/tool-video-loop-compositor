@@ -43,6 +43,9 @@ REFERENCE_PATTERNS = (
     re.compile(r'''(?:src|href|poster|data-src)\s*=\s*["']([^"'#<>]+)'''),
     re.compile(r'''["'`]([^"'`\s<>(){}]+?\.(?:html|js|mjs|json|css|jpe?g|png|webp|gif|avif|heic|mp4|m4v|mov|m4a|webm|svg))["'`]'''),
     re.compile(r'''url\(\s*["']?([^"')\s]+)'''),
+    # iterations.json exposes immutable deployment roots as JSON values.  They have no
+    # extension and are turned into links by browser_shell.py at run time.
+    re.compile(r'''["']url["']\s*:\s*["'](https?://[0-9a-f]{8}\.[^/"']+/?)["']'''),
 )
 
 
@@ -194,7 +197,11 @@ def references(text: str, base: str) -> list[str]:
         for reference in pattern.findall(text):
             if reference.startswith(('data:', 'javascript:', 'mailto:', 'blob:', 'about:', '${')):
                 continue
-            found.append(urldefrag(urljoin(base, reference))[0].split('?', 1)[0])
+            resolved = urldefrag(urljoin(base, reference))[0].split('?', 1)[0]
+            parsed = urlparse(resolved)
+            if parsed.scheme in ('http', 'https') and not parsed.path:
+                resolved += '/'
+            found.append(resolved)
     return found
 
 
@@ -207,6 +214,7 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     if manifest is None:
         return {'present': False}
     (library / 'manifest.json').write_bytes(manifest)
+    manifest_text = manifest.decode('utf-8', errors='replace')
     try:
         assets = manifest_assets(validate_manifest(json.loads(manifest)))
     except (json.JSONDecodeError, LibrarySiteError) as error:
@@ -225,7 +233,7 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as executor:
         missing = [problem for problem in executor.map(download, assets) if problem]
     report: dict[str, Any] = {'present': True, 'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
-                              'files': len(assets), 'problems': list(missing), 'tags': {}}
+                              'files': len(assets), 'problems': [*text_problems(manifest_text), *missing], 'tags': {}}
     if missing:
         return report
     try:
@@ -247,7 +255,7 @@ def crawl(root: str, mirror: Path, *, max_files: int = 5000,
     allowed = allowed_host(root)
     library_prefix = urljoin(root, 'library/')
     queue, seen = [root], set()
-    report: dict[str, Any] = {'fetched': 0, 'hosts': set(), 'media': 0, 'unscanned_media': [],
+    report: dict[str, Any] = {'fetched': 0, 'root_served': False, 'hosts': set(), 'media': 0, 'unscanned_media': [],
                               'problems': [], 'not_served': 0, 'dropped': []}
     while queue:
         url = queue.pop(0)
@@ -265,13 +273,16 @@ def crawl(root: str, mirror: Path, *, max_files: int = 5000,
         except LiveSiteError as error:
             report['problems'].append(str(error))
             continue
-        data = destination.read_bytes() if destination.is_file() else get(url)
+        # Reachable content is mutable (including the root that discovers links), so a
+        # previous mirror is only a resumable copy, never authority for a later run.
+        data = get(url)
         if data is None:
             report['not_served'] += 1
             continue
-        if not destination.is_file():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(data)
+        if url == root:
+            report['root_served'] = True
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
         report['fetched'] += 1
         report['hosts'].add(parsed.netloc)
         suffix = PurePosixPath(unquote(parsed.path)).suffix.lower()
@@ -308,6 +319,8 @@ def verify_live_site(root: str, mirror: Path, *, jobs: int = 8, max_files: int =
     library = check_live_library(root, mirror, jobs=jobs, get=get)
     pages = crawl(root, mirror, max_files=max_files, get=get)
     problems = list(library.get('problems', [])) + pages['problems']
+    if not pages['root_served']:
+        problems.append('root page was not served; the deployment was not verified')
     if pages['dropped']:
         problems.append(f"{len(pages['dropped'])} reachable files left unchecked past --max-files {max_files}")
     if pages['unscanned_media']:

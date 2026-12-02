@@ -183,7 +183,7 @@
     constructor({cols = COLS, rows = ROWS, regionCols = REGION_COLS, regionRows = REGION_ROWS} = {}) {
       Object.assign(this, {cols, rows, regionCols: Math.min(regionCols, cols), regionRows: Math.min(regionRows, rows)});
       const cells = cols * rows;
-      this.reference = null; this.direction = new Int8Array(cells);
+      this.reference = null; this.initialLow = null; this.initialHigh = null; this.direction = new Int8Array(cells);
       this.luminanceTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
       this.redTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
       // Red: for each cell, the reddest and the least red state (linear r, g, b, ordered by R / (R + G + B))
@@ -207,6 +207,7 @@
       this.time = t;
       if (!this.reference) {
         this.reference = Float64Array.from(luminance);
+        this.initialLow = Float64Array.from(luminance); this.initialHigh = Float64Array.from(luminance);
         if (colour) this.startRed(colour);
         this.expire(t); return 0;
       }
@@ -220,8 +221,12 @@
         } else if (dir[i] === -1) { // falling: extend, or rise far enough to turn
           if (v < r) ref[i] = v;
           else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) turn(i, 1, v);
-        } else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) turn(i, 1, v);
-        else if (r - v >= TRANSITION_DELTA && v < DARK_LIMIT) turn(i, -1, v);
+        } else {
+          this.initialLow[i] = Math.min(this.initialLow[i], v);
+          this.initialHigh[i] = Math.max(this.initialHigh[i], v);
+          if (this.initialHigh[i] - this.initialLow[i] >= TRANSITION_DELTA && this.initialLow[i] < DARK_LIMIT)
+            turn(i, v === this.initialHigh[i] ? 1 : -1, v);
+        }
       }
       let made = track.step(t);
       if (colour) {
@@ -329,7 +334,7 @@
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
    * `videoFrames: false` keeps to the budgeted element reads even where VideoFrame exists (for tests). */
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -377,7 +382,7 @@
             if (media.tagName === 'VIDEO' && media.readyState < 2) continue;
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
-            parts.push({media, style, alpha, clip, rect, natural});
+            parts.push({media, style, boxStyle, alpha, clip, rect, natural});
           }
         }
       }
@@ -387,6 +392,9 @@
       }
       if (!this.videoFrames) this.readTiles(parts, sx, sy, now);
       if (this.unreadable) throw new Error('A video frame cannot be read');
+      // CSS z-index, then document order, is the order in which overlapping decks are painted.
+      parts.sort((a, b) => (Number(a.boxStyle.zIndex) || 0) - (Number(b.boxStyle.zIndex) || 0) ||
+        (a.media.compareDocumentPosition(b.media) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
       for (const part of parts) {
         const {media, style, alpha, clip, rect} = part;
         let source = media, natural = part.natural, crop = null;
@@ -436,9 +444,12 @@
     }
     watch(media, record) {
       const presented = now => {
-        record.handle = null;
+        // A sentinel keeps draw() from registering a second callback while this one samples.
+        record.handle = -1;
         if (!this.running || this.frames.get(media) !== record) return;
-        if (now - record.at >= this.intervalMs * FRAME_GAP) this.take(media, record, now);
+        this.take(media, record, now);
+        // Do not alias 60 fps flashes through a slower animation-frame sampling schedule.
+        this.sample(now);
         record.handle = media.requestVideoFrameCallback(presented);
       };
       record.handle = media.requestVideoFrameCallback(presented);

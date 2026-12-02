@@ -86,7 +86,7 @@ play there: the page says so and the folder plays as usual.
 | `volume` | `vol` | Master level, 0 to 100 (default 70) |
 | `muted_panels` | `mute` | Panels muted on their own, numbered from 1 (for example `mute=1.3`) |
 | `interaction` | `listen` | How strongly the panels listen to each other, 0 to 100 (default 0, off). See [panels that listen](../architecture/AUDIO_ARCHITECTURE.md#panels-that-listen-to-each-other) |
-| `clocking` | `clock`, `cr`, `cycle`, `ratios`, `phases`, `drift` | Each panel's rate as a ratio of a master clock, and its phase (default off). See [Clocking](BROWSER_STUDIO.md#clocking) |
+| `clocking` | `clock`, `cr`, `cycle`, `ratios`, `phases`, `drift`, `dmax` | Each panel's rate as a ratio of a master clock, and its phase (default off); phases and drift may be `seeded` from the seed. See [Clocking](BROWSER_STUDIO.md#clocking) |
 | `own_clips` | `own` | Clips from your own library, panel by panel, by fingerprint (fingerprints joined by `.`). `mix` then numbers the panels from 0, for example `s0.1.2`. See [Your own clips](#your-own-clips) |
 | `mode` | `mode` | The play mode that chooses the public library's clips, for example `mode=magnetic` (default none: the roll chooses them). See [Play modes](BROWSER_STUDIO.md#play-modes) |
 
@@ -108,8 +108,8 @@ apply from that moment.
 
 The file is the record as JSON, schema `simvltanea.composition/2`,
 `simvltanea.composition/3` for a composition of your own clips, which adds
-`own_clips`, or `simvltanea.composition/4` for a composition with a play mode,
-which adds `mode`. Every field,
+`own_clips`, `simvltanea.composition/4` for a composition with a play mode,
+which adds `mode`, or `simvltanea.composition/5` for seeded clocking. Every field,
 its limits, the version rule and how older files open are defined in
 [Composition format](../COMPOSITION_FORMAT.md).
 

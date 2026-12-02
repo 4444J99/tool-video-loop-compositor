@@ -26,6 +26,7 @@ CURRENT = reader.COMPOSITION_FORMAT
 # What a record without own clips is written as: version 3 (#239) only adds own_clips.
 V2 = 'simvltanea.composition/2'
 V3 = 'simvltanea.composition/3'
+V4 = 'simvltanea.composition/4'
 FINGERPRINTS = ['3232153dd27a4287f52a7e997e457d2c3e9697c39b5477178d4045ae23892056',
                 '79ad279475686bbb4e7fb11d032586970cc0c2adef94dfb679daa54c694c6d31']
 TYPES = {'object or `null`': dict, 'list of text': list, 'text': str, 'whole number': int, '`true` or `false`': bool, 'object': dict, 'list of whole numbers': list,
@@ -138,6 +139,8 @@ class DocumentedFieldTests(unittest.TestCase):
                 below, above = Fraction(low) - Fraction(1, 1000), Fraction(high) + Fraction(1, 1000)
                 for value, opens in ((low, True), (high, not open_high), (str(below), False), (str(above), False)):
                     clocking = {'mode': 'free', key: [value] if isinstance(expected, tuple) else value}
+                    if key == 'drift_max':                  # read only beside a seeded drift (version 5)
+                        clocking['drift'] = reader.SEEDED
                     record = {'format': CURRENT, 'seed': 1, 'mix': 's1', 'clocking': clocking}
                     if opens:
                         self.assertIsNotNone(reader.normalize_composition(record)['clocking'])
@@ -176,6 +179,9 @@ REFUSALS = [
         {'mode': 5}, {'mode': 'gravity'}, {'mode': 'sticky', 'builtin': True},
         {'mix': 's0', 'own_clips': FINGERPRINTS[:1], 'mode': 'sticky'})),
 ]
+# drift_max beside a drift that is not seeded: its reason follows "out of range" on the page.
+REFUSALS.insert(next(index for index, text in enumerate(REFUSALS) if isinstance(text, str) and '"sync", "drift"' in text),
+                json.dumps({'format': CURRENT, 'seed': 1, 'clocking': {'mode': 'free', 'drift_max': '1/100'}}))
 
 
 class RefusalTests(unittest.TestCase):
@@ -359,11 +365,12 @@ class PlayModeTests(unittest.TestCase):
         record = {'format': CURRENT, 'seed': 7, 'mode': 'round_tags'}
         text = reader.composition_file(record)
         written = json.loads(text)
-        self.assertEqual((written['format'], written['mode'], list(written)[-1]), (CURRENT, 'round_tags', 'mode'))
+        self.assertEqual((written['format'], written['mode'], list(written)[-1]), (V4, 'round_tags', 'mode'))
         self.assertEqual(reader.composition_file(reader.parse_composition_file(text)), text)
         for version in (V1, V2, V3):
             refuse(self, {**record, 'format': version}, 'unknown field "mode"', record=True)
             self.assertIsNone(reader.normalize_composition({'format': version, 'seed': 1})['mode'])
+        self.assertIsNone(reader.normalize_composition({**record, 'format': V4, 'mode': None})['mode'])
         self.assertIsNone(reader.normalize_composition({'format': CURRENT, 'seed': 1, 'mode': None})['mode'])
         # Without a play mode a current record keeps the bytes of version 2 (or 3 with own clips).
         self.assertEqual(json.loads(reader.composition_file({**record, 'mode': None}))['format'], V2)
@@ -375,6 +382,32 @@ class PlayModeTests(unittest.TestCase):
         refuse(self, {**record, 'builtin': True}, 'the built-in loops have no play mode', record=True)
         refuse(self, {**record, 'mix': 's0', 'own_clips': FINGERPRINTS[:1]},
                'a composition of own clips has no play mode', record=True)
+
+
+class SeededClockingTests(unittest.TestCase):
+    """Version 5 (#287): seeded phases and drift, kept as written and checked for every seed."""
+
+    def test_seeded_clocking_is_version_5_and_earlier_versions_refuse_it(self):
+        clocking = {'mode': 'free', 'phases': 'seeded', 'drift': 'seeded'}
+        record = {'format': CURRENT, 'seed': 31, 'mix': 's1.2', 'clocking': clocking}
+        text = reader.composition_file(record)
+        written = json.loads(text)
+        self.assertEqual((written['format'], written['clocking']['drift_max']), (CURRENT, '1/200'))
+        self.assertEqual(reader.composition_file(reader.parse_composition_file(text)), text)
+        self.assertTrue(reader.is_seeded(written['clocking']))
+        for version in (V2, V3, V4):
+            refuse(self, {**record, 'format': version}, 'the clocking setting phases is out of range', record=True)
+            refuse(self, {**record, 'format': version, 'clocking': {'mode': 'free', 'drift': 'seeded'}},
+                   'the clocking setting drift is out of range', record=True)
+            refuse(self, {**record, 'format': version, 'clocking': {'mode': 'free', 'drift_max': '1/100'}},
+                   'unknown clocking setting "drift_max"', record=True)
+        refuse(self, {**record, 'clocking': {'mode': 'free', 'drift_max': '1/100'}}, 'drift_max needs seeded drift', record=True)
+        refuse(self, {**record, 'clocking': {'mode': 'sync', 'drift': 'seeded'}}, 'sync clocking cannot drift', record=True)
+        refuse(self, {**record, 'clocking': {'mode': 'free', 'master_rate': '8', 'drift': 'seeded'}},
+               'panel 1 would play at rate 201/25, outside 1/16 to 8', record=True)
+        # Seeded phases alone need no drift_max; written clocking keeps version 2.
+        self.assertNotIn('drift_max', reader.normalize_composition({**record, 'clocking': {'mode': 'sync', 'phases': 'seeded'}})['clocking'])
+        self.assertEqual(json.loads(reader.composition_file({**record, 'clocking': {'mode': 'sync', 'phases': ['0']}}))['format'], V2)
 
 
 class StartingPointTests(unittest.TestCase):

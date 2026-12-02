@@ -489,9 +489,14 @@ free lets a small drift slide the loops apart. Saved with the composition.</p>
 <div class="export-field"><label for="clk-phases">Phases, panel by panel</label>
 <input id="clk-phases" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-phases-about">
 <small id="clk-phases-about">Where each starts in its cycle, from 0 up to 1, like 0, 1/4; or even.</small></div>
+<label class="clk-check"><input id="clk-phases-seeded" type="checkbox"> Seeded phases: drawn from the composition's seed</label>
 <div class="export-field" id="clk-drift-row" hidden><label for="clk-drift">Drift, panel by panel</label>
 <input id="clk-drift" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-drift-about">
 <small id="clk-drift-about">A small change of rate, from -1/50 to 1/50, like 0, 1/200.</small></div>
+<label class="clk-check" id="clk-drift-seeded-row" hidden><input id="clk-drift-seeded" type="checkbox"> Seeded drift: drawn from the composition's seed</label>
+<div class="export-field" id="clk-dmax-row" hidden><label for="clk-dmax">Largest seeded drift</label>
+<input id="clk-dmax" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-dmax-about">
+<small id="clk-dmax-about">Each panel's drift lies between minus and plus this, from 1/1000 to 1/50, like 1/200.</small></div>
 <label class="clk-check"><input id="clk-show" type="checkbox" aria-keyshortcuts="D"> Show where each loop is in its cycle</label>
 <p id="clk-status" role="status" aria-live="polite"></p>
 <div class="export-actions"><button id="clk-apply" type="button">Apply</button>

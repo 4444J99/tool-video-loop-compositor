@@ -1624,6 +1624,7 @@ the Live Photos export and the lab are in [LAB](../authoring/LAB.md#decisions) a
 - Clocking sets constant clocks. Nothing changes a loop's rate during a run (the state has no such event), so a
   tempo change over time, an accelerando, cannot be expressed; drift is a constant detuning, not a wander.
 - The clock display is a text display (and JSON). The browser Studio has its own cycle display and clocking control
-  ([Clocking](../authoring/BROWSER_STUDIO.md#clocking), #238), without `seeded` phases or drift.
+  ([Clocking](../authoring/BROWSER_STUDIO.md#clocking), #238), with `seeded` phases and drift drawn from the
+  composition's seed exactly as here (#287).
 - Swaps are not available for ordered shapes and rounds, and pins are not available for
   rounds; the configuration is refused.

@@ -34,7 +34,8 @@ is then let go to evolve.
 Evolving does not wait in real time. The Studio runs on its own simulation clock (``MasterSimClock`` in
 ``browser.live.js``, which advances at most 0.1 s per animation frame); the benchmark takes over that clock's
 frame source and ticks it in 0.1 s steps. Between changes it ticks as fast as the page allows; while a change is
-in flight it waits one real animation frame every ``BUSY_TICKS`` steps, so fetching, decoding and the fresh
+in flight (a panel is busy, the Studio is preparing, or a library clip is still being fetched) it waits one real
+animation frame every ``BUSY_TICKS`` steps, so fetching, decoding and the fresh
 frames the runtime waits for keep their real pace while the waits the Studio counts on its own clock (the
 outgoing loop's seam, the crossfade) pass quickly. Ten minutes evolve in about 5 to 15 seconds. The page evolves by its
 own rules: the ecosystem chooses when to replace a clip and which one, so how many clips change varies by run.
@@ -373,6 +374,13 @@ PAGE_SCRIPT = r'''
   })();
   // Evolve for `seconds` of composition time on the Studio's own clock, without waiting in real time.
   const BUSY_TICKS = 16;
+  // The Studio is preparing a change or still fetching a library clip. On a slow network (the phone profile) a
+  // replacement's clip can take longer to arrive than the whole evolve would take with the clock racing, so
+  // that time is paced like decoding: without this, ten minutes could pass before any replacement had its clip.
+  const loading = () => {
+    const studio = window.SimvltaneaStudio && SimvltaneaStudio.snapshot ? SimvltaneaStudio.snapshot() : null;
+    return Boolean(studio && (studio.busy || (studio.library && studio.library.inflight.length)));
+  };
   bench.evolve = async (seconds, limitMs) => {
     const r = runtime(), clock = r.clock;
     const requestFrame = clock.requestFrame, cancelFrame = clock.cancelFrame;
@@ -396,7 +404,7 @@ PAGE_SCRIPT = r'''
       while (clock.simTime - start < seconds) {
         if (performance.now() - began > limitMs)
           throw new Error(`evolving stopped at ${(clock.simTime - start).toFixed(1)} s`);
-        const busy = r.fade || [...r.nodes.values()].some(n => n.busy);
+        const busy = r.fade || [...r.nodes.values()].some(n => n.busy) || loading();
         // A change in flight waits one real animation frame per BUSY_TICKS steps, so fetching and decoding keep
         // their real pace while the waits the Studio counts on its own clock (a loop seam, a crossfade) pass
         // quickly; between changes the clock waits only for the page's other tasks.

@@ -94,7 +94,8 @@ button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6
 :focus-visible{outline:2px solid #fff;outline-offset:2px}
 #play svg .fill,#start svg .fill{fill:currentColor;stroke:none}
 #play[data-state=playing] .when-paused,#play[data-state=paused] .when-playing{display:none}
-#panel-count{min-width:1.5em;text-align:center;font-variant-numeric:tabular-nums;font-weight:500;color:#fff}
+#bar [role=group]{display:flex;align-items:center}
+#panel-count{width:2ch;text-align:center;font-variant-numeric:tabular-nums;font-weight:500;color:#fff}
 #families{display:flex}
 #families button[aria-checked=true]{background:rgba(255,255,255,.17);color:#fff}
 #families button[aria-checked=false]{color:var(--dim)}
@@ -211,6 +212,9 @@ border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.08)}
 width:min(48rem,calc(100vw - 28px));max-height:calc(100vh - 160px);flex-direction:row;align-items:flex-start}
 #first-screen>*{flex:1 1 0;min-width:0}#welcome{padding:12px 14px}#welcome-keys,#welcome-note,#welcome-touch{display:none!important}
 #welcome-line{font-size:14px;margin-bottom:10px}.welcome-actions button{padding:0 12px}#safety{font-size:12px}}
+.cramped #welcome-keys,.cramped #welcome-touch,.cramped #welcome-note{display:none!important}
+.cramped #welcome{padding:12px 14px}.cramped #welcome-line{font-size:14px;margin-bottom:10px}
+.cramped .welcome-actions button{padding:0 12px}.cramped #safety{font-size:12px;padding:10px 12px}
 #welcome-touch{display:none;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 14px;font-size:14px}
 #welcome-touch dt{color:#fff;font-weight:600}#welcome-touch dd{margin:0;color:var(--fg)}
 #gesture-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}

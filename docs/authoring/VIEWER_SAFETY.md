@@ -69,12 +69,40 @@ has applied to the picture when it measures.
 Still pictures, slow fades and occasional cuts are never touched. If the page
 cannot read its own picture, measuring stops and every cut is softened instead.
 
-Reading a playing video into the measuring picture is the costly step, so each
-sample reads at most two videos (`videoBudget`), the ones read longest ago. The
-others are drawn from the small picture read for them last, so every video is
-still measured several times a second, and a paused video is not read again
-while its time has not moved. This keeps playback smooth in Safari, where
-reading every video on every sample starved it.
+### How a video is sampled, and why Safari needs it
+
+Reading a playing video back out of its `<video>` element (drawing the element
+into a canvas, then reading that canvas) is a synchronous copy out of the media
+pipeline in Safari (macOS WebKit). Reading several different videos that way
+starved playback, whether every video every sample, two a sample or one a
+sample in turn, while reading none or always the same one did not (the bisect
+on #281, issue #284). So the guard samples videos two ways:
+
+- **From presented frames**, in any browser with `requestVideoFrameCallback`
+  and WebCodecs `VideoFrame` (current Safari, Chrome and Edge). The guard never
+  draws a `<video>` element. Each video on show calls back when it presents a
+  new frame, and the guard takes that frame as a `VideoFrame`, a handle on the
+  decoded picture that copies no pixels, and closes the one it held before.
+  Each sample draws the latest frame of every video into the measuring picture,
+  so the 30 ms sample still sees every video as it is on screen. A frame is
+  taken at most once per three quarters of the sample interval (22.5 ms): every
+  frame of a 30 fps or slower clip, every other one at 60 fps. A video seen
+  before it has called back, or a paused one whose time has moved (a seek), is
+  taken once on the spot; a paused video whose time has not moved is not taken
+  again. A video no longer on show, and every frame when the guard stops, is
+  let go.
+  If the browser refuses to take a frame of a video that has one to show, the
+  guard switches to the path below for good, so no video is left unmeasured.
+- **From the element, on a budget**, in a browser without them. Each sample
+  reads at most two videos (`videoBudget`), the ones read longest ago, and
+  draws the others from the small picture read for them last, so every video is
+  still measured several times a second; a paused video is not read again
+  while its time has not moved.
+
+Either way the picture measured, the grid, the thresholds, the 30 ms interval
+and the limiter are the same, and a video from another origin that cannot be
+read stops measuring and softens every cut, as above. `guard.state()` says
+which way videos are sampled (`videoSource`: `frames` or `elements`).
 
 ## Calm mode
 
@@ -171,6 +199,13 @@ lengthening cuts; a canvas flashing at 10 Hz on the page is greyed within a
 second; and a canvas flashing saturated red and an equal-luminance grey at
 10 Hz is greyed within a second and, re-measured as it reaches the screen,
 never exceeds three red flashes in any second.
+Four videos flashing at 10 Hz are greyed on the frame path without a single
+`<video>` element drawn into a canvas: one frame held per video, at most one
+taken per 22.5 ms per video, and every frame taken closed by the time the guard
+stops. The same four videos on the budgeted path are greyed with at most two
+element reads a sample, and so are they in a browser that refuses to take
+frames of a video. A paused video is taken once, not again while its time
+stands, and again once it is seeked.
 
 For exports, in headless Chromium on the staged Studio: three synthetic clips
 flashing at 6 Hz are exported, decoded from the file with FFmpeg and measured

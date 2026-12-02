@@ -70,7 +70,7 @@ Still pictures, slow fades and occasional cuts are never touched. If the page
 cannot read its own picture, measuring stops and every cut is softened instead.
 
 Reading a playing video into the measuring picture is the costly step, so each
-sample reads at most one video (`videoBudget`), the ones read longest ago. The
+sample reads at most one video (`videoBudget`), the one read longest ago. The
 others are drawn from the small picture read for them last, so every video is
 still measured several times a second, and a paused video is not read again
 while its time has not moved. This keeps playback smooth in Safari, where

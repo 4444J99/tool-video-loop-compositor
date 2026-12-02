@@ -397,6 +397,58 @@ class ExportSafetyBrowserTests(unittest.TestCase):
         self.assertEqual(len(means), 72)
         self.assertLessEqual(max(means) - min(means), 4, means)
 
+    def test_a_crossfade_to_a_letterboxed_clip_fades_its_bars_in_too(self):
+        # #263 (4762630208): in a contain cell, a wide incoming clip leaves bars above and below its picture. The
+        # outgoing picture there must fade to the bars' black with the rest of the cut, not stay whole until the
+        # fade ends and then vanish (a delayed hard cut).
+        wide = CLIPS / 'wide-dark.mp4'
+        if not wide.exists():
+            CLIPS.mkdir(parents=True, exist_ok=True)
+            retry.run([tool('ffmpeg'), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x303030:s=256x48:r=24',
+                       '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', str(wide)],
+                      check=True, timeout=300)
+        page = self.open('?seed=3')
+        result = page.evaluate('''async ([wideBytes]) => {
+          const E = SimvltaneaExport, C = SimvltaneaCompiler;
+          const sources = [{id: 'bright', path: 'media/bright.webm', sha256: 'b'.repeat(64), duration: '1'},
+                           {id: 'wide', path: 'media/wide.mp4', sha256: 'e'.repeat(64), duration: '1'}];
+          const layouts = C.bindLayouts(C.stripsLayouts(2), ['loop-1', 'loop-2']);
+          for (const layout of Object.values(layouts)) { layout.full_bleed = false; for (const cell of layout.cells) cell.fit = 'contain'; }
+          const state = C.buildState({sources, frames: 72, fps: 24, seed: 1, layouts, slice: null,
+            loops: [{id: 'loop-1', source: 'bright', offset: '0/24'}, {id: 'loop-2', source: 'wide', offset: '0/24'}]});
+          state.events = [{op: 'swap', frame: 24, a: 'loop-1', b: 'loop-2'}];
+          const plan = C.compilePlan(state);
+          const blob = new Blob([Uint8Array.from(atob(wideBytes), c => c.charCodeAt(0))], {type: 'video/mp4'});
+          const bright = (context, size) => { context.fillStyle = 'rgb(64,64,64)'; context.fillRect(0, 0, size, size); };
+          const used = new Map(plan.sources.map(source => [source.id, source.id === 'wide' ? {blob} : {draw: bright, period: 1}]));
+          const request = E.exportRequest({seconds: 3, width: 160, height: 90});
+          const r = await E.renderExport({plan, sources: used, request, mix: {volume: 0, gains: [0, 0]}, seed: 1,
+            calm: true, limitFlashes: true});
+          const bytes = new Uint8Array(await r.blob.arrayBuffer());
+          let text = \'\'; for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+          const left = f => E.sampleFrame(plan, f)[0].source;
+          return {safety: r.safety, bytes: btoa(text), sources: [left(23), left(24)]};
+        }''', [base64.b64encode(wide.read_bytes()).decode()])
+        self.assertEqual(result['sources'], ['bright', 'wide'])
+        self.assertGreaterEqual(result['safety']['softenedCuts'], 1)
+        path = OUTPUT / 'cut-letterbox.webm'
+        path.write_bytes(base64.b64decode(result.pop('bytes')))
+        # The left cell is about 80 x 90: the square picture before the cut fills rows 5 to 85, the wide clip after
+        # it about rows 38 to 52. Rows 12 to 30 are in the incoming clip's top bar.
+        completed = retry.run([tool('ffmpeg'), '-v', 'error', '-i', str(path), '-vf', 'crop=60:18:10:12,scale=1:1:flags=area',
+                               '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], check=True, capture_output=True, timeout=300)
+        bar = list(completed.stdout)
+        self.assertEqual(len(bar), 72)
+        # Dark pictures (well under a flash's change in luminance), so the limiter never greys the frame.
+        self.assertEqual(result['safety']['greyedFrames'], 0, result['safety'])
+        before, after = bar[20], bar[71]
+        self.assertGreater(before - after, 30, bar)   # the bright picture, then the bar's black
+        steps = [bar[at + 1] - bar[at] for at in range(23, 71)]
+        # A dissolve: the bar darkens a little at a time, never in one step anywhere near the whole change.
+        self.assertLess(max(-step for step in steps), (before - after) / 3, bar)
+        self.assertLess(bar[47], before - (before - after) / 4, bar)   # one second in, well on its way
+        self.assertGreater(bar[47], after + (before - after) / 4, bar)
+
     def left_means(self, path: Path) -> list[float]:
         """The mean grey of the left quarter of every decoded frame (inside the left panel)."""
         completed = retry.run([tool('ffmpeg'), '-v', 'error', '-i', str(path), '-vf', 'crop=iw/4:ih:0:0,scale=4:4:flags=area',

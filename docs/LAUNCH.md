@@ -7,7 +7,8 @@ This page is generated from `tools/verification/launch_checklist.py`. Regenerate
 `python3 -m tools.verification.launch_checklist --write`. The check
 `python3 -m tools.verification.launch_checklist` fails when the page is stale, when a proof names a
 test that does not exist, or when a linked guide is missing. Run every proof, ask by ask, with
-`python3 -m tools.verification.launch_checklist --run`.
+`python3 -m tools.verification.launch_checklist --run`. The [owner's runbook](#owners-runbook) puts
+every check that only the owner can make in one list grouped by place; print it alone with `--owner`.
 
 A proof is a pytest node id; `python3 -m pytest -q` runs every one of them. A check that plays sound
 reads the Web Audio graph in a muted headless Chromium; none plays through a speaker. A run is not
@@ -633,6 +634,126 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `cd tools/mac-app && swift run --build-system native simv-tests`
   - `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh`
 - **Only the owner:** Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks play in its web view; then decide on Developer ID signing and notarisation.
+
+## Owner's runbook
+
+Every check that only the owner can make, in one list grouped by where it is done, so a few sittings
+close them all. Each step names what to run or open, the receipt it leaves and the command that
+checks it (or "no receipt" where the checklist names none), where the result is recorded and the
+asks it closes. Print this section alone with `python3 -m tools.verification.launch_checklist --owner`.
+
+### On the Mac with the real library
+
+<a id="owner-mac-app"></a>
+
+#### 1. Import four clips in the Mac app and watch them play
+
+- **Run:** `cd tools/mac-app && swift run --build-system native simv-tests`
+- **Do:** Open the Mac app, grant Photos access, import with a clip count of 4 and watch the four decks play in its web view. Then decide on Developer ID signing and notarisation; once decided, `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` builds the release.
+- **Receipt:** no receipt
+- **Recorded in:** [tools/mac-app/README.md](../tools/mac-app/README.md), [docs/authoring/OWN_LIBRARY.md](authoring/OWN_LIBRARY.md)
+- **Closes:** [Play your own Photos library without downloading it all](#own-library), [A native Mac app over the owner's Photos videos, with sound](#mac-app)
+
+<a id="owner-album"></a>
+
+#### 2. Resume the album export, tag every clip and count what is left
+
+- **Run:** `python3 -m tools.media.export_photos_album --root /path/to/live-photos`
+- **Run:** `python3 -m tools.media.tag_clips run --root /path/to/live-photos --confirm-upload`
+- **Do:** The export resumes from its receipts (it is paused at 897 clips). The tagger needs the owner's API key; nothing is uploaded without `--confirm-upload`.
+- **Receipt:** the `tag_coverage` counts; the album is done when `untagged` is zero; check it with `python3 -m tools.media.tag_coverage --root /path/to/live-photos --counts-only`
+- **Recorded in:** [#71](https://github.com/4444J99/tool-video-loop-compositor/issues/71), [docs/authoring/LIVE_PHOTOS_EDITION.md](authoring/LIVE_PHOTOS_EDITION.md)
+- **Closes:** [Tag and screen the whole album with small proxies](#tag-and-screen-album), [Export Live Photos safely at album scale](#safe-export)
+
+### On a Windows PC
+
+<a id="owner-windows-check"></a>
+
+#### 3. Run the Windows checks once and keep the receipt
+
+- **Run:** `py -3 -m tools.verification.windows_check`
+- **Do:** Follow the Windows guide on a Windows 10 or 11 PC; the command checks the prerequisites, runs the three checks and writes a receipt.
+- **Receipt:** `var\proofs\windows-check\receipt.json`; check it with `py -3 -m tools.verification.windows_check --verify-receipt var\proofs\windows-check\receipt.json`
+- **Recorded in:** [#167](https://github.com/4444J99/tool-video-loop-compositor/issues/167), [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md#run-the-checks-on-a-windows-pc-with-one-command)
+- **Closes:** [Playback on Windows as well as Mac](#windows-and-mac)
+
+<a id="owner-quick-start"></a>
+
+#### 4. Time a newcomer through the quick start, on Windows and on a Mac
+
+- **Do:** Hand the quick start to someone new, on a Windows PC and on a Mac, and time them from nothing to their own clips playing.
+- **Receipt:** no receipt
+- **Recorded in:** [#181](https://github.com/4444J99/tool-video-loop-compositor/issues/181), [docs/authoring/QUICK_START.md](authoring/QUICK_START.md)
+- **Closes:** [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start)
+
+### On an iPhone and a tablet
+
+<a id="owner-device-check"></a>
+
+#### 5. Run the device check page on a physical iPhone
+
+- **Do:** Open `check.html` on the deployed Studio in Safari (it is linked from the help overlay), tap once, turn the phone sideways and back, then copy the receipt into a file.
+- **Receipt:** the device check receipt, saved as a file; check it with `python3 -m tools.verification.verify_device_receipt PATH --platform iPhone`
+- **Recorded in:** [#89](https://github.com/4444J99/tool-video-loop-compositor/issues/89), [docs/authoring/WEBKIT_VERIFICATION.md](authoring/WEBKIT_VERIFICATION.md#recording-the-run)
+- **Closes:** [Continuous playback, boomerang loops and evolving sound](#continuous-playback)
+
+<a id="owner-touch"></a>
+
+#### 6. Compose with a finger on a phone and a tablet
+
+- **Do:** On a physical phone and a tablet, Safari included, compose in the Studio by touch: swap, mute and change mode with gestures, and turn the device.
+- **Receipt:** no receipt
+- **Recorded in:** [#213](https://github.com/4444J99/tool-video-loop-compositor/issues/213), [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Closes:** [Touch and small screens: compose on a phone or tablet](#touch)
+
+<a id="owner-offline"></a>
+
+#### 7. Add the Studio to an iPhone home screen and play it offline
+
+- **Do:** Add the deployed Studio to an iPhone home screen, open it once online, then again in flight mode.
+- **Receipt:** no receipt
+- **Recorded in:** [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244), [docs/authoring/STUDIO_DEPLOYMENT.md](authoring/STUDIO_DEPLOYMENT.md)
+- **Closes:** [Install the Studio to a home screen and play offline, never a stale build](#offline-install)
+
+### In GitHub settings
+
+<a id="owner-windows-ci"></a>
+
+#### 8. Add the Windows job to CI
+
+- **Do:** Paste the ready-made `windows-2025` job from the Windows guide into `.github/workflows/ci.yml`; the automation token cannot write workflow files. The job then runs on every pull request.
+- **Receipt:** no receipt
+- **Recorded in:** [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md#windows-job)
+- **Closes:** in place of step 3 ([Run the Windows checks once and keep the receipt](#owner-windows-check)), the same asks
+
+### By listening or looking
+
+<a id="owner-listen"></a>
+
+#### 9. Listen to four panels of real footage and to one exported video
+
+- **Do:** Play four panels of real footage with sound and listen for balance and clipping; set the panel interaction strength by ear; then export a composition and watch and listen to the file.
+- **Receipt:** no receipt
+- **Recorded in:** [#166](https://github.com/4444J99/tool-video-loop-compositor/issues/166), [#219](https://github.com/4444J99/tool-video-loop-compositor/issues/219), [#187](https://github.com/4444J99/tool-video-loop-compositor/issues/187)
+- **Closes:** [Clips play with sound, checked with four panels at once](#four-panels-sound), [Panels that listen to each other: ducking and equal-power crossfades](#panels-listen), [Record a composition: export what plays as one video with sound](#export-video)
+
+<a id="owner-design"></a>
+
+#### 10. Approve or change the strips and the zoom curve
+
+- **Do:** Look at the full-bleed strips for 1 to 12 panels and the zoom curve, and approve or change them; they are engineering presets matched to the owner's sketch.
+- **Receipt:** no receipt
+- **Recorded in:** [#48](https://github.com/4444J99/tool-video-loop-compositor/issues/48), [docs/authoring/LAYOUT_PRESETS.md](authoring/LAYOUT_PRESETS.md)
+- **Closes:** [Full-bleed strips for 1 to 12 panels, zoom tied to the count](#full-bleed-strips)
+
+<a id="owner-midi"></a>
+
+#### 11. Play performance mode with a real MIDI controller
+
+- **Do:** Open the lab's performance mode and play it from a hardware MIDI controller; the tests use synthetic messages.
+- **Receipt:** no receipt
+- **Recorded in:** [#194](https://github.com/4444J99/tool-video-loop-compositor/issues/194), [docs/authoring/LAB.md](authoring/LAB.md#performance-mode)
+- **Closes:** [Performance mode: full screen, no chrome, keyboard and MIDI control](#performance-mode)
 
 ## What only the owner can do
 

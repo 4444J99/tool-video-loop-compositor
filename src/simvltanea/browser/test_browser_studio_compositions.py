@@ -524,6 +524,39 @@ class CompositionBrowserTests(unittest.TestCase):
         self.add(fresh, [self.loops[6]])
         self.assertEqual(self.settled(fresh)['ownComposition']['read'], 4)
 
+    def test_a_failed_handoff_while_a_composition_is_completed_never_leaves_a_clip_twice(self):
+        """Completing a composition moves clips already playing to their saved panels; if one panel's handoff
+        fails it keeps its outgoing clip, and the field is settled again with one panel per clip."""
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=11&rv=2')
+        self.add(page, videos)
+        expected = self.panel_fingerprints(page, self.fingerprints(videos))
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        again = self.renamed('dropped-handoff', videos)
+        by_name = self.fingerprints(again)
+        self.add(fresh, again[:2])
+        partial = self.panel_fingerprints(fresh, by_name)
+        self.assertEqual(partial, expected[2:])
+        # The next handoff in panel 2 (whose clip moves to panel 4) fails once.
+        fresh.evaluate("""() => { const live = compositionRuntime, native = live.replace;
+          let failed = false;
+          live.replace = function (node, ...rest) {
+            if (!failed && node.id === 'loop-2') { failed = true; return Promise.reject(new Error('handoff refused')); }
+            return native.call(this, node, ...rest);
+          }; }""")
+        fresh.on('pageerror', lambda error: None)
+        self.add(fresh, again[2:])
+        fresh.wait_for_function('() => compositionRuntime.nodes.size === 4 && !SimvltaneaStudio.snapshot().busy')
+        settled = self.settled(fresh)
+        shown = self.panel_fingerprints(fresh, by_name)
+        live = fresh.evaluate("() => [...compositionRuntime.nodes.values()].map(node => node.item && node.item.sha256)")
+        self.assertEqual(len(set(live)), 4, live)
+        self.assertEqual(sorted(live), sorted(expected))
+        self.assertEqual(shown, live)
+        self.assertEqual(len(settled['selection']), 4)
+
     def test_dropped_videos_reopen_with_the_framing_they_were_saved_with(self):
         """The framing of a field of dropped videos follows its seed, so the saved seed reopens the same framing,
         whatever framing played before the drop and however many other videos are dropped beside it."""

@@ -2336,8 +2336,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const current = items.map((_, index) => r.nodes.get(`loop-${index + 1}`)?.item);
     const residentHashes = new Set([...r.nodes.values()].map(node => node.item?.sha256));
     const wanted = new Set(items.map(item => item.sha256));
-    const aligned = current.map(item => item && wanted.has(item.sha256) ? item : null);
-    const used = new Set(aligned.filter(Boolean).map(item => item.sha256));
+    // One panel per clip: a clip found in two panels (an exact placement whose handoff failed) keeps the first.
+    const used = new Set();
+    const aligned = current.map(item => {
+      if (!item || !wanted.has(item.sha256) || used.has(item.sha256)) return null;
+      used.add(item.sha256); return item;
+    });
     const fresh = items.filter(item => !residentHashes.has(item.sha256));
     // Keep existing ownership even for a permutation or a shrinking shuffle.
     // Moving an occupied source can otherwise leave duplicate residents when
@@ -2484,6 +2488,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (cohort.some(({node, deck, item}) => !node || !deck || !item)) return false;
       settledCohort = {plan, revision, cohort};
       const actualItems = cohort.map(({item}) => item);
+      /* An exact placement moves clips between panels; when a handoff fails or is deferred, the panel keeps its
+       * outgoing clip while that clip also arrives in its new panel. Never publish a clip twice: settle the same
+       * selection again as residents allow, which keeps one panel per clip and fills the others. */
+      if (exact && new Set(actualItems.map(item => item.sha256)).size !== actualItems.length) {
+        return launch({atLoopBoundary, shareMix, repair});
+      }
       const changed = actualItems.some((item, index) => item !== admission[index]);
       const acceptedSelection = residentSelection(requested, actualItems, sourcePool);
       const acceptedPlan = changed ? await compile(acceptedSelection, actualItems, sound.unlocked) : plan;

@@ -1683,6 +1683,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * that comes into a panel later joins that panel's clock where it stands. The link carries it. */
   let clocking = clockingApi().clockingFromSearch(search);
   let clockEpoch = null, clockToken = 0, cyclesShown = false, cyclesDrawnAt = -1;
+  // The seed the running clock was drawn from: seeded clocking starts a new clock when the seed changes (#287).
+  let clockSeed = null;
   const clockAligned = new WeakMap();
   /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
    * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
@@ -4199,13 +4201,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       renderCycles(time);
       return;
     }
+    // Seeded phases and drift follow the seed: a shuffle (a new seed) draws new clocks, so every panel starts
+    // again on them, including one that kept its clip.
+    if (clockEpoch !== null && clockingApi().isSeeded(clocking) && clockSeed !== selection.seed) {
+      clockEpoch = null; clockToken++;
+    }
     if (clockEpoch === null) {
       // The clock starts once every panel shows a frame, so panels that loaded at different moments still
       // start together.
       if (!live.ready || !live.nodes.size || [...live.nodes.values()].some(node => !node.active || node.active.media.readyState < 1)) {
         renderCycles(time); return;
       }
-      clockEpoch = live.clock.simTime; clockToken++;
+      clockEpoch = live.clock.simTime; clockToken++; clockSeed = selection.seed;
     }
     const elapsed = clockSeconds();
     for (const node of live.nodes.values()) {

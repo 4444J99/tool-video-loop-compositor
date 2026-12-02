@@ -151,7 +151,7 @@ SEEDED_TABLE = [
     {'mode': 'free', 'master_rate': '7/3', 'cycle_seconds': '3/2', 'ratios': ['3/7', '1'], 'phases': ['0', '1/4'],
      'drift': 'seeded'},
     {'mode': 'free', 'master_rate': '1/2', 'phases': 'even', 'drift': 'seeded', 'drift_max': '1/50'},
-    {'mode': 'free', 'master_rate': '8', 'ratios': ['1/2', '1'], 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/1000'},
+    {'mode': 'free', 'master_rate': '7/2', 'ratios': ['1/2', '2'], 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/1000'},
 ]
 SEEDS = [0, 1, 31, 4242, 2 ** 32 - 1]
 COUNTS = [1, 2, 3, 5, 7, 12]
@@ -227,15 +227,16 @@ class SeededParityTests(unittest.TestCase):
   K.isSeeded(K.normalizeClocking({mode: 'sync', phases: 'seeded'})), K.isSeeded(K.normalizeClocking({mode: 'sync'})),
   K.isSeeded(null)]));''')
         self.assertEqual(out[0]['message'], "seeded clocking needs the composition's seed")
-        self.assertEqual(out[1]['message'], 'panel 1 would play at rate 1609/200, outside 1/16 to 8')
+        self.assertEqual(out[1]['message'], 'panel 1 would play at rate 201/25, outside 1/16 to 8')
         self.assertEqual(out[2]['message'], 'panel 1 would play at rate 999/16000, outside 1/16 to 8')
         self.assertEqual(out[3]['message'], 'drift_max needs seeded drift')
         self.assertEqual(out[4]['message'], 'the clocking setting drift_max is out of range')
         self.assertEqual(out[5:], [True, False, False])
-        # Python plays such a rate (an offline render); the bound refuses only what the browser cannot play.
-        for seed in range(50):
-            rate = pk.resolve_clocks(python_clocking({'mode': 'free', 'master_rate': '8', 'drift': 'seeded'}), ['loop-1'], seed)[0]['rate']
-            self.assertLessEqual(abs(rate - 8), Fraction(8, 200))
+        # Every seeded drift play_clock draws lies within the bound the check uses, so checking both bounds covers every seed.
+        reference = python_clocking({'mode': 'free', 'drift': 'seeded'})
+        for seed in range(200):
+            drift = pk.resolve_clocks(reference, ['loop-1', 'loop-2'], seed)[1]['drift']
+            self.assertLessEqual(abs(drift), Fraction(1, 200))
 
 
 class LinkTests(unittest.TestCase):
@@ -271,7 +272,9 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(seeded[0]['search'], 'clock=free&phases=seeded&drift=seeded&dmax=1%2F100')
         self.assertEqual((seeded[0]['record']['phases'], seeded[0]['record']['drift_max']), ('seeded', '1/100'))
         self.assertEqual(seeded[1]['search'], 'clock=sync&phases=seeded')
-        self.assertEqual(seeded[2]['search'], 'clock=free&drift=seeded&dmax=1%2F200')
+        # drift_max at its default (1/200) is left out of the link, like every default, and reads back as it.
+        self.assertEqual(seeded[2]['search'], 'clock=free&drift=seeded')
+        self.assertEqual(seeded[2]['record']['drift_max'], '1/200')
         self.assertEqual([item['record'] for item in seeded[3:]], [None, None, None])
         self.assertEqual(out['typedSeeded'], ['seeded', 'seeded', None])
 

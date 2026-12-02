@@ -487,7 +487,9 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         with page.expect_navigation():
             page.click('#cmp-saved .cmp-open')
         self.wait_pending(page)
-        page.wait_for_function("() => /Press O and choose the folder/.test(SimvltaneaStudio.snapshot().toast)")
+        # The waiting composition offers the same videos (#288) or the folder that holds them.
+        page.wait_for_function("() => /Choose or drop the same videos, or press O and choose the folder/"
+                               ".test(SimvltaneaStudio.snapshot().toast)")
         waiting = self.snapshot(page)
         self.assertEqual(waiting['ownComposition'], {'pending': True, 'clips': len(shown)})
         self.assertNotEqual(waiting['source'], 'local')

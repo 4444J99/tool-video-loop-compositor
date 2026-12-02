@@ -110,16 +110,21 @@ class GpuSafetyBrowserTests(unittest.TestCase):
           host.remove();
           const differences = gpu.cells.map((value, index) => Math.abs(value - element.cells[index]));
           const lit = gpu.cells.filter(value => value > 0).length;
+          const sorted = [...differences].sort((a, b) => a - b);
           return {sources: [gpu.source, again.source, element.source], same: gpu.pixels.join() === again.pixels.join(),
-            worst: Math.max(...differences), mean: differences.reduce((a, b) => a + b, 0) / differences.length, lit,
-            cells: gpu.cells.length};
+            worst: sorted[sorted.length - 1], p95: sorted[Math.floor(.95 * (sorted.length - 1))],
+            mean: differences.reduce((a, b) => a + b, 0) / differences.length, lit, cells: gpu.cells.length,
+            delta: S.TRANSITION_DELTA};
         }""")
         self.assertEqual(result['sources'], ['gl', 'gl', 'elements'], result)
         self.assertTrue(result['same'], result)                 # same input, same bytes
         self.assertGreater(result['lit'], result['cells'] // 3, result)  # the video was drawn, not black
-        # Both reduce the same frame to the same small picture; only the resampling filter differs.
+        # Both reduce the same frame to the same small picture; only the resampling filter differs (mipmaps
+        # against the 2D canvas's), and most where a cell straddles a sharp edge of the frame. Overall they agree
+        # closely, and no cell differs by as much as one transition, so the path cannot make or hide one.
         self.assertLess(result['mean'], .01, result)
-        self.assertLess(result['worst'], .05, result)
+        self.assertLess(result['p95'], .02, result)
+        self.assertLess(result['worst'], result['delta'], result)
 
     def test_a_sample_never_waits_on_the_gpu_and_measures_once_the_read_arrives(self):
         page = self.open()

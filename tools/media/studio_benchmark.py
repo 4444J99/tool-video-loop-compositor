@@ -302,8 +302,12 @@ PAGE_SCRIPT = r'''
       requestAnimationFrame(poll);
     })();
   });
+  // The first frame of the composition asked for: every panel of the selection, not a smaller provisional
+  // composition the Studio may start early while slower clips load.
   (function watchFirst() {
-    if (bench.showing(null)) { bench.first = performance.now(); return; }
+    const studio = window.SimvltaneaStudio && SimvltaneaStudio.snapshot ? SimvltaneaStudio.snapshot() : null;
+    if (studio && studio.selection.length && studio.panels === studio.selection.length &&
+        bench.showing(studio.selection)) { bench.first = performance.now(); return; }
     requestAnimationFrame(watchFirst);
   })();
   // Evolve for `seconds` of composition time on the Studio's own clock, without waiting in real time.
@@ -312,6 +316,13 @@ PAGE_SCRIPT = r'''
     const r = runtime(), clock = r.clock;
     const requestFrame = clock.requestFrame, cancelFrame = clock.cancelFrame;
     let pending = null, stamp = performance.now();
+    // A failed replacement is handled by the runtime (Session.report: a toast, never r.error or a page error),
+    // so every report while evolving is collected here.
+    const failures = [], report = r.report;
+    r.report = function (error, node) {
+      if (error?.name !== 'AbortError') failures.push(String(error?.message || error));
+      return report.call(this, error, node);
+    };
     clock.requestFrame = fn => { pending = fn; return 1; };
     clock.cancelFrame = () => { pending = null; };
     if (clock.running) { if (clock.frameId !== null) cancelFrame(clock.frameId); pending = clock.boundTick; }
@@ -339,11 +350,13 @@ PAGE_SCRIPT = r'''
         previous = names;
       }
     } finally {
+      r.report = report;
       clock.requestFrame = requestFrame; clock.cancelFrame = cancelFrame;
       if (pending && clock.running) clock.frameId = requestFrame(pending);
     }
     return {composition_seconds: clock.simTime - start, changes, accelerated_ticks: accelerated, real_ticks: real,
-      wall_ms: performance.now() - began, error: r.error ? String(r.error) : null};
+      wall_ms: performance.now() - began, error: r.error ? String(r.error) : failures.length ? failures.slice(0, 3).join('; ') : null,
+      failures: failures.length};
   };
 })();
 '''
@@ -558,7 +571,7 @@ def summarize(raw: Mapping[str, Any], calibration_ms: float) -> dict[str, Any]:
         'heap_start_mib': round(raw['heap_start_mib'], 2), 'heap_after_evolve_mib': round(raw['heap_after_evolve_mib'], 2),
         'evolve': {'composition_seconds': round(raw['evolve']['composition_seconds'], 1),
                    'clips_changed': raw['evolve']['changes'], 'wall_ms': round(raw['evolve']['wall_ms']),
-                   'error': raw['evolve']['error']},
+                   'error': raw['evolve']['error'], 'failures': raw['evolve']['failures']},
         'page_errors': raw['page_errors'],
     }
     if 'refused' in raw:

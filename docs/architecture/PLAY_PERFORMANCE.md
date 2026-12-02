@@ -247,6 +247,10 @@ How to read them:
   [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242)) lengthens every cut to
   one second to keep flashing under three a second, so five panels take about five seconds. Calmer
   footage keeps the shorter 0.2 s cuts.
+- **A failed replacement while evolving fails the budget.** The runtime handles one without a page
+  error (it shows a toast), so the benchmark collects every failure the runtime reports while the
+  field evolves. The first frame is recorded only once every panel of the requested composition
+  shows, not a smaller composition the Studio may start early while slower clips load.
 - **The heap does not grow while the field evolves**: about 5 to 6 MiB before and after ten minutes,
   through up to some thirty clip changes.
 
@@ -265,9 +269,9 @@ while evolving, a page error or a missing budget entry also fails.
 
 `StudioBudgetTests` in `tools/media/test_studio_benchmark.py` measures both libraries with those
 parameters as part of the normal suite and fails, naming each metric, when one is over. A library
-over budget is measured again before the test fails. The whole file adds 45 to 60 seconds to the
-gate on the machine above (the folder's 500 probes are about 20 of them); measuring the two
-libraries at once is what keeps it under a minute. `BudgetArithmeticTests` shows that a slower run,
+over budget is measured again before the test fails. The whole file usually adds 45 to 60 seconds
+to the gate on the machine above (one run of seven took 68); the folder's 500 probes are about 20
+of them. Measuring the two libraries at once is what keeps it near a minute. `BudgetArithmeticTests` shows that a slower run,
 a larger heap, a failure while evolving and a page error each fail the budget.
 
 To record a new budget after a deliberate change:

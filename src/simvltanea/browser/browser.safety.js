@@ -54,8 +54,21 @@
    * If VideoFrame refuses a video that has a frame to show, the guard reads elements from then on.
    * Elsewhere the older path holds: each sample reads at most VIDEO_BUDGET elements back, stalest first,
    * and draws the others from the small picture read for them last; a paused video whose time has not
-   * moved is never read again. */
+   * moved is never read again.
+   * Taking a VideoFrame from a <video> costs the same copy on macOS WebKit (run 46811485000), so a WebKit
+   * browser (navigator.vendor 'Apple Computer, Inc.') with WebGL 2 takes a third path: each sample uploads
+   * every video on show whose time has moved into a WebGL texture (texImage2D, a copy that stays on the
+   * GPU), reduces it there to its small picture (mipmapped, so each pixel is the mean of the area it
+   * covers) and reads back only those small pictures, all in one readPixels. No <video> is drawn into a 2D
+   * canvas and no VideoFrame is taken. If WebGL is lost, the guard falls back to the paths above. */
   const VIDEO_BUDGET = 2, FRAME_GAP = .75;
+  const APPLE_VENDOR = 'Apple Computer, Inc.';
+  // Which way a guard samples videos, from what the browser offers: 'gl', 'frames' or 'elements'.
+  function videoSourceFor({vendor = '', gl = false, frames = false, requested = 'auto'} = {}) {
+    if (requested === 'elements') return 'elements';
+    if (gl && (requested === 'gl' || (requested === 'auto' && vendor === APPLE_VENDOR))) return 'gl';
+    return frames ? 'frames' : 'elements';
+  }
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -324,12 +337,113 @@
     }
   }
 
+  /* The WebGL path: reduces videos to small pictures on the GPU and reads back only those. One texture
+   * takes each video in turn (texImage2D, then generateMipmap); a quad draws the part object-fit: cover
+   * shows into that video's rows of an atlas (one tile under another, top row first), and one readPixels
+   * returns every tile. Throws when WebGL 2 is unavailable; read() throws SecurityError for a video from
+   * another origin and returns null once the context is lost. */
+  const VERTEX = `#version 300 es
+in vec2 corner; uniform vec4 crop; out vec2 uv;
+void main() { uv = crop.xy + (corner + 1.0) * 0.5 * crop.zw; gl_Position = vec4(corner, 0.0, 1.0); }`;
+  const FRAGMENT = `#version 300 es
+precision highp float; in vec2 uv; uniform sampler2D picture; out vec4 colour;
+void main() { colour = vec4(texture(picture, uv).rgb, 1.0); }`;
+  class VideoTileReader {
+    constructor(doc = root.document) {
+      const canvas = doc.createElement('canvas'); canvas.width = 1; canvas.height = 1;
+      const gl = canvas.getContext('webgl2', {alpha: false, antialias: false, depth: false, stencil: false,
+        premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'low-power'});
+      if (!gl) throw new Error('WebGL 2 is not available');
+      this.canvas = canvas; this.gl = gl; this.lost = false; this.uploads = 0; this.readbacks = 0;
+      canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.lost = true; });
+      const shader = (type, source) => {
+        const made = gl.createShader(type); gl.shaderSource(made, source); gl.compileShader(made);
+        if (!gl.getShaderParameter(made, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(made) || 'shader');
+        return made;
+      };
+      const program = gl.createProgram();
+      gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'program');
+      gl.useProgram(program);
+      this.cropAt = gl.getUniformLocation(program, 'crop');
+      gl.uniform1i(gl.getUniformLocation(program, 'picture'), 0);
+      const corners = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const corner = gl.getAttribLocation(program, 'corner');
+      gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.activeTexture(gl.TEXTURE0);
+      this.picture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.picture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.atlas = gl.createTexture(); this.atlasSize = [0, 0];
+      this.target = gl.createFramebuffer();
+      gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.DITHER);
+    }
+    // items: [{media, crop: [x, y, w, h] in the video's own pixels, natural: [w, h], w, h}].
+    // Returns one Uint8ClampedArray of w * h RGBA pixels (top row first) per item, or null if lost.
+    read(items) {
+      const {gl} = this;
+      if (this.lost || gl.isContextLost()) { this.lost = true; return null; }
+      if (!items.length) return [];
+      const width = Math.max(...items.map(item => item.w)), height = items.reduce((sum, item) => sum + item.h, 0);
+      if (this.atlasSize[0] !== width || this.atlasSize[1] !== height) {
+        gl.bindTexture(gl.TEXTURE_2D, this.atlas);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.atlas, 0);
+        this.atlasSize = [width, height];
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
+      gl.bindTexture(gl.TEXTURE_2D, this.picture);
+      let top = 0;
+      for (const item of items) {
+        // A video from another origin throws SecurityError here, as drawing it into a 2D canvas would.
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, item.media);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        this.uploads++;
+        const [x, y, w, h] = item.crop, [nw, nh] = item.natural;
+        gl.uniform4f(this.cropAt, x / nw, y / nh, w / nw, h / nh);
+        // Clip-space y = -1 is the atlas's first row, so each tile is stored top row first.
+        gl.viewport(0, top, item.w, item.h);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        top += item.h;
+      }
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      this.readbacks++;
+      if (gl.isContextLost()) { this.lost = true; return null; }
+      const tiles = [];
+      top = 0;
+      for (const item of items) {
+        const tile = new Uint8ClampedArray(item.w * item.h * 4);
+        for (let row = 0; row < item.h; row++) {
+          const from = ((top + row) * width) * 4;
+          tile.set(pixels.subarray(from, from + item.w * 4), row * item.w * 4);
+        }
+        tiles.push(tile); top += item.h;
+      }
+      return tiles;
+    }
+    release() {
+      const lose = this.gl.getExtension('WEBGL_lose_context');
+      this.lost = true; lose?.loseContext();
+    }
+  }
+
   /* Browser side: sample what the layers show into a small canvas each animation frame, feed the
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
-   * `videoFrames: false` keeps to the budgeted element reads even where VideoFrame exists (for tests). */
+   * `videoFrames: false` keeps to the budgeted element reads even where VideoFrame exists (for tests);
+   * `videoSource` ('auto', 'gl', 'frames' or 'elements') asks for a path, as videoSourceFor() decides. */
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET, videoFrames = true, videoSource = 'auto'} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -339,8 +453,14 @@
       this.tiles = new WeakMap();
       // The frame path: per <video>, the latest VideoFrame taken, its media time, when, and its callback.
       const Video = root.HTMLVideoElement;
-      this.videoFrames = Boolean(videoFrames) && typeof root.VideoFrame === 'function' && Boolean(Video)
+      this.framesCapable = typeof root.VideoFrame === 'function' && Boolean(Video)
         && typeof Video.prototype.requestVideoFrameCallback === 'function';
+      this.source = videoSourceFor({vendor: root.navigator?.vendor || '', gl: typeof root.WebGL2RenderingContext === 'function',
+        frames: this.framesCapable, requested: videoFrames === false ? 'elements' : videoSource});
+      // The GPU path's reader, made when first needed and let go when the guard stops.
+      this.gpu = null; this.tilesUploaded = 0;
+      if (this.source === 'gl' && !this.openGpu()) this.leaveGpu();
+      this.videoFrames = this.source === 'frames';
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
     }
@@ -353,6 +473,15 @@
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
       for (const media of [...this.frames.keys()]) this.forget(media);
+      this.gpu?.release(); this.gpu = null;
+    }
+    openGpu() {
+      try { this.gpu = new VideoTileReader(); return true; } catch (error) { this.gpu = null; return false; }
+    }
+    // WebGL is unavailable or lost: sample from presented frames where possible, else from elements.
+    leaveGpu() {
+      this.gpu?.release(); this.gpu = null;
+      this.source = this.framesCapable ? 'frames' : 'elements'; this.videoFrames = this.source === 'frames';
     }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
     draw(now = performance.now()) {
@@ -381,11 +510,12 @@
           }
         }
       }
+      if (this.source === 'gl' && !this.uploadTiles(parts, sx, sy, now)) this.leaveGpu();
       if (this.videoFrames && !this.takeFrames(parts, now)) {
         // A video on show gave no frame: never leave it unmeasured, read elements from now on.
-        this.videoFrames = false; for (const media of [...this.frames.keys()]) this.forget(media);
+        this.videoFrames = false; this.source = 'elements'; for (const media of [...this.frames.keys()]) this.forget(media);
       }
-      if (!this.videoFrames) this.readTiles(parts, sx, sy, now);
+      if (this.source === 'elements') this.readTiles(parts, sx, sy, now);
       if (this.unreadable) throw new Error('A video frame cannot be read');
       for (const part of parts) {
         const {media, style, alpha, clip, rect} = part;
@@ -465,6 +595,10 @@
     /* The budgeted path: which videos are read back now (never read, resized, or showing a different time),
      * stalest first, at most videoBudget of them. */
     readTiles(parts, sx, sy, now) {
+      for (const {part, tile} of this.staleTiles(parts, sx, sy).slice(0, this.videoBudget)) this.readTile(part, tile, now);
+    }
+    // Every video on show whose small picture is missing, resized or of another time, stalest first.
+    staleTiles(parts, sx, sy) {
       const wanted = [];
       for (const part of parts) {
         if (part.media.tagName !== 'VIDEO') continue;
@@ -475,18 +609,50 @@
         if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity});
       }
       wanted.sort((a, b) => a.age - b.age);
-      for (const {part, tile} of wanted.slice(0, this.videoBudget)) this.readTile(part, tile, now);
+      return wanted;
+    }
+    /* The GPU path: every stale video is reduced to its small picture on the GPU and the pictures are
+     * read back together. False when WebGL cannot be used (the guard then leaves this path). */
+    uploadTiles(parts, sx, sy, now) {
+      if (!this.gpu && !this.openGpu()) return false;
+      const wanted = this.staleTiles(parts, sx, sy);
+      if (!wanted.length) return true;
+      const items = wanted.map(({part}) => {
+        const {media, natural, rect, w, h} = part;
+        const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
+        return {media, natural, w, h, crop: [(natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch]};
+      });
+      let pictures;
+      try { pictures = this.gpu.read(items); } catch (error) {
+        // A video from another origin cannot be measured; any other failure leaves the GPU path.
+        if (error && error.name === 'SecurityError') { this.unreadable = true; return true; }
+        return false;
+      }
+      if (!pictures) return false;
+      wanted.forEach(({part, tile}, index) => {
+        const {media, natural, w, h} = part;
+        tile = this.tileFor(media, tile, w, h);
+        tile.tileContext.putImageData(new ImageData(pictures[index], w, h), 0, 0);
+        tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
+        this.tilesUploaded++;
+      });
+      return true;
+    }
+    // A video's small picture, made or resized to w x h.
+    tileFor(media, tile, w, h) {
+      if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: ''}; this.tiles.set(media, tile); }
+      if (tile.canvas.width !== w) tile.canvas.width = w;
+      if (tile.canvas.height !== h) tile.canvas.height = h;
+      tile.w = w; tile.h = h;
+      tile.tileContext ||= tile.canvas.getContext('2d', {willReadFrequently: true});
+      return tile;
     }
     // Read one video's current frame, cropped as object-fit: cover shows it, into its own small picture.
     readTile(part, tile, now) {
       const {media, natural, rect, w, h} = part;
       const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
-      if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: ''}; this.tiles.set(media, tile); }
-      if (tile.canvas.width !== w) tile.canvas.width = w;
-      if (tile.canvas.height !== h) tile.canvas.height = h;
-      tile.w = w; tile.h = h;
-      const tileContext = tile.tileContext || (tile.tileContext = tile.canvas.getContext('2d', {willReadFrequently: true}));
-      tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
+      tile = this.tileFor(media, tile, w, h);
+      tile.tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
       tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
     }
     sample(now) {
@@ -515,13 +681,13 @@
     }
     state() {
       return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running,
-        videoSource: this.videoFrames ? 'frames' : 'elements'};
+        videoSource: this.source};
     }
   }
 
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
     WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, MODES,
-    relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
+    videoSourceFor, VideoTileReader, relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
     FlashLimiter, StageGuard};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

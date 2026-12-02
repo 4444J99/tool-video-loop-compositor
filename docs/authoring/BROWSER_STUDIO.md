@@ -750,7 +750,8 @@ them itself when you choose ↔ (or press B), in `browser.boomerang.js`:
 - **Nothing leaves the device.** The clip is read from its file in this
   browser and the variant is a blob in this page; nothing is requested or
   uploaded. Dropped videos (rather than a folder or files chosen through Your
-  library) play forward.
+  library) play forward. A composition of dropped videos saves and reopens by
+  their fingerprints ([Your own clips](STUDIO_COMPOSITIONS.md#your-own-clips)).
 
 `src/simvltanea/browser/test_browser_boomerang.py` checks the frame order, the
 length, the sound rule, the colour conversion and the caps under Node. In

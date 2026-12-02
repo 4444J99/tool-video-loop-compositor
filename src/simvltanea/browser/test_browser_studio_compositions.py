@@ -5,12 +5,18 @@ record and the same bytes, links written by older Studios read as the field they
 malformed or newer files are refused with a reason. The staged Studio is then driven in headless
 Chrome (through the same harness as test_browser_studio): a composition saved by name, its link, its
 downloaded file and its saved entry each reopen the same panels, play mode and levels on a fresh page.
+Videos dropped or picked one by one (#288) save the same way, named only by the SHA-256 of their bytes, and
+reopen when the same videos are dropped again under any names and in any order.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
+import sys
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import simvltanea.browser.test_browser_studio as harness
 from simvltanea import subprocess_retry as retry
@@ -357,7 +363,7 @@ class CompositionBrowserTests(unittest.TestCase):
                           watch.evaluate('SimvltaneaStudio.snapshot().compositionName')), (99, 'Shell'))
         self.assertEqual(errors, [])
 
-    def test_refusals_keep_the_page_and_own_videos_are_not_shareable(self):
+    def test_refusals_keep_the_page_and_dropped_videos_are_shareable(self):
         page = self.open('?seed=31&rv=2&gen=1')
         before = self.field(page)
         bad = harness.ROOT / 'newer.simvltanea.json'
@@ -373,11 +379,119 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(page.text_content('#cmp-status'), 'Give the composition a name first.')
         page.keyboard.press('Escape')
         self.add(page, self.loops[:3])
+        self.settled(page)
         self.open_dialog(page)
-        self.assertTrue(page.is_visible('#cmp-unavailable'))
+        # Dropped videos are named by fingerprint (#288): the composition saves and shares; only layout files cannot.
+        self.assertTrue(page.is_hidden('#cmp-unavailable'))
+        self.assertTrue(page.is_visible('#cmp-own'))
         self.assertEqual(page.eval_on_selector_all('#cmp-save, #cmp-copy, #cmp-download', 'items => items.map(i => i.disabled)'),
-                         [True, True, True])
-        self.assertEqual(page.input_value('#cmp-link'), '')
+                         [False, False, False])
+        self.assertIn('own=', page.input_value('#cmp-link'))
+
+    # ---- videos dropped one by one (#288) -------------------------------------------------------------------
+
+    def fingerprints(self, paths) -> dict[str, str]:
+        return {Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in paths}
+
+    def panel_fingerprints(self, page, by_name: dict[str, str]) -> list[str]:
+        return [by_name[name] for name in self.settled(page)['selection']]
+
+    def renamed(self, folder: str, paths) -> list[Path]:
+        """Copies of ``paths`` under other names, in reverse order."""
+        target = harness.ROOT / folder
+        if target.exists():
+            shutil.rmtree(target)
+        target.mkdir(parents=True)
+        out = []
+        for index, path in enumerate(reversed(list(paths))):
+            copy = target / f'other-name-{index}{Path(path).suffix}'
+            shutil.copyfile(path, copy)
+            out.append(copy)
+        return out
+
+    def test_dropped_videos_save_by_fingerprint_and_reopen_from_the_same_videos_in_any_order(self):
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=31&rv=2')
+        self.add(page, videos)
+        made = self.settled(page)
+        self.assertEqual((made['source'], made['panels']), ('own', 4))
+        original = self.fingerprints(videos)
+        expected = self.panel_fingerprints(page, original)
+        # Save under a name, then read the link, the downloaded file and the saved list.
+        self.open_dialog(page)
+        page.fill('#cmp-name', 'Kitchen table')
+        page.click('#cmp-save')
+        link = page.input_value('#cmp-link')
+        with page.expect_download() as download_info:
+            page.click('#cmp-download')
+        file_text = Path(download_info.value.path()).read_text(encoding='utf-8')
+        stored = page.evaluate("localStorage.getItem('simvltanea.compositions/1')")
+        record = json.loads(file_text)
+        self.assertEqual((record['format'], record['name'], record['own_clips'], record['builtin']),
+                         ('simvltanea.composition/3', 'Kitchen table', expected, False))
+        self.assertEqual(json.loads(stored), [record])
+        query = parse_qs(urlsplit(link).query)
+        self.assertEqual(query['own'], ['.'.join(expected)])
+        # No file name, path or size reaches the address, the file or the saved list.
+        sizes = {Path(path).stat().st_size for path in videos}
+        for text in (link, file_text, stored, page.evaluate('location.href')):
+            for path in videos:
+                self.assertNotIn(Path(path).name, text)
+                self.assertNotIn(Path(path).stem, text)
+                self.assertNotIn(str(Path(path).parent), text)
+        numbers = [value for value in (*query.values(), *record.values()) if isinstance(value, (int, list))]
+        flat = [item for value in numbers for item in (value if isinstance(value, list) else [value])]
+        self.assertEqual({str(item) for item in flat} & {str(size) for size in sizes}, set())
+        self.assertNotIn('size', file_text)
+        # The file passes the command-line check.
+        saved = harness.ROOT / 'kitchen-table.simvltanea.json'
+        saved.write_text(file_text, encoding='utf-8')
+        checked = retry.run([sys.executable, '-m', 'independent_loop_compositor', 'composition', 'check', str(saved)],
+                            capture_output=True, text=True, timeout=120, cwd=harness.REPOSITORY)
+        self.assertEqual((checked.returncode, checked.stdout.strip()), (0, f'ok {saved}'))
+
+        # A fresh page from the link has none of the videos: it says what it needs and offers the picker.
+        fresh = self.open('?' + urlsplit(link).query)
+        waiting = self.snapshot(fresh)
+        self.assertEqual(waiting['ownComposition'], {'pending': True, 'clips': 4})
+        self.assertTrue(fresh.is_visible('#own-wait'))
+        self.assertIn('4 videos of your own', fresh.text_content('#own-wait-text'))
+        self.assertEqual(fresh.text_content('#own-wait-pick'), 'Choose the videos')
+        # The same videos, under other names and in another order, open the same clips in the same panels.
+        again = self.renamed('dropped-again', videos)
+        self.add(fresh, again)
+        opened = self.settled(fresh)
+        self.assertEqual(self.panel_fingerprints(fresh, self.fingerprints(again)), expected)
+        self.assertEqual((opened['compositionName'], opened['ownComposition']),
+                         ('Kitchen table', {'pending': False, 'clips': 4, 'found': 4, 'missing': 0, 'read': 4}))
+        self.assertTrue(fresh.is_hidden('#own-wait'))
+        self.assertIn('opened with its 4 clips', self.snapshot(fresh)['toast'])
+
+    def test_a_video_with_other_bytes_is_never_taken_for_a_missing_clip(self):
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=7&rv=2')
+        self.add(page, videos)
+        expected = self.panel_fingerprints(page, self.fingerprints(videos))
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        # Three of the four, and a fifth video named like the missing one: the missing panel is left out.
+        missing = next(path for path in videos if self.fingerprints([path])[Path(path).name] == expected[1])
+        kept = [path for path in videos if path != missing]
+        impostor_dir = harness.ROOT / 'dropped-impostor'
+        if impostor_dir.exists():
+            shutil.rmtree(impostor_dir)
+        impostor_dir.mkdir(parents=True)
+        impostor = impostor_dir / Path(missing).name
+        shutil.copyfile(self.loops[5], impostor)
+        dropped = self.renamed('dropped-three', kept) + [impostor]
+        self.add(fresh, dropped)
+        opened = self.settled(fresh)
+        by_name = self.fingerprints(dropped)
+        self.assertEqual(self.panel_fingerprints(fresh, by_name), [expected[0], expected[2], expected[3]])
+        self.assertEqual(opened['ownComposition'], {'pending': False, 'clips': 4, 'found': 3, 'missing': 1, 'read': 4})
+        self.assertNotIn(by_name[impostor.name], self.panel_fingerprints(fresh, by_name))
+        self.assertIn('1 of 4 clips are missing from the videos you added', self.snapshot(fresh)['toast'])
 
 
 if __name__ == '__main__':

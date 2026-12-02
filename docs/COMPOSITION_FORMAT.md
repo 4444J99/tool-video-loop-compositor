@@ -93,7 +93,7 @@ too, with the same meanings and defaults.
 | `muted_panels` | list of whole numbers | Panels muted on their own, numbered from 1 | Distinct, ascending, 1 to 12, and within the panel count when `mix` names it | `[]` |
 | `interaction` | whole number | How strongly the panels listen to each other: a louder panel makes the others yield (#219) | 0 to 100 | 0 (off) |
 | `clocking` | object or `null` | Each panel's rate as a ratio of a master clock and where in its cycle it starts (#238); settings below | Only the keys below, every panel's rate from 1/16 to 8 | `null` (off) |
-| `own_clips` | list of text, or `null` | Clips from your own folder, panel by panel, each named by the SHA-256 of its bytes (#239) | 1 to 12 distinct fingerprints of 64 lowercase hex digits. `mix` must then number the panels from 0, one per clip (like `s0.1.2`), and `builtin` must be `false` | `null`: the built-in loops or the public library |
+| `own_clips` | list of text, or `null` | Your own clips (from your folder, #239, or dropped one by one, #288), panel by panel, each named by the SHA-256 of its bytes | 1 to 12 distinct fingerprints of 64 lowercase hex digits. `mix` must then number the panels from 0, one per clip (like `s0.1.2`), and `builtin` must be `false` | `null`: the built-in loops or the public library |
 | `mode` | text or `null` | The play mode that chooses the public library's clips (#285); see [Play mode](#play-mode) | One of the play modes `python3 -m tools.media.play_state --list-modes` lists. `builtin` must be `false` and `own_clips` `null` | `null` (the roll chooses the clips) |
 
 `filter_settings`:
@@ -157,7 +157,9 @@ media, file names, paths, sizes, dates or tags.
 ## Own clips
 
 `own_clips` (version 3, #239) names clips from a folder chosen in
-[Your library](authoring/BROWSER_STUDIO.md#your-own-library). Each clip is named by
+[Your library](authoring/BROWSER_STUDIO.md#your-own-library), or videos dropped on the
+page one by one or picked with the add-yours icon (#288): the field is the same
+for both, so a file of dropped videos is an ordinary version 3 file. Each clip is named by
 its **fingerprint**: the SHA-256 of the clip file's bytes, as 64 lowercase hex
 digits. This is the digest the Studio already computes when a panel first needs
 the clip, so a saved composition never makes the page read anything new. A
@@ -176,8 +178,9 @@ Two other ids exist, and neither is used:
 The fingerprint names content only: the same bytes give the same fingerprint
 under any name, in any folder, on any device. A file, link or saved entry with
 `own_clips` therefore holds no file name, folder name, path, size or date. It
-opens only where the same clips are present. Opening it asks for the folder
-that holds them; the Studio then finds each fingerprint among the folder's clips.
+opens only where the same clips are present. Opening it asks for the clips: the
+same videos, dropped or chosen in any order, or the folder that holds them; the
+Studio then finds each fingerprint among them.
 A clip that is not found is reported as missing and its panel is left out. No
 other clip takes its place. [Studio compositions](authoring/STUDIO_COMPOSITIONS.md#your-own-clips)
 describes what the visitor sees.

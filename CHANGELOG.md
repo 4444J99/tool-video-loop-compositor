@@ -97,6 +97,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - A manifest builder turns any folder of clips into a Studio library ([#208](https://github.com/4444J99/tool-video-loop-compositor/pull/208))
 - Boomerang loops for your own clips, built on the device ([#266](https://github.com/4444J99/tool-video-loop-compositor/pull/266))
 - Compositions of your own clips save, name, reopen and share, each clip named only by the SHA-256 of its bytes; missing clips are counted and their panels left out (composition format 3) ([#267](https://github.com/4444J99/tool-video-loop-compositor/pull/267))
+- Compositions of videos dropped one by one save, name and reopen by fingerprint; the same videos, under any names and in any order, bring them back ([#297](https://github.com/4444J99/tool-video-loop-compositor/pull/297))
 - Review fixes to the manifest builder, own library and lab: a full FFmpeg fingerprint for the cache, thumbnail digest checks, a duplicate race, walk caps and fullscreen state ([#247](https://github.com/4444J99/tool-video-loop-compositor/pull/247))
 
 ### Privacy

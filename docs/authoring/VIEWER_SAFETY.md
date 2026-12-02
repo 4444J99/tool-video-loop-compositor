@@ -104,8 +104,10 @@ the same measurement and limiter, not a copy of them:
    so the same composition and seed give the same file.
 2. The limiter's contrast is written into the frame itself: greyed at five
    transitions of either kind (luminance or red) in a second, returning slowly
-   under a ceiling, exactly as on the screen. No region of the file exceeds
-   six transitions of either kind in any second.
+   under a ceiling, exactly as on the screen. The limiter measures the frame
+   as written, with the contrast applied and rounded to whole channel values,
+   not a model of it, so what it counts is what the file holds. No region of
+   the file exceeds six transitions of either kind in any second.
 3. A cut between clips becomes a crossfade whenever the screen would soften
    it: the last frame before the cut dissolves into the incoming clip.
 4. With calm mode on, the export uses calm mode's limits: greyed at two
@@ -174,7 +176,10 @@ reports what the limiter did; and a page whose frames cannot be read refuses
 to export. Under Node, the export's guard holds a saturated red and
 equal-luminance grey flicker at 6 Hz, which makes no luminance transition, to
 six red transitions a second (three in calm mode), while the same frames with
-the limiter switched off exceed it.
+the limiter switched off exceed it. Colour pairs that flash right at a red or
+luminance bound once contrast is reduced, where rounding to whole channel
+values decides which side of the bound a frame falls, are held to the same
+limit over twenty seconds of greying and recovery.
 
 ## Limits
 

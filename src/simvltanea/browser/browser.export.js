@@ -97,7 +97,12 @@
         return 1;
       }
       const applied = this.limiter.contrast;
-      this.limiter.observe(t, rgba, width, height);
+      // Measure the bytes the file will hold: the frame with the contrast written into it and rounded to
+      // whole channel values, exactly as applyContrast writes it, rather than the unrounded model of
+      // contrast() the screen uses. Rounding can move a colour across the red bounds, so the limiter
+      // must see the same pixels an independent check of the file sees.
+      const written = applied === 1 ? rgba : this.safety.applyContrast(Uint8ClampedArray.from(rgba), applied);
+      this.limiter.observeCells(t, this.safety.cellColour(written, width, height));
       this.peak = Math.max(this.peak, this.limiter.peakTransitions, this.limiter.peakRedTransitions);
       if (applied < 1) this.greyedFrames++;
       this.lowestContrast = Math.min(this.lowestContrast, applied);

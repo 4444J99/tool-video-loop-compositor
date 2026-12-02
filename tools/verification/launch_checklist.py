@@ -418,14 +418,19 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="compositions",
             title="Save, name, reopen and share a composition by link",
-            sources=("#186", "#239"),
+            sources=("#186", "#239", "#245"),
             asked="An arrangement can be saved under a name, reopened, and shared as a link, including one made "
                   "from a person's own folder of clips, named by fingerprint only and reopened where the same "
-                  "clips are present.",
+                  "clips are present. A composition file can be checked without the Studio, by a second reader "
+                  "held to the Studio's.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests",
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests",
+                "src/simvltanea/browser/test_browser_composition_parity.py::ReaderParityTests",
+                "src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests",
+                "src/simvltanea/authoring/test_composition_file.py::StartingPointTests",
+                "tests/test_composition_check.py",
                 "src/simvltanea/browser/test_browser_composition_format.py::OwnClipsTests",
                 "src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests::"
                 "test_a_composition_of_own_clips_is_saved_named_and_reopened_by_fingerprint",
@@ -433,6 +438,7 @@ GROUPS: tuple[Group, ...] = (
                 "test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself",
             ),
             guides=("docs/authoring/STUDIO_COMPOSITIONS.md", "docs/COMPOSITION_FORMAT.md"),
+            commands=("independent-loop-compositor composition check examples/starting-points/*.simvltanea.json",),
         ),
         Ask(
             key="composition-format",
@@ -695,7 +701,6 @@ IN_FLIGHT: tuple[tuple[str, str], ...] = (
     ("#242", "Viewer safety: measure and limit saturated red flashes"),
     ("#243", "Browser Studio speed on a large library: measure start-up and clip switching in Chromium"),
     ("#244", "Offline and home screen: install the Studio as a web app that works offline"),
-    ("#245", "Composition files in Python: a reader held to parity with the Studio's, and a check command"),
 )
 
 

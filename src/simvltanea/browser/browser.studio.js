@@ -1076,7 +1076,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (has('filter_settings')) {
       const settings = input.filter_settings;
       if (!settings || typeof settings !== 'object' || Array.isArray(settings)) fail('the filter settings must be a record');
-      for (const key of Object.keys(settings)) if (!(key in EFFECT_PARAMS)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
+      // Own keys only: a name such as "toString" or "__proto__" is not a filter setting.
+      for (const key of Object.keys(settings)) if (!Object.prototype.hasOwnProperty.call(EFFECT_PARAMS, key)) fail(`unknown filter setting ${JSON.stringify(key).slice(0, 40)}`);
       for (const key of Object.keys(EFFECT_PARAMS)) {
         if (!(key in settings)) continue;
         const value = settings[key];

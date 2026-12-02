@@ -133,3 +133,32 @@ class TinyClipTests(unittest.TestCase):
             self.assertEqual(sorted(set(wrap_frames(start, end, offset, d, rate, fps))),
                              reference_wraps(start, end, offset, d, rate, fps), (fps, rate, offset, d, start, end))
         self.assertEqual(len(list(wrap_frames(0, 500, Fraction(0), Fraction(1, 10 ** 9), Fraction(1), 24))), 499)
+
+
+class CancelledChangeTests(unittest.TestCase):
+    """A change that a later change on the same frame undoes is no change (review of #320)."""
+
+    @staticmethod
+    def held_state(loop_ids, clips):
+        return {"sources": [{"id": c, "duration": "1000"} for c in clips],
+                "loops": [{"id": l, "held": True, "rate": "1", "offset": "0"} for l in loop_ids]}
+
+    def test_show_then_restore_on_the_same_frame_starts_no_segment(self):
+        from simvltanea.authoring.play_encode import Schedule
+        loops = ["l0", "l1"]
+        changes = []
+        for frame in range(1, 46):                  # loop l0 shows C, then A again, on frames 1..45
+            changes.append({"frame": frame, "op": "show", "loop": "l0", "clip": "C"})
+            changes.append({"frame": frame, "op": "show", "loop": "l0", "clip": "A"})
+        schedule = Schedule(frames=48, fps=FPS, loop_ids=loops, initial={"l0": "A", "l1": "B"}, changes=changes)
+        state = self.held_state(loops, ["A", "B", "C"])
+        self.assertEqual(estimate_render_segments(schedule, state), 1)
+        self.assertEqual(count_plan_spans(schedule, state), 2)
+
+    def test_a_net_change_still_starts_a_segment(self):
+        from simvltanea.authoring.play_encode import Schedule
+        loops = ["l0", "l1"]
+        changes = [{"frame": 5, "op": "show", "loop": "l0", "clip": "C"},
+                   {"frame": 5, "op": "swap", "a": "l0", "b": "l1"}]
+        schedule = Schedule(frames=48, fps=FPS, loop_ids=loops, initial={"l0": "A", "l1": "B"}, changes=changes)
+        self.assertEqual(estimate_render_segments(schedule, self.held_state(loops, ["A", "B", "C"])), 2)

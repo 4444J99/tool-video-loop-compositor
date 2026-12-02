@@ -48,8 +48,8 @@
    * run 46797667568, and with one, run 46799931202). Where the browser has requestVideoFrameCallback and
    * WebCodecs VideoFrame, the guard never reads the element: when a video presents a new frame, it takes
    * that frame as a VideoFrame (no pixels are copied) and measures from the latest one, closing the one
-   * before. A frame is taken at most once per FRAME_GAP of the sample interval, so a 60 fps video gives a
-   * frame every other presentation and a 30 fps or slower one every frame. A video seen before it has
+   * before. Every presented frame is taken, and the composed picture is measured once per rendering update,
+   * after all the videos presenting in it have been taken (StageGuard.tick). A video seen before it has
    * presented a frame to the guard, or a paused one whose time has moved, is taken once on the spot.
    * If VideoFrame refuses a video that has a frame to show, the guard reads elements from then on.
    * Elsewhere the older path holds: each sample reads back every video whose picture may have changed (its
@@ -59,7 +59,7 @@
    * flash at that rate (15 Hz for four videos and two reads at 60 Hz) is seen in the same phase every time,
    * so the guard measures a still picture while the screen flashes. A finite `videoBudget` stays available
    * for measurements of the cost of reads, never as the default. */
-  const VIDEO_BUDGET = Infinity, FRAME_GAP = .75;
+  const VIDEO_BUDGET = Infinity;
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -226,7 +226,7 @@
     constructor({cols = COLS, rows = ROWS, regionCols = REGION_COLS, regionRows = REGION_ROWS} = {}) {
       Object.assign(this, {cols, rows, regionCols: Math.min(regionCols, cols), regionRows: Math.min(regionRows, rows)});
       const cells = cols * rows;
-      this.reference = null; this.direction = new Int8Array(cells);
+      this.reference = null; this.initialLow = null; this.initialHigh = null; this.direction = new Int8Array(cells);
       this.luminanceTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
       this.redTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
       // Red: for each cell, the states seen since its last red transition, kept as their extremes in (u', v')
@@ -249,6 +249,7 @@
       this.time = t;
       if (!this.reference) {
         this.reference = Float64Array.from(luminance);
+        this.initialLow = Float64Array.from(luminance); this.initialHigh = Float64Array.from(luminance);
         if (colour) this.startRed(colour);
         this.expire(t); return 0;
       }
@@ -262,8 +263,12 @@
         } else if (dir[i] === -1) { // falling: extend, or rise far enough to turn
           if (v < r) ref[i] = v;
           else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) turn(i, 1, v);
-        } else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) turn(i, 1, v);
-        else if (r - v >= TRANSITION_DELTA && v < DARK_LIMIT) turn(i, -1, v);
+        } else {
+          this.initialLow[i] = Math.min(this.initialLow[i], v);
+          this.initialHigh[i] = Math.max(this.initialHigh[i], v);
+          if (this.initialHigh[i] - this.initialLow[i] >= TRANSITION_DELTA && this.initialLow[i] < DARK_LIMIT)
+            turn(i, v === this.initialHigh[i] ? 1 : -1, v);
+        }
       }
       let made = track.step(t);
       if (colour) {
@@ -378,7 +383,7 @@
   const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
 
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -392,12 +397,22 @@
         && typeof Video.prototype.requestVideoFrameCallback === 'function';
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
+      this.framesPending = false;
     }
     start() {
       if (this.running || !this.measurable) return;
       this.running = true;
-      const step = now => { if (!this.running) return; this.sample(now); this.frame = requestAnimationFrame(step); };
+      const step = now => { if (!this.running) return; this.tick(now); this.frame = requestAnimationFrame(step); };
       this.frame = requestAnimationFrame(step);
+    }
+    /* One rendering update. Video frame callbacks run before animation frame callbacks in the same update,
+     * so by now every video that presented a frame in it has had that frame taken: the composed picture is
+     * measured once, whole, never with one deck's new frame beside another's old one. New frames are always
+     * measured (the interval cannot alias a 60 fps flash away); otherwise the interval applies. */
+    tick(now) {
+      const fresh = this.framesPending;
+      this.framesPending = false;
+      this.sample(now, fresh);
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
@@ -426,7 +441,7 @@
             if (media.tagName === 'VIDEO' && media.readyState < 2) continue;
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
-            parts.push({media, style, alpha, clip, rect, natural});
+            parts.push({media, style, boxStyle, alpha, clip, rect, natural});
           }
         }
       }
@@ -436,6 +451,9 @@
       }
       if (!this.videoFrames) this.readTiles(parts, sx, sy, now);
       if (this.unreadable) throw new Error('A video frame cannot be read');
+      // CSS z-index, then document order, is the order in which overlapping decks are painted.
+      parts.sort((a, b) => (Number(a.boxStyle.zIndex) || 0) - (Number(b.boxStyle.zIndex) || 0) ||
+        (a.media.compareDocumentPosition(b.media) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
       for (const part of parts) {
         const {media, style, alpha, clip, rect} = part;
         let source = media, natural = part.natural, crop = null;
@@ -487,7 +505,8 @@
       const presented = now => {
         record.handle = null;
         if (!this.running || this.frames.get(media) !== record) return;
-        if (now - record.at >= this.intervalMs * FRAME_GAP) this.take(media, record, now);
+        // Only taken here: the next tick measures it, once the other videos presenting in this update are in.
+        if (this.take(media, record, now)) this.framesPending = true;
         record.handle = media.requestVideoFrameCallback(presented);
       };
       record.handle = media.requestVideoFrameCallback(presented);
@@ -539,8 +558,8 @@
       tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
       tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1]; tile.source = videoSource(media);
     }
-    sample(now) {
-      if (now - this.lastSample < this.intervalMs) return;
+    sample(now, force = false) {
+      if (!force && now - this.lastSample < this.intervalMs) return;
       this.lastSample = now;
       let pixels;
       try {

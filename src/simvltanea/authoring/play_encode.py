@@ -186,26 +186,23 @@ def wrap_frames(start: int, end: int, offset: Fraction, d: Fraction, rate: Fract
 def estimate_render_segments(schedule: Schedule, state: dict[str, Any]) -> int:
     """Segments the renderer will need for this state (``composition.compile_segments``).
 
-    A new segment starts at frame 0, whenever any loop changes its source, and whenever a loop's
-    source wraps from its end back to its start. Layouts are constant and trims absent here, so
-    nothing else breaks continuity. Exact (Fractions); a test compares it with the renderer's own count.
+    A new segment starts at frame 0, whenever any loop changes its source (judged on the snapshot at
+    the end of each frame, so a change that a later change on the same frame cancels starts nothing,
+    exactly as ``compile_segments`` resolves one snapshot per frame), and whenever a loop's source
+    wraps from its end back to its start. Layouts are constant and trims absent here, so nothing else
+    breaks continuity. Exact (Fractions); a test compares it with the renderer's own count.
     """
     durations = {s["id"]: Fraction(s["duration"]) for s in state["sources"]}
     fps = schedule.fps
     loops = {loop["id"]: loop for loop in state["loops"]}
+    timeline = schedule.timeline()
     starts: set[int] = {0}
-    spans: dict[str, list[list[Any]]] = {l: [[0, schedule.initial[l]]] for l in schedule.loop_ids}
-    current = dict(schedule.initial)
-    for ch in schedule.changes:
-        if ch["op"] == "show":
-            changed = {ch["loop"]: ch["clip"]}
-        else:
-            changed = {ch["a"]: current[ch["b"]], ch["b"]: current[ch["a"]]}
-        for loop, clip in changed.items():
-            if clip != current[loop]:
-                spans[loop].append([ch["frame"], clip])
-                starts.add(ch["frame"])
-        current.update(changed)
+    spans: dict[str, list[tuple[int, str]]] = {l: [(0, timeline[0][1][l])] for l in schedule.loop_ids}
+    for (_, before), (frame, after) in zip(timeline, timeline[1:]):
+        for lid in schedule.loop_ids:          # net changes only: one cancelled on the same frame is none
+            if after[lid] != before[lid]:
+                spans[lid].append((frame, after[lid]))
+                starts.add(frame)
     for lid, loop_spans in spans.items():
         loop = loops[lid]
         if loop["held"]:

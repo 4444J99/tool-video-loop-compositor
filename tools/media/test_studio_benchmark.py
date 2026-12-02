@@ -97,7 +97,8 @@ def report_with(first=800.0, change=240.0, shuffle=5000.0, heap=6.0, calibration
     kind = {'clips': 5000, 'panels': 5, 'first_frame_ms': first, 'change_median_ms': change, 'change_max_ms': change,
             'shuffle_median_ms': shuffle, 'shuffle_max_ms': shuffle, 'heap_start_mib': 5.0,
             'heap_after_evolve_mib': heap, 'evolve': {'composition_seconds': 600.0, 'clips_changed': 9,
-                                                      'wall_ms': 30000, 'error': error}, 'page_errors': []}
+                                                      'wall_ms': 30000, 'error': error,
+                                                      'failures': 0 if error is None else 1}, 'page_errors': []}
     kind['units'] = {key: round(kind[key] / calibration, 3) for key in sb.REPORTED_TIMES}
     kind['calibration_ms'] = calibration
     return {'schema': sb.SCHEMA, 'environment': {'browser': 'test', 'cpus': 4},
@@ -172,6 +173,8 @@ class StudioBudgetTests(unittest.TestCase):
             self.assertEqual(kind['panels'], sb.DEFAULTS['panels'])
             self.assertEqual(kind['page_errors'], [])
             self.assertIsNone(kind['evolve']['error'])
+            # A replacement that failed is handled by the runtime without a page error; it is counted here.
+            self.assertEqual(kind['evolve']['failures'], 0)
             self.assertGreaterEqual(kind['evolve']['composition_seconds'], params['evolve_seconds'])
             # Ten minutes of composition time is evolved without waiting ten minutes, and the field changes.
             self.assertLess(kind['evolve']['wall_ms'], params['evolve_seconds'] * 1000 / 4)

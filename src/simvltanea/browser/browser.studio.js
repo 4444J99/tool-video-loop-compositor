@@ -1734,10 +1734,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     renderLoading();
   }
 
-  /* A failure that leaves nothing to play: one plain explanation with a way to try again. */
+  /* A failure that leaves nothing to play: one plain explanation with a way to try again. Every control
+   * around it would act on nothing, so they are set aside (inert): Tab and a screen reader find only the
+   * panel, whichever way the page is laid out. The live regions stay, so the panel is still announced. */
   function showTrouble(text, retry = true) {
     ui.troubleText.textContent = text;
     ui.troubleRetry.hidden = !retry;
+    for (const node of studio.children) {
+      if (node !== ui.trouble && !node.matches('[aria-live]')) node.inert = true;
+    }
     ui.trouble.hidden = false;
     if (retry) ui.troubleRetry.focus();
   }

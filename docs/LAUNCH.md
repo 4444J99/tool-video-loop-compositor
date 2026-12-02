@@ -297,13 +297,14 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Keyboard and screen-reader use, checked in the gate
 
-- **Asked in:** [#220](https://github.com/4444J99/tool-video-loop-compositor/issues/220)
-- **Ask:** Every Studio control has an accessible name and state, focus follows the layout and is visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps focus, checked automatically in headless Chromium.
+- **Asked in:** [#220](https://github.com/4444J99/tool-video-loop-compositor/issues/220), [#286](https://github.com/4444J99/tool-video-loop-compositor/issues/286)
+- **Ask:** Every Studio control has an accessible name and state, focus follows the layout and is visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps focus, checked automatically in headless Chromium, on every surface the site serves: the dialogs, the cycle display, the trouble panel, the device check page and the 404 page.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `tools/verification/test_verify_studio_accessibility.py::StudioAuditTests`
   - `tools/verification/test_verify_studio_accessibility.py::AuditFindsFaultsTests`
+  - `tools/verification/test_verify_studio_accessibility.py::AuditFindsStudioFaultsTests`
 - **Run it:**
   - `python3 -m tools.verification.verify_studio_accessibility`
 

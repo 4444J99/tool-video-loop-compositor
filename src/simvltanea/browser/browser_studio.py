@@ -410,6 +410,11 @@ aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['ex
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
+<section id="trouble" role="status" aria-live="polite" aria-labelledby="trouble-title" hidden>
+<h2 id="trouble-title">The studio cannot start</h2>
+<p id="trouble-text"></p>
+<button id="trouble-retry" type="button" hidden>Try again</button>
+</section>
 <button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
 <div id="bar" role="toolbar" aria-label="Controls">
 <button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
@@ -564,11 +569,6 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="loading" role="status" aria-live="polite" hidden><span id="loading-text"></span>
 <span id="loading-bar" aria-hidden="true"><span id="loading-fill"></span></span></div>
-<section id="trouble" role="status" aria-live="polite" aria-labelledby="trouble-title" hidden>
-<h2 id="trouble-title">The studio cannot start</h2>
-<p id="trouble-text"></p>
-<button id="trouble-retry" type="button" hidden>Try again</button>
-</section>
 <noscript><p id="noscript">The studio needs JavaScript. Turn it on for this page, or open it in a current Chrome, Edge, Firefox or Safari.</p></noscript>
 <div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
 <p id="runtime-note" hidden></p>

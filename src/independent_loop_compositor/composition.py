@@ -43,9 +43,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def check_file(path: Path) -> dict:
     """The normalised record of one file, or :class:`CompositionFileError` with the Studio's message."""
-    from simvltanea.authoring import CompositionFileError, read_composition_bytes
+    from simvltanea.authoring import COMPOSITION_FILE_MAX_UNITS, CompositionFileError, read_composition_bytes
     try:
-        from simvltanea.authoring.composition_file import COMPOSITION_FILE_MAX_UNITS
+        # Read at most the ceiling and one byte: an oversized file is refused without being read whole.
         with path.open('rb') as source:
             data = source.read(COMPOSITION_FILE_MAX_UNITS + 1)
     except OSError:

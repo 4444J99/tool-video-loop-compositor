@@ -624,7 +624,10 @@ class StudioBrowserTests(unittest.TestCase):
     # ---- helpers -----------------------------------------------------------
 
     def open(self, query='', width=1280, height=720, reduced_motion='no-preference', init_script=None):
-        context = self.browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=reduced_motion)
+        # page.route substitutes responses here, and a reload controlled by the offline worker would bypass it;
+        # the worker has its own suite (tests/test_studio_offline.py).
+        context = self.browser.new_context(viewport={'width': width, 'height': height}, reduced_motion=reduced_motion,
+                                           service_workers='block')
         self.addCleanup(context.close)
         page = context.new_page()
         page.requests, page.errors = [], []
@@ -1892,7 +1895,10 @@ class StudioLibraryTests(unittest.TestCase):
     tap = StudioBrowserTests.tap
 
     def open(self, site='good', query='', width=1280, height=720, init_script=None, has_touch=False):
-        context = self.browser.new_context(viewport={'width': width, 'height': height}, has_touch=has_touch)
+        # page.route substitutes responses here, and a reload controlled by the offline worker would bypass it;
+        # the worker has its own suite (tests/test_studio_offline.py).
+        context = self.browser.new_context(viewport={'width': width, 'height': height}, has_touch=has_touch,
+                                           service_workers='block')
         self.addCleanup(context.close)
         page = context.new_page()
         page.requests, page.errors, page.logs, page.compiler_workers = [], [], [], []

@@ -330,6 +330,7 @@
     stop() { this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null; }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
     draw() {
+      let videosDrawn = 0;
       const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
       context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
       context.fillRect(0, 0, canvas.width, canvas.height);
@@ -348,6 +349,7 @@
               : media.naturalWidth ? [media.naturalWidth, media.naturalHeight] : [media.width, media.height];
             if (!(alpha > 0) || style.display === 'none' || !(natural[0] > 0 && natural[1] > 0)) continue;
             if (media.tagName === 'VIDEO' && media.readyState < 2) continue;
+            if (media.tagName === 'VIDEO' && videosDrawn++ >= 1) continue;
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
             // object-fit: cover crops the source to the element's aspect.

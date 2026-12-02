@@ -67,7 +67,9 @@ process.stdout.write(JSON.stringify(data.map(link => {
                                                           'blurPx': 2})
         self.assertEqual(out[10]['search'], 'seed=8&fx_attack=2.5&fx_curve=smooth')
         for item in records:
-            self.assertEqual((item['format'], item['name'], item['volume'], item['muted_panels']), (FORMAT, '', 70, []))
+            # Read into the current version (3); none of these links names own clips.
+            self.assertEqual((item['format'], item['name'], item['volume'], item['muted_panels'], item['own_clips']),
+                             ('simvltanea.composition/3', '', 70, [], None))
         # The canonical link is a fixed point.
         self.assertEqual([item['search'] for item in out], [item['again'] for item in out])
 
@@ -112,7 +114,9 @@ process.stdout.write(JSON.stringify({file, other: S.compositionFile(b), again: S
         self.assertEqual(out['other'], expected, 'key order in the input must not change the bytes')
         self.assertEqual(out['again'], expected)
         # In memory a record always carries the interaction (0, off, here); the file leaves it out at 0.
-        self.assertEqual(out['parsed'], {**record, 'interaction': 0, 'clocking': None})
+        # Read into the current version (3); without own clips the file is still written as version 2.
+        self.assertEqual(out['parsed'], {**record, 'format': 'simvltanea.composition/3', 'interaction': 0,
+                                         'clocking': None, 'own_clips': None})
         self.assertEqual(out['link'], 'seed=4242&rv=2&mix=s5.3.11&gen=1&seconds=90&loop=forward&evolve=0&'
                                       'fx_attack=2.5&fx_curve=smooth&fx_tail=0.3&vol=35&mute=1.3&name=Night+window')
         self.assertEqual(out['viaLink'], expected, 'the link and the file carry the same record')
@@ -130,7 +134,7 @@ process.stdout.write(JSON.stringify({file, other: S.compositionFile(b), again: S
             ('not json', 'it is not valid JSON'),
             ('[]', 'it is not a composition record'),
             (json.dumps({'format': 'simvltanea.layout-preset/1'}), 'it is not a SIMVLTANEA composition'),
-            (json.dumps({'format': 'simvltanea.composition/3', 'seed': 1}), 'it was made by a newer Studio (simvltanea.composition/3)'),
+            (json.dumps({'format': 'simvltanea.composition/4', 'seed': 1}), 'it was made by a newer Studio (simvltanea.composition/4)'),
             (json.dumps({'format': 'simvltanea.composition/one', 'seed': 1}), 'unknown format'),
             (json.dumps({'format': FORMAT}), 'the seed must be a whole number'),
             (json.dumps({**base, 'seed': -1}), 'the seed must be a whole number'),
@@ -357,12 +361,12 @@ class CompositionBrowserTests(unittest.TestCase):
         before = self.field(page)
         bad = harness.ROOT / 'newer.simvltanea.json'
         bad.parent.mkdir(parents=True, exist_ok=True)
-        bad.write_text(json.dumps({'format': 'simvltanea.composition/3', 'seed': 1}), encoding='utf-8')
+        bad.write_text(json.dumps({'format': 'simvltanea.composition/4', 'seed': 1}), encoding='utf-8')
         self.open_dialog(page)
         page.set_input_files('#cmp-file', str(bad))
         page.wait_for_function("() => document.querySelector('#cmp-status').textContent !== ''")
         self.assertEqual(page.text_content('#cmp-status'),
-                         'This composition cannot be opened: it was made by a newer Studio (simvltanea.composition/3).')
+                         'This composition cannot be opened: it was made by a newer Studio (simvltanea.composition/4).')
         self.assertEqual(self.field(page), before)
         page.click('#cmp-save')
         self.assertEqual(page.text_content('#cmp-status'), 'Give the composition a name first.')

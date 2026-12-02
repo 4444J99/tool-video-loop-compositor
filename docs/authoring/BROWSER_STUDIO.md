@@ -209,6 +209,7 @@ it pages with one fault each so every check is shown to fail when it should.
 | `&listen=<1-100>` | How strongly the panels listen to each other; written when it is set |
 | `&clock=sync` / `&clock=free` | Clocking on; with `cr`, `cycle`, `ratios`, `phases` and `drift` (see [Clocking](#clocking)), each left out at its default |
 | `&name=<text>` | The composition's name; written when it is named in the Compositions dialog |
+| `&own=<fingerprints>` | A composition of clips from your own library: each clip's SHA-256, joined by `.`, beside a `&mix=` that numbers the panels from 0. The page waits for the folder that holds them; see [Your own clips](STUDIO_COMPOSITIONS.md#your-own-clips) |
 
 The address is always a composition: [Studio compositions](STUDIO_COMPOSITIONS.md)
 describes its canonical form, the matching file and links from older versions.
@@ -624,8 +625,11 @@ the long clip is refused in one line and keeps playing forward, nothing is
 requested, and turning ↔ off returns to forward loops without restarting that
 panel. Without `VideoEncoder` the button stays hidden.
 
-The clips stay on this device, so a composition of them cannot be saved or
-shared, and the address carries no `&mix=`.
+The clips stay on this device, and the address carries no `&mix=` while they
+play. A composition of them can still be saved, named, reopened and shared as a
+link or a file. It names each clip only by the SHA-256 of its bytes, never by
+its name, path, size or date, so it opens only where the same clips are
+present. See [Your own clips](STUDIO_COMPOSITIONS.md#your-own-clips).
 
 ### Remembering the choice
 
@@ -639,8 +643,14 @@ What the page can remember depends on the browser:
 
 An address that names a composition (`?seed=`, `&mix=`, `?gen=1`) keeps that
 composition. A remembered library is then only offered, never opened by
-itself. **Forget** deletes the remembered choice and every remembered
-thumbnail and duration. Everything is kept in this site's IndexedDB
+itself. The exception is a composition of your own clips (`&own=`): it needs a
+folder, so a remembered folder the browser still lets the page read opens by
+itself, and its clips are found by fingerprint.
+
+Once a clip has been read for a panel, its fingerprint is remembered beside its
+thumbnail and duration. Reopening a composition of your own clips then finds
+them without reading them again. **Forget** deletes the remembered choice and
+every remembered thumbnail, duration and fingerprint. Everything is kept in this site's IndexedDB
 (`simvltanea-local-library`) and is never sent anywhere.
 
 ## Your own videos

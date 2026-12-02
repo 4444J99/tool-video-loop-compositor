@@ -8,7 +8,11 @@ test_browser_studio:
 
 - a folder chosen through the ordinary folder input (the path Safari and Firefox take) lists its clips
   with thumbnails and durations, plays them in the panels, and answers every play-mode control;
-- nothing is requested beyond the staged files, and a composition of them cannot be shared;
+- nothing is requested beyond the staged files;
+- a composition of them is saved, named and reopened by fingerprint only (#239): the saved entry, the link
+  and the file hold the SHA-256 of each clip and no file name, path, size or date; reopening with the same
+  folder plays the same clips in the same panels, a missing clip is counted and its panel left out, and a
+  remembered folder reopens such a composition by itself;
 - the choice is remembered as far as the browser allows: without folder handles the page says to
   choose the folder again and reuses each clip's remembered thumbnail and duration; with them (a
   directory handle from the origin-private file system stands in for the native picker) the library
@@ -20,9 +24,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import shutil
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, quote, urlparse
 
 import simvltanea.browser.test_browser_studio as harness
 from simvltanea import subprocess_retry as retry
@@ -380,11 +386,12 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         self.assertTrue(set(final['sha']) <= expected_sha)
         self.assertEqual(self.snapshot(page)['source'], 'local')
         self.assertNotIn('mix=', page.evaluate('location.search'))
-        # A composition of them stays on this device.
+        # A composition of them can be saved and shared by fingerprint; the dialog says where it opens.
         page.keyboard.press('s')
         page.wait_for_function("() => document.querySelector('#compositions').open")
-        self.assertTrue(page.is_visible('#cmp-unavailable'))
-        self.assertTrue(page.is_disabled('#cmp-copy'))
+        self.assertTrue(page.is_hidden('#cmp-unavailable'))
+        self.assertTrue(page.is_visible('#cmp-own'))
+        self.assertFalse(page.is_disabled('#cmp-copy'))
         page.keyboard.press('Escape')
         self.assertEqual(self.allowed(page), [])
 
@@ -408,6 +415,138 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         page.wait_for_function("() => /^Forgotten/.test(document.querySelector('#lib-status').textContent)")
         self.assertTrue(page.is_hidden('#lib-remembered'))
         self.assertEqual(self.counts(page), [0, 0])
+
+    def compositions(self, page):
+        page.keyboard.press('s')
+        page.wait_for_function("() => document.querySelector('#compositions').open")
+
+    def assert_private(self, *texts):
+        """No file name, folder name, path, size or modification time of the folder's files in any text."""
+        clips = FOLDER / 'Clips'
+        for text in texts:
+            tokens = set(re.findall(r'[0-9A-Za-z]+', text))
+            self.assertNotIn(str(FOLDER), text)
+            self.assertNotIn('Clips', text)
+            for path in clips.rglob('*'):
+                relative = path.relative_to(clips).as_posix()
+                for needle in {path.name, path.stem, relative, str(path), quote(relative, safe='')}:
+                    self.assertNotIn(needle, text)
+                if path.is_file():
+                    stat = path.stat()
+                    for number in (stat.st_size, int(stat.st_mtime), int(stat.st_mtime * 1000)):
+                        self.assertNotIn(str(number), tokens, f'{relative}: {number}')
+
+    def wait_pending(self, page):
+        page.wait_for_function('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot().seed !== null && '
+                               'SimvltaneaStudio.snapshot().ownComposition && SimvltaneaStudio.snapshot().ownComposition.pending')
+
+    def test_a_composition_of_own_clips_is_saved_named_and_reopened_by_fingerprint(self):
+        page = self.open('?seconds=30&evolve=0', init_script=NO_HANDLES)
+        snap = self.choose_folder(page)
+        shown = self.playing(page, snap['panels'])['sha']
+        by_sha = {hashlib.sha256(path.read_bytes()).hexdigest(): path for path in self.videos}
+        self.assertTrue(set(shown) <= set(by_sha))
+        family = self.snapshot(page)['family']
+
+        # Saved under a name; the link and the file carry fingerprints only.
+        self.compositions(page)
+        self.assertTrue(page.is_visible('#cmp-own'))
+        self.assertTrue(page.is_hidden('#cmp-unavailable'))
+        self.assertIn('opens only where the same clips are present', page.inner_text('#cmp-own'))
+        self.assertEqual(page.eval_on_selector_all('#cmp-save, #cmp-copy, #cmp-download', 'items => items.map(i => i.disabled)'),
+                         [False, False, False])
+        page.fill('#cmp-name', 'Evening study')
+        page.click('#cmp-save')
+        page.wait_for_function("() => /^Saved/.test(document.querySelector('#cmp-status').textContent)")
+        self.assertEqual(page.text_content('#cmp-status'), 'Saved “Evening study” in this browser.')
+        link = page.input_value('#cmp-link')
+        with page.expect_download() as download_info:
+            page.click('#cmp-download')
+        text = Path(download_info.value.path()).read_text(encoding='utf-8')
+        self.assertEqual(download_info.value.suggested_filename, 'evening-study.simvltanea.json')
+        self.assertIn('opens only where the same clips are present', page.text_content('#cmp-status'))
+        stored = page.evaluate("localStorage.getItem('simvltanea.compositions/1')")
+        record = json.loads(text)
+        letter = {'strips': 's', 'authored': 'a'}[family]
+        self.assertEqual((record['format'], record['name'], record['seed'], record['mix'], record['builtin']),
+                         ('simvltanea.composition/3', 'Evening study', snap['seed'],
+                          letter + '.'.join(str(i) for i in range(len(shown))), False))
+        self.assertEqual(record['own_clips'], shown)
+        self.assertEqual(json.loads(stored), [record])
+        self.assertEqual(parse_qs(urlparse(link).query)['own'], ['.'.join(shown)])
+        self.assert_private(link, stored, text)
+        page.keyboard.press('Escape')
+        self.assertEqual(self.allowed(page), [])
+
+        # Next visit: open the saved composition; it waits for its folder, which is chosen again.
+        page.reload()
+        page.wait_for_function('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot().seed !== null')
+        self.compositions(page)
+        self.assertEqual(page.eval_on_selector_all('#cmp-saved .cmp-open', 'items => items.map(i => i.textContent)'),
+                         ['Evening study'])
+        with page.expect_navigation():
+            page.click('#cmp-saved .cmp-open')
+        self.wait_pending(page)
+        page.wait_for_function("() => /Press O and choose the folder/.test(SimvltaneaStudio.snapshot().toast)")
+        waiting = self.snapshot(page)
+        self.assertEqual(waiting['ownComposition'], {'pending': True, 'clips': len(shown)})
+        self.assertNotEqual(waiting['source'], 'local')
+        self.assertIn(f"own={'.'.join(shown)}", page.evaluate('location.search'))
+        self.compositions(page)
+        self.assertTrue(page.is_disabled('#cmp-copy'))
+        page.keyboard.press('Escape')
+        again = self.choose_folder(page)
+        # Every clip was found by the fingerprint remembered when it played: none was read to find it.
+        self.assertEqual(again['ownComposition'], {'pending': False, 'clips': len(shown), 'found': len(shown),
+                                                   'missing': 0, 'read': 0})
+        self.assertIn('“Evening study” opened with its', again['toast'])
+        self.assertEqual((again['seed'], again['family']), (record['seed'], family))
+        self.assertEqual(self.playing(page, len(shown))['sha'], shown)
+        self.assertNotIn('own=', page.evaluate('location.search'))
+
+        # A clip removed from the folder: counted as missing, its panel left out, nothing in its place.
+        partial = FOLDER / 'Partial'
+        if partial.exists():
+            shutil.rmtree(partial)
+        shutil.copytree(FOLDER / 'Clips', partial)
+        gone = by_sha[shown[1]].relative_to(FOLDER / 'Clips')
+        (partial / gone).unlink()
+        page.goto(link)
+        self.wait_pending(page)
+        page.set_input_files('#lib-folder-input', str(partial))
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=90000)
+        missing = self.snapshot(page)
+        self.assertEqual({key: missing['ownComposition'][key] for key in ('pending', 'clips', 'found', 'missing')},
+                         {'pending': False, 'clips': len(shown), 'found': len(shown) - 1, 'missing': 1})
+        self.assertIn(f'1 of {len(shown)} clips are missing from “Partial”: its panel is left out, and no other clip '
+                      'takes its place.', missing['toast'])
+        kept = [sha for sha in shown if sha != shown[1]]
+        self.assertEqual(self.playing(page, len(kept))['sha'], kept)
+        self.assertEqual(self.allowed(page), [])
+
+    def test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself(self):
+        picker = ('window.showDirectoryPicker = async () => (await navigator.storage.getDirectory())'
+                  ".getDirectoryHandle('Clips');")
+        page = self.open('?seconds=30&evolve=0', init_script=picker)
+        self.write_private_folder(page)
+        self.open_library(page)
+        page.click('#lib-folder')
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=90000)
+        page.keyboard.press('Escape')
+        shown = self.playing(page, self.snapshot(page)['panels'])['sha']
+        self.compositions(page)
+        link = page.input_value('#cmp-link')
+        page.keyboard.press('Escape')
+        self.assertEqual(parse_qs(urlparse(link).query)['own'], ['.'.join(shown)])
+        page.goto(link)
+        page.wait_for_function("() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot().source === 'local' && "
+                               "!SimvltaneaStudio.snapshot().busy && SimvltaneaStudio.snapshot().ownComposition && "
+                               "!SimvltaneaStudio.snapshot().ownComposition.pending", timeout=90000)
+        opened = self.snapshot(page)['ownComposition']
+        self.assertEqual((opened['found'], opened['missing']), (len(shown), 0))
+        self.assertEqual(self.playing(page, len(shown))['sha'], shown)
 
     def counts(self, page):
         """How many records the library's IndexedDB holds: [choice, facts]."""

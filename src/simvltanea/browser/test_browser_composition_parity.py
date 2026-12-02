@@ -32,6 +32,10 @@ STARTING_POINTS = ROOT / 'examples' / 'starting-points'
 DOCS = (ROOT / 'docs' / 'COMPOSITION_FORMAT.md', ROOT / 'docs' / 'authoring' / 'STUDIO_COMPOSITIONS.md')
 V1 = 'simvltanea.composition/1'
 V2 = 'simvltanea.composition/2'
+V3 = 'simvltanea.composition/3'
+FINGERPRINTS = ['3232153dd27a4287f52a7e997e457d2c3e9697c39b5477178d4045ae23892056',
+                '79ad279475686bbb4e7fb11d032586970cc0c2adef94dfb679daa54c694c6d31',
+                'd7565aa8e0cd03b2cc7f1beba320fd69976405cfd04897515e8313dc7c59131b']
 
 # The Studio's side: every case through parseCompositionFile (or normalizeComposition for a record read
 # from a link), the record as JSON.stringify writes it and the canonical bytes of compositionFile.
@@ -280,6 +284,24 @@ def malformed() -> list[tuple[str, str, object]]:
     ]
     # Every version 1 case again as a version 2 file: the fields they share are read the same way.
     texts += [text.replace(f'"{V1}"', f'"{V2}"') for text in list(texts) if f'"{V1}"' in text]
+    # And every version 2 case as a version 3 file (#239): version 3 only adds own_clips.
+    texts += [text.replace(f'"{V2}"', f'"{V3}"') for text in list(texts) if f'"{V2}"' in text]
+    # Own clips (version 3): files that open, and every way own_clips can be wrong.
+    own = [
+        {'mix': 's0.1.2', 'own_clips': FINGERPRINTS}, {'mix': 'a0.1', 'own_clips': FINGERPRINTS[:2], 'volume': 40},
+        {'mix': 's0', 'own_clips': FINGERPRINTS[:1], 'muted_panels': [1], 'clocking': {'mode': 'sync'}},
+        {'own_clips': None}, {'mix': 's0.1', 'own_clips': FINGERPRINTS[:2], 'muted_panels': [3]},
+        {'mix': 's0.1', 'own_clips': [FINGERPRINTS[0], FINGERPRINTS[0]]}, {'mix': 's0', 'own_clips': []},
+        {'mix': 's0', 'own_clips': FINGERPRINTS[0]}, {'mix': 's0', 'own_clips': [FINGERPRINTS[0].upper()]},
+        {'mix': 's0', 'own_clips': [FINGERPRINTS[0][:63]]}, {'mix': 's0', 'own_clips': [FINGERPRINTS[0] + '\n']},
+        {'mix': 's0', 'own_clips': [7]}, {'mix': 's0', 'own_clips': {'0': FINGERPRINTS[0]}},
+        {'mix': '.'.join(['s0', *map(str, range(1, 13))]), 'own_clips': [f'{index:064x}' for index in range(13)]},
+        {'own_clips': FINGERPRINTS}, {'mix': 's1.2.3', 'own_clips': FINGERPRINTS}, {'mix': 's0.1', 'own_clips': FINGERPRINTS},
+        {'mix': 's0.2.1', 'own_clips': FINGERPRINTS}, {'mix': 's0.1.2', 'builtin': True, 'own_clips': FINGERPRINTS},
+        {'mix': 's0.1.2', 'builtin': False, 'own_clips': FINGERPRINTS, 'name': 'Mine'},
+    ]
+    texts += [json.dumps({'format': V3, 'seed': 1, **fields}) for fields in own]
+    texts += [json.dumps({'format': version, 'seed': 1, **own[0]}) for version in (V1, V2)]
     cases = [(f'malformed {index}', 'text', text) for index, text in enumerate(texts)]
     # A value that is not text at all.
     cases += [('not text: number', 'text', 5), ('not text: null', 'text', None), ('not text: list', 'text', ['{}'])]
@@ -358,6 +380,10 @@ class ReaderParityTests(unittest.TestCase):
         # Version 2 is in the table: clocked files that open, and version 1 files that name clocking, refused.
         self.assertTrue(any(answer['ok'] and '"clocking":{' in answer['record'] for answer in answers))
         self.assertIn(reader.REFUSAL_PREFIX + 'unknown field "clocking".', messages)
+        # Version 3 is in the table: files of own clips that open, and earlier versions that name them, refused.
+        self.assertTrue(any(answer['ok'] and f'"format":"{V3}"' in answer['file'].replace(' ', '').replace('\n', '')
+                            and '"own_clips"' in answer['file'] for answer in answers))
+        self.assertIn(reader.REFUSAL_PREFIX + 'unknown field "own_clips".', messages)
 
     def test_the_constants_are_the_studios(self):
         self.assertEqual(self.studio['version'], reader.COMPOSITION_VERSION)

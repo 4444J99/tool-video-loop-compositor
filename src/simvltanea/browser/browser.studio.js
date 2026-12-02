@@ -858,15 +858,24 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* A composition is everything needed to bring the same field back on another device: the roll
    * (seed and roll version), hand edits (?mix: family and loops by number), the piece length, the
    * play mode (loop direction, evolve or hold, filters and their settings), the levels (master volume
-   * and the muted panels) and a name. No media, paths, digests or tags: the loops are the built-in
-   * ones or the public library's, which the opening page already has. The link is the canonical query
+   * and the muted panels) and a name. No media, paths or tags: the loops are the built-in ones or the
+   * public library's, which the opening page already has, or (version 3) clips from the visitor's own
+   * folder named only by the SHA-256 of their bytes (own_clips). The link is the canonical query
    * string; the file is the same record as canonical JSON. Both are deterministic: the same record
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
   // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
-  const COMPOSITION_VERSION = 2;
+  const COMPOSITION_VERSION = 3;
   const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
+  /* Every reader returns a current (version 3) record, but a file is written as version 3 only when it
+   * names own clips (#239). Every other composition is written as version 2, byte for byte as the #238
+   * Studio wrote it, so it still opens in a Studio that predates version 3. */
+  const COMPOSITION_V2_FORMAT = `${COMPOSITION_FORMAT_PREFIX}2`;
+  const recordFormat = record => (record.own_clips ? COMPOSITION_FORMAT : COMPOSITION_V2_FORMAT);
+  // An own clip's fingerprint: the full SHA-256 of its bytes, as 64 lowercase hex digits.
+  const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
+  const OWN_PATTERN = /^[0-9a-f]{64}(?:\.[0-9a-f]{64}){0,11}$/;
   /* What an omitted field means in a version 1 file, fixed when that version shipped (#186). These are
    * deliberately not the live constants: a later Studio with a new roll version, piece length or filter
    * default must not change what an existing file plays. */
@@ -880,9 +889,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const COMPOSITION_NAME_MAX = 80, DEFAULT_VOLUME = 70, MAX_PANELS = 12;
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
   // Version 2 (#238) adds `clocking`; every other field means what it meant in version 1.
+  // Version 3 (#239) adds `own_clips`, written last and only when the composition plays own clips.
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking'];
-  const COMPOSITION_V1_KEYS = COMPOSITION_KEYS.filter(key => key !== 'clocking');
+    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking', 'own_clips'];
+  const COMPOSITION_V2_KEYS = COMPOSITION_KEYS.filter(key => key !== 'own_clips');
+  const COMPOSITION_V1_KEYS = COMPOSITION_V2_KEYS.filter(key => key !== 'clocking');
   /* How strongly the panels listen to each other (browser.mix.js): 0, off, by default. The file
    * leaves the field out at 0, so every record made before it existed keeps its exact bytes and a
    * composition without interaction still opens in a Studio that predates it. */
@@ -918,11 +929,23 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function parseVolume(value) {
     return typeof value === 'string' && /^\d{1,3}$/.test(value) && Number(value) <= 100 ? Number(value) : DEFAULT_VOLUME;
   }
+  /* The ?mix a composition of own clips writes: the family's initial and the panels numbered from 0,
+   * one per clip. It carries the family and the panel count; the clips are named by own_clips. */
+  function ownMix(familyInitial, count) {
+    return `${familyInitial}${Array.from({length: count}, (_, index) => index).join('.')}`;
+  }
+  // ?own: one fingerprint per panel, distinct, matching a ?mix that numbers them from 0; else null.
+  function parseOwnClips(value, mix) {
+    if (typeof value !== 'string' || !OWN_PATTERN.test(value) || !mix) return null;
+    const clips = value.split('.');
+    if (new Set(clips).size !== clips.length || mix !== ownMix(mix[0], clips.length)) return null;
+    return clips;
+  }
   function defaultComposition() {
     return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
       seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
       filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: [],
-      interaction: mixApi().INTERACTION_DEFAULT, clocking: null};
+      interaction: mixApi().INTERACTION_DEFAULT, clocking: null, own_clips: null};
   }
   // The filter settings in their fixed key order, normalized into the presence bounds.
   function orderedSettings(settings) {
@@ -950,6 +973,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     record.muted_panels = parseMuted(params.get('mute')).filter(panel => panel <= panels);
     record.interaction = mixApi().parseInteraction(params.get('listen'));
     record.clocking = clockingApi().clockingFromSearch(search, record.mix ? panels : MAX_PANELS);
+    // ?own (#239): own clips by fingerprint. The page ignores it beside ?gen=1, so the record does too.
+    record.own_clips = record.builtin ? null : parseOwnClips(params.get('own'), record.mix);
     return record;
   }
 
@@ -962,6 +987,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (record.roll >= 2) params.set('rv', String(record.roll));
     }
     if (record.mix) params.set('mix', record.mix);
+    if (record.own_clips) params.set('own', record.own_clips.join('.'));
     if (record.builtin) params.set('gen', '1');
     if (record.seconds !== DEFAULT_SECONDS) params.set('seconds', String(record.seconds));
     if (record.loop !== 'boomerang') params.set('loop', record.loop);
@@ -1008,7 +1034,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
       builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
       filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction,
-      clocking: null};
+      clocking: null, own_clips: null};
     const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
@@ -1090,8 +1116,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   /* Version 2 (#238): version 1 and `clocking`. An omitted clocking, or one whose mode is off, is null.
    * Clocking is checked against the composition's panel count when `mix` names it, else every count to 12. */
-  function readCompositionV2(input, options = {}) {
-    const record = readCompositionFields(input, COMPOSITION_KEYS, options);
+  function readCompositionV2(input, options = {}, keys = COMPOSITION_V2_KEYS) {
+    const record = readCompositionFields(input, keys, options);
     // null, like an omitted clocking, is no clocking: an in-memory record carries it so.
     if (Object.prototype.hasOwnProperty.call(input, 'clocking') && input.clocking !== null) {
       try {
@@ -1105,14 +1131,37 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return record;
   }
 
-  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1, 2: readCompositionV2});
+  /* Version 3 (#239): every version 2 field with the same meaning and defaults, plus own_clips. Omitted
+   * or null, the composition plays the built-in or public loops, exactly as version 2. Present, it names
+   * the clips of the visitor's own folder, panel by panel, by the SHA-256 of their bytes; ?mix then
+   * carries only the family and the panel count, numbering the panels from 0. */
+  function readCompositionV3(input, options = {}) {
+    const fail = compositionFailure;
+    const record = readCompositionV2(input, options, COMPOSITION_KEYS);
+    const clips = Object.prototype.hasOwnProperty.call(input, 'own_clips') ? input.own_clips : null;
+    if (clips === null) return record;
+    if (!Array.isArray(clips) || !clips.length || clips.length > MAX_PANELS ||
+        clips.some(clip => typeof clip !== 'string' || !FINGERPRINT_PATTERN.test(clip)) || new Set(clips).size !== clips.length) {
+      fail('the own clips must be 1 to 12 distinct fingerprints of 64 hex digits');
+    }
+    if (!record.mix || record.mix !== ownMix(record.mix[0], clips.length)) {
+      fail('the panels of own clips must be numbered from 0, one per clip, like s0.1.2');
+    }
+    if (record.builtin) fail('a composition of own clips cannot play the built-in loops');
+    record.own_clips = clips.slice();
+    return record;
+  }
 
-  // The canonical file bytes: fixed key order, two-space indentation and a final newline.
+  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1, 2: readCompositionV2, 3: readCompositionV3});
+
+  /* The canonical file bytes: fixed key order, two-space indentation and a final newline. interaction at
+   * 0, clocking when off and own_clips when null are left out, so a record that does not use them keeps
+   * the bytes an earlier Studio gave it; the format is the version that holds the record (recordFormat). */
   function compositionFile(input) {
     const record = normalizeComposition(input);
     const keys = COMPOSITION_KEYS.filter(key => (key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction) &&
-      (key !== 'clocking' || record.clocking !== null));
-    return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, record[key]])), null, 2)}\n`;
+      (key !== 'clocking' || record.clocking !== null) && (key !== 'own_clips' || record.own_clips));
+    return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, key === 'format' ? recordFormat(record) : record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {
     if (typeof text !== 'string') throw new Error('This composition cannot be opened: it is not text.');
@@ -1447,7 +1496,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           slugs.has(point.slug) || !text(point.relationship) || !text(point.description) || !Array.isArray(point.clips)) continue;
       let record;
       try { record = normalizeComposition(point.composition); } catch (error) { continue; }
-      if (!record.name || !record.mix || record.builtin) continue;
+      if (!record.name || !record.mix || record.builtin || record.own_clips) continue;
       const loops = record.mix.slice(1).split('.').map(Number);
       if (loops.length !== point.clips.length ||
           loops.some((index, at) => !clips[index] || clips[index].id !== point.clips[at])) continue;
@@ -1462,7 +1511,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
     LOCAL_WALK_DEPTH, LOCAL_WALK_ENTRIES, LOCAL_WALK_NAMES, localWalk, walkDirectory, walkEntry, localSkippedCount,
     localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
-    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS, compositionVersion,
+    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V2_FORMAT, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS,
+    COMPOSITION_KEYS, compositionVersion, ownMix,
     compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
     compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
     STARTING_POINTS_FORMAT, startingPoints,
@@ -1513,7 +1563,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const frames = compositionFrames(search);
   let loopMode = new URLSearchParams(search).get('loop') === 'forward' ? 'forward' : 'boomerang';
   let evolving = new URLSearchParams(search).get('evolve') !== '0';
-  let manualPopulation = new URLSearchParams(search).has('mix');
+  /* A composition of own clips (?own, #239) waits for the folder that holds them. Until a folder is
+   * chosen the address keeps naming it and the page plays as it would without it; choosing a folder
+   * then finds its clips by fingerprint (findOwnClips) and plays them in their panels. */
+  const linkedComposition = compositionFromSearch(search);
+  let pendingOwn = linkedComposition.own_clips ? linkedComposition : null;
+  // What the last opening of own clips found: {clips, found, missing}, or null.
+  let ownOpened = null;
+  let manualPopulation = new URLSearchParams(search).has('mix') && !pendingOwn;
   /* Panels that listen to each other (browser.mix.js): 0, the default, leaves every panel on its own;
    * above 0 a panel yields when another peaks, by up to 12 dB at 100. ?listen carries it on the link. */
   let interaction = mixApi().parseInteraction(new URLSearchParams(search).get('listen'));
@@ -2406,10 +2463,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // ---- Rolls and edits ------------------------------------------------------------
 
   function writeUrl(mix) {
-    if (!root.history || !history.replaceState || !selection) return;
+    // The address keeps naming a composition of own clips until its folder is chosen.
+    if (!root.history || !history.replaceState || !selection || pendingOwn) return;
     const params = new URLSearchParams(root.location.search);
     params.set('seed', String(selection.seed));
     params.delete('rv');
+    // Own clips are named in the address only by an opened link; what plays now is described by the field.
+    params.delete('own');
     if (mix && !own.length && !library.local && selection.loops.every(Number.isInteger) &&
         new Set(selection.loops).size === selection.loops.length) params.set('mix', mix);
     else params.delete('mix');
@@ -2838,6 +2898,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (refusals.length) toast(refusals[0] + (refusals.length > 1 ? ` (+${refusals.length - 1} more not added)` : ''));
       else if (added) toast(`${plural(added, 'loop')} added. Nothing was uploaded.`);
       if (added) {
+        // Dropped videos replace whatever was playing, including a composition still waiting for its folder.
+        pendingOwn = null;
         // Retain the entire local pool; the live device limit bounds its residents.
         const family = selection && layout.families[selection.family] &&
           layout.families[selection.family].counts.includes(Math.min(own.length, live.maxForeground)) ? selection.family : 'strips';
@@ -3225,6 +3287,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       known = {sha256, type: checked.type, suffix: mediaSuffix(clip.path, checked.sniff), audioStream: audioStream(buffer),
         codec: checked.sniff.codec ? checked.sniff.codec.label : null, facts: checked.facts, quantized: checked.quantized};
       local.checked.set(clip.id, known);
+      rememberDigest(clip.id, sha256);
     }
     if (controller.signal.aborted || library.local !== local) return false;
     if (asset !== clip) return readLocalBoomerang(item, controller, asset, local, source, known);
@@ -3410,7 +3473,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     busy += 1; renderControls();
     try {
-      const probed = [], sources = new Map(), fresh = new Map();
+      const probed = [], sources = new Map(), fresh = new Map(), digests = new Map();
       let reused = 0, read = 0;
       localProgress = {phase: 'reading', done: 0, total: files.length};
       for (const row of files) {
@@ -3419,7 +3482,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         const id = await localClipId(row), file = row.source.file;
         const type = blobType(row.path, row.type, null);
         let facts = await readStored('facts', id);
-        if (validFacts(facts)) reused += 1;
+        if (validFacts(facts)) {
+          reused += 1;
+          // The fingerprint of a clip read on an earlier visit, so a composition of it is found without reading it.
+          if (typeof facts.sha256 === 'string' && FINGERPRINT_PATTERN.test(facts.sha256)) digests.set(id, facts.sha256);
+        }
         else {
           facts = file ? await probeLocal(file, type) : null;
           read += 1;
@@ -3444,10 +3511,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       await startup.catch(() => {});
       if (token !== localOpening) return false;
       if (!Object.values(familyCounts()).some(counts => counts.length)) { localStatus('The layouts could not be loaded.'); return false; }
-      useLocalLibrary(manifest, clips, sources, choice, {skipped, reused, read});
+      // A composition waiting for its own clips looks for them here, before anything plays.
+      const waiting = pendingOwn;
+      const opening = waiting ? await findOwnClips(waiting, clips, sources, digests, token) : null;
+      if (token !== localOpening) return false;
+      useLocalLibrary(manifest, clips, sources, choice, {skipped, reused, read}, opening);
+      const local = library.local;
       if (epoch === memoryEpoch) {
         for (const [id, facts] of fresh) if (epoch === memoryEpoch) await writeStored('facts', id, facts);
         if (epoch === memoryEpoch) await rememberChoice(choice, manifest, epoch);
+        // Fingerprints learned while opening, or by panels that read their clips meanwhile.
+        const learned = new Map(opening ? opening.hashed : []);
+        if (library.local === local) for (const [id, known] of local.checked) learned.set(id, known.sha256);
+        for (const [id, sha256] of learned) if (epoch === memoryEpoch) await rememberDigest(id, sha256);
       }
       return true;
     } finally {
@@ -3456,7 +3532,51 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
   }
 
-  function useLocalLibrary(manifest, clips, sources, choice, counts) {
+  /* Finds the clips a composition names by fingerprint among the chosen clips: first by the fingerprints
+   * remembered from earlier visits, then by reading and hashing the others in path order until every
+   * clip is found or the folder is exhausted. Returns each panel's clip index (null when it is missing)
+   * and the fingerprints it computed; null when a newer choice superseded this one. */
+  async function findOwnClips(record, clips, sources, digests, token) {
+    const wanted = new Set(record.own_clips), at = new Map(), hashed = new Map();
+    const claim = (index, sha256) => { if (wanted.has(sha256) && !at.has(sha256)) at.set(sha256, index); };
+    clips.forEach((clip, index) => { if (digests.has(clip.id)) claim(index, digests.get(clip.id)); });
+    for (let index = 0; index < clips.length && at.size < wanted.size; index++) {
+      const clip = clips[index], source = sources.get(clip.id);
+      if (digests.has(clip.id) || !source || !source.file) continue;
+      if (token !== localOpening) return null;
+      localProgress = {phase: 'finding', done: index, total: clips.length};
+      localStatus(`Looking for this composition’s clips: ${index + 1} of ${clips.length}.`);
+      let sha256;
+      try { sha256 = hex(await crypto.subtle.digest('SHA-256', await source.file.arrayBuffer())); } catch (error) { continue; }
+      hashed.set(clip.id, sha256);
+      claim(index, sha256);
+    }
+    localProgress = {phase: 'idle', done: 0, total: 0};
+    return {record, found: record.own_clips.map(sha256 => (at.has(sha256) ? at.get(sha256) : null)), hashed};
+  }
+  // The fingerprint of a clip, kept beside its remembered thumbnail and duration (only once those are kept).
+  async function rememberDigest(id, sha256) {
+    const epoch = memoryEpoch, facts = await readStored('facts', id);
+    if (epoch === memoryEpoch && validFacts(facts) && facts.sha256 !== sha256) await writeStored('facts', id, {...facts, sha256});
+  }
+  /* The field of an opened composition of own clips: its roll, family and clips, panel by panel. A
+   * missing clip's panel is left out and the others keep their order; no other clip takes its place.
+   * Null when none of its clips is here. */
+  function ownSelection(opening) {
+    const {record, found} = opening;
+    const kept = found.map((index, slot) => ({index, slot})).filter(({index}) => index !== null);
+    if (!kept.length) return null;
+    const loops = kept.map(({index}) => index), family = FAMILY_CODES[record.mix[0]];
+    const rolled = rollFor(record.seed, record.roll) || {seed: record.seed >>> 0, style: {z1: '2', jitter: '0', reverse: false}};
+    const chosen = boundedSelection({seed: rolled.seed, style: rolled.style, family, panels: loops.length, loops});
+    if (!chosen) return null;
+    // Muted panels follow their clips when panels are left out.
+    const muted = new Set(record.muted_panels.map(panel => panel - 1));
+    const slots = kept.slice(0, chosen.loops.length).map(({slot}, at) => (muted.has(slot) ? at : null)).filter(at => at !== null);
+    return {selection: chosen, muted: slots};
+  }
+
+  function useLocalLibrary(manifest, clips, sources, choice, counts, opening = null) {
     for (const job of library.inflight.values()) job.controller.abort();
     if (library.local) for (const url of library.local.thumbs.values()) URL.revokeObjectURL(url);
     const thumbs = new Map();
@@ -3465,9 +3585,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     Object.assign(library, {broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
       next: null, prefetch: [], local: {name: manifest.name, kind: choice.kind, manifest, files: sources, thumbs,
         checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
-    // Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
-    if (loopMode !== 'forward') {
-      loopMode = 'forward';
+    // Any choice of a folder settles a composition that was waiting for one.
+    pendingOwn = null;
+    const opened = opening ? ownSelection(opening) : null;
+    /* Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
+     * An opened composition of them keeps the loop direction it was saved with. */
+    const direction = opened ? opening.record.loop : 'forward';
+    if (loopMode !== direction) {
+      loopMode = direction;
       if (root.history && history.replaceState) {
         const params = new URLSearchParams(root.location.search); params.set('loop', loopMode);
         history.replaceState(null, '', `${root.location.pathname}?${params}`);
@@ -3475,20 +3600,40 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     useLibrary(clips);
     manualPopulation = false;
-    // A modest first field, as on load: four strips when the library has them.
-    let seed = freshSeed(), rolled = rollFor(seed, ROLL_VERSION);
-    const wanted = Math.min(4, available());
-    for (let attempt = 0; attempt < 256 && rolled && (rolled.loops.length !== wanted || rolled.family !== 'strips'); attempt++) {
-      seed = (seed + 1) >>> 0; rolled = rollFor(seed, ROLL_VERSION);
+    if (opened) {
+      // The opened composition: its seed, roll version, family and clips, as hand edits.
+      selection = opened.selection;
+      pendingRollVersion = opening.record.roll;
+      manualPopulation = true;
+      mutedPanels.clear();
+      for (const slot of opened.muted) mutedPanels.add(slot);
+      writeLevels();
+    } else {
+      // A modest first field, as on load: four strips when the library has them.
+      let seed = freshSeed(), rolled = rollFor(seed, ROLL_VERSION);
+      const wanted = Math.min(4, available());
+      for (let attempt = 0; attempt < 256 && rolled && (rolled.loops.length !== wanted || rolled.family !== 'strips'); attempt++) {
+        seed = (seed + 1) >>> 0; rolled = rollFor(seed, ROLL_VERSION);
+      }
+      selection = rolled;
+      pendingRollVersion = ROLL_VERSION;
     }
-    selection = rolled;
-    pendingRollVersion = ROLL_VERSION;
     writeUrl(null);
     renderControls(); renderPreview(); renderLocal();
     launch();
     const left = manifest.refused.length + localSkippedCount(counts.skipped);
-    const message = `${plural(clips.length, 'clip')} from “${manifest.name}”. Nothing was uploaded.` +
+    let message = `${plural(clips.length, 'clip')} from “${manifest.name}”. Nothing was uploaded.` +
       (left ? ` ${plural(left, 'file')} left out; see Your library.` : '');
+    if (opening) {
+      const total = opening.found.length, missing = opening.found.filter(index => index === null).length;
+      ownOpened = {clips: total, found: opened ? opened.selection.loops.length : 0, missing, read: opening.hashed.size};
+      const title = opening.record.name ? `“${opening.record.name}”` : 'The composition';
+      message = !opened ? `${missing} of ${total} clips are missing from “${manifest.name}”, so ${title} cannot play here. ` +
+        'The folder plays instead; no clip was put in their place.' :
+        missing ? `${missing} of ${total} clips are missing from “${manifest.name}”: ` +
+          `${missing === 1 ? 'its panel is' : 'their panels are'} left out, and no other clip takes ${missing === 1 ? 'its' : 'their'} place.` :
+        `${title} opened with its ${plural(total, 'clip')} from “${manifest.name}”. Nothing was uploaded.`;
+    }
     toast(message);
     localStatus(message + (localSkippedText(counts.skipped) ? ` ${localSkippedText(counts.skipped)}` : ''));
   }
@@ -3530,7 +3675,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const record = await readStored('choice', 'last');
     rememberedChoice = record && typeof record === 'object' && typeof record.name === 'string' ? record : null;
     renderLocal();
-    if (!rememberedChoice || library.local || own.length || localOpening) return;
+    if (library.local || own.length || localOpening) return;
+    if (pendingOwn) {
+      // A composition of own clips: a folder the browser still lets the page read opens by itself.
+      if (rememberedChoice && handlesAllowed() && await permitted(rememberedChoice, false)) {
+        if (!library.local && !own.length && !localOpening) await openHandles(rememberedChoice);
+        return;
+      }
+      const message = `This composition plays ${plural(pendingOwn.own_clips.length, 'clip')} of your own. ` +
+        `Press O and ${rememberedChoice && handlesAllowed() && (rememberedChoice.handle || rememberedChoice.handles) ?
+          'reopen' : 'choose'} the folder that holds ${pendingOwn.own_clips.length === 1 ? 'it' : 'them'}.`;
+      toast(message); localStatus(message);
+      return;
+    }
+    if (!rememberedChoice) return;
     const params = new URLSearchParams(search);
     const named = params.has('seed') || params.has('mix') || params.get('gen') === '1';
     if (!named && handlesAllowed() && await permitted(rememberedChoice, false)) {
@@ -4641,12 +4799,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   try { storage = root.localStorage || null; } catch (error) { storage = null; }
   const shelf = createCompositionShelf(storage);
 
-  // Why the field on screen cannot be a composition, or null when it can.
+  /* Why the field on screen cannot be a composition, or null when it can. Clips from your library
+   * (a chosen folder or files) can: they are named by fingerprint. Dropped videos and layout files cannot. */
   function unshareable() {
-    if (own.length || library.local || (selection && selection.family === OWN_FAMILY)) {
+    if (own.length || (selection && selection.family === OWN_FAMILY)) {
       return 'Your own videos and layout files stay on this device, so a composition of them cannot be saved or shared.';
     }
+    if (pendingOwn) return 'This composition is waiting for its clips: choose the folder that holds them first.';
     if (!selection || layout.loading) return 'The composition is still starting. Try again in a moment.';
+    if (library.local && !(itemsReady(selectedItems()) &&
+        selectedItems().every(item => library.local.checked.has(item.clip.id)))) return 'The composition is still starting. Try again in a moment.';
     return null;
   }
   /* The field on screen as a record. The roll and the hand edits come from the address, which the
@@ -4654,8 +4816,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function currentComposition() {
     const base = compositionFromSearch(root.location.search);
     const count = selection.loops.length;
-    return normalizeComposition({...base, name: compositionTitle,
-      seed: base.seed ?? selection.seed, roll: base.seed === null ? rollVersion : base.roll,
+    /* Clips from your library are named only by the SHA-256 of their bytes, panel by panel; ?mix then
+     * carries the family and the panel count. Never a name, path, size or date. */
+    const local = library.local;
+    // A clip's own fingerprint, not that of a boomerang variant built from it on the device.
+    const ownClips = local ? {mix: ownMix(formatMix(selection.family, [0])[0], count), builtin: false,
+      own_clips: selectedItems().map(item => local.checked.get(item.clip.id)?.sha256 ?? null)} : {own_clips: null};
+    // The field of own clips is not in the address (it carries no ?mix), so its roll comes from the field itself.
+    const roll = local ? pendingRollVersion || rollVersion : base.seed === null ? rollVersion : base.roll;
+    return normalizeComposition({...base, ...ownClips, format: COMPOSITION_FORMAT, name: compositionTitle,
+      seed: local ? selection.seed : base.seed ?? selection.seed, roll,
       evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
       muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1),
@@ -4689,7 +4859,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const cmp = {name: $('#cmp-name'), save: $('#cmp-save'), link: $('#cmp-link'), copy: $('#cmp-copy'),
     download: $('#cmp-download'), openFile: $('#cmp-open-file'), file: $('#cmp-file'), status: $('#cmp-status'),
     saved: $('#cmp-saved'), empty: $('#cmp-empty'), unavailable: $('#cmp-unavailable'), close: $('#cmp-close'),
-    start: $('#cmp-start'), startNote: $('#cmp-start-note')};
+    start: $('#cmp-start'), startNote: $('#cmp-start-note'), own: $('#cmp-own')};
   function compositionStatus(text) { cmp.status.textContent = text; }
   /* Starting points: eleven saved compositions of the public library, fetched the first time the dialog
    * opens. Each opens with one click, exactly as a shared link does; its link is the address itself. */
@@ -4731,7 +4901,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function renderCompositions() {
     renderStartingPoints();
     const refusal = unshareable();
-    cmp.unavailable.hidden = !(own.length || library.local || (selection && selection.family === OWN_FAMILY));
+    cmp.unavailable.hidden = !(own.length || (selection && selection.family === OWN_FAMILY));
+    cmp.own.hidden = !(library.local && cmp.unavailable.hidden);
     for (const control of [cmp.save, cmp.copy, cmp.download]) control.disabled = Boolean(refusal);
     cmp.name.disabled = Boolean(refusal);
     cmp.link.value = refusal ? '' : compositionLink(currentComposition());
@@ -4775,12 +4946,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   });
   cmp.copy.addEventListener('click', () => {
     if (unshareable()) return;
-    const link = compositionLink(currentComposition());
+    const record = currentComposition(), link = compositionLink(record);
     cmp.link.value = link;
     const selected = () => { cmp.link.focus(); cmp.link.select(); };
     const copied = root.navigator && navigator.clipboard && navigator.clipboard.writeText ?
       navigator.clipboard.writeText(link) : Promise.reject(new Error('no clipboard'));
-    copied.then(() => compositionStatus('Link copied. Anyone who opens it hears and sees this composition.'))
+    copied.then(() => compositionStatus(record.own_clips ?
+      'Link copied. It opens only where the same clips are present: whoever opens it chooses the folder that holds them.' :
+      'Link copied. Anyone who opens it hears and sees this composition.'))
       .catch(() => { selected(); compositionStatus('The link is selected: copy it with your keyboard or menu.'); });
   });
   cmp.download.addEventListener('click', () => {
@@ -4791,7 +4964,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     anchor.href = url; anchor.download = compositionFileName(record.name); anchor.hidden = true;
     document.body.append(anchor); anchor.click(); anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    compositionStatus(`Downloaded ${anchor.download}. Drop it on any SIMVLTANEA Studio to open it.`);
+    compositionStatus(record.own_clips ?
+      `Downloaded ${anchor.download}. It opens only where the same clips are present.` :
+      `Downloaded ${anchor.download}. Drop it on any SIMVLTANEA Studio to open it.`);
   });
   cmp.openFile.addEventListener('click', () => cmp.file.click());
   cmp.file.addEventListener('change', () => {
@@ -4896,7 +5071,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ecosystem = new root.SimvltaneaEcosystem.Engine({seed});
     succession = createSuccession(seed);
     const sourceCounts = Object.fromEntries(Object.entries(layout.families).map(([name, family]) => [name, family.sourceCounts]));
-    const mix = parseMix(new URLSearchParams(search).get('mix'), sourceCounts, pool().length);
+    // A composition of own clips numbers its panels from 0: they are not loops of this pool.
+    const mix = pendingOwn ? null : parseMix(new URLSearchParams(search).get('mix'), sourceCounts, pool().length);
     if (selection && mix) selection = boundedSelection({...selection, ...mix});
     writeUrl(mix ? formatMix(selection.family, selection.loops) : null);
     renderControls();
@@ -4968,6 +5144,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       families: Object.entries(layout.families).map(([name, family]) => ({name, label: family.label, counts: family.counts.slice()})),
       source: own.length ? 'own' : library.local ? 'local' : library.active ? 'library' : 'builtin', record: recordMode, held: hold, paused,
       local: library.local ? localSnapshot() : null,
+      // A composition of own clips: waiting for its folder, or what its opening found (counts only).
+      ownComposition: pendingOwn ? {pending: true, clips: pendingOwn.own_clips.length} :
+        ownOpened ? {pending: false, ...ownOpened} : null,
       // Your own clips' boomerang loops: which clip is being built and how far, and which are kept for the visit.
       boomerangs: library.local ? {available: boomerangsAvailable(), building: boomerangBuild ? {...boomerangBuild} : null,
         built: [...library.local.boomerangs.keys()], failed: [...library.local.boomerangAssets.values()]

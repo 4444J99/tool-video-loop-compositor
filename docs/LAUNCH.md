@@ -381,8 +381,8 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Save, name, reopen and share a composition by link
 
-- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186), [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245)
-- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link. A composition file can be checked without the Studio, by a second reader held to the Studio's.
+- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186), [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239), [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245)
+- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link, including one made from a person's own folder of clips, named by fingerprint only and reopened where the same clips are present. A composition file can be checked without the Studio, by a second reader held to the Studio's.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md)
 - **Proof:**
@@ -392,6 +392,9 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests`
   - `src/simvltanea/authoring/test_composition_file.py::StartingPointTests`
   - `tests/test_composition_check.py`
+  - `src/simvltanea/browser/test_browser_composition_format.py::OwnClipsTests`
+  - `src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests::test_a_composition_of_own_clips_is_saved_named_and_reopened_by_fingerprint`
+  - `src/simvltanea/browser/test_browser_studio_own_library.py::LocalLibraryBrowserTests::test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself`
 - **Run it:**
   - `independent-loop-compositor composition check examples/starting-points/*.simvltanea.json`
 
@@ -633,7 +636,6 @@ These asks have their own open issues; each records its proof when it closes.
 - [#229](https://github.com/4444J99/tool-video-loop-compositor/issues/229): Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app
 - [#230](https://github.com/4444J99/tool-video-loop-compositor/issues/230): Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt
 - [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
-- [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239): Own-folder compositions: save, name and reopen a composition of your own clips on this device
 - [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242): Viewer safety: measure and limit saturated red flashes
 - [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243): Browser Studio speed on a large library: measure start-up and clip switching in Chromium
 - [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244): Offline and home screen: install the Studio as a web app that works offline

@@ -10,6 +10,10 @@ requires identical records, canonical bytes and refusals.
 Version 2 (#238) adds ``clocking``, which the Studio checks in ``browser.clocking.js``
 (``normalizeClocking``, ``resolveClocks``); this module checks it the same way, with exact rationals.
 
+Version 3 (#239) adds ``own_clips``: clips from a visitor's own folder, each named only by the SHA-256 of its
+bytes. A record is written as version 3 only when it names own clips; every other record keeps the version 2
+bytes, exactly as the Studio writes them.
+
 The Studio runs in JavaScript, so this reader reads JSON the way ``JSON.parse`` does (no ``NaN`` or
 ``Infinity``, one kind of number, so ``1.0`` is the whole number 1), measures the 64 KiB limit in
 UTF-16 code units as ``String.length`` does, and writes JSON the way ``JSON.stringify`` does, so the
@@ -36,9 +40,11 @@ from json.scanner import py_make_scanner
 from types import MappingProxyType
 from typing import Any, Mapping
 
-COMPOSITION_VERSION = 2
+COMPOSITION_VERSION = 3
 COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/'
 COMPOSITION_FORMAT = f'{COMPOSITION_FORMAT_PREFIX}{COMPOSITION_VERSION}'
+# The version a record without own clips is written in: version 3 only adds own_clips.
+COMPOSITION_V2_FORMAT = f'{COMPOSITION_FORMAT_PREFIX}2'
 COMPOSITION_FILE_MAX_UNITS = 64 * 1024
 COMPOSITION_NAME_MAX = 80
 MAX_PANELS = 12
@@ -48,8 +54,11 @@ REFUSAL_PREFIX = 'This composition cannot be opened: '
 # Every field of a current (version 2) file, in canonical order (the order of the field table). Version 1
 # has the same fields without `clocking`.
 COMPOSITION_KEYS = ('format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-                    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking')
-COMPOSITION_V1_KEYS = tuple(key for key in COMPOSITION_KEYS if key != 'clocking')
+                    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking', 'own_clips')
+COMPOSITION_V2_KEYS = tuple(key for key in COMPOSITION_KEYS if key != 'own_clips')
+COMPOSITION_V1_KEYS = tuple(key for key in COMPOSITION_V2_KEYS if key != 'clocking')
+# An own clip's fingerprint (version 3): the SHA-256 of its bytes as 64 lowercase hex digits.
+_FINGERPRINT = re.compile(r'[0-9a-f]{64}')
 # The filter settings, in canonical order (the order of the settings table).
 FILTER_SETTING_KEYS = ('attackSeconds', 'curve', 'tail', 'gainDepth', 'lowpassDepth', 'brightnessDepth',
                        'saturationDepth', 'blurPx')
@@ -423,7 +432,7 @@ def _read_fields(record: dict, keys: tuple[str, ...], seed_optional: bool) -> di
            'mix': defaults['mix'], 'builtin': defaults['builtin'], 'seconds': defaults['seconds'],
            'loop': defaults['loop'], 'evolve': defaults['evolve'], 'filters': defaults['filters'],
            'filter_settings': dict(defaults['filter_settings']), 'volume': defaults['volume'], 'muted_panels': [],
-           'interaction': defaults['interaction'], 'clocking': None}
+           'interaction': defaults['interaction'], 'clocking': None, 'own_clips': None}
     if 'name' in record:
         if not isinstance(record['name'], str):
             _fail('the name must be text')
@@ -506,18 +515,42 @@ def _read_v1(record: dict, seed_optional: bool) -> dict:
     return _read_fields(record, COMPOSITION_V1_KEYS, seed_optional)
 
 
-def _read_v2(record: dict, seed_optional: bool) -> dict:
+def _read_v2(record: dict, seed_optional: bool, keys: tuple[str, ...] = COMPOSITION_V2_KEYS) -> dict:
     """Version 2 (#238): version 1 and ``clocking``. An omitted clocking, ``null`` or mode off is ``None``.
     Clocking is checked against the panel count when ``mix`` names it, else every count up to twelve."""
-    out = _read_fields(record, COMPOSITION_KEYS, seed_optional)
+    out = _read_fields(record, keys, seed_optional)
     if record.get('clocking') is not None:
         out['clocking'] = normalize_clocking(record['clocking'],
                                              len(out['mix'].split('.')) if out['mix'] else MAX_PANELS)
     return out
 
 
+def own_mix(family_initial: str, count: int) -> str:
+    """``ownMix``: the ``mix`` of a composition of own clips, the family's initial and panels numbered from 0."""
+    return family_initial + '.'.join(str(index) for index in range(count))
+
+
+def _read_v3(record: dict, seed_optional: bool) -> dict:
+    """Version 3 (#239): version 2 and ``own_clips``. Omitted or ``null``, the built-in or public loops;
+    present, 1 to 12 distinct fingerprints beside a ``mix`` that numbers the panels from 0, without builtin."""
+    out = _read_v2(record, seed_optional, COMPOSITION_KEYS)
+    clips = record.get('own_clips')
+    if clips is None:
+        return out
+    if (not isinstance(clips, list) or not clips or len(clips) > MAX_PANELS
+            or any(not isinstance(clip, str) or not _FINGERPRINT.fullmatch(clip) for clip in clips)
+            or len(set(clips)) != len(clips)):
+        _fail('the own clips must be 1 to 12 distinct fingerprints of 64 hex digits')
+    if not out['mix'] or out['mix'] != own_mix(out['mix'][0], len(clips)):
+        _fail('the panels of own clips must be numbered from 0, one per clip, like s0.1.2')
+    if out['builtin']:
+        _fail('a composition of own clips cannot play the built-in loops')
+    out['own_clips'] = list(clips)
+    return out
+
+
 # Each version's reader; a later version adds its own and keeps these, changed only to return its shape.
-_READERS = MappingProxyType({1: _read_v1, 2: _read_v2})
+_READERS = MappingProxyType({1: _read_v1, 2: _read_v2, 3: _read_v3})
 
 
 def normalize_composition(record: Any, *, seed_optional: bool = False) -> dict:
@@ -553,20 +586,24 @@ def read_composition_bytes(data: bytes) -> dict:
 
 
 def composition_file(record: Any) -> str:
-    """The canonical file text: every field in table order (``interaction`` left out at 0 and ``clocking``
-    when off), two-space indentation and a final newline. The same record always gives the same text."""
+    """The canonical file text: every field in table order (``interaction`` left out at 0, ``clocking`` when
+    off and ``own_clips`` when None), two-space indentation and a final newline, in the version that holds
+    the record: 3 with own clips, else 2. The same record always gives the same text."""
     current = normalize_composition(record)
     keys = [key for key in COMPOSITION_KEYS
             if (key != 'interaction' or current['interaction'] != COMPOSITION_V1_DEFAULTS['interaction'])
-            and (key != 'clocking' or current['clocking'] is not None)]
-    return stringify({key: current[key] for key in keys}, 2) + '\n'
+            and (key != 'clocking' or current['clocking'] is not None)
+            and (key != 'own_clips' or current['own_clips'] is not None)]
+    written = {key: current[key] for key in keys}
+    written['format'] = COMPOSITION_FORMAT if current['own_clips'] else COMPOSITION_V2_FORMAT
+    return stringify(written, 2) + '\n'
 
 
 __all__ = [
     'COMPOSITION_FILE_MAX_UNITS', 'COMPOSITION_FORMAT', 'COMPOSITION_FORMAT_PREFIX', 'COMPOSITION_KEYS',
-    'COMPOSITION_V1_DEFAULTS', 'COMPOSITION_V1_KEYS', 'COMPOSITION_V1_LIMITS', 'COMPOSITION_VERSION',
+    'COMPOSITION_V1_DEFAULTS', 'COMPOSITION_V1_KEYS', 'COMPOSITION_V2_FORMAT', 'COMPOSITION_V2_KEYS', 'COMPOSITION_V1_LIMITS', 'COMPOSITION_VERSION',
     'CLOCKING_DEFAULTS', 'CLOCKING_KEYS', 'CLOCKING_LIMITS', 'CLOCKING_MODES', 'CompositionFileError',
     'FILTER_SETTING_KEYS', 'REFUSAL_PREFIX', 'canonical_rational', 'clock_rates', 'composition_file',
     'composition_name', 'composition_version', 'normalize_clocking', 'normalize_composition',
-    'parse_composition_file', 'read_composition_bytes', 'stringify',
+    'own_mix', 'parse_composition_file', 'read_composition_bytes', 'stringify',
 ]

@@ -26,7 +26,7 @@ import argparse
 import json
 from pathlib import Path
 
-from simvltanea.authoring import composition_file_text, normalize_composition
+from simvltanea.authoring import COMPOSITION_FORMAT as CURRENT_FORMAT, composition_file_text, normalize_composition
 
 COMPOSITION_FORMAT = 'simvltanea.composition/2'
 GALLERY_FORMAT = 'simvltanea.starting-points/1'
@@ -120,7 +120,9 @@ def composition_record(point: dict) -> dict:
     """
     record = _record(point)
     current = normalize_composition(record)
-    if current != {'interaction': 0, 'clocking': None, **record}:
+    # Read as a current record (version 3, #239): the same fields, no own clips. A starting point plays the
+    # public library, so it never names own clips and is written as version 2.
+    if current != {'interaction': 0, 'clocking': None, **record, 'format': CURRENT_FORMAT, 'own_clips': None}:
         raise ValueError(f"starting point {point['slug']!r} reads back as a different composition")
     return record
 

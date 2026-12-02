@@ -137,7 +137,7 @@ class ReconcileTests(unittest.TestCase):
         code, _, err = self.fx.run()
         self.assertEqual(code, rec.EXIT_BAD_INPUT)
         (self.fx.library / "manifest.json").write_text(json.dumps({"schema": "other", "clips": []}))
-        code, _, err = self.fx.run("--library", str(self.fx.library))
+        code, _, err = self.fx.run("--index", str(self.fx.index), "--library", str(self.fx.library))
         self.assertEqual(code, rec.EXIT_BAD_INPUT)
         self.assertNotIn(str(self.fx.folder), err)
         self.fx.album.write_text("{not json")

@@ -185,7 +185,7 @@ class OwnerRunbookTests(unittest.TestCase):
         for module in modules:
             with self.subTest(module=module):
                 proc = retry.run([sys.executable, "-m", module, "--help"], cwd=lc.REPO_ROOT, env=env,
-                                      capture_output=True, text=True, timeout=120)
+                                 capture_output=True, text=True, timeout=120)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertIn("usage:", proc.stdout)
 

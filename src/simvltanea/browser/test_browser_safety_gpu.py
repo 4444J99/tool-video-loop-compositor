@@ -11,11 +11,11 @@ what the element path measures, and a lost WebGL context falls back to presented
 from __future__ import annotations
 
 import json
-import subprocess
 import unittest
 from pathlib import Path
 
 import simvltanea.browser.test_browser_studio as harness
+from simvltanea import subprocess_retry as retry
 from simvltanea.browser import test_browser_safety as safety
 
 SAFETY = Path(__file__).with_name('browser.safety.js')
@@ -37,7 +37,7 @@ const cases = [
   [{vendor: apple, gl: true, frames: true, requested: 'frames'}, 'frames'],
 ];
 process.stdout.write(JSON.stringify(cases.map(([input, expected]) => [S.videoSourceFor(input), expected])));'''
-        out = subprocess.run(['node', '-e', script, str(SAFETY)], check=True, capture_output=True, text=True).stdout
+        out = retry.run(['node', '-e', script, str(SAFETY)], check=True, capture_output=True, text=True, timeout=60).stdout
         for got, expected in json.loads(out):
             self.assertEqual(got, expected)
 

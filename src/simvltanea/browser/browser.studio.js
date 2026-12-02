@@ -1652,6 +1652,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     safety: $('#safety'), calm: $('#calm'), safetyOk: $('#safety-ok'), aboutCalm: $('#about-calm'),
     loading: $('#loading'), loadingText: $('#loading-text'), loadingFill: $('#loading-fill'),
     trouble: $('#trouble'), troubleText: $('#trouble-text'), troubleRetry: $('#trouble-retry'),
+    ownWait: $('#own-wait'), ownWaitText: $('#own-wait-text'), ownWaitPick: $('#own-wait-pick'),
   };
   const search = root.location ? root.location.search : '';
   const frames = compositionFrames(search);
@@ -3045,9 +3046,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const added = own.length - before;
       if (refusals.length) toast(refusals[0] + (refusals.length > 1 ? ` (+${refusals.length - 1} more not added)` : ''));
       else if (added) toast(`${plural(added, 'loop')} added. Nothing was uploaded.`);
-      if (added) {
-        // Dropped videos replace whatever was playing, including a composition still waiting for its folder.
-        pendingOwn = null;
+      if (added && pendingOwn) {
+        // A composition waiting for its own clips finds them among the videos added, by fingerprint (#288).
+        openDropped(pendingOwn, added);
+      } else if (added) {
+        // Dropped videos replace whatever was playing.
+        pendingOwn = null; renderOwnWait();
         // Retain the entire local pool; the live device limit bounds its residents.
         const family = selection && layout.families[selection.family] &&
           layout.families[selection.family].counts.includes(Math.min(own.length, live.maxForeground)) ? selection.family : 'strips';
@@ -3065,6 +3069,54 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       busy -= 1; renderControls();
     }
   }
+
+  /* A composition of own clips opened by dropping or picking its videos (#288): each panel's clip is found among
+   * the videos added by the SHA-256 of its bytes (computed when each was admitted), whatever its name and in any
+   * order. A missing clip's panel is left out, as when a folder lacks it; no other video takes its place. */
+  function openDropped(record, added) {
+    pendingOwn = null; renderOwnWait();
+    const at = new Map(own.map((item, index) => [item.sha256, index]));
+    const opening = {record, found: record.own_clips.map(sha256 => (at.has(sha256) ? at.get(sha256) : null)), hashed: new Map()};
+    const opened = ownSelection(opening);
+    const total = opening.found.length, missing = opening.found.filter(index => index === null).length;
+    ownOpened = {clips: total, found: opened ? opened.selection.loops.length : 0, missing, read: added};
+    const title = record.name ? `“${record.name}”` : 'The composition';
+    if (opened) {
+      selection = opened.selection;
+      pendingRollVersion = record.roll;
+      manualPopulation = true;
+      mutedPanels.clear();
+      for (const slot of opened.muted) mutedPanels.add(slot);
+      writeLevels();
+    } else {
+      // None of its clips is here: the videos added play as dropped videos always do.
+      const family = layout.families.strips ? 'strips' : Object.keys(layout.families)[0];
+      const count = nearestCount(layout.families[family].counts.filter(value => value <= own.length), own.length);
+      selection = count === null ? selection : {seed: freshSeed(), family, loops: own.map((_, index) => index).slice(-count),
+        style: selection ? selection.style : {z1: '2', jitter: '0', reverse: false}};
+      pendingRollVersion = ROLL_VERSION;
+    }
+    writeUrl(null);
+    renderControls();
+    launch();
+    toast(!opened ? `${missing} of ${total} clips are missing from the videos you added, so ${title} cannot play here. ` +
+      'Your videos play instead; no clip was put in their place.' :
+      missing ? `${missing} of ${total} clips are missing from the videos you added: ` +
+        `${missing === 1 ? 'its panel is' : 'their panels are'} left out, and no other clip takes ${missing === 1 ? 'its' : 'their'} place.` :
+      `${title} opened with its ${plural(total, 'clip')}. Nothing was uploaded.`);
+  }
+  /* While a composition of own clips waits for them, a panel says so and offers the picker: the same videos,
+   * dropped or picked in any order and under any names, or the folder that holds them. */
+  function renderOwnWait() {
+    if (!ui.ownWait) return;
+    ui.ownWait.hidden = !pendingOwn;
+    if (!pendingOwn) return;
+    const count = pendingOwn.own_clips.length;
+    ui.ownWaitText.textContent = `This composition plays ${plural(count, 'video')} of your own, found by the content of ` +
+      `${count === 1 ? 'its file' : 'their files'}, never by name. Choose the same ${count === 1 ? 'video' : 'videos'} ` +
+      '(or drop them here), or press O to choose the folder that holds them. Nothing is uploaded.';
+  }
+  if (ui.ownWaitPick) ui.ownWaitPick.addEventListener('click', () => ui.files.click());
 
   ui.add.addEventListener('click', () => ui.files.click());
   ui.files.addEventListener('change', () => {
@@ -3766,7 +3818,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       next: null, prefetch: [], local: {name: manifest.name, kind: choice.kind, manifest, files: sources, thumbs,
         checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
     // Any choice of a folder settles a composition that was waiting for one.
-    pendingOwn = null;
+    pendingOwn = null; renderOwnWait();
     const opened = opening ? ownSelection(opening) : null;
     /* Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
      * An opened composition of them keeps the loop direction it was saved with. */
@@ -3863,9 +3915,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         return;
       }
       const message = `This composition plays ${plural(pendingOwn.own_clips.length, 'clip')} of your own. ` +
-        `Press O and ${rememberedChoice && handlesAllowed() && (rememberedChoice.handle || rememberedChoice.handles) ?
+        `Choose or drop the same ${pendingOwn.own_clips.length === 1 ? 'video' : 'videos'}, or press O and ` +
+        `${rememberedChoice && handlesAllowed() && (rememberedChoice.handle || rememberedChoice.handles) ?
           'reopen' : 'choose'} the folder that holds ${pendingOwn.own_clips.length === 1 ? 'it' : 'them'}.`;
-      toast(message); localStatus(message);
+      toast(message); localStatus(message); renderOwnWait();
       return;
     }
     if (!rememberedChoice) return;
@@ -5018,11 +5071,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* Why the field on screen cannot be a composition, or null when it can. Clips from your library
    * (a chosen folder or files) can: they are named by fingerprint. Dropped videos and layout files cannot. */
   function unshareable() {
-    if (own.length || (selection && selection.family === OWN_FAMILY)) {
-      return 'Your own videos and layout files stay on this device, so a composition of them cannot be saved or shared.';
+    // Dropped or picked videos are named by fingerprint (#288); a layout file is not a clip and stays out.
+    if (selection && selection.family === OWN_FAMILY) {
+      return 'Layout files stay on this device, so a composition that uses one cannot be saved or shared.';
     }
     if (pendingOwn) return 'This composition is waiting for its clips: choose the folder that holds them first.';
     if (!selection || layout.loading) return 'The composition is still starting. Try again in a moment.';
+    if (own.length && !selectedItems().every(item => FINGERPRINT_PATTERN.test(item.sha256 || ''))) {
+      return 'The composition is still starting. Try again in a moment.';
+    }
     if (library.local && !(itemsReady(selectedItems()) &&
         selectedItems().every(item => library.local.checked.has(item.clip.id)))) return 'The composition is still starting. Try again in a moment.';
     return null;
@@ -5036,13 +5093,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
      * carries the family and the panel count. Never a name, path, size or date. */
     const local = library.local;
     // A clip's own fingerprint, not that of a boomerang variant built from it on the device.
-    const ownClips = local ? {mix: ownMix(formatMix(selection.family, [0])[0], count), builtin: false,
-      own_clips: selectedItems().map(item => local.checked.get(item.clip.id)?.sha256 ?? null), mode: null} :
-      {own_clips: null};
+    // Videos dropped or picked one by one (#288) are named the same way, by the SHA-256 computed when each was added.
+    const dropped = !local && own.length > 0;
+    const fingerprints = local ? selectedItems().map(item => local.checked.get(item.clip.id)?.sha256 ?? null) :
+      dropped ? selectedItems().map(item => item.sha256) : null;
+    const ownClips = fingerprints ? {mix: ownMix(formatMix(selection.family, [0])[0], count), builtin: false,
+      own_clips: fingerprints, mode: null} : {own_clips: null};
     // The field of own clips is not in the address (it carries no ?mix), so its roll comes from the field itself.
-    const roll = local ? pendingRollVersion || rollVersion : base.seed === null ? rollVersion : base.roll;
+    const roll = fingerprints ? pendingRollVersion || rollVersion : base.seed === null ? rollVersion : base.roll;
     return normalizeComposition({...base, ...ownClips, format: COMPOSITION_FORMAT, name: compositionTitle,
-      seed: local ? selection.seed : base.seed ?? selection.seed, roll,
+      seed: fingerprints ? selection.seed : base.seed ?? selection.seed, roll,
       evolve: evolving, filters: calm ? base.filters : filtersEnabled, loop: loopMode,
       filter_settings: orderedSettings(effectSettings), volume: Math.round(sound.volume * 100),
       muted_panels: [...mutedPanels].filter(slot => slot < count).sort((a, b) => a - b).map(slot => slot + 1),
@@ -5118,8 +5178,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function renderCompositions() {
     renderStartingPoints();
     const refusal = unshareable();
-    cmp.unavailable.hidden = !(own.length || (selection && selection.family === OWN_FAMILY));
-    cmp.own.hidden = !(library.local && cmp.unavailable.hidden);
+    cmp.unavailable.hidden = !(selection && selection.family === OWN_FAMILY);
+    cmp.own.hidden = !((library.local || own.length) && cmp.unavailable.hidden);
     for (const control of [cmp.save, cmp.copy, cmp.download]) control.disabled = Boolean(refusal);
     cmp.name.disabled = Boolean(refusal);
     cmp.link.value = refusal ? '' : compositionLink(currentComposition());
@@ -5169,7 +5229,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const copied = root.navigator && navigator.clipboard && navigator.clipboard.writeText ?
       navigator.clipboard.writeText(link) : Promise.reject(new Error('no clipboard'));
     copied.then(() => compositionStatus(record.own_clips ?
-      'Link copied. It opens only where the same clips are present: whoever opens it chooses the folder that holds them.' :
+      'Link copied. It opens only where the same clips are present: whoever opens it chooses the same videos, or the folder that holds them.' :
       'Link copied. Anyone who opens it hears and sees this composition.'))
       .catch(() => { selected(); compositionStatus('The link is selected: copy it with your keyboard or menu.'); });
   });

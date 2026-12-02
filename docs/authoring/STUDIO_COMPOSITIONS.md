@@ -27,20 +27,21 @@ Saved compositions live in this browser's storage only. In a private window, or
 when site data is blocked, they are kept for the current visit. The dialog then
 says so, and the link and the file still carry the whole composition.
 
-Compositions use the built-in loops, the deployed public library, or clips
-from [your own library](BROWSER_STUDIO.md#your-own-library): a folder or files
-chosen with **Your library**. Clips from your own library are named only by a
-fingerprint of their bytes (see [Your own clips](#your-own-clips)).
+Compositions use the built-in loops, the deployed public library, clips from
+[your own library](BROWSER_STUDIO.md#your-own-library) (a folder or files chosen
+with **Your library**), or videos dropped on the page one by one or picked with
+the add-yours icon (#288). Your own clips, from a library or dropped, are named
+only by a fingerprint of their bytes (see [Your own clips](#your-own-clips)).
 
-Videos dropped on the page one by one and layout files are not part of any
-library, so a composition made from them cannot be saved or shared. The dialog
-says so and turns off Save, Copy link and Download file.
+Layout files are not clips, so a composition that uses one cannot be saved or
+shared. The dialog says so and turns off Save, Copy link and Download file.
 
 ## Your own clips
 
-A composition of clips from your own library saves, names and reopens like any
-other. The dialog says plainly that these clips come from your own folder and
-that the composition opens only where the same clips are present.
+A composition of your own clips, from your library or dropped on the page one by
+one, saves, names and reopens like any other. The dialog says plainly that these
+clips are your own and that the composition opens only where the same clips are
+present.
 
 Each clip is named by its fingerprint: the SHA-256 of the file's bytes, which
 the Studio computes anyway when a panel first plays the clip. A panel that plays
@@ -50,13 +51,20 @@ no file name, folder name, path, size or date. Nothing is uploaded. The clips
 themselves stay on the device.
 
 Opening such a composition, from the saved list, a link or a file, loads its
-address. The page then waits for the folder that holds the clips:
+address. The page then waits for the clips:
 
 - In a browser that can reopen a remembered folder (Chrome, Edge) and still has
   permission to read it, the folder opens by itself.
-- Otherwise the page says how many of your own clips the composition plays.
-  Press **O** and choose the folder (or reopen it). Until then the address keeps
-  naming the composition, and the page plays as it would without it.
+- Otherwise a panel says how many videos of your own the composition plays and
+  offers **Choose the videos**. Choose or drop the same videos, under any names
+  and in any order, or press **O** and choose the folder that holds them (or
+  reopen it). Until then the address keeps naming the composition, and the page
+  plays as it would without it. A link opened on another device says the same:
+  it needs the same videos there.
+
+Videos dropped or chosen this way are hashed as they are added, the same SHA-256
+a composition names, so each one matches by its bytes alone. A video with other
+bytes, even under the missing clip's name, never takes its place.
 
 The Studio then finds each fingerprint among the folder's clips. It checks the
 fingerprints it remembers from earlier visits first, then reads and hashes the
@@ -66,6 +74,7 @@ levels. A renamed or moved file is still found, because only its bytes count.
 
 When clips are not there, the page says so: for example **1 of 4 clips are
 missing from “Clips”: its panel is left out, and no other clip takes its place.**
+(For dropped videos it reads **missing from the videos you added**.)
 The remaining clips keep their order, and a muted panel stays muted. As with
 starting points over a changed public library, a missing clip is never replaced
 by another one. When none of the clips is in the folder, the composition cannot

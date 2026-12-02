@@ -282,6 +282,10 @@ text-align:center;pointer-events:none;white-space:nowrap;overflow:hidden;text-ov
 #loading-bar{display:block;height:3px;margin-top:6px;border-radius:999px;background:rgba(255,255,255,.18);overflow:hidden}
 #loading-fill{display:block;height:100%;width:0;background:#fff}
 .loading-shown #toast{bottom:calc(136px + env(safe-area-inset-bottom))}
+#own-wait{position:fixed;z-index:3;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);
+width:min(88vw,26rem);margin:0;padding:14px 16px;border-radius:18px;background:rgba(16,16,18,.94);
+border:1px solid var(--edge);box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:14px}
+#own-wait p{margin:0 0 10px}#own-wait button{width:auto;padding:0 16px;border:1px solid rgba(255,255,255,.5);color:#fff}
 #trouble{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
 padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.94);border:1px solid var(--edge);
 box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:15px}
@@ -412,6 +416,10 @@ aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['ex
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
+<section id="own-wait" aria-label="This composition needs your videos" hidden>
+<p id="own-wait-text"></p>
+<button id="own-wait-pick" type="button">Choose the videos</button>
+</section>
 <section id="trouble" role="status" aria-live="polite" aria-labelledby="trouble-title" hidden>
 <h2 id="trouble-title">The studio cannot start</h2>
 <p id="trouble-text"></p>
@@ -526,8 +534,8 @@ free lets a small drift slide the loops apart. Saved with the composition.</p>
 <dialog id="compositions" aria-labelledby="compositions-title">
 <header><h2 id="compositions-title">Compositions</h2><button id="cmp-close" type="button" aria-label="Close compositions">×</button></header>
 <p>Which loops play in which panels, the seed, the play mode, filters and levels. The link and the file carry everything; nothing is stored anywhere else.</p>
-<p id="cmp-unavailable" hidden>Your own videos stay on this device, so a composition of them cannot be saved or shared.</p>
-<p id="cmp-own" hidden>These clips come from your own folder. Save, the link and the file name each clip only by a fingerprint of its bytes, never by its name, so the composition opens only where the same clips are present: choose the folder that holds them when it opens.</p>
+<p id="cmp-unavailable" hidden>Layout files stay on this device, so a composition that uses one cannot be saved or shared.</p>
+<p id="cmp-own" hidden>These clips are your own. Save, the link and the file name each clip only by a fingerprint of its bytes, never by its name, so the composition opens only where the same clips are present: choose or drop the same videos, or the folder that holds them, when it opens.</p>
 <label for="cmp-name">Name</label>
 <div class="cmp-row"><input id="cmp-name" type="text" maxlength="80" autocomplete="off" spellcheck="false">
 <button id="cmp-save" class="cmp-wide" type="button">Save</button></div>

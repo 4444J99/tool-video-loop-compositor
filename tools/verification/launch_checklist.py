@@ -429,15 +429,17 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="compositions",
             title="Save, name, reopen and share a composition by link",
-            sources=("#186", "#239", "#245"),
+            sources=("#186", "#239", "#245", "#288"),
             asked="An arrangement can be saved under a name, reopened, and shared as a link, including one made "
-                  "from a person's own folder of clips, named by fingerprint only and reopened where the same "
-                  "clips are present. A composition file can be checked without the Studio, by a second reader "
-                  "held to the Studio's.",
+                  "from a person's own folder of clips or from videos dropped one by one, named by fingerprint "
+                  "only and reopened where the same clips are present. A composition file can be checked without "
+                  "the Studio, by a second reader held to the Studio's.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests",
                 "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests",
+                "src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests::"
+                "test_dropped_videos_save_by_fingerprint_and_reopen_from_the_same_videos_in_any_order",
                 "src/simvltanea/browser/test_browser_composition_parity.py::ReaderParityTests",
                 "src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests",
                 "src/simvltanea/authoring/test_composition_file.py::StartingPointTests",

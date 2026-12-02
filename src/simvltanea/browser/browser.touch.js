@@ -83,8 +83,11 @@
         emit(result, begun);
         return result;
       },
+      /* cancel(id): that finger was taken by the browser (pointercancel). cancel(): the press is dropped (the
+       * screen turned) but every finger still down stays down. Either way a press in progress ends, and while
+       * other fingers remain no new press begins until each has lifted. */
       cancel(id = null) {
-        if (id === null) contacts.clear(); else contacts.delete(id);
+        if (id !== null) contacts.delete(id);
         stop(); cancelled = contacts.size > 0;
       },
       active: () => press !== null,

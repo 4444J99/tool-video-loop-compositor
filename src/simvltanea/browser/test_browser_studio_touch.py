@@ -81,7 +81,7 @@ function play(steps) {
     else if (what === 'down') tracker.down(args[0], args[1], args[2], clock);
     else if (what === 'move') tracker.move(args[0], args[1], args[2]);
     else if (what === 'up') tracker.up(args[0], args[1], args[2], clock);
-    else if (what === 'cancel') tracker.cancel();
+    else if (what === 'cancel') tracker.cancel(...args);  // ['cancel', id]: pointercancel; ['cancel']: a turn
   }
 }
 '''
@@ -109,14 +109,25 @@ function play(steps) {
                                      ['up', 1, 10, 10]]), [])
         self.assertEqual(self.track([['down', 1, 10, 10], ['wait', 100], ['cancel'], ['wait', 900], ['up', 1, 10, 10]]),
                          [])
-        # The next press after a cancel is read afresh.
-        self.assertEqual(self.track([['down', 1, 10, 10], ['cancel'], ['down', 3, 10, 10], ['wait', 50],
+        # The next press after the browser takes the finger (pointercancel) is read afresh.
+        self.assertEqual(self.track([['down', 1, 10, 10], ['cancel', 1], ['down', 3, 10, 10], ['wait', 50],
                                      ['up', 3, 10, 10]]), [{'at': 50, 'kind': 'tap', 'x': 10, 'y': 10}])
 
     def test_multitouch_stays_cancelled_until_every_contact_lifts(self):
         self.assertEqual(self.track([['down', 1, 10, 10], ['down', 2, 20, 20], ['up', 1, 10, 10],
                                      ['down', 3, 30, 30], ['wait', 600], ['up', 3, 30, 30],
                                      ['up', 2, 20, 20]]), [])
+
+    def test_a_cancelled_finger_does_not_release_the_fingers_still_down(self):
+        # Claude review of #310: the browser takes finger 2 (pointercancel) while finger 1 stays down; a new
+        # finger is still part of the same multitouch interaction and makes no gesture.
+        self.assertEqual(self.track([['down', 1, 10, 10], ['down', 2, 20, 20], ['cancel', 2], ['down', 3, 30, 30],
+                                     ['wait', 600], ['up', 3, 30, 30], ['up', 1, 10, 10]]), [])
+        # A turn of the screen (cancel without a finger) drops the press but not the finger: a second finger
+        # pressed while it is down holds nothing, and once both lift a tap is read again.
+        self.assertEqual(self.track([['down', 1, 10, 10], ['cancel'], ['down', 2, 20, 20], ['wait', 600],
+                                     ['up', 2, 20, 20], ['up', 1, 10, 10], ['down', 4, 40, 40], ['wait', 50],
+                                     ['up', 4, 40, 40]]), [{'at': 650, 'kind': 'tap', 'x': 40, 'y': 40}])
 
     def test_the_same_samples_give_the_same_gestures(self):
         steps = [['down', 1, 100, 100], ['move', 1, 100, 30], ['wait', 120], ['up', 1, 100, 20],
@@ -417,6 +428,44 @@ class TouchStudioTests(unittest.TestCase):
                 after = self.snapshot(page)
                 self.assertEqual(after['selection'], before['selection'])
                 self.assertEqual(after['mutedPanels'], [])
+
+    def test_a_first_touch_that_holds_or_swipes_only_starts_the_sound(self):
+        # Codex review of #235: the press that began while sound was locked makes no gesture, not even a hold
+        # (which fires before the lift) or a swipe.
+        for name, gesture in (('hold', lambda x, y: [(x, y)]), ('swipe', lambda x, y: [(x, y), (x - 60, y), (x - 120, y)])):
+            with self.subTest(gesture=name):
+                page = self.open(PHONE, welcome=False)
+                before = self.snapshot(page)
+                x, y = self.panel_centre(page, 0)
+                self.touch(page, gesture(x, y), hold_ms=800 if name == 'hold' else 0)
+                wait_for(page, "SimvltaneaStudio.snapshot().sound === 'on'", timeout=20000)
+                page.wait_for_timeout(300)
+                after = self.snapshot(page)
+                self.assertEqual((after['selection'], after['mutedPanels'], after['family']),
+                                 (before['selection'], [], before['family']))
+
+    def test_lifting_another_finger_keeps_the_first_touch_from_acting(self):
+        # Claude review of #310: a second finger outside the panels (the tracker never sees it) lifts first;
+        # the first finger's hold, begun while sound was locked, still mutes nothing.
+        page = self.open(PHONE, welcome=False)
+        before = self.snapshot(page)
+        x, y = self.panel_centre(page, 0)
+        outside = page.evaluate('''() => { const frame = document.querySelector('#frame');
+          for (let y = innerHeight - 2; y > 0; y -= 4) for (let x = 2; x < innerWidth; x += 4) {
+            const el = document.elementFromPoint(x, y); if (el && !frame.contains(el)) return [x, y]; }
+          return null; }''')
+        if outside is None:
+            self.skipTest('the frame covers the whole phone screen')
+        a, b = {'x': x, 'y': y, 'id': 1}, {'x': outside[0], 'y': outside[1], 'id': 2}
+        page.cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [a]})
+        page.cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [a, b]})
+        page.cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': [b]})  # finger 2 lifts
+        page.wait_for_timeout(800)
+        page.cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        page.wait_for_timeout(300)
+        after = self.snapshot(page)
+        self.assertEqual(after['gesture'], 'mute', 'the first finger was held')
+        self.assertEqual((after['selection'], after['mutedPanels']), (before['selection'], []))
 
     def test_gestures_swap_mute_and_change_mode(self):
         page = self.open(PHONE, welcome=False)

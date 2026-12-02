@@ -474,5 +474,78 @@ class StudioClockingBrowserTests(unittest.TestCase):
         page.wait_for_function("() => !document.querySelector('#clocking-settings').open")
 
 
+    # ---- Codex review of #260 ----
+
+    def test_a_list_entry_past_the_last_panel_does_not_turn_the_clocks_off(self):
+        # Rate 16 for a third panel would be refused for twelve panels; this link has two, as its file reader says.
+        page = self.harness.open(self, query='?seed=99&mix=s0.1&evolve=0&clock=sync&cr=2&ratios=1%2C1%2C8')
+        self.harness.playing(self, page, 2)
+        state = self.clocked(page)
+        self.assertEqual((state['record']['master_rate'], state['record']['ratios']), ('2', ['1', '1', '8']))
+        self.assertEqual([media['rate'] for media in state['media']], [2, 2])
+        record = page.evaluate('() => SimvltaneaStudio.normalizeComposition(SimvltaneaStudio.compositionFromSearch(location.search))')
+        self.assertEqual(record['clocking'], state['record'])
+
+    def test_a_voice_made_when_sound_comes_on_later_follows_its_panels_clock(self):
+        page = self.harness.open(self, query='?gen=1&seed=5&evolve=0&clock=sync&cr=2')
+        self.harness.playing(self, page, None)
+        state = self.clocked(page)
+        self.assertTrue(all(media['rate'] == 2 for media in state['media']))
+        self.assertTrue(all(voice is None for voice in state['voices']), 'no voices before sound is on')
+        page.evaluate("document.querySelector('#speaker').click()")
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().clocking.voices.every(v => v !== null)', timeout=30000)
+        for voice in self.clocked(page)['voices']:
+            self.assertAlmostEqual(voice['period'], voice['seconds'] / 2, places=9)
+
+    def test_turning_clocking_off_while_paused_after_a_new_clocking_returns_every_panel_to_rate_1(self):
+        page = self.open('?seed=99&mix=s0.1.2&evolve=0&clock=sync&cr=2')
+        self.clocked(page)
+        page.evaluate("document.querySelector('#play').click()")
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().paused && !compositionRuntime.running')
+        page.keyboard.press('g')
+        page.wait_for_function("() => document.querySelector('#clocking-settings').open")
+        page.fill('#clk-master', '3/2')
+        page.click('#clk-apply')
+        self.assertIsNone(self.harness.snapshot(self, page)['clocking']['epoch'])
+        page.click('#clk-off')
+        page.wait_for_function('() => [...compositionRuntime.nodes.values()].every(n => n.decks.every(d => '
+                               'd.media.playbackRate === 1 && d.media.defaultPlaybackRate === 1))', timeout=5000)
+        self.assertTrue(self.harness.snapshot(self, page)['paused'])
+
+
+    def test_panels_kept_through_a_change_of_count_take_their_new_even_phases(self):
+        page = self.harness.open(self, query='?seed=99&mix=s0.1.2.3&evolve=0&clock=sync&cycle=4&phases=even')
+        self.harness.playing(self, page, 4)
+        self.assertEqual([clock['offset'] for clock in self.clocked(page)['clocks']], ['0', '1', '2', '3'])
+        page.evaluate('document.activeElement.blur()')
+        page.keyboard.press('-')
+        self.harness.playing(self, page, 3)
+        # Every panel, kept or not, stands where its new clock says: offset + elapsed * rate, wrapped at the end.
+        page.wait_for_function('''() => { const c = SimvltaneaStudio.snapshot().clocking, r = compositionRuntime;
+          if (!c.clocks || c.clocks.length !== 3 || c.epoch === null) return false;
+          const nodes = [...r.nodes.values()].sort((a, b) => a.ordinal - b.ordinal);
+          return nodes.length === 3 && nodes.every((n, k) => { const [a, b = '1'] = c.clocks[k].offset.split('/');
+            const d = n.media.duration, want = (Number(a) / Number(b) + (r.clock.simTime - c.epoch)) % d;
+            const gap = Math.abs(n.media.currentTime - want); return Math.min(gap, d - gap) < 0.35; }); }''', timeout=15000)
+        self.assertEqual([clock['offset'] for clock in self.clocked(page)['clocks']], ['0', '4/3', '8/3'])
+
+
+    def test_an_incoming_clip_plays_on_its_panels_clock_through_the_crossfade(self):
+        page = self.open('?seed=99&mix=s0.1.2&evolve=0&clock=sync&cr=2')
+        self.clocked(page)
+        # Sample the incoming deck's rate on every frame of the crossfade that the next clip brings.
+        page.evaluate('''() => { window.fadeRates = [];
+          const look = () => { const f = compositionRuntime.fade;
+            if (f && f.incoming && f.incoming.media) window.fadeRates.push(f.incoming.media.playbackRate);
+            requestAnimationFrame(look); }; look(); }''')
+        page.evaluate('document.activeElement.blur()')
+        page.keyboard.press('1')
+        page.keyboard.press('n')
+        page.wait_for_function('() => window.fadeRates.length > 10 && !compositionRuntime.fade', timeout=30000)
+        rates = page.evaluate('window.fadeRates')
+        self.assertEqual(rates[-1], 2)
+        self.assertGreater(rates.count(2), len(rates) * 0.8, rates)
+
+
 if __name__ == '__main__':
     unittest.main()

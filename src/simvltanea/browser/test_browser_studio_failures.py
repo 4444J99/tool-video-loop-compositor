@@ -182,6 +182,20 @@ SLOW_CLIPS = r'''(() => {
   window.releaseClips = () => { const held = clipGate.held.splice(0); clipGate.allow = Infinity; held.forEach(go => go()); };
 })();'''
 
+LATE_CLIPS = r'''(() => {
+  // Holds every clip request; release(n) lets the first n held through, fail() makes every held one fail as
+  // the network does. Requests after either pass straight through.
+  window.clipGate = {held: [], open: false, failed: []};
+  const nativeFetch = window.fetch;
+  window.fetch = function (url, ...rest) {
+    if (!String(url).includes('/library/clips/') || clipGate.open) return nativeFetch.call(this, url, ...rest);
+    return new Promise((resolve, reject) => clipGate.held.push({go: () => resolve(nativeFetch.call(this, url, ...rest)),
+      fail: () => { clipGate.failed.push(String(url).split('/').pop().slice(0, -4)); reject(new TypeError('Failed to fetch')); }}));
+  };
+  window.releaseClips = count => clipGate.held.splice(0, count).forEach(request => request.go());
+  window.failClips = () => { const held = clipGate.held.splice(0); clipGate.open = true; held.forEach(request => request.fail()); };
+})();'''
+
 
 class StudioFailureBrowserTests(unittest.TestCase):
     """Each failure simulated in headless Chromium against a staged Studio and synthetic library."""
@@ -308,6 +322,37 @@ class StudioFailureBrowserTests(unittest.TestCase):
         self.assertEqual(page.evaluate('location.search'), '?seed=4242&evolve=0')
         snapshot = self.snapshot(page)
         self.assertEqual((snapshot['family'], snapshot['panels']), (expected['family'], 4))
+
+    def test_clips_that_arrive_after_the_deadline_start_without_waiting_for_a_stalled_one(self):
+        # Codex review of #248: nothing has arrived at the early-start deadline (2.5 s); two clips come at 3 s
+        # while the others stay stalled. The Studio starts with the two instead of waiting for the batch.
+        expected = self.roll(4242)
+        page = self.page('?seed=4242&evolve=0', init_script=LATE_CLIPS)
+        page.wait_for_function('() => clipGate.held.length >= 2', timeout=15000)
+        page.wait_for_timeout(3000)
+        self.assertEqual(page.evaluate('[...compositionRuntime.nodes.values()].length'), 0)
+        page.evaluate('releaseClips(2)')
+        early = self.playing(page, 2)
+        self.assertTrue({sha[:12] for sha in early['sha']} <= set(expected['ids']))
+        self.assertEqual(page.evaluate('clipGate.held.length'), 2, 'the stalled clips are still outstanding')
+
+    def test_a_batch_that_fails_after_the_deadline_is_repaired_not_relaunched(self):
+        # The clips being fetched at the deadline fail: the failed batch goes to repairSelection (other clips,
+        # with a notice) rather than launching the same failed clips again, and no failed clip is fetched twice.
+        page = self.page('?seed=4242&evolve=0', init_script=LATE_CLIPS)
+        page.wait_for_function('() => clipGate.held.length >= 2', timeout=15000)
+        page.wait_for_timeout(3000)
+        page.evaluate('failClips()')
+        page.wait_for_function('() => /could not be loaded/.test(document.querySelector("#toast").textContent)',
+                               timeout=30000)
+        failed = page.evaluate('clipGate.failed')
+        self.assertEqual(len(failed), 2)
+        playing = self.playing(page, self.snapshot(page)['panels'])
+        self.assertEqual(self.snapshot(page)['library']['broken'], 2)
+        self.assertFalse({sha[:12] for sha in playing['sha']} & set(failed))
+        # The held requests never reached the network, so any request for a failed clip is a second fetch.
+        self.assertEqual([clip for clip in self.clip_requests(page) if clip in failed], [],
+                         'a failed clip was fetched again')
 
     def test_a_shuffle_during_a_slow_start_is_not_overridden(self):
         page = self.page('?seed=4242&evolve=0', init_script=SLOW_CLIPS)

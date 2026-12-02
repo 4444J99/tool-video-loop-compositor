@@ -201,6 +201,68 @@ class JudgingTests(unittest.TestCase):
         self.assertEqual(cases[0]['user_agent'], IPHONE)
 
 
+@needs_node
+class MeasurementTests(unittest.TestCase):
+    """The page's measurements, each as the page takes it (Codex review of #261)."""
+
+    def test_a_hidden_interval_between_samples_is_counted(self):
+        # Hidden at 1000 ms and visible again at 1400 ms, with no sample in between.
+        self.assertEqual(node('const c = check.visibilityClock(true, 0); c.change(false, 1000); c.change(true, 1400);'
+                              'return c.total(60000);'), 400)
+
+    def test_a_page_still_hidden_at_the_end_counts_to_the_end(self):
+        self.assertEqual(node('const c = check.visibilityClock(true, 0); c.change(false, 59000); return c.total(60000);'),
+                         1000)
+        self.assertEqual(node('const c = check.visibilityClock(false, 0); return c.total(60000);'), 60000)
+        # A repeated hidden event does not restart the interval.
+        self.assertEqual(node('const c = check.visibilityClock(true, 0); c.change(false, 100); c.change(false, 500);'
+                              'c.change(true, 700); return c.total(1000);'), 600)
+        self.assertEqual(self.judged(hidden_ms=1000)[0], False)
+
+    def judged(self, **changes):
+        row = node(f'return check.judge({json.dumps(finished_run(**changes))}).find(r => r.item === "foreground");')
+        return row['passed'], row['words']
+
+    def test_with_frame_callbacks_only_a_presented_frame_is_progress(self):
+        self.assertEqual(node('return [check.advanced(true, 0, true), check.advanced(true, 1, false),'
+                              'check.advanced(false, 0, true), check.advanced(false, 0, false)];'),
+                         [False, True, True, False])
+
+    def test_a_reported_failure_is_an_error_naming_its_panel(self):
+        rows = node('return check.reportedErrors([{message: "play() was rejected", panel: 2},'
+                    '{message: "clock tick failed", panel: 0}], []);')
+        self.assertEqual(rows, [
+            ['reported:2:play() was rejected', 'Panel 2: the Studio reported: play() was rejected.',
+             {'kind': 'runtime', 'panel': 2, 'clip': '', 'code': 0}],
+            ['reported:0:clock tick failed', 'The Studio reported: clock tick failed.',
+             {'kind': 'runtime', 'panel': 0, 'clip': '', 'code': 0}]])
+
+    def test_a_report_from_a_panel_whose_clip_failed_natively_is_not_repeated(self):
+        media = {'kind': 'media', 'panel': 3, 'clip': 'abc', 'code': 3,
+                 'words': 'Panel 3 could not play clip abc: the browser could not decode it (media error 3).'}
+        rows = node(f'return check.reportedErrors([{{message: "Incoming clip could not be decoded", panel: 3}},'
+                    f'{{message: "x", panel: 1}}], [{json.dumps(media)}]);')
+        self.assertEqual([row[0] for row in rows], ['reported:1:x'])
+
+    def test_orientation_is_the_layout_the_studio_applied(self):
+        # A landscape frame inside a portrait page: the Studio's own layout decides.
+        self.assertEqual(node('return check.layoutOrientation({compositionRuntime: {orientation: "landscape"},'
+                              'innerWidth: 375, innerHeight: 548});'), 'landscape')
+        self.assertEqual(node('return check.layoutOrientation({compositionRuntime: {orientation: null},'
+                              'document: {querySelector: () => ({getBoundingClientRect: () => ({width: 343, height: 340})})},'
+                              'innerWidth: 375, innerHeight: 548});'), 'landscape')
+        self.assertEqual(node('return check.layoutOrientation({innerWidth: 375, innerHeight: 548});'), 'portrait')
+
+    def test_the_page_measures_with_these(self):
+        source = SCRIPT.read_text(encoding='utf-8')
+        begin = source[source.index('  function begin(view)'):]
+        for call in ('visibilityClock(', 'hidden.total(', 'advanced(frameCallbacks', 'reportedErrors(',
+                     'layoutOrientation(view)', "addEventListener('visibilitychange'"):
+            self.assertIn(call, begin)
+        # The wrapper hands the Studio's own handler the panel node Session.report passed.
+        self.assertIn('priorOnError(error, node)', begin)
+
+
 class StagedPageTests(unittest.TestCase):
     """The page is part of the staged Studio and reaches nothing beyond the site's own files."""
 

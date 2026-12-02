@@ -456,6 +456,25 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertFalse(page.is_visible('#safety'))
         self.assertFalse(self.snapshot(page)['safetyNotice'])
 
+    def test_welcome_buttons_stay_under_the_press_that_puts_the_warning_away(self):
+        # Codex review of #217: on a short phone screen, putting the warning away shows the welcome card's key
+        # list again. That must wait for the release, or the button moves out from under the finger.
+        for button in ('#welcome-own', '#welcome-play'):
+            with self.subTest(button=button):
+                page = self.open(width=360, height=740)
+                self.assertTrue(page.is_visible('#safety') and page.is_visible(button))
+                before = page.locator(button).bounding_box()
+                x, y = before['x'] + before['width'] / 2, before['y'] + before['height'] / 2
+                page.evaluate("""b => { window.pressed = 0;
+                  document.querySelector(b).addEventListener('click', () => { window.pressed++; }); }""", button)
+                page.mouse.move(x, y)
+                page.mouse.down()
+                self.assertEqual(page.locator(button).bounding_box(), before)
+                page.mouse.up()
+                # The button's own click came, and with it the welcome card went.
+                page.wait_for_function('() => window.pressed === 1 && !SimvltaneaStudio.snapshot().welcome')
+                page.wait_for_function("() => document.querySelector('#safety').hidden")
+
     def test_a_press_elsewhere_puts_the_warning_away_for_this_visit_only(self):
         page = self.open()
         self.assertTrue(page.is_visible('#safety'))

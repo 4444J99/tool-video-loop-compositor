@@ -4866,8 +4866,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     setFamily(next);
     toast(`Layout: ${familyLabel(next, layout.own && layout.own.name)}.`);
   }
-  // A key that stands for a button presses that button, so both paths share one behaviour.
-  const press = button => () => { if (!button.hidden && !button.disabled) button.click(); };
+  // A key that stands for a button presses that button, so both paths share one behaviour; never a set-aside one.
+  const press = button => () => { if (!button.hidden && !button.disabled && !button.closest('[inert]')) button.click(); };
   window.addEventListener('pointerdown', () => {
     if (studio.dataset.keyboard) { delete studio.dataset.keyboard; renderPanelMarks(); }
   }, true);
@@ -4931,6 +4931,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   document.addEventListener('keydown', event => {
+    // The trouble panel sets every control aside (inert); no key may reach them past it.
+    if (!ui.trouble.hidden) return;
     if (ui.filterDialog.open || ui.compositionDialog.open || ui.libraryDialog.open || ui.clockingDialog.open ||
       (exportUi.dialog && exportUi.dialog.open)) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;

@@ -112,6 +112,20 @@ def served(directory: Path) -> Iterator[str]:
         thread.join()
 
 
+# Whether #cycles sits in, or holds, a live region: an explicit aria-live other than "off", or a role or element
+# that is one implicitly (status, log and alert; <output> is a status). An explicit aria-live="off" wins.
+CYCLES_LIVE = """() => {
+  const implicit = node => ['status', 'log', 'alert'].includes((node.getAttribute('role') || '').trim().split(/\\s+/)[0])
+    || node.tagName === 'OUTPUT';
+  const live = node => node.hasAttribute('aria-live') ? node.getAttribute('aria-live').trim() !== 'off' : implicit(node);
+  const cycles = document.querySelector('#cycles');
+  for (let node = cycles; node && node.nodeType === 1; node = node.parentElement) if (live(node)) return true;
+  return [...cycles.querySelectorAll('*')].some(live);
+}"""
+# Keys that open a dialog or an overlay when the Studio can play; behind the trouble panel they must do nothing.
+TROUBLE_KEYS = ('g', 's', 'o', 't', 'v', '?')
+
+
 class Audit:
     """One audit run: a browser, the served Studio, and the violations found so far."""
 
@@ -417,8 +431,7 @@ class Audit:
                 self.fail(state, 'D did not show the cycle display')
                 self.close(page, state)
                 continue
-            if page.evaluate("() => { const c = document.querySelector('#cycles'); "
-                             "return Boolean(c.closest('[aria-live]') || c.querySelector('[aria-live]')); }"):
+            if page.evaluate(CYCLES_LIVE):
                 self.fail(state, '#cycles redraws many times a second inside a live region')
             self.wake(page)
             self.audit_state(page, state)
@@ -441,6 +454,14 @@ class Audit:
             focused = page.evaluate('StudioAccessibilityAudit.focused().key')
             if focused != '#trouble-retry':
                 self.fail(state, f'the trouble panel left focus on {focused}, not #trouble-retry')
+            # Every control behind the panel is set aside, so a shortcut key must not open anything over it.
+            for key in TROUBLE_KEYS:
+                page.keyboard.press(key)
+            page.wait_for_timeout(300)
+            opened = page.evaluate("() => [...document.querySelectorAll('dialog[open], #about:not([hidden])')]"
+                                   ".map(node => '#' + node.id)")
+            if opened:
+                self.fail(state, f"shortcut keys behind the trouble panel opened {', '.join(opened)}")
             self.audit_state(page, state, start='#trouble-retry')
             self.close(page, state)
 

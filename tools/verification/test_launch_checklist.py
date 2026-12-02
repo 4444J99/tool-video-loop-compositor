@@ -4,7 +4,6 @@ from __future__ import annotations
 import ast
 import io
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
+from simvltanea import subprocess_retry as retry
 from tools.verification import launch_checklist as lc
 
 
@@ -184,7 +184,7 @@ class OwnerRunbookTests(unittest.TestCase):
             [str(lc.REPO_ROOT), str(lc.REPO_ROOT / "src"), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep))
         for module in modules:
             with self.subTest(module=module):
-                proc = subprocess.run([sys.executable, "-m", module, "--help"], cwd=lc.REPO_ROOT, env=env,
+                proc = retry.run([sys.executable, "-m", module, "--help"], cwd=lc.REPO_ROOT, env=env,
                                       capture_output=True, text=True, timeout=120)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertIn("usage:", proc.stdout)

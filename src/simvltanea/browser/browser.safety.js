@@ -43,11 +43,12 @@
   // The small picture the composed frame is sampled into before it is measured.
   const SAMPLE_WIDTH = 72, SAMPLE_HEIGHT = 54;
   /* At most this many <video> elements are read back per sample. Reading a video into a canvas is the
-   * costly part of measuring (on macOS WebKit each read is a synchronous copy out of the media pipeline:
-   * four or more per sample starved playback, run 46785097792). The elements not read this sample are
+   * costly part of measuring (on macOS WebKit the pixels are copied out of the media pipeline when the
+   * canvas is read: four per sample starved playback, run 46785097792, and two still did, run 46797667568;
+   * one per 30 ms sample held playback, with the readback bisected in runs 46794887002 and 46794896515). The elements not read this sample are
    * drawn from the small picture read for them last, stalest first, so each is still measured several
    * times a second; a paused video whose time has not moved is never read again. */
-  const VIDEO_BUDGET = 2;
+  const VIDEO_BUDGET = 1;
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),

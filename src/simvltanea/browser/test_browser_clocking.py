@@ -128,7 +128,9 @@ process.stdout.write(JSON.stringify(data.map(([values, counts]) => {
                  {'mode': 'sync', 'phases': ['1']}, {'mode': 'sync', 'phases': 'seeded'}, {'mode': 'free', 'drift': 'seeded'},
                  {'mode': 'sync', 'ratios': []}, {'mode': 'sync', 'ratios': ['1'] * 13}, {'mode': 'sync', 'cycle_seconds': '1/5'},
                  {'mode': 'off', 'ratios': ['3']}, {}, {'mode': 'off', 'ratios': ['99']}]
-        out = node('process.stdout.write(JSON.stringify(data.map(v => attempt(() => K.normalizeClocking(v)))));', cases)
+        # Read as composition format versions 2 to 4 read clocking: no seeded values (version 5, #287, adds them).
+        out = node('process.stdout.write(JSON.stringify(data.map(v => attempt(() => K.normalizeClocking(v, 12, {seeded: false})))));',
+                   cases)
         messages = [item.get('message') for item in out]
         self.assertEqual(messages[:11], [
             'the clocking must be a record', 'the clocking must be a record', 'the clocking mode must be off, free or sync',
@@ -140,6 +142,101 @@ process.stdout.write(JSON.stringify(data.map(([values, counts]) => {
         self.assertEqual(out[12], {'ok': True, 'value': None})
         # Off still checks what is written.
         self.assertEqual(messages[13], 'the clocking setting ratios is out of range')
+
+
+# Seeded settings (#287), each with the seeds and panel counts they are resolved for.
+SEEDED_TABLE = [
+    {'mode': 'sync', 'cycle_seconds': '4', 'ratios': ['1', '3/2', '2'], 'phases': 'seeded'},
+    {'mode': 'free', 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/100'},
+    {'mode': 'free', 'master_rate': '7/3', 'cycle_seconds': '3/2', 'ratios': ['3/7', '1'], 'phases': ['0', '1/4'],
+     'drift': 'seeded'},
+    {'mode': 'free', 'master_rate': '1/2', 'phases': 'even', 'drift': 'seeded', 'drift_max': '1/50'},
+    {'mode': 'free', 'master_rate': '7/2', 'ratios': ['1/2', '2'], 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/1000'},
+]
+SEEDS = [0, 1, 31, 4242, 2 ** 32 - 1]
+COUNTS = [1, 2, 3, 5, 7, 12]
+SEEDED_SCRIPT = r'''(K, table, seeds, counts) => table.map(values => {
+  const clocking = K.normalizeClocking(values);
+  return {clocking, clocks: seeds.map(seed => counts.map(n => K.resolveClocks(clocking, n, seed))),
+    positions: seeds.map(seed => K.cyclePositions(clocking, 3, '37/24', seed))};
+})'''
+
+
+def python_seeded(values: dict, seed: int, n: int) -> list[dict]:
+    clocks = pk.resolve_clocks(python_clocking(values), [f'loop-{k + 1}' for k in range(n)], seed)
+    return [{key: str(clock[key]) for key in ('ratio', 'phase', 'drift', 'rate', 'offset')} for clock in clocks]
+
+
+class SeededParityTests(unittest.TestCase):
+    """Seeded phases and drift (#287): the Studio draws play_clock's values, in Node and in headless Chromium."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.node = node(f'process.stdout.write(JSON.stringify(({SEEDED_SCRIPT})(K, data.table, data.seeds, data.counts)));',
+                        {'table': SEEDED_TABLE, 'seeds': SEEDS, 'counts': COUNTS})
+
+    def test_seeded_phases_and_drift_equal_play_clocks_for_every_seed_and_panel_count(self):
+        for values, result in zip(SEEDED_TABLE, self.node):
+            reference = python_clocking(values)
+            # The record keeps `seeded` as written, and drift_max only beside a seeded drift.
+            expected = {key: reference[key] for key in ('mode', 'master_rate', 'cycle_seconds', 'ratios', 'phases', 'drift')}
+            if reference['drift'] == 'seeded':
+                expected['drift_max'] = reference['drift_max']
+            self.assertEqual(result['clocking'], expected)
+            for seed, by_count in zip(SEEDS, result['clocks']):
+                for n, clocks in zip(COUNTS, by_count):
+                    with self.subTest(values=values, seed=seed, panels=n):
+                        self.assertEqual(clocks, python_seeded(values, seed, n))
+            for seed, positions in zip(SEEDS, result['positions']):
+                state = pk.apply_clocking(base_state_for(3), reference, seed)
+                state['frames'] = 24 * 60
+                c.validate_state(state)
+                self.assertEqual([{'rate': str(p['rate']), 'ratio': str(p['ratio']), 'local': str(p['local']),
+                                   'cycle': p['cycle'], 'phase': str(p['phase']),
+                                   'seconds_to_boundary': str(p['seconds_to_boundary'])}
+                                  for p in pk.cycle_positions(state, 37, reference)], positions)
+        # The draws do differ between seeds and between panels: the table is not trivially equal.
+        phases = {clock['phase'] for seed in self.node[1]['clocks'] for clock in seed[-1]}
+        self.assertGreater(len(phases), 20)
+
+    def test_headless_chromium_draws_the_same_clocks(self):
+        from playwright.sync_api import sync_playwright
+        from simvltanea.browser.silent_browser import silent_launch
+        from simvltanea.browser.test_browser_runtime import browser_executable
+        with sync_playwright() as playwright:
+            browser = silent_launch(playwright.chromium, executable_path=browser_executable(), headless=True,
+                                    args=['--no-sandbox', '--disable-dev-shm-usage'])
+            try:
+                page = browser.new_page()
+                page.set_content('<!doctype html><title>clocking</title>')
+                page.add_script_tag(content=(HERE / 'browser.play.js').read_text(encoding='utf-8'))
+                page.add_script_tag(content=CLOCKING.read_text(encoding='utf-8'))
+                out = page.evaluate(f'([table, seeds, counts]) => ({SEEDED_SCRIPT})(SimvltaneaClocking, table, seeds, counts)',
+                                    [SEEDED_TABLE, SEEDS, COUNTS])
+            finally:
+                browser.close()
+        self.assertEqual(out, self.node)
+
+    def test_seeded_clocks_need_a_seed_and_their_range_holds_for_every_seed(self):
+        out = node(r'''process.stdout.write(JSON.stringify([
+  attempt(() => K.resolveClocks(K.normalizeClocking({mode: 'sync', phases: 'seeded'}), 2)),
+  attempt(() => K.normalizeClocking({mode: 'free', master_rate: '8', drift: 'seeded'}, 1)),
+  attempt(() => K.normalizeClocking({mode: 'free', master_rate: '1/16', drift: 'seeded', drift_max: '1/1000'}, 1)),
+  attempt(() => K.normalizeClocking({mode: 'free', drift_max: '1/100'}, 1)),
+  attempt(() => K.normalizeClocking({mode: 'free', drift: 'seeded', drift_max: '1/40'}, 1)),
+  K.isSeeded(K.normalizeClocking({mode: 'sync', phases: 'seeded'})), K.isSeeded(K.normalizeClocking({mode: 'sync'})),
+  K.isSeeded(null)]));''')
+        self.assertEqual(out[0]['message'], "seeded clocking needs the composition's seed")
+        self.assertEqual(out[1]['message'], 'panel 1 would play at rate 201/25, outside 1/16 to 8')
+        self.assertEqual(out[2]['message'], 'panel 1 would play at rate 999/16000, outside 1/16 to 8')
+        self.assertEqual(out[3]['message'], 'drift_max needs seeded drift')
+        self.assertEqual(out[4]['message'], 'the clocking setting drift_max is out of range')
+        self.assertEqual(out[5:], [True, False, False])
+        # Every seeded drift play_clock draws lies within the bound the check uses, so checking both bounds covers every seed.
+        reference = python_clocking({'mode': 'free', 'drift': 'seeded'})
+        for seed in range(200):
+            drift = pk.resolve_clocks(reference, ['loop-1', 'loop-2'], seed)[1]['drift']
+            self.assertLessEqual(abs(drift), Fraction(1, 200))
 
 
 class LinkTests(unittest.TestCase):
@@ -155,7 +252,12 @@ process.stdout.write(JSON.stringify({
             '?clock=free&ratios=1,3/2&phases=0.5'].map(q => K.clockingFromSearch(q)),
   typed: [['1, 3/2  2', 'ratios'], ['EVEN', 'phases'], ['0;1', 'phases'], ['', 'ratios'], ['-1/50 1/50', 'drift']]
     .map(([text, key]) => K.parseListText(text, key)),
-  none: K.clockingSearchEntries(null)}));''', [TABLE[0][0], TABLE[1][0], TABLE[2][0], {'mode': 'sync'}])
+  none: K.clockingSearchEntries(null),
+  seeded: ['?clock=free&phases=seeded&drift=seeded&dmax=1%2F100', '?clock=sync&phases=seeded', '?clock=free&drift=seeded',
+           '?clock=sync&drift=seeded', '?clock=free&dmax=1%2F100', '?clock=free&drift=seeded&dmax=1%2F10']
+    .map(q => { const record = K.clockingFromSearch(q); return {record, search: record && search(record)}; }),
+  typedSeeded: [['SEEDED', 'phases'], [' seeded ', 'drift'], ['seeded', 'ratios']].map(([text, key]) => K.parseListText(text, key))}));''',
+                   [TABLE[0][0], TABLE[1][0], TABLE[2][0], {'mode': 'sync'}])
         self.assertEqual(out['searches'][0], 'clock=sync&ratios=1%2C3%2F2%2C2&phases=0%2C1%2F4%2C1%2F2')
         self.assertEqual(out['searches'][1], 'clock=sync&cr=1%2F2&cycle=67%2F12&phases=even')
         self.assertEqual(out['searches'][3], 'clock=sync')
@@ -165,6 +267,16 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(out['lenient'][4]['ratios'], ['1', '3/2'])
         self.assertEqual(out['typed'], [['1', '3/2', '2'], 'even', None, None, ['-1/50', '1/50']])
         self.assertEqual(out['none'], [])
+        # Seeded clocking (#287) keeps `seeded` in the link as written; dmax appears only beside a seeded drift.
+        seeded = out['seeded']
+        self.assertEqual(seeded[0]['search'], 'clock=free&phases=seeded&drift=seeded&dmax=1%2F100')
+        self.assertEqual((seeded[0]['record']['phases'], seeded[0]['record']['drift_max']), ('seeded', '1/100'))
+        self.assertEqual(seeded[1]['search'], 'clock=sync&phases=seeded')
+        # drift_max at its default (1/200) is left out of the link, like every default, and reads back as it.
+        self.assertEqual(seeded[2]['search'], 'clock=free&drift=seeded')
+        self.assertEqual(seeded[2]['record']['drift_max'], '1/200')
+        self.assertEqual([item['record'] for item in seeded[3:]], [None, None, None])
+        self.assertEqual(out['typedSeeded'], ['seeded', 'seeded', None])
 
 
 class StudioClockingBrowserTests(unittest.TestCase):
@@ -246,6 +358,89 @@ class StudioClockingBrowserTests(unittest.TestCase):
         # Deterministic, and not the unclocked export: the panels start at their phases and run at their rates.
         self.assertEqual(first, second)
         self.assertNotEqual(first['sha256'], unclocked['sha256'])
+
+    def expected_seeded(self, record: dict, seed: int, n: int) -> list[dict]:
+        values = {key: value for key, value in record.items()}
+        return python_seeded(values, seed, n)
+
+    def test_a_seeded_link_plays_play_clocks_drawn_clocks_and_a_shuffle_draws_again(self):
+        query = '?seed=99&evolve=0&clock=free&phases=seeded&drift=seeded&dmax=1%2F50'
+        page = self.harness.open(self, query=query)
+        snap = self.harness.settled(self, page)
+        state = self.clocked(page)
+        self.assertEqual(state['record'], {'mode': 'free', 'master_rate': '1', 'cycle_seconds': '4', 'ratios': ['1'],
+                                           'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/50'})
+        self.assertEqual(state['clocks'], self.expected_seeded(state['record'], 99, snap['panels']))
+        for clock, media in zip(state['clocks'], state['media']):
+            self.assertAlmostEqual(media['rate'], float(Fraction(clock['rate'])), places=9)
+        # The cycle display shows each drawn drift.
+        page.keyboard.press('d')
+        page.wait_for_function('n => document.querySelectorAll("#cycles-list li").length === n', arg=snap['panels'])
+        texts = page.eval_on_selector_all('#cycles-list .cyc-text', 'items => items.map(i => i.textContent)')
+        self.assertEqual([text.split(' · ')[0] for text in texts],
+                         [f"×1 ({clock['drift']} drift)" if clock['drift'] != '0' else '×1' for clock in state['clocks']])
+        # The file and the link keep `seeded` as written, in composition format version 5.
+        written = json.loads(page.evaluate('SimvltaneaStudio.compositionFile(SimvltaneaStudio.compositionFromSearch(location.search))'))
+        self.assertEqual((written['format'], written['clocking']['phases'], written['clocking']['drift']),
+                         ('simvltanea.composition/5', 'seeded', 'seeded'))
+        # A shuffle draws a new seed, and with it new phases and drifts.
+        page.keyboard.press('r')
+        page.wait_for_function('seed => SimvltaneaStudio.snapshot().seed !== seed', arg=99)
+        after = self.harness.settled(self, page)
+        state = self.clocked(page)
+        self.assertEqual(state['clocks'], self.expected_seeded(state['record'], after['seed'], after['panels']))
+        self.assertIn('phases=seeded', page.evaluate('location.search'))
+
+    def test_a_seeded_export_is_deterministic_and_uses_the_drawn_clocks(self):
+        export = '''async () => { const r = await SimvltaneaStudio.exportComposition({seconds: 1, width: 160, height: 90});
+          return {sha256: r.sha256, size: r.blob.size}; }'''
+        base = '?seed=99&mix=s0.1.2&evolve=0&clock=sync&cycle=2'
+        written = self.open(base + '&phases=0%2C1%2F4%2C1%2F2')
+        self.clocked(written)
+        plain = written.evaluate(export)
+        seeded_page = self.open(base + '&phases=seeded')
+        state = self.clocked(seeded_page)
+        self.assertEqual(state['clocks'], self.expected_seeded(state['record'], 99, 3))
+        first, second = seeded_page.evaluate(export), seeded_page.evaluate(export)
+        self.assertGreater(first['size'], 0)
+        self.assertEqual(first, second)
+        self.assertNotEqual(first['sha256'], plain['sha256'])
+
+    def test_the_dialog_offers_seeded_phases_and_drift(self):
+        page = self.open('?seed=99&mix=s0.1.2&evolve=0')
+        page.keyboard.press('g')
+        page.wait_for_function("() => document.querySelector('#clocking-settings').open")
+        page.select_option('#clk-mode', 'free')
+        self.assertTrue(page.is_visible('#clk-drift-seeded'))
+        self.assertTrue(page.is_hidden('#clk-dmax-row'))
+        page.check('#clk-phases-seeded')
+        self.assertTrue(page.is_disabled('#clk-phases'))
+        page.check('#clk-drift-seeded')
+        self.assertTrue(page.is_visible('#clk-dmax'))
+        page.fill('#clk-dmax', '1/10')
+        page.click('#clk-apply')
+        self.assertEqual(page.text_content('#clk-status'), 'Not applied: the clocking setting drift_max is out of range.')
+        page.fill('#clk-dmax', '1/100')
+        page.click('#clk-apply')
+        state = self.clocked(page)
+        self.assertEqual((state['record']['phases'], state['record']['drift'], state['record']['drift_max']),
+                         ('seeded', 'seeded', '1/100'))
+        self.assertEqual(state['clocks'], self.expected_seeded(state['record'], 99, 3))
+        search = page.evaluate('location.search')
+        self.assertIn('phases=seeded', search)
+        self.assertIn('dmax=1%2F100', search)
+        # Reopened, the dialog shows what it applied.
+        page.keyboard.press('Escape')
+        page.keyboard.press('g')
+        page.wait_for_function("() => document.querySelector('#clocking-settings').open")
+        self.assertTrue(page.is_checked('#clk-phases-seeded') and page.is_checked('#clk-drift-seeded'))
+        self.assertEqual(page.input_value('#clk-dmax'), '1/100')
+        # Sync has no drift: the drift choices hide, and seeded phases stay.
+        page.select_option('#clk-mode', 'sync')
+        self.assertTrue(page.is_hidden('#clk-drift-seeded') and page.is_hidden('#clk-dmax-row'))
+        page.click('#clk-apply')
+        state = self.clocked(page)
+        self.assertEqual((state['record']['mode'], state['record']['phases'], state['record']['drift']), ('sync', 'seeded', ['0']))
 
     def test_the_dialog_applies_refuses_and_turns_clocking_off(self):
         page = self.open('?seed=99&mix=s0.1.2&evolve=0')

@@ -924,7 +924,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
   // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
-  const COMPOSITION_VERSION = 4;
+  const COMPOSITION_VERSION = 5;
   const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
   /* Every reader returns a current (version 3) record, but a file is written as version 3 only when it
@@ -932,9 +932,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * Studio wrote it, so it still opens in a Studio that predates version 3. */
   const COMPOSITION_V2_FORMAT = `${COMPOSITION_FORMAT_PREFIX}2`;
   const COMPOSITION_V3_FORMAT = `${COMPOSITION_FORMAT_PREFIX}3`;
-  // Version 4 (#285) only when the record names a play mode, version 3 only for own clips, else version 2.
-  const recordFormat = record => (record.mode ? COMPOSITION_FORMAT : record.own_clips ? COMPOSITION_V3_FORMAT :
-    COMPOSITION_V2_FORMAT);
+  const COMPOSITION_V4_FORMAT = `${COMPOSITION_FORMAT_PREFIX}4`;
+  /* Version 5 (#287) only when the clocking is seeded, version 4 (#285) only when the record names a play mode,
+   * version 3 only for own clips, else version 2. */
+  const recordFormat = record => (clockingApi().isSeeded(record.clocking) ? COMPOSITION_FORMAT :
+    record.mode ? COMPOSITION_V4_FORMAT : record.own_clips ? COMPOSITION_V3_FORMAT : COMPOSITION_V2_FORMAT);
   // An own clip's fingerprint: the full SHA-256 of its bytes, as 64 lowercase hex digits.
   const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
   const OWN_PATTERN = /^[0-9a-f]{64}(?:\.[0-9a-f]{64}){0,11}$/;
@@ -1188,8 +1190,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // null, like an omitted clocking, is no clocking: an in-memory record carries it so.
     if (Object.prototype.hasOwnProperty.call(input, 'clocking') && input.clocking !== null) {
       try {
+        // Seeded phases and drift (and drift_max) exist from version 5 (#287); earlier versions refuse them.
         record.clocking = clockingApi().normalizeClocking(input.clocking,
-          record.mix ? record.mix.split('.').length : MAX_PANELS);
+          record.mix ? record.mix.split('.').length : MAX_PANELS, {seeded: Boolean(options.seededClocking)});
       } catch (error) {
         if (error instanceof clockingApi().ClockingError) compositionFailure(error.message);
         throw error;
@@ -1235,8 +1238,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return record;
   }
 
+  /* Version 5 (#287): every version 4 field with the same meaning and defaults; its clocking may be seeded:
+   * `seeded` phases, `seeded` drift and drift_max, drawn from the composition's seed when the clocks are set. */
+  function readCompositionV5(input, options = {}) {
+    return readCompositionV4(input, {...options, seededClocking: true});
+  }
+
   const COMPOSITION_READERS = Object.freeze({1: readCompositionV1, 2: readCompositionV2, 3: readCompositionV3,
-    4: readCompositionV4});
+    4: readCompositionV4, 5: readCompositionV5});
 
   /* The canonical file bytes: fixed key order, two-space indentation and a final newline. interaction at
    * 0, clocking when off, own_clips and mode when null are left out, so a record that does not use them keeps
@@ -1596,7 +1605,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
     LOCAL_WALK_DEPTH, LOCAL_WALK_ENTRIES, LOCAL_WALK_NAMES, localWalk, walkDirectory, walkEntry, localSkippedCount,
     localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
-    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V2_FORMAT, COMPOSITION_V3_FORMAT, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS,
+    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V2_FORMAT, COMPOSITION_V3_FORMAT, COMPOSITION_V4_FORMAT, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS,
     COMPOSITION_KEYS, compositionVersion, ownMix,
     compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
     compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
@@ -1674,6 +1683,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * that comes into a panel later joins that panel's clock where it stands. The link carries it. */
   let clocking = clockingApi().clockingFromSearch(search);
   let clockEpoch = null, clockToken = 0, cyclesShown = false, cyclesDrawnAt = -1;
+  // The seed the running clock was drawn from: seeded clocking starts a new clock when the seed changes (#287).
+  let clockSeed = null;
   const clockAligned = new WeakMap();
   /* Calm mode: the calmer default for a visitor whose system asks for reduced motion. It starts held,
    * makes no automatic changes or moving territory, bypasses the filters, softens every cut into a long
@@ -4164,10 +4175,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Clocking: each panel's rate as a ratio of a master, its phase, and a display of the cycles ----
 
-  const CLOCK_PARAMS = ['clock', 'cr', 'cycle', 'ratios', 'phases', 'drift'];
+  const CLOCK_PARAMS = ['clock', 'cr', 'cycle', 'ratios', 'phases', 'drift', 'dmax'];
   // The clocks of the panels now on screen, in panel order, or null when clocking is off.
   function currentClocks() {
-    return clocking && selection ? clockingApi().resolveClocks(clocking, selection.loops.length) : null;
+    // Seeded phases and drift are drawn from the composition's seed: the roll's seed, which the address carries.
+    return clocking && selection ? clockingApi().resolveClocks(clocking, selection.loops.length, selection.seed) : null;
   }
   const rationalNumber = value => { const [num, den = '1'] = String(value).split('/'); return Number(num) / Number(den); };
   const clockSeconds = () => (clockEpoch === null ? 0 : Math.max(0, live.clock.simTime - clockEpoch));
@@ -4189,13 +4201,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       renderCycles(time);
       return;
     }
+    // Seeded phases and drift follow the seed: a shuffle (a new seed) draws new clocks, so every panel starts
+    // again on them, including one that kept its clip.
+    if (clockEpoch !== null && clockingApi().isSeeded(clocking) && clockSeed !== selection.seed) {
+      clockEpoch = null; clockToken++;
+    }
     if (clockEpoch === null) {
       // The clock starts once every panel shows a frame, so panels that loaded at different moments still
       // start together.
       if (!live.ready || !live.nodes.size || [...live.nodes.values()].some(node => !node.active || node.active.media.readyState < 1)) {
         renderCycles(time); return;
       }
-      clockEpoch = live.clock.simTime; clockToken++;
+      clockEpoch = live.clock.simTime; clockToken++; clockSeed = selection.seed;
     }
     const elapsed = clockSeconds();
     for (const node of live.nodes.values()) {
@@ -4287,15 +4304,29 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The settings dialog: what a person types is checked exactly as a composition file's clocking is.
   const clk = {mode: $('#clk-mode'), master: $('#clk-master'), cycle: $('#clk-cycle'), ratios: $('#clk-ratios'),
     phases: $('#clk-phases'), drift: $('#clk-drift'), driftRow: $('#clk-drift-row'), status: $('#clk-status'),
+    phasesSeeded: $('#clk-phases-seeded'), driftSeeded: $('#clk-drift-seeded'), driftSeededRow: $('#clk-drift-seeded-row'),
+    driftMax: $('#clk-dmax'), driftMaxRow: $('#clk-dmax-row'),
     apply: $('#clk-apply'), off: $('#clk-off'), show: $('#clk-show'), close: $('#clk-close')};
+  // Seeded phases or drift take the place of the typed list: its field is then read-only, and drift_max shows.
+  function renderSeededChoices() {
+    const free = clk.mode.value === 'free';
+    clk.driftRow.hidden = !free; clk.driftSeededRow.hidden = !free;
+    clk.phases.disabled = clk.phasesSeeded.checked;
+    clk.drift.disabled = clk.driftSeeded.checked;
+    clk.driftMaxRow.hidden = !(free && clk.driftSeeded.checked);
+  }
   function renderClockingSettings() {
-    const value = clocking || {...clockingApi().DEFAULTS, mode: 'sync'};
+    const API = clockingApi(), value = clocking || {...API.DEFAULTS, mode: 'sync'};
     clk.mode.value = clocking ? clocking.mode : 'off';
     clk.master.value = value.master_rate; clk.cycle.value = value.cycle_seconds;
     clk.ratios.value = value.ratios.join(', ');
-    clk.phases.value = value.phases === 'even' ? 'even' : value.phases.join(', ');
-    clk.drift.value = value.drift.join(', ');
-    clk.driftRow.hidden = clk.mode.value !== 'free';
+    clk.phasesSeeded.checked = value.phases === API.SEEDED;
+    clk.phases.value = value.phases === API.SEEDED ? API.DEFAULTS.phases.join(', ') :
+      value.phases === 'even' ? 'even' : value.phases.join(', ');
+    clk.driftSeeded.checked = value.drift === API.SEEDED;
+    clk.drift.value = value.drift === API.SEEDED ? API.DEFAULTS.drift.join(', ') : value.drift.join(', ');
+    clk.driftMax.value = value.drift_max || API.DEFAULTS.drift_max;
+    renderSeededChoices();
     clk.show.checked = cyclesShown;
   }
   function readClockingSettings() {
@@ -4307,11 +4338,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return value;
     };
     const input = {mode, master_rate: clk.master.value.trim(), cycle_seconds: clk.cycle.value.trim(),
-      ratios: list(clk.ratios, 'ratios'), phases: list(clk.phases, 'phases')};
-    if (mode === 'free') input.drift = list(clk.drift, 'drift');
+      ratios: list(clk.ratios, 'ratios'), phases: clk.phasesSeeded.checked ? API.SEEDED : list(clk.phases, 'phases')};
+    if (mode === 'free') {
+      input.drift = clk.driftSeeded.checked ? API.SEEDED : list(clk.drift, 'drift');
+      if (input.drift === API.SEEDED) input.drift_max = clk.driftMax.value.trim();
+    }
     return API.normalizeClocking(input);
   }
-  clk.mode.addEventListener('change', () => { clk.driftRow.hidden = clk.mode.value !== 'free'; clk.status.textContent = ''; });
+  clk.mode.addEventListener('change', () => { renderSeededChoices(); clk.status.textContent = ''; });
+  clk.phasesSeeded.addEventListener('change', () => { renderSeededChoices(); clk.status.textContent = ''; });
+  clk.driftSeeded.addEventListener('change', () => { renderSeededChoices(); clk.status.textContent = ''; });
   clk.apply.addEventListener('click', () => {
     let record;
     try { record = readClockingSettings(); } catch (error) {
@@ -4550,7 +4586,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const layouts = named.size === ids.length && ids.every(id => named.has(id)) ? entry.layouts : C.bindLayouts(entry.layouts, ids);
     // Clocked, every panel starts its clock at its phase and runs at its rate, as on screen; unclocked, the
     // export's own seeded offsets spread the loops.
-    const clocks = clocking ? clockingApi().resolveClocks(clocking, items.length) : null;
+    const clocks = clocking ? clockingApi().resolveClocks(clocking, items.length, sel.seed) : null;
     const offsets = clocks ? clocks.map(clock => clock.offset) : Export.exportOffsets(seed, items.map(item => item.quantized.frames));
     const input = {sources: sourcesIn, frames: request.frames, fps: FPS, seed, layouts,
       loops: sourcesIn.map((source, index) => ({id: ids[index], source: source.id, offset: offsets[index],

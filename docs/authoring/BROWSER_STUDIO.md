@@ -271,9 +271,21 @@ realignment interval). The display follows the clocks, computed exactly as
 video.
 
 The clocking is saved with the composition and carried by its link (`clock`, `cr`,
-`cycle`, `ratios`, `phases`, `drift`). The export plays each panel from its phase
-at its rate. The Studio does not offer play states' `seeded` phases and drift;
-every value is written out.
+`cycle`, `ratios`, `phases`, `drift`, `dmax`). The export plays each panel from its phase
+at its rate.
+
+Phases and drift can also be **seeded** (#287): tick *Seeded phases* or, in free
+mode, *Seeded drift* (with *Largest seeded drift*, 1/1000 to 1/50, 1/200 by
+default). Each panel's phase is then drawn from the composition's seed in steps
+of 1/1000, and its drift between minus and plus the bound in steps of a
+thousandth of it, exactly as `play_clock` draws them for a play state with the
+same seed (the panel's loop is `loop-1`, `loop-2`, and so on). The composition
+and its link keep the word `seeded`, not the drawn values
+([composition format version 5](../COMPOSITION_FORMAT.md#seeded-clocking)), so
+the same seed brings back the same clocks, and a shuffle, which draws a new seed,
+draws new phases and drifts. The cycle display and the export use the drawn
+values. A seeded drift is checked at both bounds, so its rates stay between 1/16
+and 8 whatever the seed.
 
 ## Sound
 

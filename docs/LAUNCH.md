@@ -423,12 +423,13 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display
 
-- **Asked in:** [#238](https://github.com/4444J99/tool-video-loop-compositor/issues/238)
-- **Ask:** Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free mode, with a display of where each loop is in its cycle, saved with the composition and its link.
+- **Asked in:** [#238](https://github.com/4444J99/tool-video-loop-compositor/issues/238), [#287](https://github.com/4444J99/tool-video-loop-compositor/issues/287)
+- **Ask:** Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free mode, with a display of where each loop is in its cycle, saved with the composition and its link; phases and drift may be seeded from the composition's seed, as play_clock seeds them.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md), [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_clocking.py::ParityTests`
+  - `src/simvltanea/browser/test_browser_clocking.py::SeededParityTests`
   - `src/simvltanea/browser/test_browser_clocking.py::LinkTests`
   - `src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests`
   - `src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests`

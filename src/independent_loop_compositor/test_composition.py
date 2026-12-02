@@ -46,7 +46,7 @@ class CompositionCheckTests(unittest.TestCase):
     def test_a_refused_file_prints_one_line_with_the_studios_reason_and_exits_1(self):
         good = self.write('good.simvltanea.json', '{"format": "simvltanea.composition/1", "seed": 3}')
         loud = self.write('loud.simvltanea.json', '{"format": "simvltanea.composition/1", "seed": 3, "volume": 101}')
-        newer = self.write('newer.simvltanea.json', '{"format": "simvltanea.composition/5", "seed": 3}')
+        newer = self.write('newer.simvltanea.json', '{"format": "simvltanea.composition/6", "seed": 3}')
         fast = self.write('fast.simvltanea.json', json.dumps({
             'format': 'simvltanea.composition/2', 'seed': 3, 'mix': 's1.2',
             'clocking': {'mode': 'sync', 'ratios': ['1', '9']}}))
@@ -59,7 +59,7 @@ class CompositionCheckTests(unittest.TestCase):
         prefix = reader.REFUSAL_PREFIX
         self.assertEqual(completed.stderr.splitlines(), [
             f'{loud}: {prefix}the volume must be a whole number from 0 to 100.',
-            f'{newer}: {prefix}it was made by a newer Studio (simvltanea.composition/5).',
+            f'{newer}: {prefix}it was made by a newer Studio (simvltanea.composition/6).',
             f'{fast}: {prefix}the clocking setting ratios is out of range.',
             f'{broken}: {prefix}it is not valid JSON.',
             f'{named}: {prefix}unknown field "name\\nfield".',
@@ -87,7 +87,7 @@ class CompositionCheckTests(unittest.TestCase):
         self.assertEqual(records[0], reader.parse_composition_file(Path(sparse).read_text(encoding='utf-8')))
         self.assertEqual(list(records[0]), list(reader.COMPOSITION_KEYS))
         self.assertEqual((records[0]['volume'], records[0]['roll'], records[0]['interaction']), (55, 2, 0))
-        self.assertEqual((records[0]['format'], records[0]['clocking']), ('simvltanea.composition/4', None))
+        self.assertEqual((records[0]['format'], records[0]['clocking']), ('simvltanea.composition/5', None))
         self.assertEqual(records[1]['name'], 'Night window')
         self.assertEqual(lines[1], reader.stringify(records[1]))
         self.assertEqual(completed.stderr, f'{refused}: {reader.REFUSAL_PREFIX}it is not a composition record.\n')

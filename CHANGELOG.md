@@ -67,6 +67,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Seeded, repeatable selection in every mode; ordered modes accept an empty library or untagged clips ([#182](https://github.com/4444J99/tool-video-loop-compositor/pull/182))
 - A play benchmark of start-up and clip switching on a large library, held to a budget ([#202](https://github.com/4444J99/tool-video-loop-compositor/pull/202), [#221](https://github.com/4444J99/tool-video-loop-compositor/pull/221))
 - Clocking: tempo relationships between loops (ratios, phase, drift, sync or free) and a cycle display ([#210](https://github.com/4444J99/tool-video-loop-compositor/pull/210))
+- Seeded phases and drift in the Studio's clocking, drawn from the composition's seed exactly as `play_clock` draws them (composition format 5) ([#296](https://github.com/4444J99/tool-video-loop-compositor/pull/296))
 - Play modes in the browser: a port of the play engine held to Python byte for byte, and `?mode=` choosing the public library's clips in the Studio (composition format 4) ([#294](https://github.com/4444J99/tool-video-loop-compositor/pull/294))
 
 ### Sound

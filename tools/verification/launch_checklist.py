@@ -468,12 +468,14 @@ GROUPS: tuple[Group, ...] = (
         Ask(
             key="studio-clocking",
             title="Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display",
-            sources=("#238",),
+            sources=("#238", "#287"),
             asked="Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free "
-                  "mode, with a display of where each loop is in its cycle, saved with the composition and its link.",
+                  "mode, with a display of where each loop is in its cycle, saved with the composition and its link; "
+                  "phases and drift may be seeded from the composition's seed, as play_clock seeds them.",
             status="proven",
             proofs=(
                 "src/simvltanea/browser/test_browser_clocking.py::ParityTests",
+                "src/simvltanea/browser/test_browser_clocking.py::SeededParityTests",
                 "src/simvltanea/browser/test_browser_clocking.py::LinkTests",
                 "src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests",
                 "src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests",

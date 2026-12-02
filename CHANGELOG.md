@@ -55,6 +55,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Touch and small screens: a wrapping thumb dock, 44 px targets, gestures and first-touch sound ([#235](https://github.com/4444J99/tool-video-loop-compositor/pull/235))
 - When things go wrong the Studio says so plainly and recovers: a clip that will not load or decode is skipped, and a polite trouble panel explains ([#248](https://github.com/4444J99/tool-video-loop-compositor/pull/248), [#258](https://github.com/4444J99/tool-video-loop-compositor/pull/258))
 - Clocking in the Studio: per-panel ratio, phase and drift, a cycle display, composition format 2 and a canon starting point ([#260](https://github.com/4444J99/tool-video-loop-compositor/pull/260))
+- Review fixes to the viewer-safety guard, the trouble panel and its audit, play modes on a one-clip library, and compositions of dropped videos (separate drops, framing, a folder chosen before) ([#315](https://github.com/4444J99/tool-video-loop-compositor/pull/315))
 
 ### Play modes
 

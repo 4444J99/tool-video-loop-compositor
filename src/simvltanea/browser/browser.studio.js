@@ -317,6 +317,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // Strips zoom (z1 of the power curve) and lateral jitter: tasteful subsets of the preset's allowed ranges.
   const ROLL_Z1 = ['5/4', '3/2', '2', '5/2', '3'];
   const ROLL_JITTER = ['0', '0', '1/100', '1/50', '1/40', '1/20'];
+  const drawStyle = random => ({z1: pick(ROLL_Z1, random), jitter: pick(ROLL_JITTER, random), reverse: random() < 0.5});
+  /* The strips framing of a field of your own clips, from its seed alone: the framing rollLibrary draws for that
+   * seed (after its family and count), whatever the pool. A composition of own clips saves only its seed, and
+   * reopens from a folder or from dropped videos whose number may differ, so the framing must not depend on it. */
+  function seedStyle(seed) {
+    const random = seededRandom(seed);
+    random(); random();
+    return drawStyle(random);
+  }
 
   /* Roll versions. A seed alone must keep producing the roll it produced when it was shared, so the
    * counts a roll may pick from are part of its identity. Version 1 (every link without ?rv) draws the
@@ -346,7 +355,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const family = pick(names, random);
     const panels = pick(counts(family), random);
     const loops = shuffled(Array.from({length: pool}, (_, index) => index), random).slice(0, panels);
-    const style = {z1: pick(ROLL_Z1, random), jitter: pick(ROLL_JITTER, random), reverse: random() < 0.5};
+    const style = drawStyle(random);
     return {seed: seed >>> 0, family, panels, loops, style};
   }
 
@@ -539,7 +548,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (!names.length) return null;
     const family = pick(names, random);
     const panels = pick(counts(family), random);
-    const style = {z1: pick(ROLL_Z1, random), jitter: pick(ROLL_JITTER, random), reverse: random() < 0.5};
+    const style = drawStyle(random);
     const loops = shuffled(chooseClips(clips, panels, family, random, [], exclude), random);
     return {seed: seed >>> 0, family, panels, loops, style};
   }
@@ -564,7 +573,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* One accident from the library under a play mode: the family, the panel count and the strips framing drawn as
    * rollLibrary draws them, from the counts a play mode plays, then the clips the mode chooses (modeLoops) in
    * place of the tag-guided ones. A mode this library cannot play keeps the roll's clips and says why in
-   * `modeRefusal`; nothing else is substituted. */
+   * `modeRefusal`; nothing else is substituted. A library with no field a mode plays (one clip that can play)
+   * keeps the ordinary roll over every family, with the refusal, so something still plays. */
   function playableFamilies(families) {
     const playable = {};
     for (const [name, [low, high]] of Object.entries(PLAY_FAMILY_COUNTS)) {
@@ -574,7 +584,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   function rollLibraryMode(mode, seed, families, clips, layoutsFor, exclude = [], version = 1, seconds = DEFAULT_SECONDS) {
     const rolled = rollLibrary(seed, playableFamilies(families), clips, exclude, version);
-    if (!rolled) return null;
+    if (!rolled) {
+      const plain = rollLibrary(seed, families, clips, exclude, version);
+      return plain && {...plain, mode, modeRefusal: `it plays a field of ${PLAY_FAMILY_COUNTS.strips[0]} or more panels, ` +
+        `and ${clips.length - new Set(exclude).size} clip${clips.length - new Set(exclude).size === 1 ? '' : 's'} can play here`};
+    }
     try {
       return {...rolled, mode, loops: modeLoops(mode, rolled.seed, rolled.family, rolled.panels, clips, layoutsFor, exclude, seconds)};
     } catch (error) {
@@ -2329,12 +2343,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return {...requested, loops, retained};
   }
 
-  function residentAdmission(items, r) {
+  /* `exact`: every clip in the panel the selection names, even one on screen in another panel (a composition opened
+   * in full after it played in part); a clip that fails to arrive in its new panel is repaired as any other is. */
+  function residentAdmission(items, r, exact = false) {
+    if (exact) return items.slice();
     const current = items.map((_, index) => r.nodes.get(`loop-${index + 1}`)?.item);
     const residentHashes = new Set([...r.nodes.values()].map(node => node.item?.sha256));
     const wanted = new Set(items.map(item => item.sha256));
-    const aligned = current.map(item => item && wanted.has(item.sha256) ? item : null);
-    const used = new Set(aligned.filter(Boolean).map(item => item.sha256));
+    // One panel per clip: a clip found in two panels (an exact placement whose handoff failed) keeps the first.
+    const used = new Set();
+    const aligned = current.map(item => {
+      if (!item || !wanted.has(item.sha256) || used.has(item.sha256)) return null;
+      used.add(item.sha256); return item;
+    });
     const fresh = items.filter(item => !residentHashes.has(item.sha256));
     // Keep existing ownership even for a permutation or a shrinking shuffle.
     // Moving an occupied source can otherwise leave duplicate residents when
@@ -2357,7 +2378,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // How long the first composition waits for every panel clip before starting with those that arrived.
   const EARLY_START_MS = 2500;
   const EARLY = Symbol('early');
-  async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false} = {}) {
+  async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false, exact = false} = {}) {
     // A playback-only relaunch (resume, an evolve replacement) that lands while an
     // earlier launch still owns the retry budget inherits it; edits clear it.
     if (repair) loopRepair = repair; else repair = loopRepair;
@@ -2422,7 +2443,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         // its export waiters pending, just as for a library fetch below.
         await builtinRecording;
         if (!ownsIntent()) return false;
-        if (itemsReady(items)) return launch({atLoopBoundary, shareMix, repair});
+        if (itemsReady(items)) return launch({atLoopBoundary, shareMix, repair, exact});
       } else if (usingLibrary() && items.length) {
         const pending = loadClips(items);
         startLoading(items);
@@ -2441,7 +2462,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         // A local import can change pools while this library fetch is pending.
         // Its completed batch owns the next launch, never the partial pool.
         if (pool() !== sourcePool) { finish(); return false; }
-        if (ok) return launch({atLoopBoundary, shareMix, repair});
+        if (ok) return launch({atLoopBoundary, shareMix, repair, exact});
         repairSelection();
       }
       finish();
@@ -2449,14 +2470,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     attempted = true;
     try {
-      let admission = residentAdmission(items, r), plan;
+      let admission = residentAdmission(items, r, exact), plan;
       while (ownsIntent()) {
         if (!admission) return false;
         plan = await compile(requested, admission, sound.unlocked);
         if (!ownsIntent()) return false;
         // An older handoff can finish while the compiler is working. Recheck
         // ownership before submitting this intent to the serialized runtime.
-        const latest = residentAdmission(items, r);
+        const latest = residentAdmission(items, r, exact);
         if (latest && latest.every((item, index) => item === admission[index])) break;
         admission = latest;
       }
@@ -2481,6 +2502,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (cohort.some(({node, deck, item}) => !node || !deck || !item)) return false;
       settledCohort = {plan, revision, cohort};
       const actualItems = cohort.map(({item}) => item);
+      /* An exact placement moves clips between panels; when a handoff fails or is deferred, the panel keeps its
+       * outgoing clip while that clip also arrives in its new panel. Never publish a clip twice: settle the same
+       * selection again as residents allow, which keeps one panel per clip and fills the others. */
+      if (exact && new Set(actualItems.map(item => item.sha256)).size !== actualItems.length) {
+        return launch({atLoopBoundary, shareMix, repair});
+      }
       const changed = actualItems.some((item, index) => item !== admission[index]);
       const acceptedSelection = residentSelection(requested, actualItems, sourcePool);
       const acceptedPlan = changed ? await compile(acceptedSelection, actualItems, sound.unlocked) : plan;
@@ -2632,7 +2659,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const rollFor = (seed, version = rollVersion) => (modeApplies() ?
     rollLibraryMode(playMode, seed, familyCounts(), library.clips, modeLayouts, [...library.broken], version, frames / FPS) :
     usingLibrary() ? rollLibrary(seed, familyCounts(), library.clips, [...library.broken], version) :
-      rollComposition(seed, familyCounts(), pool().length, version));
+      ownFraming(rollComposition(seed, familyCounts(), pool().length, version)));
+  // Your own dropped videos are framed by their seed alone (seedStyle), so a saved composition of them reopens alike.
+  const ownFraming = rolled => (rolled && own.length ? {...rolled, style: seedStyle(rolled.seed)} : rolled);
   /* Says once, in a toast, why ?mode does not choose the clips: an unknown name, a field the mode cannot play
    * (the roll then chose them) or loops that are not the public library's. */
   function noteMode(rolled) {
@@ -3060,19 +3089,21 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const added = own.length - before;
       if (refusals.length) toast(refusals[0] + (refusals.length > 1 ? ` (+${refusals.length - 1} more not added)` : ''));
       else if (added) toast(`${plural(added, 'loop')} added. Nothing was uploaded.`);
-      if (added && pendingOwn) {
-        // A composition waiting for its own clips finds them among the videos added, by fingerprint (#288).
-        openDropped(pendingOwn, added);
+      const opening = pendingOwn || (droppedOpening && droppedOpening.edits === userEdits ? droppedOpening.record : null);
+      if (added && opening) {
+        // A composition waiting for its own clips finds them among the videos added, by fingerprint (#288); while
+        // some are still missing, later drops keep looking for them among every video added since.
+        openDropped(opening, added);
       } else if (added) {
         // Dropped videos replace whatever was playing.
-        pendingOwn = null; renderOwnWait();
+        pendingOwn = null; droppedOpening = null; renderOwnWait();
         // Retain the entire local pool; the live device limit bounds its residents.
         const family = selection && layout.families[selection.family] &&
           layout.families[selection.family].counts.includes(Math.min(own.length, live.maxForeground)) ? selection.family : 'strips';
         const count = nearestCount(layout.families[family].counts.filter(value => value <= own.length), own.length);
         if (count !== null) {
-          selection = {seed: freshSeed(), family, loops: own.map((_, index) => index).slice(-count),
-            style: selection ? selection.style : {z1: '2', jitter: '0', reverse: false}};
+          const seed = freshSeed();
+          selection = {seed, family, loops: own.map((_, index) => index).slice(-count), style: seedStyle(seed)};
           pendingRollVersion = ROLL_VERSION;
           writeUrl(null);
           launch();
@@ -3086,14 +3117,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   /* A composition of own clips opened by dropping or picking its videos (#288): each panel's clip is found among
    * the videos added by the SHA-256 of its bytes (computed when each was admitted), whatever its name and in any
-   * order. A missing clip's panel is left out, as when a folder lacks it; no other video takes its place. */
+   * order. A missing clip's panel is left out, as when a folder lacks it; no other video takes its place. While
+   * some of its clips are missing, the composition is kept (droppedOpening): videos dropped next, before any other
+   * change to the field, are looked through again with every one added before them. */
+  let droppedOpening = null;
   function openDropped(record, added) {
-    pendingOwn = null; renderOwnWait();
+    const read = (droppedOpening && droppedOpening.record === record ? droppedOpening.read : 0) + added;
+    pendingOwn = null; droppedOpening = null; renderOwnWait();
     const at = new Map(own.map((item, index) => [item.sha256, index]));
     const opening = {record, found: record.own_clips.map(sha256 => (at.has(sha256) ? at.get(sha256) : null)), hashed: new Map()};
     const opened = ownSelection(opening);
     const total = opening.found.length, missing = opening.found.filter(index => index === null).length;
-    ownOpened = {clips: total, found: opened ? opened.selection.loops.length : 0, missing, read: added};
+    ownOpened = {clips: total, found: opened ? opened.selection.loops.length : 0, missing, read};
     const title = record.name ? `“${record.name}”` : 'The composition';
     if (opened) {
       selection = opened.selection;
@@ -3106,13 +3141,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       // None of its clips is here: the videos added play as dropped videos always do.
       const family = layout.families.strips ? 'strips' : Object.keys(layout.families)[0];
       const count = nearestCount(layout.families[family].counts.filter(value => value <= own.length), own.length);
-      selection = count === null ? selection : {seed: freshSeed(), family, loops: own.map((_, index) => index).slice(-count),
-        style: selection ? selection.style : {z1: '2', jitter: '0', reverse: false}};
+      const seed = freshSeed();
+      selection = count === null ? selection : {seed, family, loops: own.map((_, index) => index).slice(-count), style: seedStyle(seed)};
       pendingRollVersion = ROLL_VERSION;
     }
+    if (opened && missing) droppedOpening = {record, read, edits: userEdits};
     writeUrl(null);
     renderControls();
-    launch();
+    // Its clips go to the panels it names, even those already playing elsewhere from an earlier drop.
+    launch({exact: Boolean(opened)});
     toast(!opened ? `${missing} of ${total} clips are missing from the videos you added, so ${title} cannot play here. ` +
       'Your videos play instead; no clip was put in their place.' :
       missing ? `${missing} of ${total} clips are missing from the videos you added: ` +
@@ -3813,8 +3850,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const kept = found.map((index, slot) => ({index, slot})).filter(({index}) => index !== null);
     if (!kept.length) return null;
     const loops = kept.map(({index}) => index), family = FAMILY_CODES[record.mix[0]];
-    const rolled = rollFor(record.seed, record.roll) || {seed: record.seed >>> 0, style: {z1: '2', jitter: '0', reverse: false}};
-    const chosen = boundedSelection({seed: rolled.seed, style: rolled.style, family, panels: loops.length, loops});
+    // The framing comes from the seed alone, as it did when the field was saved (seedStyle).
+    const chosen = boundedSelection({seed: record.seed >>> 0, style: seedStyle(record.seed), family, panels: loops.length, loops});
     if (!chosen) return null;
     // Muted panels follow their clips when panels are left out.
     const muted = new Set(record.muted_panels.map(panel => panel - 1));
@@ -3832,7 +3869,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       next: null, prefetch: [], local: {name: manifest.name, kind: choice.kind, manifest, files: sources, thumbs,
         checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
     // Any choice of a folder settles a composition that was waiting for one.
-    pendingOwn = null; renderOwnWait();
+    pendingOwn = null; droppedOpening = null; renderOwnWait();
     const opened = opening ? ownSelection(opening) : null;
     /* Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
      * An opened composition of them keeps the loop direction it was saved with. */
@@ -4884,8 +4921,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     setFamily(next);
     toast(`Layout: ${familyLabel(next, layout.own && layout.own.name)}.`);
   }
-  // A key that stands for a button presses that button, so both paths share one behaviour.
-  const press = button => () => { if (!button.hidden && !button.disabled) button.click(); };
+  // A key that stands for a button presses that button, so both paths share one behaviour; never a set-aside one.
+  const press = button => () => { if (!button.hidden && !button.disabled && !button.closest('[inert]')) button.click(); };
   window.addEventListener('pointerdown', () => {
     if (studio.dataset.keyboard) { delete studio.dataset.keyboard; renderPanelMarks(); }
   }, true);
@@ -4949,6 +4986,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
 
   document.addEventListener('keydown', event => {
+    // The trouble panel sets every control aside (inert); no key may reach them past it.
+    if (!ui.trouble.hidden) return;
     if (ui.filterDialog.open || ui.compositionDialog.open || ui.libraryDialog.open || ui.clockingDialog.open ||
       (exportUi.dialog && exportUi.dialog.open)) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
@@ -5098,7 +5137,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (own.length && !selectedItems().every(item => FINGERPRINT_PATTERN.test(item.sha256 || ''))) {
       return 'The composition is still starting. Try again in a moment.';
     }
-    if (library.local && !(itemsReady(selectedItems()) &&
+    // Videos dropped after a folder was chosen play instead of it: they are named by their own fingerprints.
+    if (library.local && !own.length && !(itemsReady(selectedItems()) &&
         selectedItems().every(item => library.local.checked.has(item.clip.id)))) return 'The composition is still starting. Try again in a moment.';
     return null;
   }
@@ -5109,10 +5149,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const count = selection.loops.length;
     /* Clips from your library are named only by the SHA-256 of their bytes, panel by panel; ?mix then
      * carries the family and the panel count. Never a name, path, size or date. */
-    const local = library.local;
+    // Videos dropped or picked one by one (#288) are named the same way, by the SHA-256 computed when each was added;
+    // they play instead of a folder chosen before them, so they are what is named.
+    const dropped = own.length > 0, local = dropped ? null : library.local;
     // A clip's own fingerprint, not that of a boomerang variant built from it on the device.
-    // Videos dropped or picked one by one (#288) are named the same way, by the SHA-256 computed when each was added.
-    const dropped = !local && own.length > 0;
     const fingerprints = local ? selectedItems().map(item => local.checked.get(item.clip.id)?.sha256 ?? null) :
       dropped ? selectedItems().map(item => item.sha256) : null;
     const ownClips = fingerprints ? {mix: ownMix(formatMix(selection.family, [0])[0], count), builtin: false,

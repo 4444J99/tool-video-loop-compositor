@@ -69,6 +69,13 @@ has applied to the picture when it measures.
 Still pictures, slow fades and occasional cuts are never touched. If the page
 cannot read its own picture, measuring stops and every cut is softened instead.
 
+Reading a playing video into the measuring picture is the costly step, so each
+sample reads at most two videos (`videoBudget`), the ones read longest ago. The
+others are drawn from the small picture read for them last, so every video is
+still measured several times a second, and a paused video is not read again
+while its time has not moved. This keeps playback smooth in Safari, where
+reading every video on every sample starved it.
+
 ## Calm mode
 
 Calm mode is on when the system asks for reduced motion

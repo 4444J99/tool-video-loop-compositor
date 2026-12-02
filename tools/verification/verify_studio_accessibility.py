@@ -12,7 +12,7 @@ DevTools protocol) and the page's computed styles, and fails on:
   title, single ``h1`` or ``main``;
 * **focus order**: Tab must visit exactly the tab stops the page offers, once each, in document order, with
   no positive ``tabindex``; the regions they sit in must come in reading order (top to bottom, then left to
-  right) and a toolbar's controls left to right; Shift+Tab must visit the same stops in reverse;
+  right) and a toolbar's controls left to right (a wrapping toolbar row by row); Shift+Tab must visit the same stops in reverse;
 * **focus visible**: every stop shows a ``:focus-visible`` ring at least 2 px wide (or a box shadow) that
   keeps 3:1 against what is around it, on screen and not faded out;
 * **contrast**: every rendered text run keeps 4.5:1 (3:1 when large) and every icon-only control 3:1. Where
@@ -298,7 +298,10 @@ class Audit:
                 self.fail(state, f'focus reaches {second} after {first}, but {second} comes first on screen')
         for one, two in zip(expected, expected[1:]):
             p, q = geometry.get(one), geometry.get(two)
-            if p and q and p['toolbar'] and p['region'] == q['region'] and q['box']['left'] < p['box']['left']:
+            # A toolbar that wraps (the bottom dock on a phone) reads left to right, then on to the next row.
+            next_row = q and p and q['box']['top'] >= p['box']['bottom']
+            if p and q and p['toolbar'] and p['region'] == q['region'] and q['box']['left'] < p['box']['left'] \
+                    and not next_row:
                 self.fail(state, f"in {p['region']} focus moves from {one} left to {two}")
 
     # ---- states ------------------------------------------------------------------------------------------

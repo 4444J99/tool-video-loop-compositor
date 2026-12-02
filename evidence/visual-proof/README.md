@@ -26,3 +26,19 @@ Independence checks in this package:
 Playback / orientation continuity of native video elements is covered by
 Portvs PR #9 receipts, not re-executed as a live Chromium session here.
 Model-level orientation continuity passed in `test_composition_model.py`.
+
+## Launch captures
+
+The README's three pictures of the Studio are generated, not hand-made:
+`python3 -m tools.publishing.launch_captures` builds a library of FFmpeg-generated
+clips, serves the staged Studio locally, opens each composition by its address in
+headless Chromium, pauses it once the layout has settled, shows every panel at the
+same point of its own clip, and writes the screenshot here. The same Studio, clips
+and browser give the same bytes; `tools/publishing/test_launch_captures.py` makes
+them twice and compares.
+
+| File | Observed |
+| --- | --- |
+| `frames/launch-first-visit.png` | 1280x720. Four strips, first-visit card and flashing notice, control bar. |
+| `frames/launch-twelve-strips.png` | 1280x720. Twelve strips, twelve distinct clips, controls faded. |
+| `frames/launch-authored-portrait.png` | 720x1280. Authored five-panel portrait layout: one wide cell over a 2x2 bank. |

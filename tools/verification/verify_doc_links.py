@@ -1,0 +1,197 @@
+"""Check relative links and anchors in tracked Markdown, and that the docs index links every guide.
+
+Every relative link in tracked Markdown outside ``archive/`` must resolve to a tracked file or a
+directory that holds one, and every ``#anchor`` into Markdown must name a heading (GitHub's slug
+rules) or an explicit ``<a id>``/``<a name>``. Every Markdown file under ``docs/authoring/`` and
+``docs/architecture/`` must be linked from ``docs/README.md``. External URLs are never fetched.
+
+Run ``python3 -m tools.verification.verify_doc_links``; each failure prints as ``path:line: target``
+followed by the reason, and the exit status is non-zero when any failure is found.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+
+EXCLUDED_PREFIXES = ("archive/",)
+INDEX = "docs/README.md"
+GUIDE_DIRECTORIES = ("docs/authoring/", "docs/architecture/")
+
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+# A line that cannot be the text of a setext heading: blank, a list item, a quote, a table row,
+# an ATX heading or an underline of its own.
+PARAGRAPH_BREAKER = re.compile(r"^\s*$|^ {0,3}([-+*]|\d+[.)])(\s|$)|^ {0,3}[>|#]|^ {0,3}(=+|-+)[ \t]*$")
+INLINE_CODE = re.compile(r"(`+)(.+?)\1")
+INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|[^\s)]+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
+HTML_TARGET = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+HTML_ANCHOR = re.compile(r"<a\b[^>]*?\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+MARKDOWN_LINK_TEXT = re.compile(r"!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\([^)]*\)")
+HTML_TAG = re.compile(r"<[^>]+>")
+EMPHASIS_UNDERSCORE = re.compile(r"(?<![0-9A-Za-z])_+|_+(?![0-9A-Za-z])")
+SLUG_DROP = re.compile(r"[^\w\- ]")
+
+
+def tracked_files(root: Path) -> list[str]:
+    """Return the repository's tracked paths, relative and POSIX-style, in sorted order."""
+    output = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True,
+                            stdout=subprocess.PIPE).stdout.decode("utf-8")
+    return sorted(path for path in output.split("\0") if path)
+
+
+def checked_markdown(files: list[str]) -> list[str]:
+    return sorted(path for path in files
+                  if path.lower().endswith(".md") and not path.startswith(EXCLUDED_PREFIXES))
+
+
+def slug(text: str) -> str:
+    """Return GitHub's heading id for rendered heading text (without the duplicate suffix)."""
+    return SLUG_DROP.sub("", text.strip().lower()).replace(" ", "-")
+
+
+def heading_text(raw: str) -> str:
+    """Reduce a heading's Markdown source to the text GitHub renders for it."""
+    text = MARKDOWN_LINK_TEXT.sub(lambda match: match.group(1), raw)
+    text = HTML_TAG.sub("", text)
+    parts = re.split(r"(`+)(.+?)\1", text)
+    rendered = []
+    # re.split with two groups yields: plain, fence, code, plain, fence, code, ...
+    for index in range(0, len(parts), 3):
+        plain = parts[index].replace("*", "")
+        rendered.append(EMPHASIS_UNDERSCORE.sub("", plain))
+        if index + 2 < len(parts):
+            rendered.append(parts[index + 2])
+    return "".join(rendered)
+
+
+def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
+    """Return ``(line, target)`` for every link outside code, and the anchors the document defines."""
+    found: list[tuple[int, int, str]] = []
+    anchors: set[str] = set()
+    seen: dict[str, int] = {}
+
+    def add_heading(raw: str) -> None:
+        base = slug(heading_text(raw))
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        anchors.add(base if count == 0 else f"{base}-{count}")
+
+    fence: str | None = None
+    previous: str | None = None
+    for number, line in enumerate(text.splitlines(), start=1):
+        opener = FENCE.match(line)
+        if fence is not None:
+            if opener and opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence) \
+                    and not line.strip()[len(opener.group(1)):].strip():
+                fence = None
+            previous = None
+            continue
+        if opener:
+            fence = opener.group(1)
+            previous = None
+            continue
+        heading = ATX_HEADING.match(line)
+        if heading:
+            add_heading(heading.group(2) or "")
+        elif previous is not None and SETEXT_UNDERLINE.match(line) and not PARAGRAPH_BREAKER.match(previous):
+            add_heading(previous.strip())
+        visible = INLINE_CODE.sub(lambda match: " " * len(match.group(0)), line)
+        anchors.update(HTML_ANCHOR.findall(visible))
+        for pattern in (INLINE_LINK, REFERENCE_DEFINITION, HTML_TARGET):
+            for match in pattern.finditer(visible):
+                target = match.group(1)
+                if target.startswith("<") and target.endswith(">"):
+                    target = target[1:-1]
+                found.append((number, match.start(), target))
+        previous = line
+    found.sort()
+    return [(number, target) for number, _, target in found], anchors
+
+
+def resolve(source: str, path_part: str) -> str:
+    """Resolve a link path against its source file, relative to the repository root."""
+    decoded = unquote(path_part)
+    if decoded.startswith("/"):
+        joined = PurePosixPath(decoded.lstrip("/"))
+    else:
+        joined = PurePosixPath(source).parent / decoded
+    parts: list[str] = []
+    for part in joined.parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return "../" + decoded
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
+
+
+def check(root: Path, files: list[str]) -> list[str]:
+    """Return every failure as ``path:line: target (reason)``, in a stable order."""
+    file_set = set(files)
+    directories = {str(parent) for path in files for parent in PurePosixPath(path).parents if str(parent) != "."}
+    documents = checked_markdown(files)
+    anchor_cache: dict[str, set[str]] = {}
+    link_cache: dict[str, list[tuple[int, str]]] = {}
+
+    def parsed(path: str) -> tuple[list[tuple[int, str]], set[str]]:
+        if path not in link_cache:
+            link_cache[path], anchor_cache[path] = scan((root / path).read_text(encoding="utf-8"))
+        return link_cache[path], anchor_cache[path]
+
+    failures: list[str] = []
+    for document in documents:
+        links, _ = parsed(document)
+        for line, target in links:
+            if not target or SCHEME.match(target) or target.startswith("//"):
+                continue
+            path_part, _, fragment = target.partition("#")
+            path_part = path_part.split("?", 1)[0]
+            resolved = resolve(document, path_part) if path_part else document
+            if resolved.startswith("../"):
+                failures.append(f"{document}:{line}: {target} (points outside the repository)")
+                continue
+            if resolved not in file_set and resolved not in directories and resolved != "":
+                failures.append(f"{document}:{line}: {target} (no such file)")
+                continue
+            if fragment and resolved in file_set and resolved.lower().endswith(".md"):
+                if resolved.startswith(EXCLUDED_PREFIXES):
+                    anchors = scan((root / resolved).read_text(encoding="utf-8"))[1]
+                else:
+                    anchors = parsed(resolved)[1]
+                if unquote(fragment) not in anchors:
+                    failures.append(f"{document}:{line}: {target} (no such anchor)")
+
+    if INDEX in file_set:
+        index_links, _ = parsed(INDEX)
+        linked = {resolve(INDEX, target.partition("#")[0]) for _, target in index_links
+                  if target.partition("#")[0] and not SCHEME.match(target) and not target.startswith("//")}
+        for guide in documents:
+            if guide.startswith(GUIDE_DIRECTORIES) and guide not in linked:
+                failures.append(f"{INDEX}:1: {PurePosixPath(guide).relative_to('docs')} (guide not linked from the index)")
+    elif any(path.startswith(GUIDE_DIRECTORIES) for path in documents):
+        failures.append(f"{INDEX}:1: {INDEX} (documentation index is missing)")
+    return failures
+
+
+def main() -> int:
+    from tools.paths import REPO_ROOT
+    failures = check(REPO_ROOT, tracked_files(REPO_ROOT))
+    for failure in failures:
+        print(failure)
+    if failures:
+        print(f"{len(failures)} broken documentation link(s)")
+        return 1
+    print("documentation links ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

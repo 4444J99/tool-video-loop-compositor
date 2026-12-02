@@ -86,7 +86,8 @@ process.stdout.write(JSON.stringify({files: strip.files.map(row), skipped: strip
                                         ['clip.mkv', 9, 0, 'video/x-matroska'], ['Älg.mov', 7, 1, '']])
         self.assertEqual(out['reversed'], out['files'])
         self.assertEqual(out['kept'][0], 'Clips/a.MOV')
-        self.assertEqual(out['skipped'], {'hidden': 4, 'other': 2, 'empty': 1, 'large': 1, 'repeated': 1, 'extra': 0})
+        self.assertEqual(out['skipped'], {'hidden': 4, 'other': 2, 'empty': 1, 'large': 1, 'repeated': 1, 'extra': 0,
+                                          'deep': 0, 'unread': 0})
         self.assertEqual(out['text'], '2 files are not videos; 4 hidden files were skipped; 1 file is empty; '
                                       '1 file is over 1024 MiB; 1 file was listed twice.')
         self.assertEqual(out['none'], '')
@@ -99,6 +100,70 @@ process.stdout.write(JSON.stringify({count: files.length, last: files[files.leng
   text: S.localSkippedText(skipped)}));''')
         self.assertEqual((out['count'], out['last'], out['skipped']['extra']), (5000, 'c/04999.mp4', 3))
         self.assertEqual(out['text'], '3 files are beyond the first 5000.')
+
+    # Fake folders for the walks: a directory handle (showDirectoryPicker) and a dropped entry
+    # (webkitGetAsEntry), both built from {name: size | {children}}.
+    FAKE_FOLDERS = r'''
+const handle = (name, node) => ({kind: 'directory', name, async *entries() {
+  for (const [key, value] of Object.entries(node)) yield [key, typeof value === 'number'
+    ? {kind: 'file', name: key, async getFile() { return {size: value, lastModified: 1, type: ''}; }}
+    : handle(key, value)];
+}});
+const entry = (name, node) => typeof node === 'number'
+  ? {name, isFile: true, isDirectory: false, file(ok) { ok({size: node, lastModified: 1, type: ''}); }}
+  : {name, isFile: false, isDirectory: true, createReader() {
+      let done = false;
+      return {readEntries(ok) { ok(done ? [] : Object.entries(node).map(([key, value]) => entry(key, value))); done = true; }};
+    }};
+const nest = (levels, leaf) => { let node = leaf; for (let i = levels; i > 0; i--) node = {[`d${i}`]: node}; return node; };
+'''
+
+    def test_folder_walks_count_what_their_caps_leave_out(self):
+        out = run_node(self.FAKE_FOLDERS + r'''
+// Files at depth 16 are read; files in folders deeper than that are counted, never silently dropped.
+const tree = {'top.mp4': 3, ...nest(16, {'kept.mp4': 4, 'deeper': {'lost.mp4': 5, 'lost.mov': 6, '.hidden.mp4': 1}})};
+const report = async walk => {
+  const cut = S.localWalk(), entries = await walk(cut);
+  const {files, skipped} = S.localCandidates(entries, {cut, strip: walk.strip});
+  return {paths: files.map(row => row.path), skipped, text: S.localSkippedText(skipped)};
+};
+const byHandle = cut => S.walkDirectory(handle('Clips', tree), '', [], 0, cut);
+const byDrop = cut => S.walkEntry(entry('Clips', tree), '', [], 0, cut);
+byDrop.strip = true;
+// A listing cap of 3: the fourth and later files are counted as unread.
+const many = Object.fromEntries(Array.from({length: 6}, (_, i) => [`c${i}.mp4`, 1]));
+const small = S.localWalk({entries: 3});
+const listed = await S.walkDirectory(handle('Many', many), '', [], 0, small);
+const tiny = S.localWalk({names: 4});
+const partial = await S.walkEntry(entry('Many', many), '', [], 0, tiny);
+const partialSkipped = S.localCandidates(partial, {cut: tiny, strip: true}).skipped;
+process.stdout.write(JSON.stringify({handle: await report(byHandle), drop: await report(byDrop),
+  listed: listed.map(row => row.path), small: {deep: small.deep, unread: small.unread, unfinished: small.unfinished},
+  partial: partial.length, partialSkipped, partialText: S.localSkippedText(partialSkipped),
+  partialCount: S.localSkippedCount(partialSkipped), caps: [S.LOCAL_WALK_DEPTH, S.LOCAL_WALK_ENTRIES]}));''')
+        self.assertEqual(out['caps'], [16, 20000])
+        deep_path = '/'.join(f'd{i}' for i in range(1, 17)) + '/kept.mp4'
+        for walk in ('handle', 'drop'):
+            self.assertEqual(out[walk]['paths'], [deep_path, 'top.mp4'], walk)
+            self.assertEqual((out[walk]['skipped']['deep'], out[walk]['skipped']['unread']), (2, 0), walk)
+            self.assertEqual(out[walk]['text'], '2 files are in folders nested more than 16 deep.', walk)
+        self.assertEqual(out['listed'], ['c0.mp4', 'c1.mp4', 'c2.mp4'])
+        self.assertEqual(out['small'], {'deep': 0, 'unread': 3, 'unfinished': False})
+        # A walk that meets more names than it may read stops, and says it read the folder only in part.
+        self.assertEqual(out['partial'], 3)
+        self.assertTrue(out['partialSkipped']['unfinished'])
+        self.assertEqual(out['partialCount'], 0)
+        self.assertEqual(out['partialText'], 'the folder holds more than 200000 entries and was read only in part.')
+
+    def test_a_folder_walk_lists_at_most_twenty_thousand_files_and_counts_the_rest(self):
+        out = run_node(self.FAKE_FOLDERS + r'''
+const many = Object.fromEntries(Array.from({length: 20004}, (_, i) => [`c${String(i).padStart(5, '0')}.txt`, 1]));
+const cut = S.localWalk(), entries = await S.walkDirectory(handle('Many', many), '', [], 0, cut);
+const {skipped} = S.localCandidates(entries, {cut});
+process.stdout.write(JSON.stringify({listed: entries.length, skipped, text: S.localSkippedText(skipped)}));''')
+        self.assertEqual(out['listed'], 20000)
+        self.assertEqual((out['skipped']['other'], out['skipped']['unread']), (20000, 4))
+        self.assertEqual(out['text'], '20000 files are not videos; 4 files are beyond the first 20000 in the folder.')
 
     def test_clip_ids_are_the_digest_of_path_size_and_modification_time(self):
         rows = [{'path': 'a.mov', 'size': 5, 'lastModified': 2}, {'path': 'a.mov', 'size': 6, 'lastModified': 2},
@@ -250,7 +315,8 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         self.assertEqual((local['name'], local['kind'], local['clips'], local['paths']), ('Clips', 'folder', 6, self.expected))
         self.assertEqual(local['refused'], [{'path': 'broken.mp4', 'reason': 'this browser cannot play it'},
                                             {'path': 'master.mov', 'reason': 'this browser cannot play it'}])
-        self.assertEqual(local['skipped'], {'hidden': 2, 'other': 1, 'empty': 0, 'large': 0, 'repeated': 0, 'extra': 0})
+        self.assertEqual(local['skipped'], {'hidden': 2, 'other': 1, 'empty': 0, 'large': 0, 'repeated': 0, 'extra': 0,
+                                            'deep': 0, 'unread': 0})
         self.assertEqual((local['thumbnails'], local['memory'], local['reused'], local['read']), (6, 'list', 0, 8))
         seconds = {name: value for name, value, _ in harness.LOOPS}
         for path, duration in zip(local['paths'], local['durations']):
@@ -312,7 +378,10 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         filters = self.snapshot(page)['filters']
         page.keyboard.press('e')
         self.assertEqual(self.snapshot(page)['filters'], not filters)
-        self.assertTrue(page.is_hidden('#loop-mode'))
+        # Loop direction is offered (this browser has WebCodecs), and your own clips start forward;
+        # test_browser_boomerang builds their boomerang loops.
+        self.assertTrue(page.is_visible('#loop-mode'))
+        self.assertEqual(self.snapshot(page)['loopMode'], 'forward')
         final = self.playing(page)
         self.assertTrue(set(final['sha']) <= expected_sha)
         self.assertEqual(self.snapshot(page)['source'], 'local')
@@ -400,7 +469,7 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         record = json.loads(text)
         letter = {'strips': 's', 'authored': 'a'}[family]
         self.assertEqual((record['format'], record['name'], record['seed'], record['mix'], record['builtin']),
-                         ('simvltanea.composition/2', 'Evening study', snap['seed'],
+                         ('simvltanea.composition/3', 'Evening study', snap['seed'],
                           letter + '.'.join(str(i) for i in range(len(shown))), False))
         self.assertEqual(record['own_clips'], shown)
         self.assertEqual(json.loads(stored), [record])
@@ -581,6 +650,23 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         page.wait_for_function("() => /No videos found/.test(SimvltaneaStudio.snapshot().toast)")
         self.assertEqual(self.snapshot(page)['toast'], 'No videos found in “Chosen files”. 1 file is not a video.')
         self.assertEqual(self.snapshot(page)['local']['clips'], 2)
+
+    def test_two_clips_with_the_same_bytes_read_at_once_never_both_play(self):
+        twins = FOLDER / 'Twins'
+        twins.mkdir(exist_ok=True)
+        first, second = twins / 'first.mp4', twins / 'second.mp4'
+        shutil.copyfile(self.videos[0], first)
+        shutil.copyfile(self.videos[0], second)
+        page = self.open('?seconds=30', init_script=NO_HANDLES)
+        # Two panels, both read at the same time (the fetch queue runs two at once): the second to
+        # finish must find the first as its twin, not pass the duplicate check alongside it.
+        page.set_input_files('#lib-files-input', [str(first), str(second)])
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=90000)
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().library.broken === 1', timeout=45000)
+        snap = self.playing(page)
+        self.assertEqual(len(snap['sha']), len(set(snap['sha'])))
+        self.assertEqual((self.snapshot(page)['local']['clips'], self.snapshot(page)['library']['broken']), (2, 1))
 
     def test_a_refused_folder_leaves_nothing_in_the_browser(self):
         page = self.open('?seconds=30', init_script=NO_HANDLES)

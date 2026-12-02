@@ -33,7 +33,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
 
   const state = {
     active: false, chosen: 0, mode: presetSelect && MODES.includes(presetSelect.value) ? presetSelect.value : null,
-    learn: LEARN_OFF, fullscreen: false, midi: 'off', inputs: [],
+    learn: LEARN_OFF, fullscreen: false, ownFullscreen: false, midi: 'off', inputs: [],
   };
   const announce = (text) => { live.textContent = text; };
   const showLearn = (text) => {
@@ -149,10 +149,17 @@ export function initPerform({ store, player, start = null, presetSelect = null }
   }
 
   // ---- entering and leaving ----
+  // `fullscreen`: performance mode is shown full screen, so leaving full screen (the browser's own
+  // Escape) leaves it too. `ownFullscreen`: performance mode asked for it, so leaving performance mode
+  // gives it back; a page already full screen before stays full screen.
   function goFullscreen() {
     const el = document.documentElement;
-    if (document.fullscreenElement || !el.requestFullscreen) return;
-    el.requestFullscreen().then(() => { state.fullscreen = true; }, () => { /* no gesture yet: a click retries */ });
+    if (document.fullscreenElement) { state.fullscreen = true; return; }
+    if (!el.requestFullscreen) return;
+    el.requestFullscreen().then(() => {
+      if (state.active) { state.fullscreen = true; state.ownFullscreen = true; }
+      else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});  // left while it was asked for
+    }, () => { /* no gesture yet: a click retries */ });
   }
   function enter() {
     if (state.active) return;
@@ -170,13 +177,13 @@ export function initPerform({ store, player, start = null, presetSelect = null }
     setBlackout(false);
     body.classList.remove('performing');
     for (const p of player.panels) p.root.classList.remove('perform-chosen');
-    if (state.fullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    state.fullscreen = false;
+    if (state.ownFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    state.fullscreen = false; state.ownFullscreen = false;
     announce('Performance mode off');
   }
   document.addEventListener('fullscreenchange', () => {
     // Leaving full screen with the browser's own Escape leaves performance mode too.
-    if (state.fullscreen && !document.fullscreenElement) { state.fullscreen = false; exit(); }
+    if (state.fullscreen && !document.fullscreenElement) { state.fullscreen = false; state.ownFullscreen = false; exit(); }
   });
 
   // Captured before the lab's own keys, so in performance mode the table is the whole keyboard.
@@ -214,7 +221,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
     midi: (bytes) => onMidi(Uint8Array.from(bytes)),
     key: (name) => { if (!state.active) return false; if (learn({ type: 'key', name })) return true; const id = actionForKey(name); return id ? run(id) : false; },
     state: () => ({
-      active: state.active, chosen: state.chosen, mode: state.mode, learn: state.learn.phase,
+      active: state.active, chosen: state.chosen, mode: state.mode, learn: state.learn.phase, fullscreen: state.fullscreen,
       learnAction: state.learn.action, blackout: player.blackout, frozen: player.paused, midi: state.midi,
       inputs: state.inputs.slice(), bindings: JSON.parse(map.serialize()).bindings,
     }),

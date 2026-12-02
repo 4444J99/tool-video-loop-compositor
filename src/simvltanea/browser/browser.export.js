@@ -1,22 +1,35 @@
-/* SIMVLTANEA studio export: the composition on screen, rendered to one WebM file with its mixed sound.
+/* SIMVLTANEA studio export: the composition on screen, rendered to one video file with its mixed sound.
  *
  * A classic script without dependencies. browser_studio.stage_studio prepends it to studio.js, so the
  * page gets globalThis.SimvltaneaExport before the studio controller runs; Node tests require() it for
- * the pure helpers (request checks, plan sampling, cell framing, the WebM writer).
+ * the pure helpers (request checks, plan sampling, cell framing, the MP4 and WebM writers).
  *
  * The export never records the screen. It renders a compiled plan (browser.compiler.js) frame by frame:
  *   - picture: for every output frame and every track, the plan's span gives the source and its time;
  *     each video is seeked to that time and drawn into its cell with the cell's fit, focal point,
  *     slice window and lateral overscan, on a software 2D canvas; built-in drawings are drawn directly
- *     at that time. Each canvas frame is encoded with WebCodecs (VP8, else VP9).
+ *     at that time. Each canvas frame is encoded with WebCodecs: H.264 for an MP4 file, else VP8 (or
+ *     VP9) for a WebM file.
  *   - sound: an OfflineAudioContext plays each track's decoded audio for exactly the plan's spans
  *     (built-in loops schedule their generated voices instead), at each panel's level and pan, through the studio's master bus (compressor, soft clip and peak guard). The rendered
- *     buffer is encoded with WebCodecs Opus.
- *   - file: both streams are written into a WebM (Matroska) file here, with no clock, random id or
- *     library version in it.
- * Nothing in that chain reads the wall clock or a random source, so the same plan, sources, size and
- * length give the same bytes in the same browser. The studio compiles the plan from the composition and
- * its seed (loop phases and slice windows), so the same composition and seed give the same cut.
+ *     buffer is encoded with WebCodecs: AAC for an MP4 file, Opus for a WebM file.
+ *   - file: both streams are written here, into an MP4 (ISO BMFF, the index before the media so the
+ *     file streams) or a WebM (Matroska) file, with no clock, random id or library version in it.
+ * MP4 is written when this browser's encoders accept both H.264 at the chosen size and AAC sound (it
+ * opens in QuickTime, Photos and on iPhone); otherwise WebM, as before; otherwise exportSupport says
+ * what is missing. Nothing in that chain reads the wall clock or a random source, so the same plan,
+ * sources, size and length give the same bytes in the same browser. The studio compiles the plan from
+ * the composition and its seed (loop phases and slice windows), so the same composition and seed give
+ * the same cut.
+ *
+ * Viewer safety: every frame the export writes is held to the same flash limit as the screen
+ * (browser.safety.js, docs/authoring/VIEWER_SAFETY.md). The composed frame is sampled into the screen's
+ * small measuring picture and measured in the export's own time (frame / FPS, never the wall clock);
+ * the limiter's contrast is then written into the frame itself, and a cut between clips becomes a
+ * crossfade whenever the limiter would soften it on screen (always in calm mode). A frame that cannot be
+ * read cannot be checked, so the export is refused rather than written unchecked. With no flashing the
+ * frames are exactly those of an export without the check. renderExport reports what the limiter did in
+ * a small summary (ExportFlashGuard.summary).
  *
  * Where a browser lacks a piece (VideoEncoder, AudioEncoder, VideoFrame, AudioData, OfflineAudioContext,
  * or a VP8/VP9 or Opus encoder for the chosen size), exportSupport says which, in one sentence.
@@ -29,7 +42,15 @@
   const KEYFRAME_SECONDS = 2;
   // Short side of each offered size; the long side follows 16:9.
   const SIZES = [360, 720, 1080];
-  const VIDEO_CODECS = [{config: 'vp8', matroska: 'V_VP8'}, {config: 'vp09.00.10.08', matroska: 'V_VP9'}];
+  const VIDEO_CODECS = [{config: 'vp8', matroska: 'V_VP8', label: 'VP8'}, {config: 'vp09.00.10.08', matroska: 'V_VP9', label: 'VP9'}];
+  const AAC_CODEC = 'mp4a.40.2';
+  /* H.264 levels as (level_idc, MaxFS in macroblocks, MaxMBPS): the smallest that holds a size at FPS. */
+  const AVC_LEVELS = [[0x1e, 1620, 40500], [0x1f, 3600, 108000], [0x20, 5120, 216000], [0x28, 8192, 245760],
+    [0x2a, 8704, 522240], [0x32, 22080, 589824], [0x33, 36864, 983040]];
+  const FORMATS = {
+    mp4: {container: 'mp4', extension: 'mp4', type: 'video/mp4'},
+    webm: {container: 'webm', extension: 'webm', type: 'video/webm'},
+  };
   const WRITING_APP = 'SIMVLTANEA studio export';
 
   class ExportError extends Error {
@@ -37,6 +58,82 @@
   }
 
   // ---- Pure helpers --------------------------------------------------------------------------
+
+  // The shared measurement: on the page it is loaded before this script; under Node it sits beside it.
+  function safetyModule(scope = root) {
+    if (scope.SimvltaneaSafety) return scope.SimvltaneaSafety;
+    if (typeof require === 'function') { try { return require('./browser.safety.js'); } catch (_) { return null; } }
+    return null;
+  }
+  const UNCHECKED = 'The export could not read its own frames to check them for flashing, so no file was written.';
+
+  /* The flash limit for an export: measures each frame at its own time (frame / FPS) and says at what
+   * contrast that frame is written and how long a cut starting on it lasts. `limit: false` is a switch
+   * for tests only: the frames are still measured but written as composed, which is how the proofs show
+   * that an unlimited export of the same composition does flash. */
+  class ExportFlashGuard {
+    constructor({calm = false, limit = true, safety = safetyModule()} = {}) {
+      if (!safety || typeof safety.FlashLimiter !== 'function') throw new ExportError(UNCHECKED);
+      this.safety = safety; this.limit = limit !== false; this.calm = Boolean(calm);
+      this.limiter = new safety.FlashLimiter({calm: this.calm});
+      this.meter = this.limit ? null : new safety.FlashMeter();
+      this.frames = 0; this.greyedFrames = 0; this.lowestContrast = 1; this.softenedCuts = 0; this.peak = 0;
+      this.width = safety.SAMPLE_WIDTH; this.height = safety.SAMPLE_HEIGHT;
+    }
+    // Frames a cut starting on the next frame lasts: 0 is a hard cut, as composed.
+    cutFrames() {
+      if (!this.limit) return 0;
+      return Math.round(this.limiter.cutSeconds(0) * FPS);
+    }
+    noteSoftenedCut() { this.softenedCuts++; }
+    /* Measure output frame `frame`, given as the RGBA of its measuring picture drawn as composed; returns
+     * the contrast the frame is written at (1: untouched). */
+    measure(frame, rgba, width = this.width, height = this.height) {
+      const t = frame * 1000 / FPS;
+      this.frames++;
+      if (!this.limit) {
+        this.meter.push(t, this.safety.cellLuminance(rgba, width, height));
+        this.peak = Math.max(this.peak, this.meter.transitions());
+        return 1;
+      }
+      const applied = this.limiter.contrast;
+      this.limiter.observe(t, rgba, width, height);
+      this.peak = Math.max(this.peak, this.limiter.peakTransitions);
+      if (applied < 1) this.greyedFrames++;
+      this.lowestContrast = Math.min(this.lowestContrast, applied);
+      return applied;
+    }
+    /* Deterministic: the same frames give the same summary. `limited` is whether the limiter acted, and
+     * `clamps` how many times it greyed the picture. */
+    summary() {
+      return {checked: true, limit: this.limit, calm: this.calm, frames: this.frames,
+        maxFlashes: this.calm ? 1 : this.safety.MAX_FLASHES,
+        limited: this.limit && (this.limiter.clamps > 0 || this.greyedFrames > 0 || this.softenedCuts > 0),
+        clamps: this.limit ? this.limiter.clamps : 0, greyedFrames: this.greyedFrames,
+        lowestContrast: Math.round(this.lowestContrast * 1000) / 1000, softenedCuts: this.softenedCuts,
+        peakTransitions: this.peak};
+    }
+  }
+
+  // One plain line for the export dialog from a guard summary.
+  function flashSummaryLine(summary) {
+    if (!summary || !summary.checked) return '';
+    const limit = summary.maxFlashes === 1 ? 'one flash a second' : `${summary.maxFlashes} flashes a second`;
+    if (!summary.limit) return `Flashing check: measured, not limited (at most ${summary.peakTransitions} transitions in a second).`;
+    const done = [];
+    if (summary.clamps > 0) done.push(`the picture was greyed ${summary.clamps === 1 ? 'once' : `${summary.clamps} times`} to stay under ${limit}`);
+    if (summary.softenedCuts > 0) done.push(summary.softenedCuts === 1 ? 'one cut became a crossfade' : `${summary.softenedCuts} cuts became crossfades`);
+    return done.length ? `Flashing check: ${done.join('; ')}.` : `Flashing check: nothing flashed past ${limit}; the picture is as composed.`;
+  }
+
+  // The tracks whose source changes between two sampled frames (a cut between clips).
+  function cutTracks(before, after) {
+    if (!before || !after) return [];
+    const sources = new Map(before.map(item => [item.track, item.source]));
+    return after.filter(item => sources.has(item.track) && sources.get(item.track) !== item.source).map(item => item.track);
+  }
+  // The incoming picture's opacity on frame k (0-based) of an n-frame crossfade: never 0, reaching 1 after it.
+  const fadeAlpha = (k, n) => (k + 1) / (n + 1);
 
   const fraction = value => {
     if (typeof value === 'number') return value;
@@ -196,8 +293,20 @@
     return Math.max(-1, Math.min(1, 2 * (x + w / 2) - 1));
   }
 
-  function exportFileName(seed, width, height, seconds) {
-    return `simvltanea-${seed >>> 0}-${width}x${height}-${seconds}s.webm`;
+  function exportFileName(seed, width, height, seconds, extension = 'webm') {
+    return `simvltanea-${seed >>> 0}-${width}x${height}-${seconds}s.${extension}`;
+  }
+
+  /* The H.264 codec strings to try for width x height at FPS: Constrained Baseline, then Baseline, at the
+   * smallest level that holds the size. Baseline has no B-frames, so every frame is presented in the
+   * order it is decoded and the MP4 needs no composition offsets. Empty when no level holds the size. */
+  function avcCodecs(width, height) {
+    const across = Math.ceil(width / 16), down = Math.ceil(height / 16), frame = across * down;
+    const level = AVC_LEVELS.find(([, maxFs, maxMbps]) => frame <= maxFs && frame * FPS <= maxMbps &&
+      Math.max(across, down) <= Math.sqrt(8 * maxFs));
+    if (!level) return [];
+    const idc = level[0].toString(16).padStart(2, '0').toUpperCase();
+    return [`avc1.42E0${idc}`, `avc1.4200${idc}`];
   }
 
   // ---- WebM (Matroska) writer ----------------------------------------------------------------
@@ -323,6 +432,196 @@
   }
   const opusPreSkip = head => (head.length >= 12 ? head[10] | (head[11] << 8) : 312);
 
+  // ---- MP4 (ISO BMFF) writer -----------------------------------------------------------------
+
+  const MOVIE_TIMESCALE = 1000, VIDEO_TIMESCALE = 90000;
+  const MATRIX = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
+  const ascii = value => new TextEncoder().encode(value);
+  function fixed(bytes, value, signed = false) {
+    const limit = 2 ** (8 * bytes);
+    if (!Number.isSafeInteger(value) || value >= (signed ? limit / 2 : limit) || value < (signed ? -limit / 2 : 0))
+      throw new ExportError(`A value does not fit the MP4 writer: ${value}`);
+    const out = new Uint8Array(bytes);
+    let rest = value < 0 ? value + limit : value;
+    for (let index = bytes - 1; index >= 0; index--) { out[index] = rest % 256; rest = Math.floor(rest / 256); }
+    return out;
+  }
+  const u8 = value => fixed(1, value), u16 = value => fixed(2, value), u24 = value => fixed(3, value);
+  const u32 = value => fixed(4, value), u64 = value => fixed(8, value), i16 = value => fixed(2, value, true);
+  const zeros = length => new Uint8Array(length);
+  function mp4Box(type, ...parts) {
+    const body = concat(parts);
+    if (body.length + 8 > 0xffffffff) throw new ExportError('A box is too large for the MP4 writer.');
+    return concat([u32(body.length + 8), ascii(type), body]);
+  }
+  const fullBox = (type, version, flags, ...parts) => mp4Box(type, u8(version), u24(flags), ...parts);
+  const matrix = () => concat(MATRIX.map(u32));
+
+  /* An MPEG-4 descriptor (ISO/IEC 14496-1): tag, size in 7-bit groups, body. */
+  function descriptor(tag, ...parts) {
+    const body = concat(parts), size = [body.length & 0x7f];
+    for (let rest = body.length >> 7; rest > 0; rest >>= 7) size.unshift(0x80 | (rest & 0x7f));
+    return concat([u8(tag), Uint8Array.from(size), body]);
+  }
+
+  /* An AudioSpecificConfig for AAC-LC when the encoder gives none (ISO/IEC 14496-3, 1.6.2.1). */
+  function aacConfig(sampleRate = SAMPLE_RATE, channels = CHANNELS) {
+    const rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+    const index = rates.indexOf(sampleRate);
+    if (index < 0 || channels < 1 || channels > 7) throw new ExportError(`No AAC configuration for ${sampleRate} Hz, ${channels} channels.`);
+    const bits = (2 << 11) | (index << 7) | (channels << 3);
+    return Uint8Array.from([bits >> 8, bits & 0xff]);
+  }
+
+  /* One track's samples on its own timescale. Chunks are {timestamp (µs), duration (µs), key, data} in
+   * presentation order (no reordering); each sample lasts until the next starts, the last for its own
+   * duration. Returns the samples, the first presentation time and the total in timescale ticks. */
+  function trackTiming(chunks, timescale) {
+    if (!chunks.length) throw new ExportError('A stream has no encoded samples to write.');
+    const ticks = us => Math.round(us * timescale / 1e6);
+    const starts = chunks.map(chunk => ticks(chunk.timestamp));
+    const samples = chunks.map((chunk, index) => {
+      const duration = index + 1 < chunks.length ? starts[index + 1] - starts[index] :
+        Math.max(1, ticks(chunk.duration || 0) || (index ? starts[index] - starts[index - 1] : 1));
+      if (duration <= 0) throw new ExportError('Encoded samples arrived out of time order.');
+      return {start: chunk.timestamp, size: chunk.data.length, duration, key: chunk.key !== false, data: chunk.data};
+    });
+    return {samples, first: starts[0], total: samples.reduce((sum, sample) => sum + sample.duration, 0)};
+  }
+
+  /* Runs of equal values as [count, value] pairs, for stts and stsc. */
+  function runs(values) {
+    const out = [];
+    for (const value of values) {
+      if (out.length && out[out.length - 1][1] === value) out[out.length - 1][0]++;
+      else out.push([1, value]);
+    }
+    return out;
+  }
+
+  /* The edit list that shows a track from movie time 0 (or its later first sample) to the end of the
+   * movie, skipping media before time 0 (encoder priming); and the track's duration in movie ticks. */
+  function edits(timing, timescale, durationUs) {
+    const movie = us => Math.round(us * MOVIE_TIMESCALE / 1e6), usOf = value => value * 1e6 / timescale;
+    const startUs = Math.max(0, usOf(timing.first)), endUs = Math.min(durationUs, usOf(timing.first + timing.total));
+    const entries = [];
+    if (startUs > 0) entries.push([movie(startUs), -1]);
+    entries.push([Math.max(0, movie(endUs) - movie(startUs)), Math.max(0, -timing.first)]);
+    const box = mp4Box('edts', fullBox('elst', 0, 0, u32(entries.length),
+      ...entries.map(([duration, mediaTime]) => concat([u32(duration), mediaTime < 0 ? u32(0xffffffff) : u32(mediaTime), u16(1), u16(0)]))));
+    return {box, duration: entries.reduce((sum, [duration]) => sum + duration, 0)};
+  }
+
+  function sampleTable({entry, timing, chunks, offsets, wide, video}) {
+    const stsd = fullBox('stsd', 0, 0, u32(1), entry);
+    const deltas = runs(timing.samples.map(sample => sample.duration));
+    const stts = fullBox('stts', 0, 0, u32(deltas.length), ...deltas.map(([count, delta]) => concat([u32(count), u32(delta)])));
+    const parts = [stsd, stts];
+    if (video) {
+      const keys = timing.samples.flatMap((sample, index) => sample.key ? [index + 1] : []);
+      parts.push(fullBox('stss', 0, 0, u32(keys.length), ...keys.map(u32)));
+    }
+    const perChunk = runs(chunks.map(chunk => chunk.samples.length));
+    let first = 1;
+    const stscEntries = perChunk.map(([count, samples]) => { const row = concat([u32(first), u32(samples), u32(1)]); first += count; return row; });
+    parts.push(fullBox('stsc', 0, 0, u32(stscEntries.length), ...stscEntries));
+    parts.push(fullBox('stsz', 0, 0, u32(0), u32(timing.samples.length), ...timing.samples.map(sample => u32(sample.size))));
+    parts.push(wide ? fullBox('co64', 0, 0, u32(offsets.length), ...offsets.map(u64)) :
+      fullBox('stco', 0, 0, u32(offsets.length), ...offsets.map(u32)));
+    return mp4Box('stbl', ...parts);
+  }
+
+  function mediaHeader(timescale, duration) {
+    const wide = duration > 0xffffffff;
+    return fullBox('mdhd', wide ? 1 : 0, 0, ...(wide ? [u64(0), u64(0), u32(timescale), u64(duration)] :
+      [u32(0), u32(0), u32(timescale), u32(duration)]), u16(0x55c4), u16(0));  // language "und"
+  }
+
+  /* Write an MP4 file: ftyp, then moov (so a player can start before the whole file arrives), then mdat.
+   * `video` chunks are H.264 in AVC format (length-prefixed NAL units) with `videoDescription` the
+   * AVCDecoderConfigurationRecord the encoder gave; `audio` chunks are raw AAC frames with `audioConfig`
+   * the AudioSpecificConfig. Media are interleaved in one-second chunks, video before sound. Every
+   * creation and modification time is zero, so the same chunks give the same bytes. */
+  function writeMP4({width, height, video, videoDescription, audio, audioConfig = aacConfig(), durationUs,
+    sampleRate = SAMPLE_RATE, channels = CHANNELS}) {
+    if (!videoDescription || !videoDescription.length) throw new ExportError('The H.264 encoder gave no decoder configuration.');
+    const tracks = [
+      {id: 1, video: true, timescale: VIDEO_TIMESCALE, timing: trackTiming(video, VIDEO_TIMESCALE)},
+      {id: 2, video: false, timescale: sampleRate, timing: trackTiming(audio, sampleRate)},
+    ];
+    // One-second chunks, in time order and video before sound within a second.
+    const chunks = [];
+    for (const track of tracks) {
+      track.chunks = [];
+      for (const sample of track.timing.samples) {
+        const second = Math.floor(sample.start / 1e6);
+        let chunk = track.chunks[track.chunks.length - 1];
+        if (!chunk || chunk.second !== second) { chunk = {track, second, samples: []}; track.chunks.push(chunk); chunks.push(chunk); }
+        chunk.samples.push(sample);
+      }
+    }
+    chunks.sort((a, b) => a.second - b.second || a.track.id - b.track.id);
+    const relative = new Map();
+    let mediaLength = 0;
+    for (const chunk of chunks) {
+      relative.set(chunk, mediaLength);
+      mediaLength += chunk.samples.reduce((sum, sample) => sum + sample.size, 0);
+    }
+    const avgBitrate = Math.round(tracks[1].timing.samples.reduce((sum, sample) => sum + sample.size, 0) * 8 * 1e6 / Math.max(1, durationUs));
+    let maxBitrate = 0;
+    {
+      const samples = tracks[1].timing.samples;
+      let low = 0, bytes = 0;
+      for (let high = 0; high < samples.length; high++) {
+        bytes += samples[high].size;
+        while (samples[high].start - samples[low].start >= 1e6) bytes -= samples[low++].size;
+        maxBitrate = Math.max(maxBitrate, bytes * 8);
+      }
+    }
+    const bufferSize = Math.max(...tracks[1].timing.samples.map(sample => sample.size));
+    const avc1 = mp4Box('avc1', zeros(6), u16(1), u16(0), u16(0), zeros(12), u16(width), u16(height),
+      u32(0x00480000), u32(0x00480000), u32(0), u16(1), zeros(32), u16(0x0018), i16(-1),
+      mp4Box('avcC', videoDescription));
+    const esds = fullBox('esds', 0, 0, descriptor(3, u16(2), u8(0),
+      descriptor(4, u8(0x40), u8(0x15), u24(bufferSize), u32(maxBitrate), u32(avgBitrate), descriptor(5, audioConfig)),
+      descriptor(6, u8(2))));
+    const mp4a = mp4Box('mp4a', zeros(6), u16(1), zeros(8), u16(channels), u16(16), u16(0), u16(0), u32(sampleRate * 65536), esds);
+    const ftyp = mp4Box('ftyp', ascii('isom'), u32(0x200), ascii('isom'), ascii('iso2'), ascii('avc1'), ascii('mp41'));
+    let base = 0;
+    const movie = wide => {
+      const traks = tracks.map(track => {
+        const edit = edits(track.timing, track.timescale, durationUs);
+        track.duration = edit.duration;
+        const offsets = track.chunks.map(chunk => base + relative.get(chunk));
+        const header = fullBox('tkhd', 0, 3, u32(0), u32(0), u32(track.id), u32(0), u32(edit.duration), zeros(8),
+          i16(0), i16(track.video ? 0 : 1), u16(track.video ? 0 : 0x0100), u16(0), matrix(),
+          u32(track.video ? width * 65536 : 0), u32(track.video ? height * 65536 : 0));
+        const handler = fullBox('hdlr', 0, 0, u32(0), ascii(track.video ? 'vide' : 'soun'), zeros(12),
+          ascii(track.video ? 'VideoHandler\0' : 'SoundHandler\0'));
+        const mediaInfo = mp4Box('minf',
+          track.video ? fullBox('vmhd', 0, 1, u16(0), u16(0), u16(0), u16(0)) : fullBox('smhd', 0, 0, i16(0), u16(0)),
+          mp4Box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1))),
+          sampleTable({entry: track.video ? avc1 : mp4a, timing: track.timing, chunks: track.chunks, offsets, wide, video: track.video}));
+        return mp4Box('trak', header, edit.box, mp4Box('mdia', mediaHeader(track.timescale, track.timing.total), handler, mediaInfo));
+      });
+      const duration = Math.max(...tracks.map(track => track.duration));
+      const header = fullBox('mvhd', 0, 0, u32(0), u32(0), u32(MOVIE_TIMESCALE), u32(duration), u32(0x00010000), u16(0x0100),
+        zeros(10), matrix(), zeros(24), u32(tracks.length + 1));
+      return mp4Box('moov', header, ...traks);
+    };
+    const largeMdat = mediaLength + 8 > 0xffffffff;
+    const mdatHeader = largeMdat ? concat([u32(1), ascii('mdat'), u64(mediaLength + 16)]) : concat([u32(mediaLength + 8), ascii('mdat')]);
+    // The moov's size does not depend on the offset values, only on their width: measure, then write.
+    let wide = false;
+    base = ftyp.length + movie(wide).length + mdatHeader.length;
+    if (base + mediaLength > 0xffffffff) { wide = true; base = ftyp.length + movie(wide).length + mdatHeader.length; }
+    const moov = movie(wide);
+    if (ftyp.length + moov.length + mdatHeader.length !== base) throw new ExportError('The MP4 index changed size while it was written.');
+    const media = [];
+    for (const chunk of chunks) for (const sample of chunk.samples) media.push(sample.data);
+    return concat([ftyp, moov, mdatHeader, ...media]);
+  }
+
   // ---- Browser: what can export here ---------------------------------------------------------
 
   const MISSING = [
@@ -334,26 +633,49 @@
   ];
   const ADVICE = 'Current Chrome, Edge or Firefox can export; the composition keeps playing here.';
   const videoConfig = (codec, width, height) => ({codec, width, height, framerate: FPS,
-    bitrate: Math.max(400000, Math.round(width * height * FPS * 0.12)), latencyMode: 'quality'});
-  const audioConfig = () => ({codec: 'opus', sampleRate: SAMPLE_RATE, numberOfChannels: CHANNELS, bitrate: 128000});
+    bitrate: Math.max(400000, Math.round(width * height * FPS * 0.12)), latencyMode: 'quality',
+    ...(codec.startsWith('avc1.') ? {avc: {format: 'avc'}} : {})});
+  const audioConfig = (codec = 'opus') => ({codec, sampleRate: SAMPLE_RATE, numberOfChannels: CHANNELS, bitrate: 128000,
+    ...(codec === AAC_CODEC ? {aac: {format: 'aac'}} : {})});
+  async function accepts(encoder, config) {
+    try { return Boolean((await encoder.isConfigSupported(config)).supported); }
+    catch (_) { return false; }  // an unknown codec string is a "no"
+  }
 
-  /* {ok: true, codec} when this browser can export at width x height, else {ok: false, message}. */
+  /* What this browser writes at width x height, and why, in one sentence for the export dialog. */
+  function formatNote(support) {
+    if (!support.ok) return '';
+    if (support.container === 'mp4') return 'Writes an MP4 file (H.264 video, AAC sound), which opens in QuickTime, Photos and on iPhone.';
+    const missing = !support.mp4.video && !support.mp4.audio ? 'no H.264 video or AAC sound encoder' :
+      !support.mp4.video ? `no H.264 video encoder at ${support.width} × ${support.height}` : 'no AAC sound encoder';
+    return `Writes a WebM file (${support.codec.label} video, Opus sound): this browser has ${missing}, so it cannot write MP4. ` +
+      'WebM plays in Chrome, Edge, Firefox and VLC, but not in QuickTime or Photos.';
+  }
+
+  /* {ok: true, container, format, codec, audio, note} when this browser can export at width x height,
+   * else {ok: false, message}. MP4 when it encodes both H.264 at that size and AAC, else WebM. */
   async function exportSupport(width, height, scope = root) {
     const missing = MISSING.filter(([name]) => typeof scope[name] !== 'function').map(([, label]) => label);
     if (missing.length) return {ok: false, message: `This browser cannot export video: it has no ${missing.join(', no ')}. ${ADVICE}`};
-    let codec = null;
-    for (const candidate of VIDEO_CODECS) {
-      try {
-        const answer = await scope.VideoEncoder.isConfigSupported(videoConfig(candidate.config, width, height));
-        if (answer && answer.supported) { codec = candidate; break; }
-      } catch (_) { /* an unknown codec string is a "no" */ }
+    let avc = null;
+    for (const config of avcCodecs(width, height)) {
+      if (await accepts(scope.VideoEncoder, videoConfig(config, width, height))) { avc = {config, label: 'H.264'}; break; }
     }
-    if (!codec) return {ok: false, message: `This browser cannot encode VP8 or VP9 video at ${width} × ${height}. ` +
-      'Choose a smaller size, or use current Chrome, Edge or Firefox.'};
-    let opus = false;
-    try { opus = Boolean((await scope.AudioEncoder.isConfigSupported(audioConfig())).supported); } catch (_) { opus = false; }
-    if (!opus) return {ok: false, message: `This browser cannot encode Opus sound. ${ADVICE}`};
-    return {ok: true, codec};
+    const aac = await accepts(scope.AudioEncoder, audioConfig(AAC_CODEC));
+    const mp4 = {video: Boolean(avc), audio: aac};
+    let support;
+    if (avc && aac) support = {ok: true, container: 'mp4', codec: avc, audio: AAC_CODEC, mp4, width, height};
+    else {
+      let codec = null;
+      for (const candidate of VIDEO_CODECS) {
+        if (await accepts(scope.VideoEncoder, videoConfig(candidate.config, width, height))) { codec = candidate; break; }
+      }
+      if (!codec) return {ok: false, message: `This browser cannot encode VP8 or VP9 video at ${width} × ${height}. ` +
+        'Choose a smaller size, or use current Chrome, Edge or Firefox.'};
+      if (!(await accepts(scope.AudioEncoder, audioConfig('opus')))) return {ok: false, message: `This browser cannot encode Opus sound. ${ADVICE}`};
+      support = {ok: true, container: 'webm', codec, audio: 'opus', mp4, width, height};
+    }
+    return {...support, format: FORMATS[support.container], note: formatNote(support)};
   }
 
   // ---- Browser: the render ---------------------------------------------------------------------
@@ -486,20 +808,21 @@
     return {length, getChannelData: channel => rendered.getChannelData(channel).subarray(lead, lead + length)};
   }
 
-  async function encodeSound(buffer, signal) {
+  /* Encode the rendered sound as `codec` (Opus or AAC). Resolves {chunks, description}: the decoder
+   * configuration the encoder gave (an OpusHead or an AudioSpecificConfig), or null. */
+  async function encodeSound(buffer, signal, codec = 'opus') {
     const chunks = [];
     let description = null, failure = null;
     const encoder = new AudioEncoder({
       output: (chunk, metadata) => {
         const given = metadata && metadata.decoderConfig && metadata.decoderConfig.description;
-        if (given && !description) description = given instanceof ArrayBuffer ? new Uint8Array(given.slice(0)) :
-          new Uint8Array(given.buffer.slice(given.byteOffset, given.byteOffset + given.byteLength));
+        if (given && !description) description = bytesOf(given);
         const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
         chunks.push({timestamp: chunk.timestamp, duration: chunk.duration, key: true, data});
       },
       error: error => { failure = error; },
     });
-    encoder.configure(audioConfig());
+    encoder.configure(audioConfig(codec));
     const step = SAMPLE_RATE;  // one second of sound per AudioData
     for (let start = 0; start < buffer.length; start += step) {
       aborted(signal);
@@ -512,34 +835,41 @@
     }
     await encoder.flush(); encoder.close();
     if (failure) throw new ExportError(`The sound could not be encoded (${failure.message || failure}).`);
-    const head = description && description.length >= 19 ? description : opusHead();
-    return {chunks, head, delayUs: Math.round(opusPreSkip(head) * 1e6 / SAMPLE_RATE)};
+    return {chunks, description};
   }
+  const bytesOf = given => given instanceof ArrayBuffer ? new Uint8Array(given.slice(0)) :
+    new Uint8Array(given.buffer.slice(given.byteOffset, given.byteOffset + given.byteLength));
 
   /* Render `plan` at request.width x request.height for request.seconds. `sources` maps each plan
    * source id to {blob} (a video loop) or {draw, period, voice, preroll} (a built-in drawing, its voice
    * and the longest time one of its voice events sounds).
    * `mix` is {gains: one level per panel (0 for a muted panel), volume}, and, when the panels listen to each
    * other, {automation: one array of gain factors per panel, automationHz: their rate}. onProgress receives
-   * {phase, done, total}.
-   * Resolves {blob, name}; rejects ExportError (or an AbortError when `signal` aborts). */
-  async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null}) {
+   * {phase, done, total}. `calm` holds the picture to calm mode's flash limit; `limitFlashes: false` is
+   * a switch for tests only (ExportFlashGuard).
+   * Resolves {blob, name, container, safety: the guard's summary} (container "mp4" or "webm"); rejects
+   * ExportError (or an AbortError when `signal` aborts). */
+  async function renderExport({plan, sources, request, mix, seed, onProgress = () => {}, signal = null,
+    calm = false, limitFlashes = true}) {
     const support = await exportSupport(request.width, request.height);
     if (!support.ok) throw new ExportError(support.message);
+    const guard = new ExportFlashGuard({calm, limit: limitFlashes});
     const total = request.frames;
     onProgress({phase: 'sound', done: 0, total});
     const sound = await renderSound(plan, request, sources, mix, signal);
     aborted(signal);
-    const encodedSound = await encodeSound(sound, signal);
+    const encodedSound = await encodeSound(sound, signal, support.audio);
     const layout = plan.layout_keyframes[0].layouts[request.orientation];
     const live = root.SimvltaneaLive && root.SimvltaneaLive.rasterLayout;
     const cells = presentedCells(layout, request.width, request.height, live ? live(layout, request.width, request.height, 1) : null);
     const readers = new Map();
     for (const [id, source] of sources) readers.set(id, source.blob ? videoSource(source.blob) : drawingSource(source.draw, source.period));
     const video = [];
-    let failure = null;
+    let failure = null, videoDescription = null;
     const encoder = new VideoEncoder({
-      output: chunk => {
+      output: (chunk, metadata) => {
+        const given = metadata && metadata.decoderConfig && metadata.decoderConfig.description;
+        if (given && !videoDescription) videoDescription = bytesOf(given);
         const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
         video.push({timestamp: chunk.timestamp, duration: chunk.duration, key: chunk.type === 'key', data});
       },
@@ -552,10 +882,33 @@
       canvas.width = request.width; canvas.height = request.height;
       const g = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      // The measuring picture: the composed frame drawn small, as the screen's guard samples the stage.
+      const sample = document.createElement('canvas');
+      sample.width = guard.width; sample.height = guard.height;
+      const m = sample.getContext('2d', {willReadFrequently: true});
+      if (!m) throw new ExportError(UNCHECKED);
+      m.imageSmoothingEnabled = true; m.imageSmoothingQuality = 'high';
+      // A cut softened into a crossfade dissolves the last frame before it into the incoming clip.
+      const copy = () => {
+        const still = document.createElement('canvas');
+        still.width = request.width; still.height = request.height;
+        still.getContext('2d').drawImage(canvas, 0, 0);
+        return still;
+      };
+      const fades = new Map();
+      let before = null, previous = null;
       for (let frame = 0; frame < total; frame++) {
         aborted(signal);
         if (failure) throw failure;
         const shown = sampleFrame(plan, frame);
+        const cuts = cutTracks(previous, shown);
+        if (cuts.length) {
+          const length = guard.cutFrames();
+          for (const track of cuts) {
+            if (length > 0 && before) { fades.set(track, {still: before, start: frame, length}); guard.noteSoftenedCut(); }
+            else fades.delete(track);
+          }
+        }
         const pictures = await Promise.all(shown.map(item => readers.get(item.source).at(item.time)));
         g.fillStyle = '#000'; g.fillRect(0, 0, request.width, request.height);
         const byTrack = new Map(shown.map((item, index) => [item.track, {item, picture: pictures[index]}]));
@@ -563,18 +916,47 @@
           const {item, picture} = byTrack.get(cell.loop), reader = readers.get(item.source);
           if (!(reader.width > 0 && reader.height > 0) || box.w <= 0 || box.h <= 0) continue;
           const place = placement(cell, box, layout, request.orientation, reader.width, reader.height, item.slice);
+          const fade = fades.get(cell.loop), step = fade ? frame - fade.start : 0;
+          const fading = Boolean(fade) && step < fade.length;
           // Only the slice window shows, and only inside the cell (cover: the cell; contain: letterboxed),
           // with the cell's rounded corners where the layout's presentation gives it some.
           const clip = intersect(box, place.window);
-          if (!clip) continue;
+          if (!clip && !fading) continue;
           g.save();
           g.beginPath();
           if (radii.some(radius => radius > 0) && typeof g.roundRect === 'function') {
             g.roundRect(box.x, box.y, box.w, box.h, radii); g.clip(); g.beginPath();
           }
-          g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();
-          g.drawImage(picture, place.draw.x, place.draw.y, place.draw.w, place.draw.h);
+          if (fading) {
+            g.save(); g.rect(box.x, box.y, box.w, box.h); g.clip();
+            g.drawImage(fade.still, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
+            g.restore(); g.beginPath();
+            g.globalAlpha = fadeAlpha(step, fade.length);
+          }
+          if (clip) {
+            g.rect(clip.x, clip.y, clip.w, clip.h); g.clip();
+            g.drawImage(picture, place.draw.x, place.draw.y, place.draw.w, place.draw.h);
+          }
           g.restore();
+        }
+        for (const [track, fade] of fades) if (frame - fade.start >= fade.length - 1) fades.delete(track);
+        // The next frame cuts somewhere: keep this one, as composed, to dissolve from.
+        const next = frame + 1 < total ? sampleFrame(plan, frame + 1) : null;
+        before = cutTracks(shown, next).length ? copy() : null;
+        previous = shown;
+        // Measure the frame as composed; write it at the limiter's contrast. Unreadable means unchecked.
+        let contrast;
+        try {
+          m.globalAlpha = 1; m.fillStyle = '#000'; m.fillRect(0, 0, sample.width, sample.height);
+          m.drawImage(canvas, 0, 0, sample.width, sample.height);
+          contrast = guard.measure(frame, m.getImageData(0, 0, sample.width, sample.height).data, sample.width, sample.height);
+          if (contrast < 1) {
+            const pixels = g.getImageData(0, 0, request.width, request.height);
+            guard.safety.applyContrast(pixels.data, contrast);
+            g.putImageData(pixels, 0, 0);
+          }
+        } catch (error) {
+          throw new ExportError(UNCHECKED);
         }
         const picture = new VideoFrame(canvas, {timestamp: Math.round(frame * 1e6 / FPS), duration: Math.round(1e6 / FPS)});
         encoder.encode(picture, {keyFrame: frame % (KEYFRAME_SECONDS * FPS) === 0});
@@ -592,15 +974,29 @@
       for (const reader of readers.values()) reader.dispose();
     }
     onProgress({phase: 'file', done: total, total});
-    const bytes = writeWebM({width: request.width, height: request.height, videoCodec: support.codec.matroska, video,
-      audio: encodedSound.chunks, audioCodecPrivate: encodedSound.head, audioCodecDelayUs: encodedSound.delayUs,
-      durationUs: request.seconds * 1e6});
-    return {blob: new Blob([bytes], {type: 'video/webm'}), name: exportFileName(seed, request.width, request.height, request.seconds)};
+    const durationUs = request.seconds * 1e6;
+    let bytes;
+    if (support.container === 'mp4') {
+      bytes = writeMP4({width: request.width, height: request.height, video, videoDescription, audio: encodedSound.chunks,
+        audioConfig: encodedSound.description && encodedSound.description.length >= 2 ? encodedSound.description : aacConfig(),
+        durationUs});
+    } else {
+      const head = encodedSound.description && encodedSound.description.length >= 19 ? encodedSound.description : opusHead();
+      bytes = writeWebM({width: request.width, height: request.height, videoCodec: support.codec.matroska, video,
+        audio: encodedSound.chunks, audioCodecPrivate: head, audioCodecDelayUs: Math.round(opusPreSkip(head) * 1e6 / SAMPLE_RATE),
+        durationUs});
+    }
+    return {blob: new Blob([bytes], {type: support.format.type}), container: support.container,
+      name: exportFileName(seed, request.width, request.height, request.seconds, support.format.extension),
+      safety: guard.summary()};
   }
 
   const api = {FPS, SAMPLE_RATE, MIN_SECONDS, MAX_SECONDS, DEFAULT_SECONDS, MIN_SIDE, MAX_SIDE, SIZES, ExportError,
     sizeFor, sizeChoices, exportRequest, exportOffsets, spanAt, sampleFrame, trackSegments, cellBoxes, presentedCells, placement, intersect, panFor,
-    exportFileName, writeWebM, opusHead, exportSupport, ladder, renderSound, renderExport};
+    exportFileName, avcCodecs, writeWebM, opusHead, writeMP4, aacConfig, exportSupport, formatNote, ladder, renderSound, renderExport,
+    ExportFlashGuard, flashSummaryLine, cutTracks, fadeAlpha, safetyModule,
+    // Shared with browser.boomerang.js, which builds your own clips' boomerang loops with the same encoders.
+    videoConfig, videoSource, encodeSound};
   root.SimvltaneaExport = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

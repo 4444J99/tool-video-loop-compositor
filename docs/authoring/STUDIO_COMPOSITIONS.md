@@ -43,7 +43,8 @@ other. The dialog says plainly that these clips come from your own folder and
 that the composition opens only where the same clips are present.
 
 Each clip is named by its fingerprint: the SHA-256 of the file's bytes, which
-the Studio computes anyway when a panel first plays the clip. The saved entry,
+the Studio computes anyway when a panel first plays the clip. A panel that plays
+a boomerang built on the device is named by its source clip. The saved entry,
 the link and the file carry the fingerprints and nothing else about the clips:
 no file name, folder name, path, size or date. Nothing is uploaded. The clips
 themselves stay on the device.
@@ -60,8 +61,8 @@ address. The page then waits for the folder that holds the clips:
 The Studio then finds each fingerprint among the folder's clips. It checks the
 fingerprints it remembers from earlier visits first, then reads and hashes the
 other clips in path order until every clip is found. The same clips play in the
-same panels, with the composition's seed, layout family and levels. A renamed
-or moved file is still found, because only its bytes count.
+same panels, with the composition's seed, layout family, loop direction and
+levels. A renamed or moved file is still found, because only its bytes count.
 
 When clips are not there, the page says so: for example **1 of 4 clips are
 missing from “Clips”: its panel is left out, and no other clip takes its place.**
@@ -85,6 +86,7 @@ play there: the page says so and the folder plays as usual.
 | `volume` | `vol` | Master level, 0 to 100 (default 70) |
 | `muted_panels` | `mute` | Panels muted on their own, numbered from 1 (for example `mute=1.3`) |
 | `interaction` | `listen` | How strongly the panels listen to each other, 0 to 100 (default 0, off). See [panels that listen](../architecture/AUDIO_ARCHITECTURE.md#panels-that-listen-to-each-other) |
+| `clocking` | `clock`, `cr`, `cycle`, `ratios`, `phases`, `drift` | Each panel's rate as a ratio of a master clock, and its phase (default off). See [Clocking](BROWSER_STUDIO.md#clocking) |
 | `own_clips` | `own` | Clips from your own library, panel by panel, by fingerprint (fingerprints joined by `.`). `mix` then numbers the panels from 0, for example `s0.1.2`. See [Your own clips](#your-own-clips) |
 
 The canonical link writes the parameters in this order, with `own` right
@@ -95,23 +97,23 @@ twelve built-in loops, or the library's clips in id order. A link therefore
 reproduces the composition wherever the same Studio and library are deployed.
 Clips from your own library are named by fingerprint instead, so their link
 reproduces the composition wherever the same clips are chosen.
-Each loop keeps its own clock, at its own length. The Studio has no tempo
-control beyond the length of the piece, so a composition records none.
+Each loop keeps its own clock, at its own length, unless the composition has a
+clocking: then each panel plays at its ratio of the master clock from its phase.
 
 Sound still starts at the first gesture, as browsers require. The saved levels
 apply from that moment.
 
 ## The file
 
-The file is the record as JSON. A composition of the built-in loops or the
-public library is schema `simvltanea.composition/1`, exactly as before. A
-composition of your own clips is `simvltanea.composition/2`, which adds
-`own_clips`. Every field, its limits, the version rule and how older files open
-are defined in [Composition format](../COMPOSITION_FORMAT.md).
+The file is the record as JSON, schema `simvltanea.composition/2`, or
+`simvltanea.composition/3` for a composition of your own clips, which adds
+`own_clips`. Every field,
+its limits, the version rule and how older files open are defined in
+[Composition format](../COMPOSITION_FORMAT.md).
 
 ```json
 {
-  "format": "simvltanea.composition/1",
+  "format": "simvltanea.composition/2",
   "name": "Night window",
   "seed": 4242,
   "roll": 2,
@@ -145,6 +147,19 @@ newline. The same composition always gives the same file. Only `format` and
 therefore has the same bytes it had before the field existed, and still opens in
 a Studio that predates it.
 
+`clocking` follows it, written only when clocking is on:
+
+```json
+  "clocking": {
+    "mode": "sync",
+    "master_rate": "1",
+    "cycle_seconds": "4",
+    "ratios": ["1", "3/2", "2"],
+    "phases": "even",
+    "drift": ["0"]
+  }
+```
+
 The reader is strict. It refuses each of these with a reason and leaves the page
 as it was:
 
@@ -154,9 +169,10 @@ as it was:
 - a `mix` with repeated loops;
 - muted panels that are unsorted, repeated, or beyond the panel count;
 - a file over 64 KiB;
+- a clocking setting out of range, drift in sync mode, or a panel whose rate would leave 1/16 to 8;
 - `own_clips` that are not 1 to 12 distinct fingerprints, or beside a `mix` that
   does not number the panels from 0, or beside `builtin`;
-- a newer format, such as `simvltanea.composition/3`. The message says that a newer Studio made it.
+- a newer format, such as `simvltanea.composition/4`. The message says that a newer Studio made it.
 
 ## Links from older versions
 
@@ -169,6 +185,7 @@ Every link an earlier Studio wrote still opens as it did:
 
 A link without levels or a name opens at the default volume with no panel muted.
 A file or link without `interaction` opens with the panels on their own (0).
+A version 1 file, or a link without `clock`, opens unclocked.
 Saving or sharing such a link keeps its roll version, so a version 1 link never
 turns into a different roll.
 

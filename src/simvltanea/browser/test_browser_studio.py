@@ -258,7 +258,7 @@ class StageStudioTests(unittest.TestCase):
         output = self.temp / 'nested' / 'studio'
         stage_studio(output)
         self.assertEqual(sorted(path.name for path in output.iterdir()), sorted(STUDIO_FILES))
-        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'iterations.html', 'engineered-iterations.json',
+        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
                                            'lab_compiler.js', 'lab_layouts.js'})
@@ -267,15 +267,20 @@ class StageStudioTests(unittest.TestCase):
         self.assertIn(b'SimvltaneaLive', runtime_bytes)
         self.assertNotEqual(runtime_bytes, (HERE / 'browser.runtime.js').read_bytes())
         self.assertEqual((output / 'compiler.js').read_bytes(), (HERE / 'browser.compiler.js').read_bytes())
-        # The export engine is prepended to the controller, so SimvltaneaExport exists when the studio starts.
-        self.assertEqual((output / 'studio.js').read_bytes(), (HERE / 'browser.export.js').read_bytes() + b'\n' + STUDIO_JS.read_bytes())
+        # The export engine and the boomerang builder are prepended to the controller, so SimvltaneaExport
+        # and SimvltaneaBoomerang exist when the studio starts.
+        self.assertEqual((output / 'studio.js').read_bytes(), (HERE / 'browser.export.js').read_bytes() + b'\n' +
+                         (HERE / 'browser.boomerang.js').read_bytes() + b'\n' + STUDIO_JS.read_bytes())
         self.assertEqual(json.loads((output / 'layouts.json').read_text()), layout_bundle_v2())
         html = (output / 'watch.html').read_text()
         self.assertEqual((output / 'watch.html').read_text(), INDEX_HTML)
         self.assertIn('<html lang="en">', html)
         self.assertIn('<title>SIMVLTANEA studio: loops on their own clocks</title>', html)
-        for name in ('compiler.js', 'studio.js', 'runtime.js'):
+        for name in ('support.js', 'compiler.js', 'studio.js', 'runtime.js'):
             self.assertIn(f'<script src="{name}" defer></script>', html)
+        # The ES5 feature check runs before any script it guards.
+        self.assertLess(html.index('support.js'), html.index('compiler.js'))
+        self.assertEqual((output / 'support.js').read_bytes(), (HERE / 'browser.support.js').read_bytes())
         # Studio creates its live session from the already loaded runtime module.
         self.assertLess(html.index('compiler.js'), html.index('runtime.js'))
         self.assertLess(html.index('runtime.js'), html.index('studio.js'))
@@ -352,6 +357,10 @@ class StageStudioTests(unittest.TestCase):
         }
         for name in ('index.html', 'iterations.html', 'engineered-iterations.json'):
             lab_https_urls[name] = iteration_urls
+        # Link previews need absolute URLs: the page's public address and its preview image (#227).
+        preview = 'https://loop-compositor-studio.pages.dev/share-preview.png'
+        lab_https_urls['index.html'] = iteration_urls | {'https://loop-compositor-studio.pages.dev/', preview}
+        lab_https_urls['watch.html'] = {'https://loop-compositor-studio.pages.dev/watch.html', preview}
         for path in output.iterdir():
             text = path.read_text(encoding='utf-8')
             with self.subTest(file=path.name):
@@ -370,7 +379,10 @@ class StageStudioTests(unittest.TestCase):
         # The one sentence a first-time visitor reads is the README's description, word for word, and nothing more.
         paragraph = README.read_text(encoding='utf-8').split('\n\n')[1]
         self.assertEqual(' '.join(paragraph.split()).split('. ')[0] + '.', WELCOME_LINE)
-        self.assertEqual(INDEX_HTML.count(WELCOME_LINE), 1)
+        # The page body says it once; the head repeats it only as the link-preview description (#227).
+        body = INDEX_HTML[INDEX_HTML.index('<body>'):]
+        self.assertEqual(body.count(WELCOME_LINE), 1)
+        self.assertIn(f'<meta name="description" content="{WELCOME_LINE}">', INDEX_HTML)
         html = studio_files()['watch.html'].decode()
         card = html[html.index('<section id="welcome"'):html.index('</section>')]
         self.assertEqual(re.findall(r'<button id="([a-z-]+)" type="button"', card),
@@ -1332,8 +1344,10 @@ class StudioBrowserTests(unittest.TestCase):
         refusals = [
             'huge.mov was not added: the chosen videos would total 513 MiB, over the 512 MiB limit for this page '
             '(the browser holds about twice that in memory).',
-            'This browser cannot play prores.mov (video/quicktime, ProRes 422 apcn).',
-            'This browser cannot play garbage.mp4 (video/mp4).']
+            'This browser cannot play prores.mov (video/quicktime, ProRes 422 apcn). Convert it to an 8-bit H.264 MP4 '
+            '(for example with HandBrake, or ffmpeg -c:v libx264 -pix_fmt yuv420p), which plays in every browser.',
+            'This browser cannot play garbage.mp4 (video/mp4). It may be damaged or not a video; an H.264 MP4 plays '
+            'in every browser.']
         self.assertEqual(snapshot['refusals'], refusals)
         self.assertEqual([loop['name'] for loop in snapshot['loops']], ['loop-1.mp4'])
         self.assertEqual(page.inner_text('#toast'), refusals[0] + ' (+2 more not added)')

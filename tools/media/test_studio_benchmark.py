@@ -119,14 +119,25 @@ def report_with(first=800.0, change=240.0, shuffle=5000.0, heap=6.0, calibration
 # (``node.busy``) before the panel shows it. Fetching and decoding count only real frames, as in a browser.
 EVOLVE_HARNESS = r'''
 const vm = require('vm');
-const {pageScript, seconds, selectAt, fetchFrames, decodeFrames, noAccessor, fadeTicks = 0} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const {pageScript, seconds, selectAt, fetchFrames, decodeFrames, noAccessor, fadeTicks = 0, otherBusy = null}
+  = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFrames: 0, pendingTicks: 0,
-  fadeLeft: 0, fadeTicksRun: 0, fadeFrames: 0, selection: false};
+  fadeLeft: 0, fadeTicksRun: 0, fadeFrames: 0, selection: false, otherTicks: 0, otherFrames: 0};
+// Busy work with no selection pending, between composition times otherBusy.from and otherBusy.to: a node busy on its
+// own ('node'), the Studio's snapshot reporting busy ('studio'), or a library fetch in flight ('library').
+const otherOn = () => otherBusy !== null && clock.simTime >= otherBusy.from && clock.simTime < otherBusy.to;
 const node = {item: {name: 'first'}, busy: false};
 const clock = {simTime: 0, running: true, frameId: 7, requestFrame: () => 7, cancelFrame: () => {}};
+const other = {node: false, studio: false, library: false};
 const runtime = {clock, fade: null, nodes: new Map([[1, node]]), report() {}, error: null, running: true};
 clock.boundTick = () => {
   clock.simTime += 0.1;
+  if (otherBusy !== null) {
+    const on = otherOn();
+    if (on) world.otherTicks += 1;
+    for (const kind of Object.keys(other)) other[kind] = on && otherBusy.kind === kind;
+    if (otherBusy.kind === 'node') node.busy = on;
+  }
   if (world.phase === 'idle' && world.selectedAt === null && clock.simTime >= selectAt) {
     world.phase = 'fetch'; world.left = fetchFrames; world.selectedAt = clock.simTime; world.selection = true;
   } else if (world.phase === 'fetch') world.pendingTicks += 1;
@@ -140,6 +151,7 @@ clock.boundTick = () => {
   clock.frameId = clock.requestFrame(clock.boundTick);
 };
 const onFrame = () => {
+  if (otherOn()) world.otherFrames += 1;
   if (world.phase === 'fetch') {
     world.pendingFrames += 1;
     if (--world.left <= 0) { world.phase = 'decode'; world.left = decodeFrames; node.busy = true; }
@@ -166,7 +178,8 @@ const sandbox = {
   },
   compositionRuntime: runtime,
   // As in browser.studio.js: pendingSelection holds from the selection until the replacement has finished.
-  SimvltaneaStudio: {selectionPending: () => world.selection, snapshot: () => ({selection: [], panels: 1})},
+  SimvltaneaStudio: {selectionPending: () => world.selection,
+    snapshot: () => ({selection: [], panels: 1, busy: other.studio, library: {inflight: other.library ? ['clip'] : []}})},
 };
 if (noAccessor) delete sandbox.SimvltaneaStudio.selectionPending;
 sandbox.window = sandbox;
@@ -176,16 +189,17 @@ sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
   stopped = true;
   process.stdout.write(JSON.stringify({result, selectedAt: world.selectedAt, liveAt: world.liveAt,
     pendingFrames: world.pendingFrames, pendingTicks: world.pendingTicks, fadeTicksRun: world.fadeTicksRun,
-    fadeFrames: world.fadeFrames}));
+    fadeFrames: world.fadeFrames, otherTicks: world.otherTicks, otherFrames: world.otherFrames}));
   process.exit(0);
 }, error => { stopped = true; process.stdout.write(JSON.stringify({rejected: String(error && error.message || error)})); process.exit(0); });
 '''
 
 
 def evolve_in_node(page_script: str, *, seconds=60.0, select_at=5.0, fetch_frames=40, decode_frames=5,
-                   no_accessor=False, fade_ticks=0) -> dict:
+                   no_accessor=False, fade_ticks=0, other_busy=None) -> dict:
     payload = {'pageScript': page_script, 'seconds': seconds, 'selectAt': select_at, 'fetchFrames': fetch_frames,
-               'decodeFrames': decode_frames, 'noAccessor': no_accessor, 'fadeTicks': fade_ticks}
+               'decodeFrames': decode_frames, 'noAccessor': no_accessor, 'fadeTicks': fade_ticks,
+               'otherBusy': other_busy}
     completed = retry.run(['node', '-e', EVOLVE_HARNESS], input=json.dumps(payload), capture_output=True,
                           text=True, timeout=120, check=False)
     if completed.returncode:
@@ -237,6 +251,29 @@ class EvolvePacingTests(unittest.TestCase):
         self.assertEqual(out['fadeTicksRun'], 300, out)
         self.assertLessEqual(out['fadeFrames'], 300 // 3 + 2, out)
         self.assertGreaterEqual(out['fadeFrames'], 300 // 3 - 2, out)
+
+    def test_busy_work_with_no_selection_pending_waits_one_frame_per_busy_ticks_steps(self):
+        # 30 s (300 steps) of busy work with no replacement selected: a node busy on its own, the Studio reporting
+        # busy, or a library prefetch in flight (the loading() signal kept from #304). Each waits one real frame
+        # per BUSY_TICKS (16) steps, not one per REPLACE_TICKS (3) and not none.
+        for kind in ('node', 'studio', 'library'):
+            with self.subTest(kind=kind):
+                out = evolve_in_node(sb.PAGE_SCRIPT, select_at=1000.0, other_busy={'kind': kind, 'from': 10.0, 'to': 40.0})
+                self.assertEqual(out['result']['changes'], 0, out)
+                self.assertIsNone(out['selectedAt'], out)
+                self.assertGreaterEqual(out['otherTicks'], 299, out)
+                self.assertLessEqual(out['otherTicks'], 301, out)
+                self.assertGreaterEqual(out['otherFrames'], 300 // 16 - 2, out)
+                self.assertLessEqual(out['otherFrames'], 300 // 16 + 2, out)
+
+    def test_dropping_the_loading_signal_stops_pacing_a_library_fetch(self):
+        # Without loading() in the busy check, a library prefetch with nothing else busy is idle time: the clock
+        # races through it. The test above therefore depends on the loading() signal, not on chance.
+        before = sb.PAGE_SCRIPT.replace(' || loading();', ';')
+        self.assertNotEqual(before, sb.PAGE_SCRIPT)
+        out = evolve_in_node(before, select_at=1000.0, other_busy={'kind': 'library', 'from': 10.0, 'to': 40.0})
+        self.assertGreaterEqual(out['otherTicks'], 299, out)
+        self.assertLessEqual(out['otherFrames'], 2, out)
 
     def test_a_studio_without_the_accessor_fails_instead_of_pacing_like_issue_303(self):
         out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)

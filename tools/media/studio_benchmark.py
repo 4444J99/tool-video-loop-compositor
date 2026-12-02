@@ -38,7 +38,8 @@ is in flight (``SimvltaneaStudio.selectionPending()``, true from the selection t
 crossfade and the promotion) it waits one real animation frame every ``REPLACE_TICKS`` (3) steps, so a throttled
 network keeps enough wall time to deliver the clip (issue 303). Any other busy state (a node busy or a fade with no
 selection pending) waits one real frame every ``BUSY_TICKS`` (16) steps. Ten minutes evolve in roughly 70 s on the
-desktop and the emulated phone; wall time depends on the emulated network and decoder. The page evolves by its own rules: the ecosystem chooses
+desktop and the emulated phone (measured on a 4-CPU Linux machine: 61 s and 66 s for the desktop's two libraries,
+70 s for the phone; ``docs/architecture/PLAY_PERFORMANCE.md``); wall time depends on the emulated network and decoder. The page evolves by its own rules: the ecosystem chooses
 when to replace a clip and which one, so how many clips change varies by run.
 
 Times vary between runs and machines, so each one is also divided by the time of a fixed pure-JavaScript
@@ -383,8 +384,9 @@ PAGE_SCRIPT = r'''
   };
   bench.evolve = async (seconds, limitMs) => {
     const r = runtime(), clock = r.clock;
-    // A replacement counts as in flight from its selection, while its clip is still fetching and no node is busy.
-    // Without it the loop would silently run the clock out while a clip fetches (issue 303), so its absence fails.
+    // A replacement counts as in flight from its selection until launch()'s finish(): through the fetch (when no node
+    // is busy yet), the decode, the crossfade and the promotion (when its node is busy). Without this accessor the
+    // loop would silently run the clock out while a clip fetches (issue 303), so its absence fails.
     // Checked before anything on the page is hooked, so a refusal leaves playback untouched.
     const selectionPending = window.SimvltaneaStudio?.selectionPending;
     if (typeof selectionPending !== 'function')

@@ -204,7 +204,9 @@ and one every 16 steps in any other busy state. The earlier
 one-frame-per-16-step pacing for every change in flight could exhaust all ten composition minutes while a
 replacement was still fetching on CI's emulated slow network, producing a run in which no clip changed. One
 frame on every step fixed the phone but held the desktop evolve to about 160 s, over a quarter of real time,
-because a replacement is in flight for most of the run. Ten minutes now evolve in about 70 s on both profiles. The
+because a replacement is in flight for most of the run. Ten minutes now evolve in about 70 s on both profiles: on a
+4-CPU Linux machine with headless Chromium 158, the desktop gate run took 61 s (library) and 66 s (folder), with 73
+and 70 clips changed, and the phone run took 70 s with 30 clips changed. The
 returned accelerated- and real-tick counts make the pacing visible. The phone timing budget was not
 regenerated because this repairs the evolve validity check, not any measured timing metric. The ecosystem
 chooses when to replace a clip, as it does for a visitor, so how many clips change varies by run.

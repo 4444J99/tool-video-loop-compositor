@@ -318,6 +318,43 @@ class TouchStudioTests(unittest.TestCase):
                 wait_for(page, "document.querySelector('#safety').hidden")
                 self.check_reach(page, name + ' without the cards')
 
+    def test_a_tight_first_screen_tightens_before_it_drops_the_gestures(self):
+        # An upright phone from short to tall. At every height the page takes the least step that makes the cards
+        # fit: none when they fit as they are, .snug (tighter type and spacing, nothing dropped) when that is
+        # enough, .cramped (the lists dropped) only when even the tightened cards overflow. The heights the
+        # cards need are read from the page, so the check holds for any system font, which is what moves them.
+        fit = '''() => {
+          const studio = document.querySelector('#studio'), column = document.querySelector('#first-screen');
+          const kept = ['snug', 'cramped'].filter(name => studio.classList.contains(name));
+          const fits = () => column.scrollHeight <= column.clientHeight;
+          studio.classList.remove('snug', 'cramped');
+          const natural = fits();
+          studio.classList.add('snug');
+          const snug = fits();
+          studio.classList.remove('snug');
+          kept.forEach(name => studio.classList.add(name));
+          return {kept, natural, snug, fits: fits(),
+                  touch: document.querySelector('#welcome-touch').offsetParent !== null};
+        }'''
+        seen = set()
+        for height in range(530, 901, 20):
+            page = self.open((PHONE[0], height))
+            state = page.evaluate(fit)
+            label = (height, state)
+            if state['natural'] or state['snug']:
+                self.assertTrue(state['fits'], label)  # .cramped is the last step; below it the column scrolls.
+            if state['natural']:
+                self.assertEqual(state['kept'], [], label)
+            elif state['snug']:
+                self.assertEqual(state['kept'], ['snug'], label)
+            else:
+                self.assertEqual(state['kept'], ['snug', 'cramped'], label)
+            if height > 800:  # Below that a short-screen rule leaves the gestures out beside the flashing notice.
+                self.assertEqual(state['touch'], 'cramped' not in state['kept'], label)
+            seen.add(tuple(state['kept']))
+            page.context.close()
+        self.assertEqual(seen, {(), ('snug',), ('snug', 'cramped')})
+
     def test_dialogs_fit_and_every_control_in_them_is_a_finger_target(self):
         for name, size in SIZES.items():
             with self.subTest(size=name):

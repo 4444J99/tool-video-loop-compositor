@@ -1801,15 +1801,19 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   ui.welcome.hidden = welcomeSeen() && new URLSearchParams(search).get('welcome') !== '1';
   // .welcoming hides the central play button the card would cover; .noticed means the flashing notice shares
   // the first-screen column, so short screens drop the card's key list to keep both clear of the control bar.
-  // .cramped is the measured backstop: whenever the column still overflows the room the docked controls
-  // leave (a wrapped bar, a large system font), the card drops its key list and note and both
-  // tighten (as on a short landscape screen) so they fit whole.
+  // .snug and .cramped are the measured backstop, in two steps. Whenever the column overflows the room the
+  // docked controls leave (a wrapped bar, a wider system font), both cards first tighten (.snug: smaller
+  // type and spacing, as on a short landscape screen) and keep everything they say; only if the column
+  // still overflows does the card drop its key list, gesture list and note (.cramped) so they fit whole.
   // It is judged from the full card every time, so the same room always gives the same layout.
   function fitFirstScreen() {
     const column = $('#first-screen');
-    studio.classList.remove('cramped');
+    studio.classList.remove('snug', 'cramped');
     if (!column || ui.welcome.hidden) return;
-    if (column.scrollHeight > column.clientHeight) studio.classList.add('cramped');
+    const overflows = () => column.scrollHeight > column.clientHeight;
+    if (!overflows()) return;
+    studio.classList.add('snug');
+    if (overflows()) studio.classList.add('cramped');
   }
   function renderFirstScreen() {
     studio.classList.toggle('welcoming', !ui.welcome.hidden);

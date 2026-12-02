@@ -359,7 +359,7 @@
             context.clip();
             context.globalAlpha = Math.min(1, alpha);
             context.filter = style.filter && style.filter !== 'none' ? style.filter : 'none';
-            context.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch,
+            if (media.tagName !== 'VIDEO') context.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch,
               (rect.left - bounds.left) * sx, (rect.top - bounds.top) * sy, rect.width * sx, rect.height * sy);
             context.restore();
           }

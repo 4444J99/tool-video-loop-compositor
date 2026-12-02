@@ -62,6 +62,10 @@ const COLOURS = {
   // Both saturated red, but less than 0.2 apart in u'v'.
   redRed4: alternate(4, [255, 0, 0], [255, 30, 30]),
   steadyRed: () => [255, 0, 0],
+  // A red / grey flash at 10 Hz after a first frame that is neither: no earlier state may hide it.
+  pinkThenRedGrey: t => (t === 0 ? [255, 120, 120] : alternate(10, [255, 0, 0], [RED_GREY, RED_GREY, RED_GREY])(t)),
+  orangeThenRedGrey: t => (t < 500 ? [255, 60, 0] : alternate(10, [255, 0, 0], [RED_GREY, RED_GREY, RED_GREY])(t)),
+  greenThenRedGrey: t => (t < 500 ? [0, 90, 0] : alternate(10, [RED_GREY, RED_GREY, RED_GREY], [255, 0, 0])(t)),
   redFadeIn: t => [Math.min(255, Math.round(t / 3000 * 255)), 0, 0],
 };
 // Measure a coloured scene unlimited: the most luminance and red transitions in any second.
@@ -325,6 +329,23 @@ process.stdout.write(JSON.stringify({
         self.assertIn(out['redBlack4']['red'], (8, 9), out)
         self.assertIn(out['redBlack4']['luminance'], (8, 9), out)
         self.assertIn(out['redGreen6']['red'], (12, 13), out)
+
+    def test_an_earlier_colour_never_hides_a_later_red_flash(self):
+        # Regression: a first state near red but not saturated (pink) made pink-to-red too small and
+        # pink-to-grey not red, so the reference never moved and the red / grey flash was never counted.
+        out = node_json(r'''
+const names = ['pinkThenRedGrey', 'orangeThenRedGrey', 'greenThenRedGrey'];
+process.stdout.write(JSON.stringify({measured: Object.fromEntries(names.map(name => [name, measuredColour(name, 3000)])),
+  limited: Object.fromEntries(names.map(name => { const {worstRed, clampedAt, final} = limited(name, {ms: 3000});
+    return [name, {worstRed, clampedAt, clamps: final.clamps}]; }))}));''')
+        for name, counts in out['measured'].items():
+            with self.subTest(scene=name):
+                self.assertGreaterEqual(counts['red'], 20, counts)       # 10 Hz: two red transitions a cycle
+                self.assertLessEqual(counts['luminance'], 1, counts)     # the lead-in's one change, never a flash
+                limited = out['limited'][name]
+                self.assertLessEqual(limited['worstRed'], 6, limited)
+                self.assertGreaterEqual(limited['clamps'], 1, limited)
+                self.assertLess(limited['clampedAt'], 1500, limited)
 
     def test_unsaturated_close_and_steady_reds_are_not_red_flashes(self):
         out = node_json(r'''process.stdout.write(JSON.stringify(Object.fromEntries(

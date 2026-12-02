@@ -25,7 +25,7 @@ its pixels and the mean linear red, green and blue light it gives off.
 | Region transition | At least a quarter of the region's area made a cell transition the same way within 250 ms, counting only cell transitions newer than the region's previous transition, and that previous transition went the other way |
 | Flash | A pair of opposing region transitions, so three flashes are six transitions |
 | Saturated red | A cell state whose linear R / (R + G + B) is at least 0.8, with R, G and B the linear values of the relative luminance definition |
-| Red cell transition | The cell's colour changes to or from a saturated red state, the two states more than 0.2 apart in the CIE 1976 UCS (u', v') chromaticity diagram, away from its last extreme and in the opposite direction (towards red, then away, or the reverse); a state with no light has no chromaticity and is taken as the white point |
+| Red cell transition | The cell's colour changes to or from a saturated red state, the two states more than 0.2 apart in the CIE 1976 UCS (u', v') chromaticity diagram. It is measured from the reddest state since the cell's last red transition (turning away from red) or the least red one (turning towards it), and turns alternate, so no earlier colour can hide a later flash. A state with no light has no chromaticity and is taken as the white point |
 | Red flash | A pair of opposing region transitions made of red cell transitions, under the same region, area and timing rules; counted apart from luminance flashes |
 
 Only bright-only changes (both states at 0.8 or above), changes smaller than a
@@ -146,6 +146,8 @@ drawn:
   transitions a cycle and no luminance transition, and the limiter without the
   red rule never acts on it; red and black, and red and dark green over half
   the frame, count as red flashing;
+- a red and grey flash that starts after a pink, orange or green lead-in is
+  counted and limited all the same;
 - a pink below the 0.8 ratio, two reds less than 0.2 apart, a steady red and a
   slow fade up to red count no red flash and are never dimmed;
 - red flashing at 4 to 10 Hz is greyed within the first second and never

@@ -172,9 +172,10 @@
       this.reference = null; this.direction = new Int8Array(cells);
       this.luminanceTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
       this.redTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
-      // Red: each cell's reference state (linear r, g, b), its R / (R + G + B), and its last direction
-      // (1 towards red, -1 away from it).
-      this.redReference = null; this.redLevel = new Float64Array(cells); this.redDirection = new Int8Array(cells);
+      // Red: for each cell, the reddest and the least red state (linear r, g, b, ordered by R / (R + G + B))
+      // seen since its last red transition, and the direction of that transition (1 towards red, -1 away).
+      this.redHigh = null; this.redLow = null; this.redDirection = new Int8Array(cells);
+      this.redHighLevel = new Float64Array(cells); this.redLowLevel = new Float64Array(cells);
       this.time = -Infinity;
     }
     get regions() { return this.luminanceTrack.regions; }
@@ -210,7 +211,7 @@
       }
       let made = track.step(t);
       if (colour) {
-        if (!this.redReference) this.startRed(colour);
+        if (!this.redHigh) this.startRed(colour);
         else { this.pushRed(t, colour); made += this.redTrack.step(t); }
       }
       this.expire(t);
@@ -218,26 +219,32 @@
     }
     startRed(colour) {
       const cells = this.cols * this.rows;
-      this.redReference = new Float64Array(cells * 3);
-      for (let i = 0; i < cells; i++) this.setRedReference(i, colour.red[i], colour.green[i], colour.blue[i]);
+      this.redHigh = new Float64Array(cells * 3); this.redLow = new Float64Array(cells * 3);
+      for (let i = 0; i < cells; i++) this.resetRed(i, colour.red[i], colour.green[i], colour.blue[i]);
     }
-    setRedReference(i, r, g, b) {
-      const at = i * 3; this.redReference[at] = r; this.redReference[at + 1] = g; this.redReference[at + 2] = b;
-      this.redLevel[i] = redRatio(r, g, b);
+    // Both extremes of cell i become this one state (at the start, and on each red transition).
+    resetRed(i, r, g, b) {
+      const at = i * 3, level = redRatio(r, g, b);
+      this.redHigh[at] = this.redLow[at] = r; this.redHigh[at + 1] = this.redLow[at + 1] = g;
+      this.redHigh[at + 2] = this.redLow[at + 2] = b; this.redHighLevel[i] = this.redLowLevel[i] = level;
     }
-    /* Red cell transitions: a cell that last moved towards red follows any redder state; a change away
-     * from its reference that is a red transition (one state saturated red, the two more than 0.2 apart
-     * in u'v') turns it. The same the other way. */
+    /* Red cell transitions, measured like luminance ones from the last extreme: a cell turns away from red
+     * when the current state and the reddest state since its last transition are a red transition (one
+     * saturated red, more than 0.2 apart in u'v') and the current state is less red; it turns towards red
+     * when the current state and the least red state since then are one and the current state is redder.
+     * Turns alternate. Keeping both extremes means no earlier state, such as a pink close to red, can hide
+     * a later flash between red and something else. */
     pushRed(t, colour) {
-      const ref = this.redReference, dir = this.redDirection, track = this.redTrack;
+      const high = this.redHigh, low = this.redLow, dir = this.redDirection, track = this.redTrack;
       for (let i = 0; i < this.cols * this.rows; i++) {
-        const r = colour.red[i], g = colour.green[i], b = colour.blue[i], level = redRatio(r, g, b);
-        const at = i * 3, then = [ref[at], ref[at + 1], ref[at + 2]];
-        if (dir[i] === 1 && level > this.redLevel[i]) { this.setRedReference(i, r, g, b); continue; }
-        if (dir[i] === -1 && level < this.redLevel[i]) { this.setRedReference(i, r, g, b); continue; }
-        if (!redTransition(then, [r, g, b])) continue;
-        const sign = dir[i] ? -dir[i] : level > this.redLevel[i] ? 1 : -1;
-        dir[i] = sign; this.setRedReference(i, r, g, b); track.cellEvent(i, sign, t);
+        const r = colour.red[i], g = colour.green[i], b = colour.blue[i], level = redRatio(r, g, b), now = [r, g, b];
+        const at = i * 3;
+        let sign = 0;
+        if (dir[i] !== -1 && level < this.redHighLevel[i] && redTransition([high[at], high[at + 1], high[at + 2]], now)) sign = -1;
+        else if (dir[i] !== 1 && level > this.redLowLevel[i] && redTransition([low[at], low[at + 1], low[at + 2]], now)) sign = 1;
+        if (sign) { dir[i] = sign; this.resetRed(i, r, g, b); track.cellEvent(i, sign, t); continue; }
+        if (level > this.redHighLevel[i]) { high[at] = r; high[at + 1] = g; high[at + 2] = b; this.redHighLevel[i] = level; }
+        if (level < this.redLowLevel[i]) { low[at] = r; low[at + 1] = g; low[at + 2] = b; this.redLowLevel[i] = level; }
       }
     }
     expire(t) { this.luminanceTrack.expire(t); this.redTrack.expire(t); }

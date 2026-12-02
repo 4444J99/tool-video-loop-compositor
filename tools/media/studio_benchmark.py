@@ -34,10 +34,11 @@ is then let go to evolve.
 Evolving does not wait in real time. The Studio runs on its own simulation clock (``MasterSimClock`` in
 ``browser.live.js``, which advances at most 0.1 s per animation frame); the benchmark takes over that clock's
 frame source and ticks it in 0.1 s steps. Between changes it ticks as fast as the page allows; while a change is
-in flight it waits one real animation frame every ``BUSY_TICKS`` steps, so fetching, decoding and the fresh
+in flight it waits one real animation frame on every step, so fetching, decoding and the fresh
 frames the runtime waits for keep their real pace while the waits the Studio counts on its own clock (the
-outgoing loop's seam, the crossfade) pass quickly. Ten minutes evolve in about 5 to 15 seconds. The page evolves by its
-own rules: the ecosystem chooses when to replace a clip and which one, so how many clips change varies by run.
+outgoing loop's seam, the crossfade) pass quickly. Idle composition time remains accelerated; wall time during
+replacements depends on the emulated network and decoder. The page evolves by its own rules: the ecosystem chooses
+when to replace a clip and which one, so how many clips change varies by run.
 
 Times vary between runs and machines, so each one is also divided by the time of a fixed pure-JavaScript
 reference workload run in the same browser (the *calibration*), as ``docs/architecture/PLAY_PERFORMANCE.md``
@@ -372,7 +373,6 @@ PAGE_SCRIPT = r'''
     requestAnimationFrame(watchFirst);
   })();
   // Evolve for `seconds` of composition time on the Studio's own clock, without waiting in real time.
-  const BUSY_TICKS = 16;
   bench.evolve = async (seconds, limitMs) => {
     const r = runtime(), clock = r.clock;
     const requestFrame = clock.requestFrame, cancelFrame = clock.cancelFrame;
@@ -391,17 +391,18 @@ PAGE_SCRIPT = r'''
     const yieldNow = () => new Promise(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0); });
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
     const start = clock.simTime, began = performance.now();
-    let changes = 0, accelerated = 0, real = 0, busyTicks = 0, previous = bench.names();
+    let changes = 0, accelerated = 0, real = 0, previous = bench.names();
     try {
       while (clock.simTime - start < seconds) {
         if (performance.now() - began > limitMs)
           throw new Error(`evolving stopped at ${(clock.simTime - start).toFixed(1)} s`);
-        const busy = r.fade || [...r.nodes.values()].some(n => n.busy);
-        // A change in flight waits one real animation frame per BUSY_TICKS steps, so fetching and decoding keep
-        // their real pace while the waits the Studio counts on its own clock (a loop seam, a crossfade) pass
-        // quickly; between changes the clock waits only for the page's other tasks.
-        if (busy) busyTicks += 1;
-        if (busy ? busyTicks % BUSY_TICKS === 0 : !pending) { await nextFrame(); real += 1; }
+        const studio = window.SimvltaneaStudio?.snapshot?.();
+        const busy = studio?.pendingSelection || r.fade || [...r.nodes.values()].some(n => n.busy);
+        // Once a change starts, give every simulated tick a real animation frame. Fetching and decoding advance
+        // in wall time, not composition time: sparsely yielding here can run the remaining composition clock out
+        // before a throttled request gets even one decoded frame. The seam and crossfade still advance at 0.1 s
+        // a frame; only idle time is accelerated.
+        if (busy || !pending) { await nextFrame(); real += 1; }
         else if (!busy) accelerated += 1;
         stamp += 100;
         if (pending) { const tick = pending; pending = null; tick(stamp); }
@@ -652,7 +653,9 @@ def summarize(raw: Mapping[str, Any], calibration_ms: float) -> dict[str, Any]:
         'heap_start_mib': round(raw['heap_start_mib'], 2), 'heap_after_evolve_mib': round(raw['heap_after_evolve_mib'], 2),
         'evolve': {'composition_seconds': round(raw['evolve']['composition_seconds'], 1),
                    'clips_changed': raw['evolve']['changes'], 'wall_ms': round(raw['evolve']['wall_ms']),
-                   'error': raw['evolve']['error'], 'failures': raw['evolve']['failures']},
+                   'error': raw['evolve']['error'], 'failures': raw['evolve']['failures'],
+                   'accelerated_ticks': raw['evolve']['accelerated_ticks'],
+                   'real_ticks': raw['evolve']['real_ticks']},
         'page_errors': raw['page_errors'],
     }
     if 'refused' in raw:

@@ -5424,7 +5424,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   root.SimvltaneaStudio = Object.assign({}, api, {
     exportComposition,
     snapshot: () => ({
-      busy: busy > 0, frames, loading: layout.loading, seed: selection ? selection.seed : null,
+      busy: busy > 0, pendingSelection, frames, loading: layout.loading, seed: selection ? selection.seed : null,
       family: selection ? selection.family : null, panels: selection ? selection.loops.length : null,
       counts: selection ? layout.families[selection.family].counts.slice() : [],
       families: Object.entries(layout.families).map(([name, family]) => ({name, label: family.label, counts: family.counts.slice()})),

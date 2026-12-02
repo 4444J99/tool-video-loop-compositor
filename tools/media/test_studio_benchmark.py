@@ -112,6 +112,22 @@ def report_with(first=800.0, change=240.0, shuffle=5000.0, heap=6.0, calibration
             'kinds': {'library': kind, 'folder': copy.deepcopy(kind)}}
 
 
+class EvolvePacingTests(unittest.TestCase):
+    def test_every_busy_tick_gets_a_real_frame_and_both_tick_kinds_are_reported(self):
+        studio_script = (Path(sb.__file__).parents[2] / 'src/simvltanea/browser/browser.studio.js').read_text()
+        self.assertIn('busy: busy > 0, pendingSelection, frames', studio_script)
+        self.assertIn("const busy = studio?.pendingSelection || r.fade", sb.PAGE_SCRIPT)
+        self.assertIn('if (busy || !pending) { await nextFrame(); real += 1; }', sb.PAGE_SCRIPT)
+        self.assertNotIn('BUSY_TICKS', sb.PAGE_SCRIPT)
+        raw = {'clips': 10, 'panels': 1, 'first_frame_ms': 1, 'change_ms': [2], 'shuffle_ms': [3],
+               'heap_start_mib': 4, 'heap_after_evolve_mib': 5, 'page_errors': [],
+               'evolve': {'composition_seconds': 600.05, 'changes': 2, 'wall_ms': 6, 'error': None,
+                          'failures': 0, 'accelerated_ticks': 5900, 'real_ticks': 101}}
+        evolved = sb.summarize(raw, 1)['evolve']
+        self.assertEqual(evolved['accelerated_ticks'], 5900)
+        self.assertEqual(evolved['real_ticks'], 101)
+
+
 class BudgetArithmeticTests(unittest.TestCase):
     def test_a_budget_from_a_report_passes_it_and_a_slower_run_fails(self):
         report = report_with()

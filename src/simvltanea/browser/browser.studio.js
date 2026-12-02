@@ -5423,6 +5423,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   root.SimvltaneaStudio = Object.assign({}, api, {
     exportComposition,
+    // A cheap live read for callers that poll every frame (the Studio benchmark's evolve loop).
+    selectionPending: () => pendingSelection,
     snapshot: () => ({
       busy: busy > 0, pendingSelection, frames, loading: layout.loading, seed: selection ? selection.seed : null,
       family: selection ? selection.family : null, panels: selection ? selection.loops.length : null,

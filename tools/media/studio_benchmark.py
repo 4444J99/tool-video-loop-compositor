@@ -390,14 +390,16 @@ PAGE_SCRIPT = r'''
     const channel = new MessageChannel();
     const yieldNow = () => new Promise(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0); });
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+    // A replacement counts as in flight from its selection, while its clip is still fetching and no node is busy.
+    const studio = window.SimvltaneaStudio;
+    const selectionPending = studio && typeof studio.selectionPending === 'function' ? studio.selectionPending : () => false;
     const start = clock.simTime, began = performance.now();
     let changes = 0, accelerated = 0, real = 0, previous = bench.names();
     try {
       while (clock.simTime - start < seconds) {
         if (performance.now() - began > limitMs)
           throw new Error(`evolving stopped at ${(clock.simTime - start).toFixed(1)} s`);
-        const studio = window.SimvltaneaStudio?.snapshot?.();
-        const busy = studio?.pendingSelection || r.fade || [...r.nodes.values()].some(n => n.busy);
+        const busy = selectionPending() || r.fade || [...r.nodes.values()].some(n => n.busy);
         // Once a change starts, give every simulated tick a real animation frame. Fetching and decoding advance
         // in wall time, not composition time: sparsely yielding here can run the remaining composition clock out
         // before a throttled request gets even one decoded frame. The seam and crossfade still advance at 0.1 s

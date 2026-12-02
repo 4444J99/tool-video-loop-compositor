@@ -154,7 +154,7 @@ const sandbox = {
     return queued.length;
   },
   compositionRuntime: {clock, fade: false, nodes: new Map([[1, node]]), report() {}, error: null, running: true},
-  SimvltaneaStudio: {snapshot: () => ({pendingSelection: world.phase === 'fetch', selection: [], panels: 1})},
+  SimvltaneaStudio: {selectionPending: () => world.phase === 'fetch', snapshot: () => ({selection: [], panels: 1})},
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
@@ -207,7 +207,7 @@ class EvolvePacingTests(unittest.TestCase):
     def test_ignoring_the_pending_selection_reproduces_issue_303(self):
         # The same script reading only node.busy and the fade, as before the fix: the clock runs through the whole
         # minute while the fetch waits for real frames, and no clip changes.
-        before = sb.PAGE_SCRIPT.replace('studio?.pendingSelection || ', '')
+        before = sb.PAGE_SCRIPT.replace('selectionPending() || ', '')
         self.assertNotEqual(before, sb.PAGE_SCRIPT)
         out = evolve_in_node(before, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 0, out)

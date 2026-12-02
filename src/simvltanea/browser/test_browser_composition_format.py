@@ -25,8 +25,9 @@ FIXTURES = ROOT / 'fixtures' / 'compositions'
 STARTING_POINTS = ROOT / 'examples' / 'starting-points'
 DOC = ROOT / 'docs' / 'COMPOSITION_FORMAT.md'
 PREFIX = 'This composition cannot be opened: '
-CURRENT = 'simvltanea.composition/3'
+CURRENT = 'simvltanea.composition/4'
 V2 = 'simvltanea.composition/2'
+V3 = 'simvltanea.composition/3'
 FINGERPRINTS = ['3232153dd27a4287f52a7e997e457d2c3e9697c39b5477178d4045ae23892056',
                 '79ad279475686bbb4e7fb11d032586970cc0c2adef94dfb679daa54c694c6d31',
                 'd7565aa8e0cd03b2cc7f1beba320fd69976405cfd04897515e8313dc7c59131b']
@@ -49,7 +50,7 @@ def node(body: str, payload=None):
 REFUSALS = [
     ('file', 5), ('file', 'x' * 70000), ('file', '{'),
     ('record', None), ('record', {'format': 'other/1'}), ('record', {'format': 'simvltanea.composition/0'}),
-    ('record', {'format': 'simvltanea.composition/4', 'seed': 1}),
+    ('record', {'format': 'simvltanea.composition/5', 'seed': 1}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'extra': 1}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'name': 5}),
     ('record', {'format': 'simvltanea.composition/1', 'seed': 1, 'name': 'a\nb'}),
@@ -78,6 +79,10 @@ REFUSALS = [
     ('record', {'format': CURRENT, 'seed': 1, 'mix': 's0.1', 'own_clips': [FINGERPRINTS[0], FINGERPRINTS[0]]}),
     ('record', {'format': CURRENT, 'seed': 1, 'mix': 's1.2', 'own_clips': FINGERPRINTS[:2]}),
     ('record', {'format': CURRENT, 'seed': 1, 'mix': 's0', 'builtin': True, 'own_clips': FINGERPRINTS[:1]}),
+    ('record', {'format': CURRENT, 'seed': 1, 'mode': 5}),
+    ('record', {'format': CURRENT, 'seed': 1, 'mode': 'gravity'}),
+    ('record', {'format': CURRENT, 'seed': 1, 'mode': 'sticky', 'builtin': True}),
+    ('record', {'format': CURRENT, 'seed': 1, 'mix': 's0', 'own_clips': FINGERPRINTS[:1], 'mode': 'sticky'}),
 ]
 
 
@@ -89,9 +94,11 @@ class WrittenFormatTests(unittest.TestCase):
         out = node(r'''
 const record = JSON.parse(S.compositionFile({format: S.COMPOSITION_FORMAT, seed: 1, interaction: 1,
   clocking: {mode: 'sync'}, mix: 's0', own_clips: [data]}));
+// Own clips and a play mode never share a record: the fields are those either one writes, in the written order.
+const moded = JSON.parse(S.compositionFile({format: S.COMPOSITION_FORMAT, seed: 1, mode: 'sticky'}));
 const K = require(require('path').join(require('path').dirname(process.argv[1]), 'browser.clocking.js'));
 process.stdout.write(JSON.stringify({version: S.COMPOSITION_VERSION, format: S.COMPOSITION_FORMAT,
-  fields: Object.keys(record), settings: Object.keys(record.filter_settings),
+  fields: S.COMPOSITION_KEYS.filter(key => key in record || key in moded), settings: Object.keys(record.filter_settings),
   defaults: S.COMPOSITION_V1_DEFAULTS, limits: S.COMPOSITION_V1_LIMITS, clocking: Object.keys(record.clocking),
   clockDefaults: K.DEFAULTS, clockLimits: K.LIMITS}));''', FINGERPRINTS[0])
         self.assertEqual(out['format'], f"simvltanea.composition/{out['version']}")
@@ -139,14 +146,14 @@ process.stdout.write(JSON.stringify(data.map(([kind, value]) => attempt(() =>
 
 class VersionTests(unittest.TestCase):
     def test_version_is_read_before_any_field(self):
-        formats = ['simvltanea.composition/1', 'simvltanea.composition/4', 'simvltanea.composition/10',
+        formats = ['simvltanea.composition/1', 'simvltanea.composition/5', 'simvltanea.composition/10',
                    'simvltanea.composition/0', 'simvltanea.composition/01', 'simvltanea.composition/1.0',
                    'simvltanea.composition/', 'simvltanea.composition/-1', 'simvltanea.compositions/1',
-                   'simvltanea.composition/2', 'simvltanea.composition/3']
+                   'simvltanea.composition/2', 'simvltanea.composition/3', 'simvltanea.composition/4']
         out = node(r'''process.stdout.write(JSON.stringify(data.map(format => attempt(() =>
   S.compositionVersion({format, seed: 1, anything: 'unread'})))));''', formats)
         self.assertEqual(out[0], {'ok': True, 'value': 1})
-        self.assertEqual(out[9:], [{'ok': True, 'value': 2}, {'ok': True, 'value': 3}])
+        self.assertEqual(out[9:], [{'ok': True, 'value': 2}, {'ok': True, 'value': 3}, {'ok': True, 'value': 4}])
         for result, format in zip(out[1:3], formats[1:3]):
             self.assertEqual(result['message'], f'{PREFIX}it was made by a newer Studio ({format}).')
         for result, format in zip(out[3:8], formats[3:8]):
@@ -188,7 +195,8 @@ process.stdout.write(JSON.stringify(data.map(text => {
         paths = sorted(FIXTURES.glob('studio-*.simvltanea.json'))
         self.assertEqual([p.name for p in paths], ['studio-186-authored.simvltanea.json', 'studio-186-full.simvltanea.json',
                                                    'studio-186-minimal.simvltanea.json', 'studio-186-sparse.simvltanea.json',
-                                                   'studio-219-interaction.simvltanea.json', 'studio-239-own.simvltanea.json'])
+                                                   'studio-219-interaction.simvltanea.json', 'studio-239-own.simvltanea.json',
+                                                   'studio-285-mode.simvltanea.json'])
         texts = [p.read_text(encoding='utf-8') for p in paths]
         out = self.open_and_resave(texts)
         by_name = dict(zip((p.name for p in paths), zip(texts, out)))
@@ -196,13 +204,16 @@ process.stdout.write(JSON.stringify(data.map(text => {
             with self.subTest(fixture=name):
                 self.assertTrue(result['ok'], result)
                 self.assertTrue(result['stable'] and result['same'], result)
-                # Every file reads as a current (version 3) record, unclocked; it is written again as version 2
-                # unless it names own clips (#239), which only version 3 holds.
+                # Every file reads as a current (version 4) record, unclocked; it is written again as version 2
+                # unless it names own clips (#239), which version 3 holds, or a play mode (#285), which version 4 holds.
                 self.assertEqual(result['record']['format'], CURRENT)
                 self.assertIsNone(result['record']['clocking'])
-                self.assertEqual(json.loads(result['bytes'])['format'], CURRENT if '-239-' in name else V2)
+                self.assertEqual(json.loads(result['bytes'])['format'],
+                                 V3 if '-239-' in name else CURRENT if '-285-' in name else V2)
                 if '-239-' not in name:
                     self.assertIsNone(result['record']['own_clips'])
+                if '-285-' not in name:
+                    self.assertIsNone(result['record']['mode'])
                 if name != 'studio-186-sparse.simvltanea.json':
                     # Written canonical then, canonical now: only the version changes.
                     self.assertEqual(result['bytes'], text.replace('"simvltanea.composition/1"', '"simvltanea.composition/2"'))
@@ -220,6 +231,8 @@ process.stdout.write(JSON.stringify(data.map(text => {
         own = by_name['studio-239-own.simvltanea.json'][1]['record']
         self.assertEqual((own['own_clips'], own['mix'], own['muted_panels'], own['interaction']),
                          (FINGERPRINTS, 's0.1.2', [2], 25))
+        moded = by_name['studio-285-mode.simvltanea.json'][1]['record']
+        self.assertEqual((moded['mode'], moded['seed'], moded['volume'], moded['mix']), ('magnetic', 31, 55, None))
         sparse_text, sparse = by_name['studio-186-sparse.simvltanea.json']
         self.assertNotEqual(sparse['bytes'], sparse_text)
         self.assertEqual((sparse['record']['seed'], sparse['record']['volume'], sparse['record']['roll'],
@@ -267,7 +280,8 @@ process.stdout.write(JSON.stringify(data.links.map(item => {
         for item, result in zip(fixture['links'], out):
             # A field added to version 1 later (interaction, #219) reads at its version 1 default on older links.
             # Every link reads as a current (version 2) record; no earlier link carries clocking.
-            expected = {'interaction': 0, **item['record'], 'format': CURRENT, 'clocking': None, 'own_clips': None}
+            expected = {'interaction': 0, **item['record'], 'format': CURRENT, 'clocking': None, 'own_clips': None,
+                        'mode': None}
             with self.subTest(link=item['link']):
                 self.assertEqual(result['record'], expected)
                 self.assertEqual(result['search'], item['search'])
@@ -326,7 +340,7 @@ process.stdout.write(JSON.stringify({file, again: S.compositionFile(parsed), sea
   viaLink: S.compositionFile(S.compositionFromSearch('?' + search)), shelved: shelf.get('Kitchen window'),
   stored: store.get('simvltanea.compositions/1')}));''', record)
         written = json.loads(out['file'])
-        self.assertEqual(written['format'], CURRENT)
+        self.assertEqual(written['format'], V3)
         self.assertEqual(list(written)[-1], 'own_clips', 'own_clips is written last')
         self.assertEqual((written['own_clips'], written['mix'], written['builtin']), (FINGERPRINTS, 'a0.1.2', False))
         self.assertEqual(out['again'], out['file'])
@@ -367,6 +381,42 @@ process.stdout.write(JSON.stringify({file, again: S.compositionFile(parsed), sea
                    links)
         self.assertEqual(out[0], FINGERPRINTS)
         self.assertEqual(out[1:], [None] * (len(links) - 1))
+
+
+class PlayModeTests(unittest.TestCase):
+    """Version 4 (#285): the play mode, in the file, the link and the saved list."""
+
+    def test_a_composition_with_a_play_mode_is_version_4_and_round_trips(self):
+        record = {'format': CURRENT, 'name': 'Tight clusters', 'seed': 7, 'volume': 40, 'mode': 'magnetic'}
+        out = node(r'''
+const file = S.compositionFile(data), parsed = S.parseCompositionFile(file), search = S.compositionSearch(parsed);
+const store = new Map(), storage = {getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value)};
+const shelf = S.createCompositionShelf(storage);
+shelf.save(parsed);
+process.stdout.write(JSON.stringify({file, again: S.compositionFile(parsed), search,
+  viaLink: S.compositionFile(S.compositionFromSearch('?' + search)), shelved: shelf.get('Tight clusters'),
+  modes: S.COMPOSITION_KEYS.includes('mode')}));''', record)
+        written = json.loads(out['file'])
+        self.assertEqual((written['format'], written['mode'], list(written)[-1]), (CURRENT, 'magnetic', 'mode'))
+        self.assertEqual(out['again'], out['file'])
+        self.assertEqual(out['viaLink'], out['file'], 'the link and the file carry the same record')
+        self.assertEqual(out['search'], 'seed=7&rv=2&mode=magnetic&vol=40&name=Tight+clusters')
+        self.assertEqual(out['shelved']['mode'], 'magnetic')
+
+    def test_a_link_names_a_play_mode_only_by_its_name_and_never_beside_the_built_in_loops_or_own_clips(self):
+        own = '.'.join(FINGERPRINTS)
+        links = ['?seed=1&mode=round_tags', '?mode=sticky', '?seed=1&mode=Sticky', '?seed=1&mode=', '?seed=1&mode=gravity',
+                 '?seed=1&gen=1&mode=sticky', f'?seed=1&mix=s0.1.2&own={own}&mode=sticky', '?seed=1&mode=sticky&mode=random']
+        out = node(r'''process.stdout.write(JSON.stringify(data.map(link => S.compositionFromSearch(link).mode)));''', links)
+        self.assertEqual(out, ['round_tags', 'sticky', None, None, None, None, None, 'sticky'])
+
+    def test_earlier_versions_know_no_play_mode(self):
+        out = node(r'''process.stdout.write(JSON.stringify(data.map(record => attempt(() => S.normalizeComposition(record)))));''',
+                   [{'format': version, 'seed': 3, 'mode': 'sticky'} for version in
+                    ('simvltanea.composition/1', V2, V3)] + [{'format': V3, 'seed': 3}])
+        for result in out[:3]:
+            self.assertEqual(result['message'], f'{PREFIX}unknown field "mode".')
+        self.assertEqual((out[3]['value']['format'], out[3]['value']['mode']), (CURRENT, None))
 
 
 if __name__ == '__main__':

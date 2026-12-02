@@ -326,16 +326,18 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Choose which clips play: gravity and play modes
 
-- **Asked in:** [#66](https://github.com/4444J99/tool-video-loop-compositor/issues/66), [#174](https://github.com/4444J99/tool-video-loop-compositor/issues/174), [#175](https://github.com/4444J99/tool-video-loop-compositor/issues/175)
-- **Ask:** Stickiness between related clips, presets as data, the same seed giving the same bytes at every library edge, and a worked example for every mode.
+- **Asked in:** [#66](https://github.com/4444J99/tool-video-loop-compositor/issues/66), [#174](https://github.com/4444J99/tool-video-loop-compositor/issues/174), [#175](https://github.com/4444J99/tool-video-loop-compositor/issues/175), [#285](https://github.com/4444J99/tool-video-loop-compositor/issues/285)
+- **Ask:** Stickiness between related clips, presets as data, the same seed giving the same bytes at every library edge, a worked example for every mode, and the modes in the browser Studio.
 - **Status:** Proven by tests
-- **Guide:** [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md), [docs/architecture/GRAVITY.md](architecture/GRAVITY.md)
+- **Guide:** [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md), [docs/architecture/GRAVITY.md](architecture/GRAVITY.md), [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `src/simvltanea/authoring/test_play_modes.py`
   - `src/simvltanea/authoring/test_gravity_scheduler.py`
   - `tools/media/test_play_state.py`
   - `src/simvltanea/authoring/test_play_mode_edges.py`
   - `tools/media/test_play_examples_doc.py`
+  - `src/simvltanea/browser/test_browser_play.py`
+  - `src/simvltanea/browser/test_browser_studio_play_modes.py`
 
 <a id="play-speed"></a>
 

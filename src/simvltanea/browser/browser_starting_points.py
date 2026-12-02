@@ -120,9 +120,10 @@ def composition_record(point: dict) -> dict:
     """
     record = _record(point)
     current = normalize_composition(record)
-    # Read as a current record (version 3, #239): the same fields, no own clips. A starting point plays the
-    # public library, so it never names own clips and is written as version 2.
-    if current != {'interaction': 0, 'clocking': None, **record, 'format': CURRENT_FORMAT, 'own_clips': None}:
+    # Read as a current record (version 4, #285): the same fields, no own clips and no play mode. A starting point
+    # plays the public library with its own clips, so it names neither and is written as version 2.
+    if current != {'interaction': 0, 'clocking': None, **record, 'format': CURRENT_FORMAT, 'own_clips': None,
+                   'mode': None}:
         raise ValueError(f"starting point {point['slug']!r} reads back as a different composition")
     return record
 

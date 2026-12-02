@@ -214,6 +214,7 @@ it pages with one fault each so every check is shown to fail when it should.
 | `&clock=sync` / `&clock=free` | Clocking on; with `cr`, `cycle`, `ratios`, `phases` and `drift` (see [Clocking](#clocking)), each left out at its default |
 | `&name=<text>` | The composition's name; written when it is named in the Compositions dialog |
 | `&own=<fingerprints>` | A composition of clips from your own library: each clip's SHA-256, joined by `.`, beside a `&mix=` that numbers the panels from 0. The page waits for the folder that holds them; see [Your own clips](STUDIO_COMPOSITIONS.md#your-own-clips) |
+| `&mode=<name>` | A play mode chooses the public library's clips instead of the roll; see [Play modes](#play-modes). A name that is not a play mode is ignored, with a notice |
 
 The address is always a composition: [Studio compositions](STUDIO_COMPOSITIONS.md)
 describes its canonical form, the matching file and links from older versions.
@@ -482,6 +483,54 @@ everything before it writes, and it refuses each of these:
 - a file in `clips/` that the manifest does not name;
 - a listed clip that is missing, or whose size or digest differs;
 - any other file in the library, including hidden files and symlinks.
+
+### Play modes
+
+`watch.html?mode=<name>` lets one of the
+[play modes](../architecture/PLAY_MODES.md) choose the library's clips, for
+example `?mode=magnetic` (tight clusters of related clips) or `?mode=round_tags`
+(every panel on the same shot size). The help overlay (`?`) lists every mode with
+what it does. Without `mode`, nothing changes: every roll is exactly what it was.
+
+With a mode, the roll still draws the family, the panel count and the strips
+framing from the seed, but only from the counts a play mode plays (the authored
+family at 2 to 7 panels, strips at 2 to 12). The clips are then the ones the
+mode's schedule opens with for that seed, family, panel count and piece length
+(`?seconds`), panel by panel, instead of the tag-guided choice above. The
+schedule is computed in the page by [`browser.play.js`](../../src/simvltanea/browser/browser.play.js),
+a port of Python's play engine held to it byte for byte (see
+[Play modes in the browser](../architecture/PLAY_MODES.md#play-modes-in-the-browser)),
+over the library's clips as play records: their published tags and
+orientation, read by the mode and never shown. The same address shows the same
+clips on any device, and `play_library.library_schedule` gives them in Python.
+
+A shuffle draws a new seed and the mode chooses again. Hand edits (a panel tap,
+the panel count, the family) work as without a mode and write `&mix=`, which
+then names the clips; a shuffle after a panel-count change keeps the count and
+takes the mode's clips for it. A clip that fails to load is left out of the
+mode's pool, as of the roll's.
+
+What a mode does not do here:
+
+- The Studio plays the opening clips of the mode's schedule. Its later changes
+  (holds, cooldowns, swaps) are not played: the panels keep their clips until a
+  shuffle, as with the roll.
+- `polyrhythm` and `phasing` choose clips as `sticky` does; their clocks are not
+  set. [Clocking](#clocking) sets the panels' clocks.
+- A manifest carries no capture times and no measured features, so the modes
+  ordered by them (`chronological`, `reverse_chronological`,
+  `oldest_meets_newest`, `newest_meets_oldest`, `round_clips`,
+  `calm_to_intense`, `dark_to_light`, `rainbow`) cannot play the public library.
+  The page then says so once and the roll chooses the clips; nothing is
+  substituted for the missing data. The same happens for any field a mode
+  refuses (for example `round_tags` when too few clips share a shot size).
+- Your own library and the built-in loops roll as before; a notice says that a
+  play mode needs the public library.
+
+The address and a saved composition carry the mode
+([composition format, version 4](../COMPOSITION_FORMAT.md#play-mode)). No
+default mode is chosen and no menu offers one: the default preset is the
+owner's decision (#71).
 
 ## When things go wrong
 

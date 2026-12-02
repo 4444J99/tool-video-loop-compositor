@@ -25,6 +25,7 @@ V1 = 'simvltanea.composition/1'
 CURRENT = reader.COMPOSITION_FORMAT
 # What a record without own clips is written as: version 3 (#239) only adds own_clips.
 V2 = 'simvltanea.composition/2'
+V3 = 'simvltanea.composition/3'
 FINGERPRINTS = ['3232153dd27a4287f52a7e997e457d2c3e9697c39b5477178d4045ae23892056',
                 '79ad279475686bbb4e7fb11d032586970cc0c2adef94dfb679daa54c694c6d31']
 TYPES = {'object or `null`': dict, 'list of text': list, 'text': str, 'whole number': int, '`true` or `false`': bool, 'object': dict, 'list of whole numbers': list,
@@ -171,6 +172,9 @@ REFUSALS = [
     *(json.dumps({'format': CURRENT, 'seed': 1, **fields}) for fields in (
         {'mix': 's0.1', 'own_clips': [FINGERPRINTS[0], FINGERPRINTS[0]]}, {'mix': 's1.2', 'own_clips': FINGERPRINTS},
         {'mix': 's0', 'builtin': True, 'own_clips': FINGERPRINTS[:1]})),
+    *(json.dumps({'format': CURRENT, 'seed': 1, **fields}) for fields in (
+        {'mode': 5}, {'mode': 'gravity'}, {'mode': 'sticky', 'builtin': True},
+        {'mix': 's0', 'own_clips': FINGERPRINTS[:1], 'mode': 'sticky'})),
 ]
 
 
@@ -239,10 +243,10 @@ class FileTests(unittest.TestCase):
         self.assertEqual(text, reader.composition_file(sparse))
         self.assertEqual(reader.composition_file(reader.parse_composition_file(text)), text)
         self.assertTrue(text.endswith('}\n'))
-        # Without own clips the file is version 2, as the Studio writes it.
+        # Without own clips or a play mode the file is version 2, as the Studio writes it.
         self.assertEqual(json.loads(text)['format'], V2)
         self.assertEqual(list(json.loads(text)), [key for key in reader.COMPOSITION_KEYS
-                                                  if key not in ('interaction', 'clocking', 'own_clips')])
+                                                  if key not in ('interaction', 'clocking', 'own_clips', 'mode')])
         listening = reader.composition_file({**sparse, 'interaction': 40})
         self.assertEqual(list(json.loads(listening))[-1], 'interaction')
         clocked = reader.composition_file({**sparse, 'format': CURRENT, 'mix': 's1.2.3',
@@ -304,7 +308,7 @@ class FileTests(unittest.TestCase):
                 with self.subTest(link=item['link']):
                     self.assertEqual(reader.normalize_composition(item['record'], seed_optional=True),
                                      {'interaction': 0, **item['record'], 'format': CURRENT, 'clocking': None,
-                                      'own_clips': None})
+                                      'own_clips': None, 'mode': None})
 
     def test_bytes_are_read_as_open_file_reads_them(self):
         full = (FIXTURES / 'studio-186-full.simvltanea.json').read_bytes()
@@ -332,7 +336,7 @@ class OwnClipsTests(unittest.TestCase):
         record = {'format': CURRENT, 'seed': 7, 'mix': 'a0.1', 'own_clips': FINGERPRINTS}
         text = reader.composition_file(record)
         written = json.loads(text)
-        self.assertEqual((written['format'], written['own_clips'], list(written)[-1]), (CURRENT, FINGERPRINTS, 'own_clips'))
+        self.assertEqual((written['format'], written['own_clips'], list(written)[-1]), (V3, FINGERPRINTS, 'own_clips'))
         self.assertEqual(reader.composition_file(reader.parse_composition_file(text)), text)
         self.assertEqual(reader.own_mix('s', 3), 's0.1.2')
         for version in (V1, V2):
@@ -344,6 +348,33 @@ class OwnClipsTests(unittest.TestCase):
                    'the own clips must be 1 to 12 distinct fingerprints of 64 hex digits', record=True)
         refuse(self, {'format': CURRENT, 'seed': 1, 'own_clips': FINGERPRINTS},
                'the panels of own clips must be numbered from 0, one per clip, like s0.1.2', record=True)
+
+
+class PlayModeTests(unittest.TestCase):
+    """Version 4 (#285): the play mode that chooses the public library's clips."""
+
+    def test_a_play_mode_is_version_4_and_earlier_versions_know_none(self):
+        from simvltanea.authoring.play_presets import PRESET_TABLE
+        self.assertEqual(reader.PLAY_MODES, tuple(PRESET_TABLE))
+        record = {'format': CURRENT, 'seed': 7, 'mode': 'round_tags'}
+        text = reader.composition_file(record)
+        written = json.loads(text)
+        self.assertEqual((written['format'], written['mode'], list(written)[-1]), (CURRENT, 'round_tags', 'mode'))
+        self.assertEqual(reader.composition_file(reader.parse_composition_file(text)), text)
+        for version in (V1, V2, V3):
+            refuse(self, {**record, 'format': version}, 'unknown field "mode"', record=True)
+            self.assertIsNone(reader.normalize_composition({'format': version, 'seed': 1})['mode'])
+        self.assertIsNone(reader.normalize_composition({'format': CURRENT, 'seed': 1, 'mode': None})['mode'])
+        # Without a play mode a current record keeps the bytes of version 2 (or 3 with own clips).
+        self.assertEqual(json.loads(reader.composition_file({**record, 'mode': None}))['format'], V2)
+        for mode in PRESET_TABLE:
+            self.assertEqual(reader.normalize_composition({**record, 'mode': mode})['mode'], mode)
+        for value, reason in ((['sticky'], 'the play mode must be text'), ('Sticky', 'unknown play mode "Sticky"'),
+                              ('x' * 50, f'unknown play mode "{"x" * 39}')):
+            refuse(self, {**record, 'mode': value}, reason, record=True)
+        refuse(self, {**record, 'builtin': True}, 'the built-in loops have no play mode', record=True)
+        refuse(self, {**record, 'mix': 's0', 'own_clips': FINGERPRINTS[:1]},
+               'a composition of own clips has no play mode', record=True)
 
 
 class StartingPointTests(unittest.TestCase):

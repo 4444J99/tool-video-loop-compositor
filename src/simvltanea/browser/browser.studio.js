@@ -298,6 +298,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return out;
   }
 
+  /* The play modes (browser.play.js, #285): a port of Python's play engine that chooses the public library's
+   * clips with a named mode instead of the roll. */
+  const playApi = () => root.SimvltaneaPlay ||
+    (typeof module === 'object' && module.exports ? require('./browser.play.js') : null);
+  // ?mode=<name>: one of the play modes, else null (an unknown name is ignored, like every value the page ignores).
+  function parseMode(search) {
+    const value = new URLSearchParams(search || '').get('mode');
+    return value !== null && playApi().MODES.includes(value) ? value : null;
+  }
+
   // A seed is a decimal uint32; anything else is ignored (a fresh roll).
   function parseSeed(search) {
     const value = new URLSearchParams(search || '').get('seed');
@@ -465,7 +475,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           asset.variants = {boomerang};
         }
       }
-      clips.push({...asset, look: lookKey(tags), mood: words(tags.mood)});
+      // The manifest's public tag fields as published (a key only where it is a list, shot only as text), read
+      // by a play mode (#285, browser.play.js libraryRecord) and never shown, logged or written.
+      const published = {};
+      for (const key of ['keywords', 'mood', 'palette']) if (Array.isArray(tags[key])) published[key] = words(tags[key]);
+      if (typeof tags.shot === 'string') published.shot = tags.shot;
+      clips.push({...asset, look: lookKey(tags), mood: words(tags.mood), tags: published});
     }
     return clips.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
@@ -523,6 +538,43 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const style = {z1: pick(ROLL_Z1, random), jitter: pick(ROLL_JITTER, random), reverse: random() < 0.5};
     const loops = shuffled(chooseClips(clips, panels, family, random, [], exclude), random);
     return {seed: seed >>> 0, family, panels, loops, style};
+  }
+
+  /* Play modes over the library (#285). A play mode plays the authored family at 2 to 7 panels and strips at 2 to
+   * 12 (Python's schedule_play: the authored layouts, or the strips preset); a field of one loop has no relation. */
+  const PLAY_FAMILY_COUNTS = Object.freeze({authored: Object.freeze([2, 7]), strips: Object.freeze([2, 12])});
+  /* The clips a play mode opens with on a field of `count` panels of `family`, as indexes into `clips`, panel by
+   * panel: the initial clips of the schedule browser.play.js builds over the library (the very schedule Python's
+   * play_library.library_schedule builds), for this seed and piece length. `layoutsFor(family, count)` gives the
+   * family's {portrait, landscape} pair from layouts.json, whose adjacency the mode reads. Throws the port's
+   * PlayError when the mode cannot play this library (an order the manifest has no data for, too few clips). */
+  function modeLoops(mode, seed, family, count, clips, layoutsFor, exclude = [], seconds = DEFAULT_SECONDS) {
+    const P = playApi(), skip = new Set(exclude);
+    const result = P.schedulePlay(P.libraryPool(clips.filter((_, index) => !skip.has(index))), count, P.libraryConfig(mode),
+      {seed, durationSeconds: seconds, fps: FPS, family, layouts: layoutsFor(family, count)});
+    const index = new Map(clips.map((clip, at) => [clip.id, at]));
+    return result.loop_ids.map(loop => index.get(result.schedule.initial[loop]));
+  }
+  /* One accident from the library under a play mode: the family, the panel count and the strips framing drawn as
+   * rollLibrary draws them, from the counts a play mode plays, then the clips the mode chooses (modeLoops) in
+   * place of the tag-guided ones. A mode this library cannot play keeps the roll's clips and says why in
+   * `modeRefusal`; nothing else is substituted. */
+  function playableFamilies(families) {
+    const playable = {};
+    for (const [name, [low, high]] of Object.entries(PLAY_FAMILY_COUNTS)) {
+      if (families[name]) playable[name] = families[name].filter(count => count >= low && count <= high);
+    }
+    return playable;
+  }
+  function rollLibraryMode(mode, seed, families, clips, layoutsFor, exclude = [], version = 1, seconds = DEFAULT_SECONDS) {
+    const rolled = rollLibrary(seed, playableFamilies(families), clips, exclude, version);
+    if (!rolled) return null;
+    try {
+      return {...rolled, mode, loops: modeLoops(mode, rolled.seed, rolled.family, rolled.panels, clips, layoutsFor, exclude, seconds)};
+    } catch (error) {
+      if (!(error instanceof playApi().PlayError)) throw error;
+      return {...rolled, mode, modeRefusal: error.message};
+    }
   }
 
   // ---- When things go wrong: plain notices, loading progress and an early start ----------
@@ -872,14 +924,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * always gives the same bytes. Older links (no ?rv, no levels, no name) read as records with the
    * defaults they always meant. */
   // The written format is docs/COMPOSITION_FORMAT.md. The version is the integer after the slash.
-  const COMPOSITION_VERSION = 3;
+  const COMPOSITION_VERSION = 4;
   const COMPOSITION_FORMAT = `simvltanea.composition/${COMPOSITION_VERSION}`;
   const COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/';
   /* Every reader returns a current (version 3) record, but a file is written as version 3 only when it
    * names own clips (#239). Every other composition is written as version 2, byte for byte as the #238
    * Studio wrote it, so it still opens in a Studio that predates version 3. */
   const COMPOSITION_V2_FORMAT = `${COMPOSITION_FORMAT_PREFIX}2`;
-  const recordFormat = record => (record.own_clips ? COMPOSITION_FORMAT : COMPOSITION_V2_FORMAT);
+  const COMPOSITION_V3_FORMAT = `${COMPOSITION_FORMAT_PREFIX}3`;
+  // Version 4 (#285) only when the record names a play mode, version 3 only for own clips, else version 2.
+  const recordFormat = record => (record.mode ? COMPOSITION_FORMAT : record.own_clips ? COMPOSITION_V3_FORMAT :
+    COMPOSITION_V2_FORMAT);
   // An own clip's fingerprint: the full SHA-256 of its bytes, as 64 lowercase hex digits.
   const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
   const OWN_PATTERN = /^[0-9a-f]{64}(?:\.[0-9a-f]{64}){0,11}$/;
@@ -897,9 +952,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const COMPOSITION_FILE_MAX_BYTES = 64 * 1024;
   // Version 2 (#238) adds `clocking`; every other field means what it meant in version 1.
   // Version 3 (#239) adds `own_clips`, written last and only when the composition plays own clips.
+  // Version 4 (#285) adds `mode`, the play mode that chooses the library's clips, written only when one is named.
   const COMPOSITION_KEYS = ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking', 'own_clips'];
-  const COMPOSITION_V2_KEYS = COMPOSITION_KEYS.filter(key => key !== 'own_clips');
+    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking', 'own_clips', 'mode'];
+  const COMPOSITION_V3_KEYS = COMPOSITION_KEYS.filter(key => key !== 'mode');
+  const COMPOSITION_V2_KEYS = COMPOSITION_V3_KEYS.filter(key => key !== 'own_clips');
   const COMPOSITION_V1_KEYS = COMPOSITION_V2_KEYS.filter(key => key !== 'clocking');
   /* How strongly the panels listen to each other (browser.mix.js): 0, off, by default. The file
    * leaves the field out at 0, so every record made before it existed keeps its exact bytes and a
@@ -952,7 +1009,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return {format: COMPOSITION_FORMAT, name: '', seed: null, roll: ROLL_VERSION, mix: null, builtin: false,
       seconds: DEFAULT_SECONDS, loop: 'boomerang', evolve: true, filters: true,
       filter_settings: {...presenceApi().DEFAULT_SETTINGS}, volume: DEFAULT_VOLUME, muted_panels: [],
-      interaction: mixApi().INTERACTION_DEFAULT, clocking: null, own_clips: null};
+      interaction: mixApi().INTERACTION_DEFAULT, clocking: null, own_clips: null, mode: null};
   }
   // The filter settings in their fixed key order, normalized into the presence bounds.
   function orderedSettings(settings) {
@@ -982,6 +1039,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     record.clocking = clockingApi().clockingFromSearch(search, record.mix ? panels : MAX_PANELS);
     // ?own (#239): own clips by fingerprint. The page ignores it beside ?gen=1, so the record does too.
     record.own_clips = record.builtin ? null : parseOwnClips(params.get('own'), record.mix);
+    // ?mode (#285): a play mode for the public library. The page ignores it beside ?gen=1 or own clips.
+    record.mode = record.builtin || record.own_clips ? null : parseMode(search);
     return record;
   }
 
@@ -996,6 +1055,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (record.mix) params.set('mix', record.mix);
     if (record.own_clips) params.set('own', record.own_clips.join('.'));
     if (record.builtin) params.set('gen', '1');
+    if (record.mode) params.set('mode', record.mode);
     if (record.seconds !== DEFAULT_SECONDS) params.set('seconds', String(record.seconds));
     if (record.loop !== 'boomerang') params.set('loop', record.loop);
     if (!record.evolve) params.set('evolve', '0');
@@ -1041,7 +1101,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const record = {format: COMPOSITION_FORMAT, name: V1.name, seed: null, roll: V1.roll, mix: V1.mix,
       builtin: V1.builtin, seconds: V1.seconds, loop: V1.loop, evolve: V1.evolve, filters: V1.filters,
       filter_settings: {...V1.filter_settings}, volume: V1.volume, muted_panels: [], interaction: V1.interaction,
-      clocking: null, own_clips: null};
+      clocking: null, own_clips: null, mode: null};
     const has = key => Object.prototype.hasOwnProperty.call(input, key);
     if (has('name')) {
       if (typeof input.name !== 'string') fail('the name must be text');
@@ -1142,9 +1202,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * or null, the composition plays the built-in or public loops, exactly as version 2. Present, it names
    * the clips of the visitor's own folder, panel by panel, by the SHA-256 of their bytes; ?mix then
    * carries only the family and the panel count, numbering the panels from 0. */
-  function readCompositionV3(input, options = {}) {
+  function readCompositionV3(input, options = {}, keys = COMPOSITION_V3_KEYS) {
     const fail = compositionFailure;
-    const record = readCompositionV2(input, options, COMPOSITION_KEYS);
+    const record = readCompositionV2(input, options, keys);
     const clips = Object.prototype.hasOwnProperty.call(input, 'own_clips') ? input.own_clips : null;
     if (clips === null) return record;
     if (!Array.isArray(clips) || !clips.length || clips.length > MAX_PANELS ||
@@ -1159,15 +1219,33 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return record;
   }
 
-  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1, 2: readCompositionV2, 3: readCompositionV3});
+  /* Version 4 (#285): every version 3 field with the same meaning and defaults, plus mode. Omitted or null, the
+   * clips are rolled as before; present, the name of a play mode (browser.play.js MODES), which chooses the public
+   * library's clips. The built-in loops and own clips have no play mode. */
+  function readCompositionV4(input, options = {}) {
+    const fail = compositionFailure;
+    const record = readCompositionV3(input, options, COMPOSITION_KEYS);
+    const mode = Object.prototype.hasOwnProperty.call(input, 'mode') ? input.mode : null;
+    if (mode === null) return record;
+    if (typeof mode !== 'string') fail('the play mode must be text');
+    if (!playApi().MODES.includes(mode)) fail(`unknown play mode ${JSON.stringify(mode).slice(0, 40)}`);
+    if (record.builtin) fail('the built-in loops have no play mode');
+    if (record.own_clips) fail('a composition of own clips has no play mode');
+    record.mode = mode;
+    return record;
+  }
+
+  const COMPOSITION_READERS = Object.freeze({1: readCompositionV1, 2: readCompositionV2, 3: readCompositionV3,
+    4: readCompositionV4});
 
   /* The canonical file bytes: fixed key order, two-space indentation and a final newline. interaction at
-   * 0, clocking when off and own_clips when null are left out, so a record that does not use them keeps
+   * 0, clocking when off, own_clips and mode when null are left out, so a record that does not use them keeps
    * the bytes an earlier Studio gave it; the format is the version that holds the record (recordFormat). */
   function compositionFile(input) {
     const record = normalizeComposition(input);
     const keys = COMPOSITION_KEYS.filter(key => (key !== 'interaction' || record.interaction !== COMPOSITION_V1_DEFAULTS.interaction) &&
-      (key !== 'clocking' || record.clocking !== null) && (key !== 'own_clips' || record.own_clips));
+      (key !== 'clocking' || record.clocking !== null) && (key !== 'own_clips' || record.own_clips) &&
+      (key !== 'mode' || record.mode));
     return `${JSON.stringify(Object.fromEntries(keys.map(key => [key, key === 'format' ? recordFormat(record) : record[key]])), null, 2)}\n`;
   }
   function parseCompositionFile(text) {
@@ -1518,7 +1596,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     LOCAL_SCHEMA, LOCAL_MAX_CLIPS, LOCAL_MAX_BYTES, localPath, localName, localCandidates, localSkippedText, localClipId,
     LOCAL_WALK_DEPTH, LOCAL_WALK_ENTRIES, LOCAL_WALK_NAMES, localWalk, walkDirectory, walkEntry, localSkippedCount,
     localManifest, localManifestText, localLibraryClips, formatClock, localMemory,
-    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V2_FORMAT, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS,
+    COMPOSITION_FORMAT, COMPOSITION_VERSION, COMPOSITION_V2_FORMAT, COMPOSITION_V3_FORMAT, COMPOSITION_V1_DEFAULTS, COMPOSITION_V1_LIMITS,
     COMPOSITION_KEYS, compositionVersion, ownMix,
     compositionName, compositionFromSearch, compositionSearch, normalizeComposition,
     compositionFile, parseCompositionFile, isCompositionText, compositionFileName, createCompositionShelf,
@@ -1528,7 +1606,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     quantizeDuration, admitSize, countVerdict, spanVerdict, nearestCount, familyLabel, oneLine, sniffContainer,
     playbackQueries, blobType, mediaSuffix, compositionFrames, formatMiB, seededRandom, parseSeed, createSuccession,
     rollComposition, formatMix, parseMix, stripsPreset, loopGain, audioStream,
-    ROLL_VERSION, rollCounts, parseRollVersion,
+    ROLL_VERSION, rollCounts, parseRollVersion, parseMode, modeLoops, rollLibraryMode, playableFamilies, PLAY_FAMILY_COUNTS,
     libraryClips, chooseClips, rollLibrary, LIBRARY_CACHE, createFetchQueue,
     effectSettingsFromSearch, effectSettingsSearch,
     codecAdvice, clipFailure, clipFailureNotice, libraryFailureNotice, loadingText, earlySelection,
@@ -1578,6 +1656,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // What the last opening of own clips found: {clips, found, missing}, or null.
   let ownOpened = null;
   let manualPopulation = new URLSearchParams(search).has('mix') && !pendingOwn;
+  /* A play mode (?mode, #285) chooses the public library's clips in place of the roll's tag-guided choice: the
+   * clips its schedule opens with for the seed, family, panel count and piece length (browser.play.js, held to
+   * Python's play engine). It applies to the public library only; the built-in loops and your own clips roll as
+   * before. Without ?mode nothing here runs and every roll is what it always was. */
+  const playMode = linkedComposition.mode;
+  const modeParam = new URLSearchParams(search).get('mode');
+  let modeNoticeShown = false;
   /* Panels that listen to each other (browser.mix.js): 0, the default, leaves every panel on its own;
    * above 0 a panel yields when another peaks, by up to 12 dB at 100. ?listen carries it on the link. */
   let interaction = mixApi().parseInteraction(new URLSearchParams(search).get('listen'));
@@ -2510,9 +2595,25 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return value[0];
   }
 
-  const rollFor = (seed, version = rollVersion) => (usingLibrary() ?
-    rollLibrary(seed, familyCounts(), library.clips, [...library.broken], version) :
-    rollComposition(seed, familyCounts(), pool().length, version));
+  // Whether the play mode chooses the clips of the field: a mode is named and the public library plays.
+  const modeApplies = () => Boolean(playMode) && usingLibrary() && !library.local;
+  const modeLayouts = (family, count) => compiler().layoutEntry(layout.bundle, family, count).layouts;
+  const rollFor = (seed, version = rollVersion) => (modeApplies() ?
+    rollLibraryMode(playMode, seed, familyCounts(), library.clips, modeLayouts, [...library.broken], version, frames / FPS) :
+    usingLibrary() ? rollLibrary(seed, familyCounts(), library.clips, [...library.broken], version) :
+      rollComposition(seed, familyCounts(), pool().length, version));
+  /* Says once, in a toast, why ?mode does not choose the clips: an unknown name, a field the mode cannot play
+   * (the roll then chose them) or loops that are not the public library's. */
+  function noteMode(rolled) {
+    if (modeNoticeShown || modeParam === null) return;
+    let text = null;
+    if (!playMode) text = `There is no play mode named “${modeParam.slice(0, 40)}”, so the roll chooses the clips.`;
+    else if (!modeApplies()) text = 'A play mode chooses clips from the public library, which is not playing here, so the roll chooses them.';
+    else if (rolled && rolled.modeRefusal) {
+      text = `The play mode ${playMode} cannot choose clips from this library (${rolled.modeRefusal}), so the roll chose them.`;
+    }
+    if (text) { modeNoticeShown = true; toast(text); }
+  }
   // A shuffle takes the seed whose clips were prefetched, when there is one. A fresh seed is a current roll.
   function nextSeed() {
     const seed = library.next ?? freshSeed();
@@ -2543,8 +2644,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (manualPopulation && selection) {
       const count = selection.loops.length;
       const family = layout.families[rolled.family].counts.includes(count) ? rolled.family : selection.family;
-      rolled = {...rolled, family, loops: moreLoops([], count, family)};
+      let loops = null;
+      // Under a play mode the kept panel count still takes the mode's clips, when the mode plays that field.
+      if (modeApplies() && PLAY_FAMILY_COUNTS[family] && count >= PLAY_FAMILY_COUNTS[family][0] &&
+          count <= PLAY_FAMILY_COUNTS[family][1]) {
+        try { loops = modeLoops(playMode, rolled.seed, family, count, library.clips, modeLayouts, [...library.broken], frames / FPS); }
+        catch (error) { if (!(error instanceof playApi().PlayError)) throw error; }
+      }
+      rolled = {...rolled, family, loops: loops || moreLoops([], count, family)};
     }
+    noteMode(rolled);
     selection = rolled;
     // A user edit owns the field: a pending repair must not outlive it, even if
     // the edit is refused or reverted and the intent happens to match again.
@@ -4708,6 +4817,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   };
   for (const [, , keys, action] of KEYS) for (const key of keys || []) keyActions[key] = () => action(key);
   const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', '[', ']', 'j', 'k']);
+  // The help overlay lists the play modes, each with what it does (#285).
+  const modeList = $('#mode-list');
+  if (modeList) {
+    modeList.replaceChildren(...Object.entries(playApi().descriptions()).flatMap(([name, text]) => {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = name; detail.textContent = text;
+      if (name === playMode) term.dataset.playing = 'true';
+      return [term, detail];
+    }));
+  }
   const keyList = $('#key-list');
   if (keyList) {
     keyList.replaceChildren(...KEYS.flatMap(([keys, label]) => {
@@ -4877,7 +4996,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const local = library.local;
     // A clip's own fingerprint, not that of a boomerang variant built from it on the device.
     const ownClips = local ? {mix: ownMix(formatMix(selection.family, [0])[0], count), builtin: false,
-      own_clips: selectedItems().map(item => local.checked.get(item.clip.id)?.sha256 ?? null)} : {own_clips: null};
+      own_clips: selectedItems().map(item => local.checked.get(item.clip.id)?.sha256 ?? null), mode: null} :
+      {own_clips: null};
     // The field of own clips is not in the address (it carries no ?mix), so its roll comes from the field itself.
     const roll = local ? pendingRollVersion || rollVersion : base.seed === null ? rollVersion : base.roll;
     return normalizeComposition({...base, ...ownClips, format: COMPOSITION_FORMAT, name: compositionTitle,
@@ -5119,15 +5239,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     if (clips && Object.values(familyCounts()).some(counts => counts.some(count => count <= clips.length))) useLibrary(clips);
     let seed = parseSeed(search) ?? freshSeed();
-    selection = rollFor(seed);
+    // While looking for the opening seed, a play mode's field is drawn without its clips (they are chosen once, below).
+    const shape = value => (modeApplies() ?
+      rollLibrary(value, playableFamilies(familyCounts()), library.clips, [...library.broken], rollVersion) : rollFor(value));
+    selection = shape(seed);
     // Find a reproducible modest initial roll within this device's live limit.
     if (usingLibrary() && parseSeed(search) === null && !new URLSearchParams(search).has('mix')) {
       const wanted = Math.min(4, available());
       for (let attempt = 0; attempt < 256 && selection &&
           (selection.loops.length !== wanted || selection.family !== 'strips'); attempt++) {
-        seed = (seed + 1) >>> 0; selection = rollFor(seed);
+        seed = (seed + 1) >>> 0; selection = shape(seed);
       }
     }
+    if (modeApplies()) selection = rollFor(seed);
+    noteMode(selection);
     ecosystem = new root.SimvltaneaEcosystem.Engine({seed});
     succession = createSuccession(seed);
     const sourceCounts = Object.fromEntries(Object.entries(layout.families).map(([name, family]) => [name, family.sourceCounts]));
@@ -5203,6 +5328,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       counts: selection ? layout.families[selection.family].counts.slice() : [],
       families: Object.entries(layout.families).map(([name, family]) => ({name, label: family.label, counts: family.counts.slice()})),
       source: own.length ? 'own' : library.local ? 'local' : library.active ? 'library' : 'builtin', record: recordMode, held: hold, paused,
+      // The play mode choosing the library's clips (#285), and why it could not, when it could not.
+      mode: modeApplies() ? playMode : null, modeRefusal: selection && selection.modeRefusal ? selection.modeRefusal : null,
       local: library.local ? localSnapshot() : null,
       // A composition of own clips: waiting for its folder, or what its opening found (counts only).
       ownComposition: pendingOwn ? {pending: true, clips: pendingOwn.own_clips.length} :

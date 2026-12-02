@@ -588,7 +588,7 @@ class SafetyBrowserTests(unittest.TestCase):
         }''')
         self.assertTrue(result['state']['measurable'], result)
         self.assertGreater(result['state']['samples'], 20, result)
-        self.assertEqual(result['budget'], 2)
+        self.assertEqual(result['budget'], 1)
         # Every sample reads at most the budget of videos, and fewer than one read per video per sample.
         self.assertLessEqual(result['reads'], result['budget'] * result['state']['samples'], result)
         self.assertGreaterEqual(result['state']['clamps'], 1, result)

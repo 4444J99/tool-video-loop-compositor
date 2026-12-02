@@ -168,6 +168,39 @@ studio builds its states from the videos a visitor picks and has no control that
 or tool must pass the play state to the compiler itself. A `cue` state (engine 1.2.0) is refused by the
 browser compiler (`unsupported === true`: Python compiles it) until the compiler learns it (see [The cue event](#the-cue-event)).
 
+### Play modes in the browser
+
+[`browser.play.js`](../../src/simvltanea/browser/browser.play.js) is a port of the play engine for the browser
+(#285): for a pool of clip records, a mode (a preset name or a full configuration), a seed and a loop count,
+`SimvltaneaPlay.schedulePlay` returns the schedule `schedule_play` builds, the same clips in the same order at the
+same frames, with the same refusals and messages. It covers every preset `--list-modes` lists, every path shape,
+swaps, pins, anchors, both encodings' budgets and clocking (`resolve_clocks`: each loop's ratio, phase, drift,
+rate and offset, seeded ones included). It is a classic script with no dependencies (its own synchronous
+SHA-256, BigInt where a value can pass 2**53, strings compared by code point), loaded by the Studio and usable in
+Node.
+
+The port stops at the schedule: Python then encodes a composition state and can still refuse it for the offline
+renderer's span and segment limits; the browser writes no state. Anything it does not port throws
+`PlayUnportedError`, naming it, and nothing is approximated: a keyword with non-ASCII letters while the
+`keywords` component is weighted (its lower case is Python's `str.lower`), a duration or rational written with `_`
+separators, non-ASCII digits or spaces around `/` (some Python versions read these, others do not), a capture time
+outside `YYYY-MM-DD[THH:MM[:SS[.ffffff]]][Z|±HH:MM]` (the form `index_clips` writes), and a layout family other
+than the authored layouts and the strips preset. JSON numbers are read as JavaScript reads them, so `7` and `7.0`
+are one value.
+
+`test_browser_play.py` holds it to Python: about 600 requests (every preset with several seeds, at 2, 3, 4, 5, 7
+and 12 loops, over pools at the edges: empty, one clip, exactly N clips, never tagged, every exclusion reason,
+more clips than `limits.max_candidates`, and the library pool below, plus every shape and setting no preset
+reaches) give the same text in Python, Node and headless Chromium, as do the SHA-256 draws, the softmax, the
+sample, the shuffle, validation messages, eligibility and capture times.
+
+The Studio plays a mode over the public library with `watch.html?mode=<name>`
+([Browser Studio, Play modes](../authoring/BROWSER_STUDIO.md#play-modes)). A library manifest becomes a pool
+through `play_library.library_pool` (the same rule as `libraryRecord` in the port): its published tags (keywords,
+mood, shot, palette) and orientation, its duration as decimal text, and, since the manifest is published already
+screened and carries no safety section, `exclusion.require_safety_clear` off. `play_library.library_schedule`
+is the Python schedule a Studio field plays.
+
 ## The four dials
 
 Every behaviour below is reachable by configuration alone. At each change of a loop the engine
@@ -1577,14 +1610,21 @@ the Live Photos export and the lab are in [LAB](../authoring/LAB.md#decisions) a
 ## Known limits
 
 - The measurements use synthetic pools; real tags may separate less cleanly.
-- The scout's JavaScript port matched Python on Node only (V8); it is not in this repository
-  and no browser parity is claimed.
+- The scout's JavaScript port is not in this repository. Its successor is
+  [`browser.play.js`](#play-modes-in-the-browser), held to byte parity with Python in Node and headless Chromium
+  (#285); Firefox and WebKit are not run by its tests. It stops at the schedule and names what it does not port.
+- The Studio plays a mode's opening clips for its seed: the schedule's later changes (holds, cooldowns, swaps)
+  are not played there, and its clocking presets choose clips as `sticky` does without setting the panels' clocks
+  (the Studio's own clocking control does that). The public library carries no capture times and no measured
+  features, so the modes ordered by them (`chronological`, `calm_to_intense`, ...) are refused for it and the roll
+  chooses the clips.
 - A custom `base_state` must have no events or trims, and with clocking on its loops' rates and offsets are
   replaced by the clocked ones. The render-segment table assumes the default authored layouts and their loop
   rates, that is clocking off; a clocked state's segments are counted on the state itself.
 - Clocking sets constant clocks. Nothing changes a loop's rate during a run (the state has no such event), so a
   tempo change over time, an accelerando, cannot be expressed; drift is a constant detuning, not a wander.
 - The clock display is a text display (and JSON). The browser Studio has its own cycle display and clocking control
-  ([Clocking](../authoring/BROWSER_STUDIO.md#clocking), #238), without `seeded` phases or drift.
+  ([Clocking](../authoring/BROWSER_STUDIO.md#clocking), #238), with `seeded` phases and drift drawn from the
+  composition's seed exactly as here (#287).
 - Swaps are not available for ordered shapes and rounds, and pins are not available for
   rounds; the configuration is refused.

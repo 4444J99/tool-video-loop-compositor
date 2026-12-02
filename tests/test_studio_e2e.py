@@ -382,14 +382,14 @@ class StudioEndToEndTests(unittest.TestCase):
         # composition: family, panel count, the same clips in the same panels, and the same play modes.
         address = page.url
         query = parse_qs(urlsplit(address).query)
-        # A roll is named by its seed and roll version; ?mix= records hand edits on top of it. The shuffle's seed
-        # is new every run, so a roll that already has four panels needs no arrow and has nothing to record.
+        # A roll is named by its seed and roll version; ?mix= records the clips whenever the field differs from
+        # the roll: after hand edits, and also when a panel launched with another clip than the roll drew. The
+        # shuffle's seed is new every run, so a roll that already has four panels needs no arrow; then ?mix= may
+        # or may not be there, and the reopened session below is the proof either way.
+        self.assertEqual(query.get('seed'), [str(saved['seed'])])
+        self.assertIn('rv', query)
         if edited:
             self.assertIn('mix', query)
-        else:
-            self.assertNotIn('mix', query)
-            self.assertEqual(query.get('seed'), [str(saved['seed'])])
-            self.assertIn('rv', query)
         self.assertEqual(query.get('evolve'), ['0'])
         reopened = self.visit(address[len(self.origin):])
         restored = reopened.settled()

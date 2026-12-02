@@ -42,20 +42,22 @@ line `FILE: This composition cannot be opened: …` with the reason below. It ex
 
 The `format` field names the format and its version:
 `simvltanea.composition/N`, where `N` is a whole number from 1. The current
-version is **3**.
+version is **5**.
 
 | Version | First written by | Shape |
 | --- | --- | --- |
-| 1 | The Studio at `7374e95` (#186, 1 December 2026) | Every field below except `clocking` and `own_clips` |
-| 2 | The Studio that added clocking (#238, 1 December 2026) | Every field below except `own_clips` |
-| 3 | The Studio that saves compositions of your own clips (#239, 1 December 2026) | This page |
+| 1 | The Studio at `7374e95` (#186, 1 December 2026) | Every field below except `clocking`, `own_clips` and `mode` |
+| 2 | The Studio that added clocking (#238, 1 December 2026) | Every field below except `own_clips` and `mode` |
+| 3 | The Studio that saves compositions of your own clips (#239, 1 December 2026) | Every field below except `mode` |
+| 4 | The Studio that plays the library with a play mode (#285, 2 December 2026) | Every field below, with `clocking` never seeded |
+| 5 | The Studio with seeded clocking (#287, 2 December 2026) | This page |
 
 Rules:
 
-- A Studio writes each record in the newest version it needs. A composition of
-  [own clips](#own-clips) needs version 3. Every other composition is written as
-  version 2, byte for byte as the #238 Studio wrote it, so it still opens in a
-  Studio that predates version 3.
+- A Studio writes each record in the newest version it needs. A composition with
+  [seeded clocking](#seeded-clocking) needs version 5, one with a
+  [play mode](#play-mode) version 4, and one of [own clips](#own-clips) version 3. Every other composition is written as version 2, byte for byte as the
+  #238 Studio wrote it, so it still opens in a Studio that predates version 3.
 - A Studio reads its own version and every earlier one. Each version has its own
   reader, which checks that version's fields and returns a current record.
 - A later version adds a reader for itself. The earlier readers stay, each changed
@@ -66,16 +68,17 @@ Rules:
   follow the Studio's own defaults, so a later Studio with a new roll version or
   piece length never changes what an existing file plays.
 
-## Fields (version 3)
+## Fields (version 5)
 
 A file is one JSON object. Only `format` and `seed` are required. An omitted
-field takes the default below. Version 2 has the same fields without
-`own_clips`, and version 1 has them without `clocking` as well, with the same
-meanings and defaults.
+field takes the default below. Version 4 has the same fields, with a `clocking`
+that is never seeded (no `seeded` value and no `drift_max`). Version 3 has them without `mode`,
+version 2 has them without `own_clips` as well, and version 1 without `clocking`
+too, with the same meanings and defaults.
 
 | Field | Type | Meaning | Limits | Default |
 | --- | --- | --- | --- | --- |
-| `format` | text | Format and version | `simvltanea.composition/3` (needed for `own_clips`), `/2`, or `/1` for a version 1 file | required |
+| `format` | text | Format and version | `simvltanea.composition/5` (needed for seeded clocking), `/4` (needed for `mode`), `/3` (needed for `own_clips`), `/2`, or `/1` for a version 1 file | required |
 | `name` | text | The composition's name | One line in Unicode NFC, at most 80 characters, no control characters, no leading, trailing or repeated spaces | `""` |
 | `seed` | whole number | The roll: family, panel count, loops and strips framing | 0 to 4294967295 | required |
 | `roll` | whole number | Which version of the roll the seed names | 1 or 2 | 2 |
@@ -90,7 +93,8 @@ meanings and defaults.
 | `muted_panels` | list of whole numbers | Panels muted on their own, numbered from 1 | Distinct, ascending, 1 to 12, and within the panel count when `mix` names it | `[]` |
 | `interaction` | whole number | How strongly the panels listen to each other: a louder panel makes the others yield (#219) | 0 to 100 | 0 (off) |
 | `clocking` | object or `null` | Each panel's rate as a ratio of a master clock and where in its cycle it starts (#238); settings below | Only the keys below, every panel's rate from 1/16 to 8 | `null` (off) |
-| `own_clips` | list of text, or `null` | Clips from your own folder, panel by panel, each named by the SHA-256 of its bytes (#239) | 1 to 12 distinct fingerprints of 64 lowercase hex digits. `mix` must then number the panels from 0, one per clip (like `s0.1.2`), and `builtin` must be `false` | `null`: the built-in loops or the public library |
+| `own_clips` | list of text, or `null` | Your own clips (from your folder, #239, or dropped one by one, #288), panel by panel, each named by the SHA-256 of its bytes | 1 to 12 distinct fingerprints of 64 lowercase hex digits. `mix` must then number the panels from 0, one per clip (like `s0.1.2`), and `builtin` must be `false` | `null`: the built-in loops or the public library |
+| `mode` | text or `null` | The play mode that chooses the public library's clips (#285); see [Play mode](#play-mode) | One of the play modes `python3 -m tools.media.play_state --list-modes` lists. `builtin` must be `false` and `own_clips` `null` | `null` (the roll chooses the clips) |
 
 `filter_settings`:
 
@@ -124,12 +128,26 @@ million is rounded to the nearest millionth.
 | `master_rate` | rational | Rate of a loop whose ratio is 1 | 1/16 to 8 | `1` |
 | `cycle_seconds` | rational | The master cycle, in seconds | 1/4 to 3600 | `4` |
 | `ratios` | list of rationals | Cycles each panel completes per master cycle | 1/16 to 8 each | `["1"]` |
-| `phases` | list of rationals, or `even` | Where each panel starts in its cycle; `even` starts panel k of n at k/n | 0 to 1 each, 1 not included | `["0"]` |
-| `drift` | list of rationals | Free mode only: a small change of each panel's rate; sync refuses any drift but 0 | -1/50 to 1/50 each | `["0"]` |
+| `phases` | list of rationals, `even` or `seeded` | Where each panel starts in its cycle; `even` starts panel k of n at k/n; `seeded` draws each from the seed (version 5) | 0 to 1 each, 1 not included | `["0"]` |
+| `drift` | list of rationals, or `seeded` | Free mode only: a small change of each panel's rate; `seeded` draws each from the seed (version 5); sync refuses any drift but 0 | -1/50 to 1/50 each | `["0"]` |
+| `drift_max` | rational | Only beside a seeded drift: each panel's drift lies from minus to plus this (version 5) | 1/1000 to 1/50 | `1/200` |
 
 When `mix` names the panels, every panel's rate must lie from 1/16 to 8, the range a
-browser plays. Without `mix`, every panel count up to twelve must. The Studio does
-not offer play states' `seeded` phases and drift, or `drift_max`.
+browser plays. Without `mix`, every panel count up to twelve must. A seeded drift is
+checked at both of its bounds, so the rates are in range for every seed.
+
+### Seeded clocking
+
+From version 5 (#287), `phases` and `drift` may each be `seeded`, as in a play
+state's clocking section ([Clocking](architecture/PLAY_MODES.md#the-settings)).
+Panel k's phase is then `n/1000`, with `n` drawn from the composition's `seed`, and
+its drift `drift_max × m/1000`, with `m` drawn from −1000 to 1000. They are drawn
+exactly as `play_clock.resolve_clocks` draws them for the loop `loop-<k+1>`: the
+SHA-256 counter draws under `clock-phase` and `clock-drift`. The same seed gives the
+same clocks on any device and in Python. The file keeps `seeded` as written, never
+the drawn values, and `drift_max` appears exactly when the drift is seeded (`1/200`
+when the file leaves it out). Because the values follow the seed, a shuffle, which
+draws a new seed, draws new phases and drifts too.
 
 The loops in `mix` are numbers in the Studio's own pool: the twelve built-in loops,
 or the deployed library's clips in id order. With `own_clips`, `mix` keeps only the
@@ -139,7 +157,9 @@ media, file names, paths, sizes, dates or tags.
 ## Own clips
 
 `own_clips` (version 3, #239) names clips from a folder chosen in
-[Your library](authoring/BROWSER_STUDIO.md#your-own-library). Each clip is named by
+[Your library](authoring/BROWSER_STUDIO.md#your-own-library), or videos dropped on the
+page one by one or picked with the add-yours icon (#288): the field is the same
+for both, so a file of dropped videos is an ordinary version 3 file. Each clip is named by
 its **fingerprint**: the SHA-256 of the clip file's bytes, as 64 lowercase hex
 digits. This is the digest the Studio already computes when a panel first needs
 the clip, so a saved composition never makes the page read anything new. A
@@ -158,11 +178,25 @@ Two other ids exist, and neither is used:
 The fingerprint names content only: the same bytes give the same fingerprint
 under any name, in any folder, on any device. A file, link or saved entry with
 `own_clips` therefore holds no file name, folder name, path, size or date. It
-opens only where the same clips are present. Opening it asks for the folder
-that holds them; the Studio then finds each fingerprint among the folder's clips.
+opens only where the same clips are present. Opening it asks for the clips: the
+same videos, dropped or chosen in any order, or the folder that holds them; the
+Studio then finds each fingerprint among them.
 A clip that is not found is reported as missing and its panel is left out. No
 other clip takes its place. [Studio compositions](authoring/STUDIO_COMPOSITIONS.md#your-own-clips)
 describes what the visitor sees.
+
+## Play mode
+
+`mode` (version 4, #285) names one of the
+[play modes](architecture/PLAY_MODES.md), such as `magnetic` or `round_tags`.
+With it, the roll still draws the family, the panel count and the strips framing
+from the seed, but from the counts a play mode plays (the authored family at 2 to
+7 panels, strips at 2 to 12), and the clips are the ones that mode's schedule opens
+with for that seed, field and piece length, instead of the roll's tag-guided
+choice. [Library mode](authoring/BROWSER_STUDIO.md#play-modes) describes how the
+Studio plays it. Hand edits in `mix` still name the clips panel by panel, as
+without a mode. The built-in loops and own clips have no play mode, so a file
+naming one beside `builtin: true` or `own_clips` is refused.
 
 ## Example
 
@@ -208,6 +242,20 @@ one, one and a half and two times the master rate, a third of a cycle apart:
  "clocking": {"mode": "sync", "ratios": ["1", "3/2", "2"], "phases": "even"}}
 ```
 
+A link with a play mode, saved as a file:
+
+```json
+{"format": "simvltanea.composition/4", "seed": 31, "roll": 2, "mode": "magnetic"}
+```
+
+A file with seeded clocking: free clocks whose phases and drifts, of at most 1/100,
+are drawn from the seed 31:
+
+```json
+{"format": "simvltanea.composition/5", "seed": 31, "mix": "s4.0.9",
+ "clocking": {"mode": "free", "phases": "seeded", "drift": "seeded", "drift_max": "1/100"}}
+```
+
 A version 1 file still opens, as a version 2 record without clocking:
 
 ```json
@@ -218,7 +266,7 @@ A version 1 file still opens, as a version 2 record without clocking:
 
 The Studio writes every field, in the order of the table above (except
 `interaction` at 0, which it leaves out so files from before #219 keep their bytes,
-`clocking` when it is off, and `own_clips` when it is `null`), as JSON with
+`clocking` when it is off, and `own_clips` and `mode` when they are `null`), as JSON with
 two-space indentation and a final newline. `filter_settings` keys follow their
 table's order. The same composition always gives the same bytes, and a written
 file read and written again gives the same bytes. A hand-written file may leave
@@ -239,7 +287,7 @@ is refused. The page stays as it was and says why. Every message begins
 | it is not a SIMVLTANEA composition. | `format` missing or not `simvltanea.composition/…` |
 | unknown format "…". | `format` with a version that is not a whole number from 1, such as `/0` or `/1.0` |
 | it was made by a newer Studio (…). | A later version than this Studio reads |
-| unknown field "…". | Any field not in the table; all are named. Also `clocking` in a version 1 file and `own_clips` before version 3 |
+| unknown field "…". | Any field not in the table; all are named. Also `clocking` in a version 1 file, `own_clips` before version 3 and `mode` before version 4 |
 | the name must be text. | |
 | the name must be one line of at most 80 characters. | |
 | the seed must be a whole number from 0 to 4294967295. | Also when `seed` is missing |
@@ -258,31 +306,38 @@ is refused. The page stays as it was and says why. Every message begins
 | a muted panel is beyond the panel count. | A muted panel past the panels `mix` names |
 | the interaction must be a whole number from 0 to 100. | |
 | the clocking must be a record. | |
-| unknown clocking setting "…". | |
+| unknown clocking setting "…". | Also `drift_max` before version 5 |
 | the clocking mode must be off, free or sync. | |
-| the clocking setting … is out of range. | Also a list of more than 12 values |
-| sync clocking cannot drift. | A nonzero `drift` in sync mode |
+| the clocking setting … is out of range. | Also a list of more than 12 values, and `seeded` before version 5 |
+| drift_max needs seeded drift. | `drift_max` beside a drift that is not `seeded` |
+| sync clocking cannot drift. | A nonzero or seeded `drift` in sync mode |
 | panel … would play at rate …, outside 1/16 to 8. | Names the first such panel |
 | the own clips must be 1 to 12 distinct fingerprints of 64 hex digits. | `own_clips` not a list, empty, too long, repeated, or with a malformed fingerprint |
 | the panels of own clips must be numbered from 0, one per clip, like s0.1.2. | `mix` missing, or not numbering the panels from 0 to one fewer than the clips |
 | a composition of own clips cannot play the built-in loops. | `own_clips` with `builtin` set to `true` |
+| the play mode must be text. | `mode` neither text nor `null` |
+| unknown play mode "…". | `mode` that names no play mode |
+| the built-in loops have no play mode. | `mode` with `builtin` set to `true` |
+| a composition of own clips has no play mode. | `mode` beside `own_clips` |
 
 ## Earlier shapes, and how they open
 
 Every shape an earlier Studio saved still opens. Each one has a fixture under
 [`fixtures/compositions/`](../fixtures/compositions) produced by the code that
 wrote it. The tests open each one, check that it means what it meant then, and
-save it again. Every earlier shape reads as a version 3 record without clocking
-or own clips, and saving it again writes a version 2 file.
+save it again. Every earlier shape reads as a version 5 record without clocking,
+own clips or a play mode, and saving it again writes a version 2 file.
 
 | Shape | Written by | How it opens | Fixture |
 | --- | --- | --- | --- |
 | Version 1 file, every field | **Download file**, Studio `7374e95` (#186) onward | Version 1 reader; saving again gives the same bytes, except `/1` becomes `/2` | `studio-186-minimal`, `studio-186-full`, `studio-186-authored` |
 | Version 1 file with `interaction` | **Download file**, Studio `4f5b10a` (#219) onward | Version 1 reader; a file without it means 0 | `studio-219-interaction` |
 | Version 3 file with `own_clips` | **Download file** of a composition of own clips, Studio of #239 onward | Version 3 reader; saving again gives the same bytes | `studio-239-own` |
+| Version 4 file with `mode` | **Download file** of a composition with a play mode, Studio of #285 onward | Version 4 reader; saving again gives the same bytes | `studio-285-mode` |
+| Version 5 file with seeded clocking | **Download file** of a composition with seeded phases or drift, Studio of #287 onward | Version 5 reader; saving again gives the same bytes | `studio-287-seeded` |
 | Version 1 file, fields left out | By hand, as the #186 documentation allows | Version 1 reader with the version 1 defaults; saving again writes the canonical form | `studio-186-sparse` |
 | Starting points | `examples/starting-points/` (#197; version 2 since #238) | Version 2 reader; each file saves again to the same bytes | the files themselves |
-| Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of records (version 1 until #238, version 2 after, version 3 for own clips from #239) | Each entry through its version's reader; an entry that fails is left out, never repaired. A Studio before #239 leaves out version 3 entries | `studio-186-shelf.json` |
+| Saved in this browser | **Save**, Studio `7374e95` onward: storage key `simvltanea.compositions/1`, a JSON list of records (version 1 until #238, version 2 after, version 3 for own clips from #239, version 4 for a play mode from #285, version 5 for seeded clocking from #287) | Each entry through its version's reader; an entry that fails is left out, never repaired. A Studio before #239 leaves out version 3 entries, one before #285 version 4 entries, and one before #287 version 5 entries | `studio-186-shelf.json` |
 | A Studio address | Every Studio: the page's own link (`?seed=…&rv=…&mix=…`) | `compositionFromSearch`, then saved as a file | `studio-links.json`, `studio-219-links.json` |
 
 An address is how Studios before #186 kept a composition. It has its own history:
@@ -299,6 +354,10 @@ An address is how Studios before #186 kept a composition. It has its own history
   with #239. It counts only beside a `mix` that numbers the panels from 0, one
   per clip, and without `gen=1`. Otherwise the page reads it as no own clips.
   Lists are separated by commas.
+- `mode`, which carries `mode`, arrived with #285. A name that is not a play
+  mode, or `mode` beside `gen=1` or own clips, reads as no play mode.
+- `phases=seeded`, `drift=seeded` and `dmax`, which carries `drift_max`, arrived
+  with #287.
 
 Parameters may come in any order, and values the page would ignore read as their
 defaults. The canonical link is described in
@@ -326,6 +385,14 @@ byte and must never be regenerated by a later Studio.
 Studio, with three example fingerprints (the SHA-256 of the texts `clip one`,
 `clip two` and `clip three`), not of any real clip.
 
+`studio-285-mode.simvltanea.json` was made by `compositionFile` of the #285
+Studio, for the record that `?seed=31&rv=2&mode=magnetic&vol=55` reads as.
+
+`studio-287-seeded.simvltanea.json` was made by `compositionFile` of the #287
+Studio, for the record that
+`?seed=31&rv=2&mix=s4.0.9&clock=free&phases=seeded&drift=seeded&dmax=1%2F100`
+reads as.
+
 The version 1 reader converts a version 1 file by returning it as a version 2
 record with no clocking: version 2 only added a field, so nothing else changes.
 A version 1 file that names `clocking` is refused as an unknown field, as a
@@ -335,3 +402,14 @@ The version 2 reader converts a version 2 file, and through it a version 1 file,
 by returning it as a version 3 record with `own_clips` set to `null`, which
 means what every earlier file meant: the built-in loops or the public library.
 A file before version 3 that names `own_clips` is refused as an unknown field.
+
+The version 3 reader converts a version 3 file, and through it every earlier
+one, by returning it as a version 4 record with `mode` set to `null`, which
+means what every earlier file meant: the roll chooses the clips. A file before
+version 4 that names `mode` is refused as an unknown field.
+
+The version 4 reader converts a version 4 file, and through it every earlier one,
+by returning it as a version 5 record: version 5 only adds seeded clocking, which
+no earlier file can hold. A file before version 5 whose clocking says `seeded` is
+refused as out of range, and one that names `drift_max` as an unknown clocking
+setting, as an earlier Studio refuses them.

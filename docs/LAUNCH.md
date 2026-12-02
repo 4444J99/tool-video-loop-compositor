@@ -7,7 +7,8 @@ This page is generated from `tools/verification/launch_checklist.py`. Regenerate
 `python3 -m tools.verification.launch_checklist --write`. The check
 `python3 -m tools.verification.launch_checklist` fails when the page is stale, when a proof names a
 test that does not exist, or when a linked guide is missing. Run every proof, ask by ask, with
-`python3 -m tools.verification.launch_checklist --run`.
+`python3 -m tools.verification.launch_checklist --run`. The [owner's runbook](#owners-runbook) puts
+every check that only the owner can make in one list grouped by place; print it alone with `--owner`.
 
 A proof is a pytest node id; `python3 -m pytest -q` runs every one of them. A check that plays sound
 reads the Web Audio graph in a muted headless Chromium; none plays through a speaker. A run is not
@@ -297,13 +298,14 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Keyboard and screen-reader use, checked in the gate
 
-- **Asked in:** [#220](https://github.com/4444J99/tool-video-loop-compositor/issues/220)
-- **Ask:** Every Studio control has an accessible name and state, focus follows the layout and is visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps focus, checked automatically in headless Chromium.
+- **Asked in:** [#220](https://github.com/4444J99/tool-video-loop-compositor/issues/220), [#286](https://github.com/4444J99/tool-video-loop-compositor/issues/286)
+- **Ask:** Every Studio control has an accessible name and state, focus follows the layout and is visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps focus, checked automatically in headless Chromium, on every surface the site serves: the dialogs, the cycle display, the trouble panel, the device check page and the 404 page.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `tools/verification/test_verify_studio_accessibility.py::StudioAuditTests`
   - `tools/verification/test_verify_studio_accessibility.py::AuditFindsFaultsTests`
+  - `tools/verification/test_verify_studio_accessibility.py::AuditFindsStudioFaultsTests`
 - **Run it:**
   - `python3 -m tools.verification.verify_studio_accessibility`
 
@@ -326,23 +328,25 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Choose which clips play: gravity and play modes
 
-- **Asked in:** [#66](https://github.com/4444J99/tool-video-loop-compositor/issues/66), [#174](https://github.com/4444J99/tool-video-loop-compositor/issues/174), [#175](https://github.com/4444J99/tool-video-loop-compositor/issues/175)
-- **Ask:** Stickiness between related clips, presets as data, the same seed giving the same bytes at every library edge, and a worked example for every mode.
+- **Asked in:** [#66](https://github.com/4444J99/tool-video-loop-compositor/issues/66), [#174](https://github.com/4444J99/tool-video-loop-compositor/issues/174), [#175](https://github.com/4444J99/tool-video-loop-compositor/issues/175), [#285](https://github.com/4444J99/tool-video-loop-compositor/issues/285)
+- **Ask:** Stickiness between related clips, presets as data, the same seed giving the same bytes at every library edge, a worked example for every mode, and the modes in the browser Studio.
 - **Status:** Proven by tests
-- **Guide:** [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md), [docs/architecture/GRAVITY.md](architecture/GRAVITY.md)
+- **Guide:** [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md), [docs/architecture/GRAVITY.md](architecture/GRAVITY.md), [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `src/simvltanea/authoring/test_play_modes.py`
   - `src/simvltanea/authoring/test_gravity_scheduler.py`
   - `tools/media/test_play_state.py`
   - `src/simvltanea/authoring/test_play_mode_edges.py`
   - `tools/media/test_play_examples_doc.py`
+  - `src/simvltanea/browser/test_browser_play.py`
+  - `src/simvltanea/browser/test_browser_studio_play_modes.py`
 
 <a id="play-speed"></a>
 
 ### Speed on a large library: start-up and clip switching held to a budget
 
-- **Asked in:** [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180), [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243)
-- **Ask:** Measure start-up and clip switching on a large library for every play mode and in the browser Studio, and fail when either goes over its budget.
+- **Asked in:** [#180](https://github.com/4444J99/tool-video-loop-compositor/issues/180), [#243](https://github.com/4444J99/tool-video-loop-compositor/issues/243), [#290](https://github.com/4444J99/tool-video-loop-compositor/issues/290)
+- **Ask:** Measure start-up and clip switching on a large library for every play mode and in the browser Studio, on a desktop and on an emulated phone, and fail when either goes over its budget.
 - **Status:** Proven by tests
 - **Guide:** [docs/architecture/PLAY_PERFORMANCE.md](architecture/PLAY_PERFORMANCE.md)
 - **Proof:**
@@ -353,9 +357,12 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `tools/media/test_studio_benchmark.py::StudioBudgetTests`
   - `tools/media/test_studio_benchmark.py::BudgetArithmeticTests`
   - `tools/media/test_studio_benchmark.py::FixtureTests`
+  - `tools/media/test_studio_benchmark.py::PhoneBudgetTests`
+  - `tools/media/test_studio_benchmark.py::PhoneProfileTests`
 - **Run it:**
   - `python3 -m tools.media.play_benchmark --check-budget`
   - `python3 -m tools.media.studio_benchmark --check-budget`
+  - `python3 -m tools.media.studio_benchmark --profile phone --check-budget`
 
 <a id="clocking"></a>
 
@@ -386,13 +393,14 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Save, name, reopen and share a composition by link
 
-- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186), [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239), [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245)
-- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link, including one made from a person's own folder of clips, named by fingerprint only and reopened where the same clips are present. A composition file can be checked without the Studio, by a second reader held to the Studio's.
+- **Asked in:** [#186](https://github.com/4444J99/tool-video-loop-compositor/issues/186), [#239](https://github.com/4444J99/tool-video-loop-compositor/issues/239), [#245](https://github.com/4444J99/tool-video-loop-compositor/issues/245), [#288](https://github.com/4444J99/tool-video-loop-compositor/issues/288)
+- **Ask:** An arrangement can be saved under a name, reopened, and shared as a link, including one made from a person's own folder of clips or from videos dropped one by one, named by fingerprint only and reopened where the same clips are present. A composition file can be checked without the Studio, by a second reader held to the Studio's.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/STUDIO_COMPOSITIONS.md](authoring/STUDIO_COMPOSITIONS.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionRecordTests`
   - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests`
+  - `src/simvltanea/browser/test_browser_studio_compositions.py::CompositionBrowserTests::test_dropped_videos_save_by_fingerprint_and_reopen_from_the_same_videos_in_any_order`
   - `src/simvltanea/browser/test_browser_composition_parity.py::ReaderParityTests`
   - `src/simvltanea/authoring/test_composition_file.py::DocumentedFieldTests`
   - `src/simvltanea/authoring/test_composition_file.py::StartingPointTests`
@@ -420,12 +428,13 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Tempo relationships between the Studio's loops: ratios, phases, drift and a cycle display
 
-- **Asked in:** [#238](https://github.com/4444J99/tool-video-loop-compositor/issues/238)
-- **Ask:** Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free mode, with a display of where each loop is in its cycle, saved with the composition and its link.
+- **Asked in:** [#238](https://github.com/4444J99/tool-video-loop-compositor/issues/238), [#287](https://github.com/4444J99/tool-video-loop-compositor/issues/287)
+- **Ask:** Each panel's rate as a ratio of a master clock, its phase and an optional drift, in sync or free mode, with a display of where each loop is in its cycle, saved with the composition and its link; phases and drift may be seeded from the composition's seed, as play_clock seeds them.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md), [docs/COMPOSITION_FORMAT.md](COMPOSITION_FORMAT.md), [docs/architecture/PLAY_MODES.md](architecture/PLAY_MODES.md)
 - **Proof:**
   - `src/simvltanea/browser/test_browser_clocking.py::ParityTests`
+  - `src/simvltanea/browser/test_browser_clocking.py::SeededParityTests`
   - `src/simvltanea/browser/test_browser_clocking.py::LinkTests`
   - `src/simvltanea/browser/test_browser_clocking.py::StudioClockingBrowserTests`
   - `src/simvltanea/browser/test_browser_composition_format.py::EarlierShapeTests`
@@ -630,6 +639,126 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `cd tools/mac-app && swift run --build-system native simv-tests`
   - `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh`
 - **Only the owner:** Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks play in its web view; then decide on Developer ID signing and notarisation.
+
+## Owner's runbook
+
+Every check that only the owner can make, in one list grouped by where it is done, so a few sittings
+close them all. Each step names what to run or open, the receipt it leaves and the command that
+checks it (or "no receipt" where the checklist names none), where the result is recorded and the
+asks it closes. Print this section alone with `python3 -m tools.verification.launch_checklist --owner`.
+
+### On the Mac with the real library
+
+<a id="owner-mac-app"></a>
+
+#### 1. Import four clips in the Mac app and watch them play
+
+- **Run:** `cd tools/mac-app && swift run --build-system native simv-tests`
+- **Do:** Open the Mac app, grant Photos access, import with a clip count of 4 and watch the four decks play in its web view. Then decide on Developer ID signing and notarisation; once decided, `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` builds the release.
+- **Receipt:** no receipt
+- **Recorded in:** [tools/mac-app/README.md](../tools/mac-app/README.md), [docs/authoring/OWN_LIBRARY.md](authoring/OWN_LIBRARY.md)
+- **Closes:** [Play your own Photos library without downloading it all](#own-library), [A native Mac app over the owner's Photos videos, with sound](#mac-app)
+
+<a id="owner-album"></a>
+
+#### 2. Resume the album export, tag every clip and count what is left
+
+- **Run:** `python3 -m tools.media.export_photos_album --root /path/to/live-photos`
+- **Run:** `python3 -m tools.media.tag_clips run --root /path/to/live-photos --confirm-upload`
+- **Do:** The export resumes from its receipts (it is paused at 897 clips). The tagger needs the owner's API key; nothing is uploaded without `--confirm-upload`.
+- **Receipt:** the `tag_coverage` counts; the album is done when `untagged` is zero; check it with `python3 -m tools.media.tag_coverage --root /path/to/live-photos --counts-only`
+- **Recorded in:** [#71](https://github.com/4444J99/tool-video-loop-compositor/issues/71), [docs/authoring/LIVE_PHOTOS_EDITION.md](authoring/LIVE_PHOTOS_EDITION.md)
+- **Closes:** [Tag and screen the whole album with small proxies](#tag-and-screen-album), [Export Live Photos safely at album scale](#safe-export)
+
+### On a Windows PC
+
+<a id="owner-windows-check"></a>
+
+#### 3. Run the Windows checks once and keep the receipt
+
+- **Run:** `py -3 -m tools.verification.windows_check`
+- **Do:** Follow the Windows guide on a Windows 10 or 11 PC; the command checks the prerequisites, runs the three checks and writes a receipt.
+- **Receipt:** `var\proofs\windows-check\receipt.json`; check it with `py -3 -m tools.verification.windows_check --verify-receipt var\proofs\windows-check\receipt.json`
+- **Recorded in:** [#167](https://github.com/4444J99/tool-video-loop-compositor/issues/167), [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md#run-the-checks-on-a-windows-pc-with-one-command)
+- **Closes:** [Playback on Windows as well as Mac](#windows-and-mac)
+
+<a id="owner-quick-start"></a>
+
+#### 4. Time a newcomer through the quick start, on Windows and on a Mac
+
+- **Do:** Hand the quick start to someone new, on a Windows PC and on a Mac, and time them from nothing to their own clips playing.
+- **Receipt:** no receipt
+- **Recorded in:** [#181](https://github.com/4444J99/tool-video-loop-compositor/issues/181), [docs/authoring/QUICK_START.md](authoring/QUICK_START.md)
+- **Closes:** [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start)
+
+### On an iPhone and a tablet
+
+<a id="owner-device-check"></a>
+
+#### 5. Run the device check page on a physical iPhone
+
+- **Do:** Open `check.html` on the deployed Studio in Safari (it is linked from the help overlay), tap once, turn the phone sideways and back, then copy the receipt into a file.
+- **Receipt:** the device check receipt, saved as a file; check it with `python3 -m tools.verification.verify_device_receipt PATH --platform iPhone`
+- **Recorded in:** [#89](https://github.com/4444J99/tool-video-loop-compositor/issues/89), [docs/authoring/WEBKIT_VERIFICATION.md](authoring/WEBKIT_VERIFICATION.md#recording-the-run)
+- **Closes:** [Continuous playback, boomerang loops and evolving sound](#continuous-playback)
+
+<a id="owner-touch"></a>
+
+#### 6. Compose with a finger on a phone and a tablet
+
+- **Do:** On a physical phone and a tablet, Safari included, compose in the Studio by touch: swap, mute and change mode with gestures, and turn the device.
+- **Receipt:** no receipt
+- **Recorded in:** [#213](https://github.com/4444J99/tool-video-loop-compositor/issues/213), [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Closes:** [Touch and small screens: compose on a phone or tablet](#touch)
+
+<a id="owner-offline"></a>
+
+#### 7. Add the Studio to an iPhone home screen and play it offline
+
+- **Do:** Add the deployed Studio to an iPhone home screen, open it once online, then again in flight mode.
+- **Receipt:** no receipt
+- **Recorded in:** [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244), [docs/authoring/STUDIO_DEPLOYMENT.md](authoring/STUDIO_DEPLOYMENT.md)
+- **Closes:** [Install the Studio to a home screen and play offline, never a stale build](#offline-install)
+
+### In GitHub settings
+
+<a id="owner-windows-ci"></a>
+
+#### 8. Add the Windows job to CI
+
+- **Do:** Paste the ready-made `windows-2025` job from the Windows guide into `.github/workflows/ci.yml`; the automation token cannot write workflow files. The job then runs on every pull request.
+- **Receipt:** no receipt
+- **Recorded in:** [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md#windows-job)
+- **Closes:** in place of step 3 ([Run the Windows checks once and keep the receipt](#owner-windows-check)), the same asks
+
+### By listening or looking
+
+<a id="owner-listen"></a>
+
+#### 9. Listen to four panels of real footage and to one exported video
+
+- **Do:** Play four panels of real footage with sound and listen for balance and clipping; set the panel interaction strength by ear; then export a composition and watch and listen to the file.
+- **Receipt:** no receipt
+- **Recorded in:** [#166](https://github.com/4444J99/tool-video-loop-compositor/issues/166), [#219](https://github.com/4444J99/tool-video-loop-compositor/issues/219), [#187](https://github.com/4444J99/tool-video-loop-compositor/issues/187)
+- **Closes:** [Clips play with sound, checked with four panels at once](#four-panels-sound), [Panels that listen to each other: ducking and equal-power crossfades](#panels-listen), [Record a composition: export what plays as one video with sound](#export-video)
+
+<a id="owner-design"></a>
+
+#### 10. Approve or change the strips and the zoom curve
+
+- **Do:** Look at the full-bleed strips for 1 to 12 panels and the zoom curve, and approve or change them; they are engineering presets matched to the owner's sketch.
+- **Receipt:** no receipt
+- **Recorded in:** [#48](https://github.com/4444J99/tool-video-loop-compositor/issues/48), [docs/authoring/LAYOUT_PRESETS.md](authoring/LAYOUT_PRESETS.md)
+- **Closes:** [Full-bleed strips for 1 to 12 panels, zoom tied to the count](#full-bleed-strips)
+
+<a id="owner-midi"></a>
+
+#### 11. Play performance mode with a real MIDI controller
+
+- **Do:** Open the lab's performance mode and play it from a hardware MIDI controller; the tests use synthetic messages.
+- **Receipt:** no receipt
+- **Recorded in:** [#194](https://github.com/4444J99/tool-video-loop-compositor/issues/194), [docs/authoring/LAB.md](authoring/LAB.md#performance-mode)
+- **Closes:** [Performance mode: full screen, no chrome, keyboard and MIDI control](#performance-mode)
 
 ## What only the owner can do
 

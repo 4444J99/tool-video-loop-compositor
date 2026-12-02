@@ -70,7 +70,8 @@ clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 #studio.idle{cursor:none}
 #frame,#stage,#preview,#ghost{position:absolute;inset:0}
 #frame{z-index:0}
-#bar,#corner,#start,#toast,#about,#drop{z-index:2}
+#bar,#corner,#start,#toast,#drop{z-index:2}
+#about{z-index:4}
 #stage{overflow:hidden;background:#000}
 #stage:focus-visible{outline:none}
 #preview,#ghost{pointer-events:none;opacity:0;transition:opacity 220ms var(--ease)}
@@ -135,9 +136,11 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px sol
 #about a{color:inherit}
 #about-check{display:inline-flex;align-items:center;min-height:44px}
 #about h2{font-size:14px;margin:12px 0 6px}
-#key-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
-#key-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-#key-list dd{margin:0;color:var(--dim)}
+#key-list,#mode-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
+#key-list dt,#mode-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+#key-list dd,#mode-list dd{margin:0;color:var(--dim)}
+#mode-list{grid-template-columns:1fr;gap:0}#mode-list dd{margin:0 0 6px}
+#mode-list dt[data-playing=true]::after{content:" \2014 playing"}
 .loop[data-chosen=true]::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
 box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px rgba(0,0,0,.6)}
 .loop[data-muted=true]::before{content:"muted";position:absolute;left:8px;top:8px;z-index:1;pointer-events:none;
@@ -280,7 +283,11 @@ text-align:center;pointer-events:none;white-space:nowrap;overflow:hidden;text-ov
 #loading-bar{display:block;height:3px;margin-top:6px;border-radius:999px;background:rgba(255,255,255,.18);overflow:hidden}
 #loading-fill{display:block;height:100%;width:0;background:#fff}
 .loading-shown #toast{bottom:calc(136px + env(safe-area-inset-bottom))}
-#trouble{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
+#own-wait{position:fixed;z-index:3;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);
+width:min(88vw,26rem);margin:0;padding:14px 16px;border-radius:18px;background:rgba(16,16,18,.94);
+border:1px solid var(--edge);box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:14px}
+#own-wait p{margin:0 0 10px}#own-wait button{width:auto;padding:0 16px;border:1px solid rgba(255,255,255,.5);color:#fff}
+#trouble{position:fixed;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
 padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.94);border:1px solid var(--edge);
 box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:15px}
 #trouble h2{font-size:16px;margin:0 0 8px;color:#fff}#trouble p{margin:0 0 12px}
@@ -410,6 +417,15 @@ aria-expanded="false" title="Export video" aria-keyshortcuts="V">''' + ICONS['ex
 <button id="fullscreen" type="button" aria-label="Full screen" aria-keyshortcuts="F">''' + ICONS['fullscreen'] + '''</button>
 <button id="help" type="button" aria-label="About this page" aria-expanded="false" aria-controls="about" aria-keyshortcuts="?">?</button>
 </div>
+<section id="own-wait" aria-label="This composition needs your videos" hidden>
+<p id="own-wait-text"></p>
+<button id="own-wait-pick" type="button">Choose the videos</button>
+</section>
+<section id="trouble" role="status" aria-live="polite" aria-labelledby="trouble-title" hidden>
+<h2 id="trouble-title">The studio cannot start</h2>
+<p id="trouble-text"></p>
+<button id="trouble-retry" type="button" hidden>Try again</button>
+</section>
 <button id="start" type="button" aria-label="Play">''' + ICONS['start'] + '''</button>
 <div id="bar" role="toolbar" aria-label="Controls">
 <button id="play" type="button" aria-label="Pause" data-state="playing" aria-keyshortcuts="Space">''' + ICONS['play'] + '''</button>
@@ -482,9 +498,14 @@ free lets a small drift slide the loops apart. Saved with the composition.</p>
 <div class="export-field"><label for="clk-phases">Phases, panel by panel</label>
 <input id="clk-phases" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-phases-about">
 <small id="clk-phases-about">Where each starts in its cycle, from 0 up to 1, like 0, 1/4; or even.</small></div>
+<label class="clk-check"><input id="clk-phases-seeded" type="checkbox"> Seeded phases: drawn from the composition's seed</label>
 <div class="export-field" id="clk-drift-row" hidden><label for="clk-drift">Drift, panel by panel</label>
 <input id="clk-drift" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-drift-about">
 <small id="clk-drift-about">A small change of rate, from -1/50 to 1/50, like 0, 1/200.</small></div>
+<label class="clk-check" id="clk-drift-seeded-row" hidden><input id="clk-drift-seeded" type="checkbox"> Seeded drift: drawn from the composition's seed</label>
+<div class="export-field" id="clk-dmax-row" hidden><label for="clk-dmax">Largest seeded drift</label>
+<input id="clk-dmax" type="text" autocomplete="off" spellcheck="false" aria-describedby="clk-dmax-about">
+<small id="clk-dmax-about">Each panel's drift lies between minus and plus this, from 1/1000 to 1/50, like 1/200.</small></div>
 <label class="clk-check"><input id="clk-show" type="checkbox" aria-keyshortcuts="D"> Show where each loop is in its cycle</label>
 <p id="clk-status" role="status" aria-live="polite"></p>
 <div class="export-actions"><button id="clk-apply" type="button">Apply</button>
@@ -514,8 +535,8 @@ free lets a small drift slide the loops apart. Saved with the composition.</p>
 <dialog id="compositions" aria-labelledby="compositions-title">
 <header><h2 id="compositions-title">Compositions</h2><button id="cmp-close" type="button" aria-label="Close compositions">×</button></header>
 <p>Which loops play in which panels, the seed, the play mode, filters and levels. The link and the file carry everything; nothing is stored anywhere else.</p>
-<p id="cmp-unavailable" hidden>Your own videos stay on this device, so a composition of them cannot be saved or shared.</p>
-<p id="cmp-own" hidden>These clips come from your own folder. Save, the link and the file name each clip only by a fingerprint of its bytes, never by its name, so the composition opens only where the same clips are present: choose the folder that holds them when it opens.</p>
+<p id="cmp-unavailable" hidden>Layout files stay on this device, so a composition that uses one cannot be saved or shared.</p>
+<p id="cmp-own" hidden>These clips are your own. Save, the link and the file name each clip only by a fingerprint of its bytes, never by its name, so the composition opens only where the same clips are present: choose or drop the same videos, or the folder that holds them, when it opens.</p>
 <label for="cmp-name">Name</label>
 <div class="cmp-row"><input id="cmp-name" type="text" maxlength="80" autocomplete="off" spellcheck="false">
 <button id="cmp-save" class="cmp-wide" type="button">Save</button></div>
@@ -559,16 +580,13 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
+<h2 id="modes-title">Play modes: add <code>?mode=</code> and a name to the address</h2>
+<dl id="mode-list" aria-labelledby="modes-title"></dl>
 <p>Press ? for these keys at any time; Esc closes. <span id="studio-version">Version ''' + html.escape(STUDIO_VERSION) + '''</span></p>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="loading" role="status" aria-live="polite" hidden><span id="loading-text"></span>
 <span id="loading-bar" aria-hidden="true"><span id="loading-fill"></span></span></div>
-<section id="trouble" role="status" aria-live="polite" aria-labelledby="trouble-title" hidden>
-<h2 id="trouble-title">The studio cannot start</h2>
-<p id="trouble-text"></p>
-<button id="trouble-retry" type="button" hidden>Try again</button>
-</section>
 <noscript><p id="noscript">The studio needs JavaScript. Turn it on for this page, or open it in a current Chrome, Edge, Firefox or Safari.</p></noscript>
 <div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
 <p id="runtime-note" hidden></p>
@@ -607,10 +625,10 @@ def studio_files() -> dict[str, bytes]:
                                  'browser.safety.js', 'browser.touch.js', 'browser.live.js')),
         'support.js': (HERE / 'browser.support.js').read_bytes(),
         'compiler.js': (HERE / 'browser.compiler.js').read_bytes(),
-        # The export engine (globalThis.SimvltaneaExport) and the boomerang builder (SimvltaneaBoomerang,
-        # which reuses its encoders) run first, so the studio controller finds them.
+        # The export engine (globalThis.SimvltaneaExport), the boomerang builder (SimvltaneaBoomerang, which
+        # reuses its encoders) and the play modes (SimvltaneaPlay, #285) run first, so the studio controller finds them.
         'studio.js': b'\n'.join((HERE / name).read_bytes() for name in
-                                ('browser.export.js', 'browser.boomerang.js', 'browser.studio.js')),
+                                ('browser.export.js', 'browser.boomerang.js', 'browser.play.js', 'browser.studio.js')),
         'layouts.json': layouts.encode(),
         'starting-points.json': starting_points_gallery(),
         **lab_files(),

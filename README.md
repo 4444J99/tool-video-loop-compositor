@@ -40,7 +40,9 @@ python3 -m tools.publishing.launch_captures
 A play mode is a saved configuration of four dials (order, path, relation and
 timing) that chooses which clip each loop shows. `python3 -m tools.media.play_state`
 builds a composition from a prepared library with one of them, and `--list-modes`
-lists them. [Play modes](docs/architecture/PLAY_MODES.md) describes every setting.
+lists them. [Play modes](docs/architecture/PLAY_MODES.md) describes every setting. In the Studio,
+`watch.html?mode=<name>` lets a mode choose the public library's clips, with the same engine ported to the
+browser and held to Python byte for byte ([Play modes in the Studio](docs/authoring/BROWSER_STUDIO.md#play-modes)).
 
 - `random`: Totally random: uniform over free clips, no immediate repeat, cooldown honoured.
 - `chronological`: Oldest to newest by capture time; loops start evenly spaced along the timeline and wrap.

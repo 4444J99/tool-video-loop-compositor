@@ -1,0 +1,25 @@
+{
+  "format": "simvltanea.composition/4",
+  "name": "",
+  "seed": 31,
+  "roll": 2,
+  "mix": null,
+  "builtin": false,
+  "seconds": 120,
+  "loop": "boomerang",
+  "evolve": true,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 55,
+  "muted_panels": [],
+  "mode": "magnetic"
+}

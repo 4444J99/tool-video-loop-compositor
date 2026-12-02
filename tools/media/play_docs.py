@@ -474,7 +474,8 @@ def _ints(text: str) -> list[int]:
     return [int(x.replace(",", "")) for x in text]
 
 
-TEST_ROOTS = (REPO_ROOT / "src" / "simvltanea" / "authoring", REPO_ROOT / "tools" / "media")
+TEST_ROOTS = (REPO_ROOT / "src" / "simvltanea" / "authoring", REPO_ROOT / "src" / "simvltanea" / "browser",
+              REPO_ROOT / "tools" / "media")
 CITED_TEST = re.compile(r"`(test_[a-z0-9_]+(?:\.py)?|[A-Z][A-Za-z0-9]*Tests)`")
 PRESET_MENTION = (re.compile(r"`([a-z][a-z_]*)` (?:preset|mode)s?\b"), re.compile(r"\b(?:preset|mode)s? `([a-z][a-z_]*)`"))
 PRESET_LIST = re.compile(r"\bpresets? \(((?:[^()`]|`[^`]*`)*)\)")
@@ -484,7 +485,8 @@ def citation_problems(text: str, roots: tuple[Path, ...] = TEST_ROOTS) -> list[s
     """Every test, test class and test file the page cites in backticks that does not exist under ``roots``.
 
     ``test_x`` must be a ``def test_x(``, ``XxxTests`` a ``class XxxTests(`` and ``test_x.py`` a file, in the test
-    sources beside the authoring code or under ``tools/media``. Empty when every citation exists.
+    sources beside the authoring code, beside the browser port of the play engine or under ``tools/media``. Empty
+    when every citation exists.
     """
     files = [path for root in roots for path in sorted(root.glob("test_*.py"))]
     sources = "\n".join(path.read_text(encoding="utf-8") for path in files)

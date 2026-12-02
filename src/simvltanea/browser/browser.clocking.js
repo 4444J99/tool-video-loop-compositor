@@ -8,30 +8,43 @@
  *   master_rate    the rate of a loop whose ratio is 1
  *   cycle_seconds  the master cycle C, in seconds of wall time
  *   ratios         per panel, cycles completed per master cycle (read in panel order, repeated)
- *   phases         per panel, where in its cycle it starts (0 <= phase < 1), or `even` (panel k of n at k/n)
- *   drift          per panel, free only, a small signed rate deviation (|drift| <= 1/50)
+ *   phases         per panel, where in its cycle it starts (0 <= phase < 1), or `even` (panel k of n at k/n),
+ *                  or `seeded` (drawn from the composition's seed in steps of 1/1000, #287)
+ *   drift          per panel, free only, a small signed rate deviation (|drift| <= 1/50), or `seeded` (drawn
+ *                  from the seed between -drift_max and drift_max in steps of drift_max/1000, #287)
+ *   drift_max      the bound of a seeded drift (1/1000 to 1/50, default 1/200); present only with seeded drift
  *
  * A loop's cycle is C * master_rate seconds of its own clock; its phase starts it phase * cycle seconds into
  * that clock (the compiled loop's `offset`). Everything is exact: settings are rationals with denominators of
  * at most 1000, held here as BigInt pairs and written as play_clock writes them (str(Fraction): "3/2", "2",
  * "-1/100"). A drifting rate that needs a denominator above one million is rounded to the nearest millionth,
- * half up, as play_clock does. The Studio does not offer play_clock's `seeded` phases and drift (they need a
- * synchronous SHA-256 the page does not carry); every value is written out.
+ * half up, as play_clock does. Seeded phases and drift are play_clock.resolve_clocks' own: the SHA-256 counter
+ * draws of browser.play.js (play_rng.draw64) under the domains "clock-phase" and "clock-drift", for panel k's loop
+ * id `loop-<k+1>` (the id a play state gives the loop), so the same seed gives the same clocks in Python. A
+ * record keeps `seeded` as written; the values are drawn only when the clocks are resolved for a seed.
  *
  * The browser plays a video between 1/16 and 8 times real time, so a panel whose rate would leave that range
- * is refused, naming the panel. Nothing here reads a clock or draws randomness.
+ * is refused, naming the panel. A seeded drift is checked at both of its bounds (a rate grows with its drift),
+ * so a record that passes plays in range for every seed. Nothing here reads a clock or draws randomness of its
+ * own: every seeded value comes from the seed.
  */
 (function (root) {
   'use strict';
 
   const MODES = Object.freeze(['off', 'free', 'sync']);
-  const KEYS = Object.freeze(['mode', 'master_rate', 'cycle_seconds', 'ratios', 'phases', 'drift']);
-  // What an omitted setting means, fixed with composition format version 2 (play_config's starting values).
+  const KEYS = Object.freeze(['mode', 'master_rate', 'cycle_seconds', 'ratios', 'phases', 'drift', 'drift_max']);
+  // The settings a record could hold before seeded clocking (composition format versions 2 to 4).
+  const V2_KEYS = Object.freeze(KEYS.filter(key => key !== 'drift_max'));
+  /* What an omitted setting means, fixed with composition format version 2 (play_config's starting values);
+   * drift_max with version 5 (#287), read only beside a seeded drift. */
   const DEFAULTS = Object.freeze({mode: 'off', master_rate: '1', cycle_seconds: '4', ratios: Object.freeze(['1']),
-    phases: Object.freeze(['0']), drift: Object.freeze(['0'])});
+    phases: Object.freeze(['0']), drift: Object.freeze(['0']), drift_max: '1/200'});
   // Each setting's range, as play_config declares it; `open` excludes the upper bound.
   const LIMITS = Object.freeze({master_rate: ['1/16', '8'], cycle_seconds: ['1/4', '3600'],
-    ratios: ['1/16', '8'], phases: ['0', '1', 'open'], drift: ['-1/50', '1/50']});
+    ratios: ['1/16', '8'], phases: ['0', '1', 'open'], drift: ['-1/50', '1/50'], drift_max: ['1/1000', '1/50']});
+  // The words a list setting may be instead of values: `even` phases always, `seeded` phases and drift from version 5.
+  const SEEDED = 'seeded';
+  const PHASE_STEPS = 1000n, DRIFT_STEPS = 1000n;
   const DENOMINATOR = 1000n, RATE_GRID = 1000000n, LIST_MAX = 12, PANELS_MAX = 12;
   const RATE_LOW = '1/16', RATE_HIGH = '8';
   const RATIONAL_TEXT = /^-?[0-9]{1,12}(?:\.[0-9]{1,12})?(?:\/[0-9]{1,12})?$/;
@@ -98,56 +111,109 @@
       (open && cmp(number, rational(high)) === 0)) return null;
     return text(number);
   }
-  function canonicalList(value, key) {
+  function canonicalList(value, key, seeded = true) {
     const [low, high, open] = LIMITS[key];
     if (key === 'phases' && value === 'even') return 'even';
+    if (seeded && (key === 'phases' || key === 'drift') && value === SEEDED) return SEEDED;
     if (!Array.isArray(value) || value.length < 1 || value.length > LIST_MAX) return null;
     const out = value.map(item => canonicalRational(item, low, high, open === 'open'));
     return out.includes(null) ? null : out;
   }
 
-  /* A clocking record from a composition file: an object of the six keys above, each optional except that
+  /* A clocking record from a composition file: an object of the keys above, each optional except that
    * something must be there. Returns null for mode off (the composition plays unclocked, and its file leaves
    * the field out), else the full canonical record. Throws ClockingError with the reason, worded for
    * "This composition cannot be opened: ...". `panels`, when known, is the composition's panel count;
-   * otherwise every panel count up to twelve must stay in the browser's rate range. */
-  function normalizeClocking(input, panels = PANELS_MAX) {
+   * otherwise every panel count up to twelve must stay in the browser's rate range. `seeded: false` reads a
+   * record as composition format versions 2 to 4 do: no `seeded` value and no drift_max. The canonical record
+   * holds drift_max exactly when its drift is seeded. */
+  function normalizeClocking(input, panels = PANELS_MAX, {seeded = true} = {}) {
     const fail = message => { throw new ClockingError(message); };
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail('the clocking must be a record');
-    const unknown = Object.keys(input).filter(key => !KEYS.includes(key)).sort();
+    const keys = seeded ? KEYS : V2_KEYS;
+    const unknown = Object.keys(input).filter(key => !keys.includes(key)).sort();
     if (unknown.length) fail(`unknown clocking setting ${unknown.map(key => JSON.stringify(key).slice(0, 40)).join(', ')}`);
     const has = key => Object.prototype.hasOwnProperty.call(input, key);
     const mode = has('mode') ? input.mode : DEFAULTS.mode;
     if (!MODES.includes(mode)) fail('the clocking mode must be off, free or sync');
     const record = {mode};
-    for (const key of KEYS.slice(1)) {
+    for (const key of V2_KEYS.slice(1)) {
       if (!has(key)) { record[key] = Array.isArray(DEFAULTS[key]) ? DEFAULTS[key].slice() : DEFAULTS[key]; continue; }
-      const value = Array.isArray(DEFAULTS[key]) ? canonicalList(input[key], key) :
+      const value = Array.isArray(DEFAULTS[key]) ? canonicalList(input[key], key, seeded) :
         canonicalRational(input[key], LIMITS[key][0], LIMITS[key][1]);
       if (value === null) fail(`the clocking setting ${key} is out of range`);
       record[key] = value;
     }
-    if (mode === 'sync' && record.drift.some(value => value !== '0')) fail('sync clocking cannot drift');
+    if (has('drift_max')) {
+      if (record.drift !== SEEDED) fail('drift_max needs seeded drift');
+      const value = canonicalRational(input.drift_max, LIMITS.drift_max[0], LIMITS.drift_max[1]);
+      if (value === null) fail('the clocking setting drift_max is out of range');
+      record.drift_max = value;
+    } else if (record.drift === SEEDED) record.drift_max = DEFAULTS.drift_max;
+    if (mode === 'sync' && (record.drift === SEEDED || record.drift.some(value => value !== '0'))) fail('sync clocking cannot drift');
     if (mode === 'off') return null;
-    resolveClocks(record, panels);
+    checkRates(record, panels);
     return record;
   }
+  // Whether the record uses a seeded value (and so needs composition format version 5).
+  const isSeeded = clocking => Boolean(clocking) && (clocking.phases === SEEDED || clocking.drift === SEEDED);
+
+  // A panel's rate for a drift, rounded as play_clock rounds it, or ClockingError naming the panel.
+  function panelRate(master, ratio, drift, k) {
+    const rate = grid(mul(mul(master, ratio), add(ONE, drift)), RATE_GRID);
+    if (cmp(rate, rational(RATE_LOW)) < 0 || cmp(rate, rational(RATE_HIGH)) > 0) {
+      throw new ClockingError(`panel ${k + 1} would play at rate ${text(rate)}, outside ${RATE_LOW} to ${RATE_HIGH}`);
+    }
+    return rate;
+  }
+  /* Every panel's rate within the browser's range, for every seed: a seeded drift is tried at -drift_max and
+   * drift_max (the rate grows with the drift and the rounding keeps that order), a written one as it is. */
+  function checkRates(clocking, panels) {
+    const master = rational(clocking.master_rate), pick = (list, k) => rational(list[k % list.length]);
+    for (let k = 0; k < panels; k++) {
+      const ratio = pick(clocking.ratios, k);
+      if (clocking.mode !== 'free') panelRate(master, ratio, ZERO, k);
+      else if (clocking.drift === SEEDED) {
+        const bound = rational(clocking.drift_max);
+        panelRate(master, ratio, sub(ZERO, bound), k);
+        panelRate(master, ratio, bound, k);
+      } else panelRate(master, ratio, pick(clocking.drift, k), k);
+    }
+  }
+
+  // play_rng.draw64 through browser.play.js (the synchronous SHA-256 counter draw), as a BigInt.
+  const playApi = () => root.SimvltaneaPlay ||
+    (typeof module === 'object' && module.exports ? require('./browser.play.js') : null);
+  const draw = (seed, ...domain) => BigInt(playApi().draw64(seed, ...domain));
+  // A play state's id for panel k's loop, which play_clock's seeded draws name.
+  const loopId = k => `loop-${k + 1}`;
 
   /* Per panel, in panel order: {ratio, phase, drift, rate, offset} as canonical rational text. Throws
-   * ClockingError naming the first panel (from 1) whose rate leaves the browser's range. */
-  function resolveClocks(clocking, panels) {
+   * ClockingError naming the first panel (from 1) whose rate leaves the browser's range. A seeded phase or
+   * drift is drawn from `seed` (the composition's seed) exactly as play_clock.resolve_clocks draws it; a
+   * seeded record without a seed is refused. */
+  function resolveClocks(clocking, panels, seed = null) {
     const master = rational(clocking.master_rate);
     const length = mul(rational(clocking.cycle_seconds), master);
     const pick = (list, k) => rational(list[k % list.length]);
+    if (isSeeded(clocking) && !(Number.isSafeInteger(seed) || typeof seed === 'string')) {
+      throw new ClockingError('seeded clocking needs the composition\'s seed');
+    }
     const out = [];
     for (let k = 0; k < panels; k++) {
       const ratio = pick(clocking.ratios, k);
-      const phase = clocking.phases === 'even' ? make(BigInt(k), BigInt(panels)) : pick(clocking.phases, k);
-      const drift = clocking.mode === 'free' ? pick(clocking.drift, k) : ZERO;
-      const rate = grid(mul(mul(master, ratio), add(ONE, drift)), RATE_GRID);
-      if (cmp(rate, rational(RATE_LOW)) < 0 || cmp(rate, rational(RATE_HIGH)) > 0) {
-        throw new ClockingError(`panel ${k + 1} would play at rate ${text(rate)}, outside ${RATE_LOW} to ${RATE_HIGH}`);
+      let phase;
+      if (clocking.phases === SEEDED) phase = make(draw(seed, 'clock-phase', loopId(k)) % PHASE_STEPS, PHASE_STEPS);
+      else if (clocking.phases === 'even') phase = make(BigInt(k), BigInt(panels));
+      else phase = pick(clocking.phases, k);
+      let drift = ZERO;
+      if (clocking.mode === 'free') {
+        if (clocking.drift === SEEDED) {
+          const step = draw(seed, 'clock-drift', loopId(k)) % (2n * DRIFT_STEPS + 1n) - DRIFT_STEPS;
+          drift = mul(rational(clocking.drift_max), make(step, DRIFT_STEPS));
+        } else drift = pick(clocking.drift, k);
       }
+      const rate = panelRate(master, ratio, drift, k);
       out.push({ratio: text(ratio), phase: text(phase), drift: text(drift), rate: text(rate), offset: text(mul(phase, length))});
     }
     return out;
@@ -169,9 +235,9 @@
    * (offset + seconds * rate), whole cycles completed, phase within the current cycle (0 <= phase < 1) and
    * wall seconds to the next cycle. Exact, as play_clock.cycle_positions gives them for a loop that is
    * not held. */
-  function cyclePositions(clocking, panels, seconds) {
+  function cyclePositions(clocking, panels, seconds, seed = null) {
     const length = rational(cycleLocal(clocking)), at = rational(seconds);
-    return resolveClocks(clocking, panels).map(clock => {
+    return resolveClocks(clocking, panels, seed).map(clock => {
       const rate = rational(clock.rate), local = add(rational(clock.offset), mul(at, rate));
       const [cycle, into] = divmod(local, length);
       return {rate: clock.rate, ratio: text(div(rate, rational(clocking.master_rate))), local: text(local),
@@ -190,10 +256,13 @@
     });
   }
 
-  /* The link carries clocking in six parameters, each left out at its default: clock (free or sync; absent
-   * means off), cr (master rate), cycle, ratios and drift (comma lists) and phases (a list or `even`). Read
-   * leniently like every Studio parameter: a link the page would not play as clocked reads as off (null). */
-  const SEARCH = Object.freeze({master_rate: 'cr', cycle_seconds: 'cycle', ratios: 'ratios', phases: 'phases', drift: 'drift'});
+  /* The link carries clocking in up to seven parameters, each left out at its default: clock (free or sync;
+   * absent means off), cr (master rate), cycle, ratios and drift (comma lists, or `seeded` for drift), phases (a
+   * list, `even` or `seeded`) and dmax (drift_max, beside a seeded drift). Read leniently like every Studio
+   * parameter: a link the page would not play as clocked reads as off (null). */
+  const SEARCH = Object.freeze({master_rate: 'cr', cycle_seconds: 'cycle', ratios: 'ratios', phases: 'phases', drift: 'drift',
+    drift_max: 'dmax'});
+  const WORDS = Object.freeze({phases: ['even', SEEDED], drift: [SEEDED]});
   function clockingFromSearch(search, panels = PANELS_MAX) {
     const params = new URLSearchParams(search || ''), mode = params.get('clock');
     if (mode !== 'free' && mode !== 'sync') return null;
@@ -201,7 +270,7 @@
     for (const [key, name] of Object.entries(SEARCH)) {
       const value = params.get(name);
       if (value === null) continue;
-      input[key] = Array.isArray(DEFAULTS[key]) && !(key === 'phases' && value === 'even') ? value.split(',') : value;
+      input[key] = Array.isArray(DEFAULTS[key]) && !(WORDS[key] || []).includes(value) ? value.split(',') : value;
     }
     try { return normalizeClocking(input, panels); } catch (error) { return null; }
   }
@@ -210,6 +279,7 @@
     if (!clocking) return [];
     const entries = [['clock', clocking.mode]];
     for (const [key, name] of Object.entries(SEARCH)) {
+      if (!(key in clocking)) continue;
       const value = clocking[key], fallback = DEFAULTS[key];
       const same = Array.isArray(fallback) ? Array.isArray(value) && value.join(',') === fallback.join(',') : value === fallback;
       if (!same) entries.push([name, Array.isArray(value) ? value.join(',') : value]);
@@ -222,12 +292,13 @@
   function parseListText(value, key) {
     const trimmed = String(value || '').trim();
     if (key === 'phases' && trimmed.toLowerCase() === 'even') return 'even';
+    if ((key === 'phases' || key === 'drift') && trimmed.toLowerCase() === SEEDED) return SEEDED;
     const items = trimmed.split(/[\s,]+/).filter(Boolean);
     return canonicalList(items, key);
   }
 
-  const api = {MODES, KEYS, DEFAULTS, LIMITS, RATE_LOW, RATE_HIGH, LIST_MAX, ClockingError, canonicalRational,
-    normalizeClocking, resolveClocks, cycleLocal, realignmentSeconds, cyclePositions, displayPositions,
+  const api = {MODES, KEYS, V2_KEYS, DEFAULTS, LIMITS, RATE_LOW, RATE_HIGH, LIST_MAX, SEEDED, ClockingError, canonicalRational,
+    normalizeClocking, isSeeded, resolveClocks, cycleLocal, realignmentSeconds, cyclePositions, displayPositions,
     clockingFromSearch, clockingSearchEntries, parseListText};
   root.SimvltaneaClocking = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

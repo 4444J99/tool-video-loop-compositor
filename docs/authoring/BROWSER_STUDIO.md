@@ -179,22 +179,35 @@ ring, and the faded controls come back when one of them takes focus.
 
 Each change a visitor makes is announced politely, without interrupting: play
 or pause, shuffle, the panel count, the layout, hold, filters, sound, loop
-direction, calm mode, and a panel's new clip after a tap or N and P. A change
-that shows a toast is spoken once, by the toast; the others are spoken by a
-status that is not seen. Clips the field swaps on its own are not announced,
-so the field can evolve without a running commentary.
+direction, calm mode, the cycle display turned on or off, and a panel's new clip
+after a tap or N and P. A change that shows a toast is spoken once, by the toast;
+the others are spoken by a status that is not seen. Clips the field swaps on its
+own are not announced, so the field can evolve without a running commentary. The
+cycle display (**D**) is a named region, not a live one: it redraws many times a
+second, so a screen reader reads it when asked rather than speaking every change.
+Working offline adds no notice of its own: a clip left out offline is said by
+the same polite toast as any other missing clip.
+
+When nothing can play (the layouts cannot load), the trouble panel takes focus
+on **Try again** and every control around it is set aside (made inert), so Tab
+and a screen reader find only the panel, at any size.
 
 Nothing traps focus. The dialogs (keys, filter settings, your library,
-compositions and export) take focus when they open from the keyboard and return it to the
+compositions, export and clocking) take focus when they open from the keyboard and return it to the
 button that opened them when Esc closes them. Text keeps at least 4.5:1
 contrast and icons 3:1, measured over a white and a black picture wherever
 the picture shows through the controls.
 
 `python3 -m tools.verification.verify_studio_accessibility` checks all of this
 in headless Chromium, reading the browser's own accessibility tree, at
-1280 × 720 and on a 390 × 844 phone. It is part of the test suite
+1280 × 720 and on a 390 × 844 phone. It visits the first visit, the field, every
+dialog, the cycle display of a clocked composition, the trouble panel (with the
+layouts request made to fail), and the two other pages the site serves: the
+device check (`check.html`, whose framed Studio counts as one tab stop) and the
+page for a missing path (`404.html`). It is part of the test suite
 (`tools/verification/test_verify_studio_accessibility.py`), which also feeds
-it pages with one fault each so every check is shown to fail when it should.
+it pages with one fault each, and the real Studio with each of those surfaces
+broken on purpose, so every check is shown to fail when it should.
 `--json` prints the report; the same Studio gives the same bytes.
 
 ## URL parameters
@@ -214,6 +227,7 @@ it pages with one fault each so every check is shown to fail when it should.
 | `&clock=sync` / `&clock=free` | Clocking on; with `cr`, `cycle`, `ratios`, `phases` and `drift` (see [Clocking](#clocking)), each left out at its default |
 | `&name=<text>` | The composition's name; written when it is named in the Compositions dialog |
 | `&own=<fingerprints>` | A composition of clips from your own library: each clip's SHA-256, joined by `.`, beside a `&mix=` that numbers the panels from 0. The page waits for the folder that holds them; see [Your own clips](STUDIO_COMPOSITIONS.md#your-own-clips) |
+| `&mode=<name>` | A play mode chooses the public library's clips instead of the roll; see [Play modes](#play-modes). A name that is not a play mode is ignored, with a notice |
 
 The address is always a composition: [Studio compositions](STUDIO_COMPOSITIONS.md)
 describes its canonical form, the matching file and links from older versions.
@@ -257,9 +271,21 @@ realignment interval). The display follows the clocks, computed exactly as
 video.
 
 The clocking is saved with the composition and carried by its link (`clock`, `cr`,
-`cycle`, `ratios`, `phases`, `drift`). The export plays each panel from its phase
-at its rate. The Studio does not offer play states' `seeded` phases and drift;
-every value is written out.
+`cycle`, `ratios`, `phases`, `drift`, `dmax`). The export plays each panel from its phase
+at its rate.
+
+Phases and drift can also be **seeded** (#287): tick *Seeded phases* or, in free
+mode, *Seeded drift* (with *Largest seeded drift*, 1/1000 to 1/50, 1/200 by
+default). Each panel's phase is then drawn from the composition's seed in steps
+of 1/1000, and its drift between minus and plus the bound in steps of a
+thousandth of it, exactly as `play_clock` draws them for a play state with the
+same seed (the panel's loop is `loop-1`, `loop-2`, and so on). The composition
+and its link keep the word `seeded`, not the drawn values
+([composition format version 5](../COMPOSITION_FORMAT.md#seeded-clocking)), so
+the same seed brings back the same clocks, and a shuffle, which draws a new seed,
+draws new phases and drifts. The cycle display and the export use the drawn
+values. A seeded drift is checked at both bounds, so its rates stay between 1/16
+and 8 whatever the seed.
 
 ## Sound
 
@@ -483,6 +509,54 @@ everything before it writes, and it refuses each of these:
 - a listed clip that is missing, or whose size or digest differs;
 - any other file in the library, including hidden files and symlinks.
 
+### Play modes
+
+`watch.html?mode=<name>` lets one of the
+[play modes](../architecture/PLAY_MODES.md) choose the library's clips, for
+example `?mode=magnetic` (tight clusters of related clips) or `?mode=round_tags`
+(every panel on the same shot size). The help overlay (`?`) lists every mode with
+what it does. Without `mode`, nothing changes: every roll is exactly what it was.
+
+With a mode, the roll still draws the family, the panel count and the strips
+framing from the seed, but only from the counts a play mode plays (the authored
+family at 2 to 7 panels, strips at 2 to 12). The clips are then the ones the
+mode's schedule opens with for that seed, family, panel count and piece length
+(`?seconds`), panel by panel, instead of the tag-guided choice above. The
+schedule is computed in the page by [`browser.play.js`](../../src/simvltanea/browser/browser.play.js),
+a port of Python's play engine held to it byte for byte (see
+[Play modes in the browser](../architecture/PLAY_MODES.md#play-modes-in-the-browser)),
+over the library's clips as play records: their published tags and
+orientation, read by the mode and never shown. The same address shows the same
+clips on any device, and `play_library.library_schedule` gives them in Python.
+
+A shuffle draws a new seed and the mode chooses again. Hand edits (a panel tap,
+the panel count, the family) work as without a mode and write `&mix=`, which
+then names the clips; a shuffle after a panel-count change keeps the count and
+takes the mode's clips for it. A clip that fails to load is left out of the
+mode's pool, as of the roll's.
+
+What a mode does not do here:
+
+- The Studio plays the opening clips of the mode's schedule. Its later changes
+  (holds, cooldowns, swaps) are not played: the panels keep their clips until a
+  shuffle, as with the roll.
+- `polyrhythm` and `phasing` choose clips as `sticky` does; their clocks are not
+  set. [Clocking](#clocking) sets the panels' clocks.
+- A manifest carries no capture times and no measured features, so the modes
+  ordered by them (`chronological`, `reverse_chronological`,
+  `oldest_meets_newest`, `newest_meets_oldest`, `round_clips`,
+  `calm_to_intense`, `dark_to_light`, `rainbow`) cannot play the public library.
+  The page then says so once and the roll chooses the clips; nothing is
+  substituted for the missing data. The same happens for any field a mode
+  refuses (for example `round_tags` when too few clips share a shot size).
+- Your own library and the built-in loops roll as before; a notice says that a
+  play mode needs the public library.
+
+The address and a saved composition carry the mode
+([composition format, version 4](../COMPOSITION_FORMAT.md#play-mode)). No
+default mode is chosen and no menu offers one: the default preset is the
+owner's decision (#71).
+
 ## When things go wrong
 
 Every failure a visitor can meet is said plainly and the page recovers. No
@@ -498,7 +572,7 @@ panel is left black without a word.
 | The library is unreachable or its manifest is invalid | The built-in loops play, with one notice giving the reason. A library that is absent (404) stays silent |
 | One of your own videos uses a codec this browser cannot play | It is refused by name. The refusal names the codec and the fix: HEVC needs Safari or Chrome on a Mac, and anything else converts to an 8-bit H.264 MP4 (HandBrake, or `ffmpeg -c:v libx264 -pix_fmt yuv420p`) |
 | An insecure address (plain HTTP, not localhost) | The built-in loops play. One notice says the library and your own videos need HTTPS or localhost |
-| The layouts cannot load | Nothing can play, so a panel explains why and offers **Try again**, which reloads the page |
+| The layouts cannot load | Nothing can play, so a panel explains why and offers **Try again**, which reloads the page; the controls around it are set aside |
 | A browser without what the page needs | One plain explanation names what is missing and suggests a current Chrome, Edge, Firefox or Safari. Nothing starts behind it. JavaScript turned off shows the same kind of message |
 
 The browser check is `support.js`. It is written in plain ES5 and loads
@@ -676,7 +750,8 @@ them itself when you choose ↔ (or press B), in `browser.boomerang.js`:
 - **Nothing leaves the device.** The clip is read from its file in this
   browser and the variant is a blob in this page; nothing is requested or
   uploaded. Dropped videos (rather than a folder or files chosen through Your
-  library) play forward.
+  library) play forward. A composition of dropped videos saves and reopens by
+  their fingerprints ([Your own clips](STUDIO_COMPOSITIONS.md#your-own-clips)).
 
 `src/simvltanea/browser/test_browser_boomerang.py` checks the frame order, the
 length, the sound rule, the colour conversion and the caps under Node. In

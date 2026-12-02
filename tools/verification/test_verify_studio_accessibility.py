@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
 from simvltanea.browser import silent_launch
 from tools.verification import verify_studio_accessibility as audit
@@ -48,7 +51,9 @@ class StudioAuditTests(unittest.TestCase):
         self.assertEqual(sorted(self.report['states']), sorted([
             'first visit 1280x720', 'first visit 390x844', 'field 1280x720', 'field 390x844',
             'dialog #about', 'dialog #filter-settings', 'dialog #library', 'dialog #compositions',
-            'dialog #export-settings']))
+            'dialog #export-settings', 'dialog #clocking-settings', 'cycle display 1280x720', 'cycle display 390x844',
+            'trouble 1280x720', 'trouble 390x844', 'check.html 1280x720', 'check.html 390x844',
+            '404.html 1280x720', '404.html 390x844']))
         for name, record in self.report['states'].items():
             self.assertGreater(record['named'], 0, name)
             self.assertGreater(record['contrast_checked'], 0, name)
@@ -66,10 +71,25 @@ class StudioAuditTests(unittest.TestCase):
         self.assertLess(field.index('#help'), field.index('#play'))
         self.assertEqual(field[field.index('#play'):field.index('#play') + 4], ['#play', '#shuffle', '#fewer', '#more'])
         # A modal dialog keeps Tab inside it: none of its stops is a control of the page behind.
-        for name in ('dialog #filter-settings', 'dialog #library', 'dialog #compositions', 'dialog #export-settings'):
+        for name in ('dialog #filter-settings', 'dialog #library', 'dialog #compositions', 'dialog #export-settings',
+                     'dialog #clocking-settings'):
             stops = self.report['states'][name]['tab_order']
             self.assertTrue(stops, name)
             self.assertFalse(set(stops) & set(first), (name, stops))
+
+    def test_the_surfaces_added_since_the_first_audit(self):
+        # The cycle display is a named region whose text is measured over the picture; nothing else is lost.
+        for size in ('1280x720', '390x844'):
+            cycles, field = self.report['states'][f'cycle display {size}'], self.report['states'][f'field {size}']
+            self.assertGreater(cycles['named'], field['named'], size)
+            self.assertGreater(cycles['contrast_checked'], field['contrast_checked'], size)
+            self.assertEqual(cycles['tab_order'], field['tab_order'], size)
+            # With nothing to play, Try again is the only stop: every control around it is set aside.
+            self.assertEqual(self.report['states'][f'trouble {size}']['tab_order'], ['#trouble-retry'], size)
+            # The device check frames the Studio: its link, then the frame as one stop.
+            self.assertEqual(self.report['states'][f'check.html {size}']['tab_order'], ['#device-check a', '#check-frame'])
+            self.assertEqual(self.report['states'][f'404.html {size}']['tab_order'], ['a'])
+        self.assertTrue(self.report['announcements']['cycle display'])
 
     def test_the_report_is_the_same_bytes_every_time(self):
         once = audit.audit_studio(parts=('first_visit', 'dialogs'))
@@ -87,7 +107,7 @@ class StudioAuditTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = audit.main([])
         self.assertEqual(code, 0, out.getvalue())
-        self.assertIn('studio accessibility: passed (9 states, 0 violations)', out.getvalue())
+        self.assertIn('studio accessibility: passed (18 states, 0 violations)', out.getvalue())
 
 
 class AuditFindsFaultsTests(unittest.TestCase):
@@ -218,6 +238,20 @@ class AuditFindsFaultsTests(unittest.TestCase):
         self.assertTrue(runner.check_announced(page, 'fixture', 'loud', lambda: page.click('#loud')))
         self.assertEqual(runner.violations, ['fixture: quiet changes the Studio without a polite announcement'])
 
+    def test_a_framed_page_is_one_stop(self):
+        frame = ('<iframe id="inner" title="Inner page" style="width:300px;height:120px" '
+                 'srcdoc="&lt;button&gt;One&lt;/button&gt;&lt;button&gt;Two&lt;/button&gt;&lt;button&gt;Three&lt;/button&gt;">'
+                 '</iframe>')
+        runner, page = self.load(page_with(f'<button id="before">Before</button>{frame}<button id="after">After</button>'))
+        page.wait_for_function("() => document.querySelector('#inner').contentDocument.querySelectorAll('button').length === 3")
+        runner.audit_state(page, 'fixture')
+        self.assertEqual(runner.violations, [])
+        self.assertEqual(runner.states['fixture']['tab_order'], ['#before', '#inner', '#after'])
+
+    def test_an_untitled_frame_has_no_name(self):
+        violations = self.found(page_with('<iframe id="bare" srcdoc="&lt;p&gt;x&lt;/p&gt;"></iframe>'), 'names')
+        self.assertFound(violations, '#bare (Iframe) has no accessible name')
+
     def test_reading_order_helper(self):
         top = {'left': 0, 'top': 0, 'right': 100, 'bottom': 50}
         bottom = {'left': 0, 'top': 400, 'right': 100, 'bottom': 450}
@@ -226,6 +260,70 @@ class AuditFindsFaultsTests(unittest.TestCase):
         self.assertFalse(audit.before(bottom, top))
         self.assertTrue(audit.before(top, right))
         self.assertFalse(audit.before(right, top))
+
+
+class FaultyAudit(audit.Audit):
+    """The audit with one fault put into every page it opens, once the page's own markup is in place."""
+
+    def __init__(self, browser, url: str, fault: str):
+        super().__init__(browser, url)
+        self.script = audit.AUDIT_SCRIPT + f"\ndocument.addEventListener('DOMContentLoaded', () => {{ {fault} }});"
+
+
+class AuditFindsStudioFaultsTests(unittest.TestCase):
+    """Each surface the audit visits beyond the field and the first dialogs, broken on purpose in the real Studio."""
+
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        cls.root = Path(tempfile.mkdtemp(prefix='studio-a11y-faults-'))
+        audit.audit_studio(root=cls.root, parts=())  # stages the Studio and the 404 page, audits nothing
+        cls.server = audit.served(cls.root / 'site')
+        cls.origin = cls.server.__enter__()
+        cls.pw = sync_playwright().start()
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+                                    args=['--no-sandbox', '--disable-dev-shm-usage'])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.server.__exit__(None, None, None)
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def run_part(self, fault: str, part: str) -> list[str]:
+        runner = FaultyAudit(self.browser, f'{self.origin}/watch.html', fault)
+        getattr(runner, part)()
+        return runner.violations
+
+    def assertFound(self, violations: list[str], *fragments: str):
+        self.assertTrue(any(all(fragment in violation for fragment in fragments) for violation in violations),
+                        (fragments, violations))
+
+    def test_an_unnamed_clocking_dialog(self):
+        violations = self.run_part("document.querySelector('#clocking-settings').removeAttribute('aria-labelledby');",
+                                   'dialogs')
+        self.assertFound(violations, 'dialog #clocking-settings', '#clocking-settings (dialog) has no accessible name')
+
+    def test_a_cycle_display_that_talks_over_everything(self):
+        violations = self.run_part("document.querySelector('#cycles').setAttribute('aria-live', 'polite');", 'cycles')
+        self.assertFound(violations, 'cycle display 1280x720', '#cycles redraws many times a second inside a live region')
+
+    def test_a_trouble_panel_that_leaves_the_controls_reachable(self):
+        violations = self.run_part(
+            "new MutationObserver(changes => changes.forEach(change => change.target.removeAttribute('inert')))"
+            ".observe(document.body, {subtree: true, attributeFilter: ['inert']});", 'trouble')
+        self.assertFound(violations, 'trouble 390x844', 'focus reaches #trouble after #corner')
+
+    def test_an_untitled_device_check_frame(self):
+        violations = self.run_part("const frame = document.querySelector('#check-frame'); "
+                                   "if (frame) frame.removeAttribute('title');", 'pages')
+        self.assertFound(violations, 'check.html 1280x720', '#check-frame (Iframe) has no accessible name')
+
+    def test_a_faint_not_found_page(self):
+        violations = self.run_part("if (location.pathname.endsWith('404.html')) "
+                                   "document.body.style.setProperty('color', '#222', 'important');", 'pages')
+        self.assertFound(violations, '404.html 390x844', 'text contrast')
 
 
 if __name__ == '__main__':

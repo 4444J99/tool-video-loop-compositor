@@ -1,0 +1,35 @@
+{
+  "format": "simvltanea.composition/5",
+  "name": "",
+  "seed": 31,
+  "roll": 2,
+  "mix": "s4.0.9",
+  "builtin": false,
+  "seconds": 120,
+  "loop": "boomerang",
+  "evolve": true,
+  "filters": true,
+  "filter_settings": {
+    "attackSeconds": 1.2,
+    "curve": "linear",
+    "tail": 0.12,
+    "gainDepth": 1,
+    "lowpassDepth": 1,
+    "brightnessDepth": 1,
+    "saturationDepth": 1,
+    "blurPx": 2
+  },
+  "volume": 70,
+  "muted_panels": [],
+  "clocking": {
+    "mode": "free",
+    "master_rate": "1",
+    "cycle_seconds": "4",
+    "ratios": [
+      "1"
+    ],
+    "phases": "seeded",
+    "drift": "seeded",
+    "drift_max": "1/100"
+  }
+}

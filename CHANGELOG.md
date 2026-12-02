@@ -67,6 +67,8 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Seeded, repeatable selection in every mode; ordered modes accept an empty library or untagged clips ([#182](https://github.com/4444J99/tool-video-loop-compositor/pull/182))
 - A play benchmark of start-up and clip switching on a large library, held to a budget ([#202](https://github.com/4444J99/tool-video-loop-compositor/pull/202), [#221](https://github.com/4444J99/tool-video-loop-compositor/pull/221))
 - Clocking: tempo relationships between loops (ratios, phase, drift, sync or free) and a cycle display ([#210](https://github.com/4444J99/tool-video-loop-compositor/pull/210))
+- Seeded phases and drift in the Studio's clocking, drawn from the composition's seed exactly as `play_clock` draws them (composition format 5) ([#296](https://github.com/4444J99/tool-video-loop-compositor/pull/296))
+- Play modes in the browser: a port of the play engine held to Python byte for byte, and `?mode=` choosing the public library's clips in the Studio (composition format 4) ([#294](https://github.com/4444J99/tool-video-loop-compositor/pull/294))
 
 ### Sound
 
@@ -95,6 +97,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - A manifest builder turns any folder of clips into a Studio library ([#208](https://github.com/4444J99/tool-video-loop-compositor/pull/208))
 - Boomerang loops for your own clips, built on the device ([#266](https://github.com/4444J99/tool-video-loop-compositor/pull/266))
 - Compositions of your own clips save, name, reopen and share, each clip named only by the SHA-256 of its bytes; missing clips are counted and their panels left out (composition format 3) ([#267](https://github.com/4444J99/tool-video-loop-compositor/pull/267))
+- Compositions of videos dropped one by one save, name and reopen by fingerprint; the same videos, under any names and in any order, bring them back ([#297](https://github.com/4444J99/tool-video-loop-compositor/pull/297))
 - Review fixes to the manifest builder, own library and lab: a full FFmpeg fingerprint for the cache, thumbnail digest checks, a duplicate race, walk caps and fullscreen state ([#247](https://github.com/4444J99/tool-video-loop-compositor/pull/247))
 
 ### Privacy

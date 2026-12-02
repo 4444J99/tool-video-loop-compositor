@@ -27,20 +27,21 @@ Saved compositions live in this browser's storage only. In a private window, or
 when site data is blocked, they are kept for the current visit. The dialog then
 says so, and the link and the file still carry the whole composition.
 
-Compositions use the built-in loops, the deployed public library, or clips
-from [your own library](BROWSER_STUDIO.md#your-own-library): a folder or files
-chosen with **Your library**. Clips from your own library are named only by a
-fingerprint of their bytes (see [Your own clips](#your-own-clips)).
+Compositions use the built-in loops, the deployed public library, clips from
+[your own library](BROWSER_STUDIO.md#your-own-library) (a folder or files chosen
+with **Your library**), or videos dropped on the page one by one or picked with
+the add-yours icon (#288). Your own clips, from a library or dropped, are named
+only by a fingerprint of their bytes (see [Your own clips](#your-own-clips)).
 
-Videos dropped on the page one by one and layout files are not part of any
-library, so a composition made from them cannot be saved or shared. The dialog
-says so and turns off Save, Copy link and Download file.
+Layout files are not clips, so a composition that uses one cannot be saved or
+shared. The dialog says so and turns off Save, Copy link and Download file.
 
 ## Your own clips
 
-A composition of clips from your own library saves, names and reopens like any
-other. The dialog says plainly that these clips come from your own folder and
-that the composition opens only where the same clips are present.
+A composition of your own clips, from your library or dropped on the page one by
+one, saves, names and reopens like any other. The dialog says plainly that these
+clips are your own and that the composition opens only where the same clips are
+present.
 
 Each clip is named by its fingerprint: the SHA-256 of the file's bytes, which
 the Studio computes anyway when a panel first plays the clip. A panel that plays
@@ -50,13 +51,20 @@ no file name, folder name, path, size or date. Nothing is uploaded. The clips
 themselves stay on the device.
 
 Opening such a composition, from the saved list, a link or a file, loads its
-address. The page then waits for the folder that holds the clips:
+address. The page then waits for the clips:
 
 - In a browser that can reopen a remembered folder (Chrome, Edge) and still has
   permission to read it, the folder opens by itself.
-- Otherwise the page says how many of your own clips the composition plays.
-  Press **O** and choose the folder (or reopen it). Until then the address keeps
-  naming the composition, and the page plays as it would without it.
+- Otherwise a panel says how many videos of your own the composition plays and
+  offers **Choose the videos**. Choose or drop the same videos, under any names
+  and in any order, or press **O** and choose the folder that holds them (or
+  reopen it). Until then the address keeps naming the composition, and the page
+  plays as it would without it. A link opened on another device says the same:
+  it needs the same videos there.
+
+Videos dropped or chosen this way are hashed as they are added, the same SHA-256
+a composition names, so each one matches by its bytes alone. A video with other
+bytes, even under the missing clip's name, never takes its place.
 
 The Studio then finds each fingerprint among the folder's clips. It checks the
 fingerprints it remembers from earlier visits first, then reads and hashes the
@@ -66,6 +74,7 @@ levels. A renamed or moved file is still found, because only its bytes count.
 
 When clips are not there, the page says so: for example **1 of 4 clips are
 missing from “Clips”: its panel is left out, and no other clip takes its place.**
+(For dropped videos it reads **missing from the videos you added**.)
 The remaining clips keep their order, and a muted panel stays muted. As with
 starting points over a changed public library, a missing clip is never replaced
 by another one. When none of the clips is in the folder, the composition cannot
@@ -86,11 +95,12 @@ play there: the page says so and the folder plays as usual.
 | `volume` | `vol` | Master level, 0 to 100 (default 70) |
 | `muted_panels` | `mute` | Panels muted on their own, numbered from 1 (for example `mute=1.3`) |
 | `interaction` | `listen` | How strongly the panels listen to each other, 0 to 100 (default 0, off). See [panels that listen](../architecture/AUDIO_ARCHITECTURE.md#panels-that-listen-to-each-other) |
-| `clocking` | `clock`, `cr`, `cycle`, `ratios`, `phases`, `drift` | Each panel's rate as a ratio of a master clock, and its phase (default off). See [Clocking](BROWSER_STUDIO.md#clocking) |
+| `clocking` | `clock`, `cr`, `cycle`, `ratios`, `phases`, `drift`, `dmax` | Each panel's rate as a ratio of a master clock, and its phase (default off); phases and drift may be `seeded` from the seed. See [Clocking](BROWSER_STUDIO.md#clocking) |
 | `own_clips` | `own` | Clips from your own library, panel by panel, by fingerprint (fingerprints joined by `.`). `mix` then numbers the panels from 0, for example `s0.1.2`. See [Your own clips](#your-own-clips) |
+| `mode` | `mode` | The play mode that chooses the public library's clips, for example `mode=magnetic` (default none: the roll chooses them). See [Play modes](BROWSER_STUDIO.md#play-modes) |
 
 The canonical link writes the parameters in this order, with `own` right
-after `mix`, and leaves out every default. Equal compositions therefore give equal links.
+after `mix` and `mode` right after `gen`, and leaves out every default. Equal compositions therefore give equal links.
 
 The loops are named by their number in the Studio's own pool. That pool is the
 twelve built-in loops, or the library's clips in id order. A link therefore
@@ -105,9 +115,10 @@ apply from that moment.
 
 ## The file
 
-The file is the record as JSON, schema `simvltanea.composition/2`, or
+The file is the record as JSON, schema `simvltanea.composition/2`,
 `simvltanea.composition/3` for a composition of your own clips, which adds
-`own_clips`. Every field,
+`own_clips`, `simvltanea.composition/4` for a composition with a play mode,
+which adds `mode`, or `simvltanea.composition/5` for seeded clocking. Every field,
 its limits, the version rule and how older files open are defined in
 [Composition format](../COMPOSITION_FORMAT.md).
 
@@ -210,6 +221,7 @@ Every link an earlier Studio wrote still opens as it did:
 A link without levels or a name opens at the default volume with no panel muted.
 A file or link without `interaction` opens with the panels on their own (0).
 A version 1 file, or a link without `clock`, opens unclocked.
+A file before version 4, or a link without `mode`, lets the roll choose the clips.
 Saving or sharing such a link keeps its roll version, so a version 1 link never
 turns into a different roll.
 

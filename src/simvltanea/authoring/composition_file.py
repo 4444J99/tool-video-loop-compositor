@@ -14,6 +14,14 @@ Version 3 (#239) adds ``own_clips``: clips from a visitor's own folder, each nam
 bytes. A record is written as version 3 only when it names own clips; every other record keeps the version 2
 bytes, exactly as the Studio writes them.
 
+Version 4 (#285) adds ``mode``: the play mode that chooses the public library's clips (a name from
+``play_presets.PRESET_TABLE``). A record is written as version 4 only when it names a mode.
+
+Version 5 (#287) lets ``clocking`` be seeded: ``phases`` and ``drift`` may be ``"seeded"``, and ``drift_max``
+bounds a seeded drift. The values are drawn from the composition's seed when the clocks are set
+(``play_clock.resolve_clocks``); the record keeps ``seeded`` as written. A record is written as version 5 only
+when its clocking is seeded.
+
 The Studio runs in JavaScript, so this reader reads JSON the way ``JSON.parse`` does (no ``NaN`` or
 ``Infinity``, one kind of number, so ``1.0`` is the whole number 1), measures the 64 KiB limit in
 UTF-16 code units as ``String.length`` does, and writes JSON the way ``JSON.stringify`` does, so the
@@ -40,23 +48,32 @@ from json.scanner import py_make_scanner
 from types import MappingProxyType
 from typing import Any, Mapping
 
-COMPOSITION_VERSION = 3
+from .play_presets import PRESET_TABLE
+
+COMPOSITION_VERSION = 5
 COMPOSITION_FORMAT_PREFIX = 'simvltanea.composition/'
 COMPOSITION_FORMAT = f'{COMPOSITION_FORMAT_PREFIX}{COMPOSITION_VERSION}'
-# The version a record without own clips is written in: version 3 only adds own_clips.
+# The version a record without own clips or a play mode is written in: version 3 only adds own_clips and
+# version 4 only adds mode.
 COMPOSITION_V2_FORMAT = f'{COMPOSITION_FORMAT_PREFIX}2'
+COMPOSITION_V3_FORMAT = f'{COMPOSITION_FORMAT_PREFIX}3'
+COMPOSITION_V4_FORMAT = f'{COMPOSITION_FORMAT_PREFIX}4'
 COMPOSITION_FILE_MAX_UNITS = 64 * 1024
 COMPOSITION_NAME_MAX = 80
 MAX_PANELS = 12
 SEED_MAX = 0xFFFFFFFF
 REFUSAL_PREFIX = 'This composition cannot be opened: '
 
-# Every field of a current (version 2) file, in canonical order (the order of the field table). Version 1
+# Every field of a current (version 4) file, in canonical order (the order of the field table). Version 1
 # has the same fields without `clocking`.
 COMPOSITION_KEYS = ('format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop', 'evolve',
-                    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking', 'own_clips')
-COMPOSITION_V2_KEYS = tuple(key for key in COMPOSITION_KEYS if key != 'own_clips')
+                    'filters', 'filter_settings', 'volume', 'muted_panels', 'interaction', 'clocking', 'own_clips',
+                    'mode')
+COMPOSITION_V3_KEYS = tuple(key for key in COMPOSITION_KEYS if key != 'mode')
+COMPOSITION_V2_KEYS = tuple(key for key in COMPOSITION_V3_KEYS if key != 'own_clips')
 COMPOSITION_V1_KEYS = tuple(key for key in COMPOSITION_V2_KEYS if key != 'clocking')
+# The play modes a version 4 record may name (#285): the built-in presets, in table order.
+PLAY_MODES = tuple(PRESET_TABLE)
 # An own clip's fingerprint (version 3): the SHA-256 of its bytes as 64 lowercase hex digits.
 _FINGERPRINT = re.compile(r'[0-9a-f]{64}')
 # The filter settings, in canonical order (the order of the settings table).
@@ -81,12 +98,16 @@ COMPOSITION_V1_LIMITS: Mapping[str, Any] = MappingProxyType({
 # Clocking (version 2): the settings in canonical order, their defaults and ranges as browser.clocking.js
 # fixes them. A range given three values excludes its upper bound.
 CLOCKING_MODES = ('off', 'free', 'sync')
-CLOCKING_KEYS = ('mode', 'master_rate', 'cycle_seconds', 'ratios', 'phases', 'drift')
+CLOCKING_KEYS = ('mode', 'master_rate', 'cycle_seconds', 'ratios', 'phases', 'drift', 'drift_max')
+# The settings before seeded clocking (versions 2 to 4); drift_max arrived with version 5 (#287).
+CLOCKING_V2_KEYS = tuple(key for key in CLOCKING_KEYS if key != 'drift_max')
 CLOCKING_DEFAULTS: Mapping[str, Any] = MappingProxyType({
-    'mode': 'off', 'master_rate': '1', 'cycle_seconds': '4', 'ratios': ('1',), 'phases': ('0',), 'drift': ('0',)})
+    'mode': 'off', 'master_rate': '1', 'cycle_seconds': '4', 'ratios': ('1',), 'phases': ('0',), 'drift': ('0',),
+    'drift_max': '1/200'})
 CLOCKING_LIMITS: Mapping[str, tuple] = MappingProxyType({
     'master_rate': ('1/16', '8'), 'cycle_seconds': ('1/4', '3600'), 'ratios': ('1/16', '8'),
-    'phases': ('0', '1', 'open'), 'drift': ('-1/50', '1/50')})
+    'phases': ('0', '1', 'open'), 'drift': ('-1/50', '1/50'), 'drift_max': ('1/1000', '1/50')})
+SEEDED = 'seeded'
 CLOCKING_LIST_MAX = 12
 CLOCKING_DENOMINATOR = 1000
 RATE_GRID = 1_000_000
@@ -337,10 +358,12 @@ def canonical_rational(value: Any, low: str, high: str, open_high: bool = False)
     return _fraction_text(number)
 
 
-def _canonical_list(value: Any, key: str) -> list[str] | str | None:
+def _canonical_list(value: Any, key: str, seeded: bool = True) -> list[str] | str | None:
     low, high, *rest = CLOCKING_LIMITS[key]
     if key == 'phases' and value == 'even' and isinstance(value, str):
         return 'even'
+    if seeded and key in ('phases', 'drift') and isinstance(value, str) and value == SEEDED:
+        return SEEDED
     if not isinstance(value, list) or not 1 <= len(value) <= CLOCKING_LIST_MAX:
         return None
     out = [canonical_rational(item, low, high, bool(rest)) for item in value]
@@ -354,47 +377,70 @@ def _grid(value: Fraction, steps: int) -> Fraction:
     return Fraction(math.floor(Fraction(value.numerator * steps * 2 + value.denominator, value.denominator * 2)), steps)
 
 
+def _panel_rate(master: Fraction, ratio: Fraction, drift: Fraction, k: int) -> Fraction:
+    rate = _grid(master * ratio * (1 + drift), RATE_GRID)
+    if rate < Fraction(RATE_LOW) or rate > Fraction(RATE_HIGH):
+        _fail(f'panel {k + 1} would play at rate {_fraction_text(rate)}, outside {RATE_LOW} to {RATE_HIGH}')
+    return rate
+
+
 def clock_rates(clocking: Mapping[str, Any], panels: int) -> list[Fraction]:
-    """``resolveClocks``: each panel's rate, in panel order; a refusal naming the first panel whose rate
-    leaves the browser's range of 1/16 to 8."""
+    """``checkRates``: each panel's rate, in panel order; a refusal naming the first panel whose rate leaves the
+    browser's range of 1/16 to 8. A seeded drift is tried at ``-drift_max`` and ``drift_max`` (a rate grows with its
+    drift), so a record that passes plays in range for every seed; its panel's rate is given at ``drift_max``."""
     master = Fraction(clocking['master_rate'])
     rates = []
     for k in range(panels):
         ratios, drift = clocking['ratios'], clocking['drift']
         ratio = Fraction(ratios[k % len(ratios)])
-        change = Fraction(drift[k % len(drift)]) if clocking['mode'] == 'free' else Fraction(0)
-        rate = _grid(master * ratio * (1 + change), RATE_GRID)
-        if rate < Fraction(RATE_LOW) or rate > Fraction(RATE_HIGH):
-            _fail(f'panel {k + 1} would play at rate {_fraction_text(rate)}, outside {RATE_LOW} to {RATE_HIGH}')
-        rates.append(rate)
+        if clocking['mode'] != 'free':
+            rates.append(_panel_rate(master, ratio, Fraction(0), k))
+        elif drift == SEEDED:
+            bound = Fraction(clocking['drift_max'])
+            _panel_rate(master, ratio, -bound, k)
+            rates.append(_panel_rate(master, ratio, bound, k))
+        else:
+            rates.append(_panel_rate(master, ratio, Fraction(drift[k % len(drift)]), k))
     return rates
 
 
-def normalize_clocking(clocking: Any, panels: int = MAX_PANELS) -> dict | None:
+def normalize_clocking(clocking: Any, panels: int = MAX_PANELS, seeded: bool = True) -> dict | None:
     """``normalizeClocking``: a composition's clocking as its full canonical record, or None when its mode is
-    off; a refusal otherwise. ``panels`` is the composition's panel count when ``mix`` names it."""
+    off; a refusal otherwise. ``panels`` is the composition's panel count when ``mix`` names it. ``seeded=False``
+    reads it as versions 2 to 4 do: no ``seeded`` value and no ``drift_max``. The canonical record holds
+    ``drift_max`` exactly when its drift is seeded."""
     if not isinstance(clocking, dict):
         _fail('the clocking must be a record')
-    unknown = sorted((key for key in clocking if key not in CLOCKING_KEYS), key=_utf16_order)
+    keys = CLOCKING_KEYS if seeded else CLOCKING_V2_KEYS
+    unknown = sorted((key for key in clocking if key not in keys), key=_utf16_order)
     if unknown:
         _fail('unknown clocking setting ' + ', '.join(_utf16_slice(_string_text(key), 40) for key in unknown))
     mode = clocking.get('mode', CLOCKING_DEFAULTS['mode'])
     if not isinstance(mode, str) or mode not in CLOCKING_MODES:
         _fail('the clocking mode must be off, free or sync')
     out: dict[str, Any] = {'mode': mode}
-    for key in CLOCKING_KEYS[1:]:
+    for key in CLOCKING_V2_KEYS[1:]:
         default = CLOCKING_DEFAULTS[key]
         if key not in clocking:
             out[key] = list(default) if isinstance(default, tuple) else default
             continue
         if isinstance(default, tuple):
-            value = _canonical_list(clocking[key], key)
+            value = _canonical_list(clocking[key], key, seeded)
         else:
             value = canonical_rational(clocking[key], *CLOCKING_LIMITS[key][:2])
         if value is None:
             _fail(f'the clocking setting {key} is out of range')
         out[key] = value
-    if mode == 'sync' and any(value != '0' for value in out['drift']):
+    if 'drift_max' in clocking:
+        if out['drift'] != SEEDED:
+            _fail('drift_max needs seeded drift')
+        value = canonical_rational(clocking['drift_max'], *CLOCKING_LIMITS['drift_max'])
+        if value is None:
+            _fail('the clocking setting drift_max is out of range')
+        out['drift_max'] = value
+    elif out['drift'] == SEEDED:
+        out['drift_max'] = CLOCKING_DEFAULTS['drift_max']
+    if mode == 'sync' and (out['drift'] == SEEDED or any(value != '0' for value in out['drift'])):
         _fail('sync clocking cannot drift')
     if mode == 'off':
         return None
@@ -432,7 +478,7 @@ def _read_fields(record: dict, keys: tuple[str, ...], seed_optional: bool) -> di
            'mix': defaults['mix'], 'builtin': defaults['builtin'], 'seconds': defaults['seconds'],
            'loop': defaults['loop'], 'evolve': defaults['evolve'], 'filters': defaults['filters'],
            'filter_settings': dict(defaults['filter_settings']), 'volume': defaults['volume'], 'muted_panels': [],
-           'interaction': defaults['interaction'], 'clocking': None, 'own_clips': None}
+           'interaction': defaults['interaction'], 'clocking': None, 'own_clips': None, 'mode': None}
     if 'name' in record:
         if not isinstance(record['name'], str):
             _fail('the name must be text')
@@ -515,13 +561,21 @@ def _read_v1(record: dict, seed_optional: bool) -> dict:
     return _read_fields(record, COMPOSITION_V1_KEYS, seed_optional)
 
 
-def _read_v2(record: dict, seed_optional: bool, keys: tuple[str, ...] = COMPOSITION_V2_KEYS) -> dict:
+def is_seeded(clocking: Mapping[str, Any] | None) -> bool:
+    """``isSeeded``: whether a clocking record draws its phases or drift from the seed (version 5)."""
+    return bool(clocking) and (clocking.get('phases') == SEEDED or clocking.get('drift') == SEEDED)
+
+
+def _read_v2(record: dict, seed_optional: bool, keys: tuple[str, ...] = COMPOSITION_V2_KEYS,
+             seeded_clocking: bool = False) -> dict:
     """Version 2 (#238): version 1 and ``clocking``. An omitted clocking, ``null`` or mode off is ``None``.
     Clocking is checked against the panel count when ``mix`` names it, else every count up to twelve."""
     out = _read_fields(record, keys, seed_optional)
     if record.get('clocking') is not None:
+        # Seeded phases and drift (and drift_max) exist from version 5 (#287); earlier versions refuse them.
         out['clocking'] = normalize_clocking(record['clocking'],
-                                             len(out['mix'].split('.')) if out['mix'] else MAX_PANELS)
+                                             len(out['mix'].split('.')) if out['mix'] else MAX_PANELS,
+                                             seeded=seeded_clocking)
     return out
 
 
@@ -530,10 +584,11 @@ def own_mix(family_initial: str, count: int) -> str:
     return family_initial + '.'.join(str(index) for index in range(count))
 
 
-def _read_v3(record: dict, seed_optional: bool) -> dict:
+def _read_v3(record: dict, seed_optional: bool, keys: tuple[str, ...] = COMPOSITION_V3_KEYS,
+             seeded_clocking: bool = False) -> dict:
     """Version 3 (#239): version 2 and ``own_clips``. Omitted or ``null``, the built-in or public loops;
     present, 1 to 12 distinct fingerprints beside a ``mix`` that numbers the panels from 0, without builtin."""
-    out = _read_v2(record, seed_optional, COMPOSITION_KEYS)
+    out = _read_v2(record, seed_optional, keys, seeded_clocking)
     clips = record.get('own_clips')
     if clips is None:
         return out
@@ -549,8 +604,34 @@ def _read_v3(record: dict, seed_optional: bool) -> dict:
     return out
 
 
+def _read_v4(record: dict, seed_optional: bool, seeded_clocking: bool = False) -> dict:
+    """Version 4 (#285): version 3 and ``mode``. Omitted or ``null``, the clips are rolled as before; present,
+    the name of a play mode (``PLAY_MODES``), which chooses the public library's clips. The built-in loops and
+    own clips have no play mode."""
+    out = _read_v3(record, seed_optional, COMPOSITION_KEYS, seeded_clocking)
+    mode = record.get('mode')
+    if mode is None:
+        return out
+    if not isinstance(mode, str):
+        _fail('the play mode must be text')
+    if mode not in PLAY_MODES:
+        _fail(f'unknown play mode {_utf16_slice(_string_text(mode), 40)}')
+    if out['builtin']:
+        _fail('the built-in loops have no play mode')
+    if out['own_clips'] is not None:
+        _fail('a composition of own clips has no play mode')
+    out['mode'] = mode
+    return out
+
+
 # Each version's reader; a later version adds its own and keeps these, changed only to return its shape.
-_READERS = MappingProxyType({1: _read_v1, 2: _read_v2, 3: _read_v3})
+def _read_v5(record: dict, seed_optional: bool) -> dict:
+    """Version 5 (#287): version 4 whose clocking may be seeded: ``seeded`` phases, ``seeded`` drift and
+    ``drift_max``, drawn from the composition's seed when the clocks are set."""
+    return _read_v4(record, seed_optional, seeded_clocking=True)
+
+
+_READERS = MappingProxyType({1: _read_v1, 2: _read_v2, 3: _read_v3, 4: _read_v4, 5: _read_v5})
 
 
 def normalize_composition(record: Any, *, seed_optional: bool = False) -> dict:
@@ -587,21 +668,25 @@ def read_composition_bytes(data: bytes) -> dict:
 
 def composition_file(record: Any) -> str:
     """The canonical file text: every field in table order (``interaction`` left out at 0, ``clocking`` when
-    off and ``own_clips`` when None), two-space indentation and a final newline, in the version that holds
-    the record: 3 with own clips, else 2. The same record always gives the same text."""
+    off, ``own_clips`` and ``mode`` when None), two-space indentation and a final newline, in the version that
+    holds the record: 5 with seeded clocking, 4 with a play mode, 3 with own clips, else 2. The same record always gives the same text."""
     current = normalize_composition(record)
     keys = [key for key in COMPOSITION_KEYS
             if (key != 'interaction' or current['interaction'] != COMPOSITION_V1_DEFAULTS['interaction'])
             and (key != 'clocking' or current['clocking'] is not None)
-            and (key != 'own_clips' or current['own_clips'] is not None)]
+            and (key != 'own_clips' or current['own_clips'] is not None)
+            and (key != 'mode' or current['mode'] is not None)]
     written = {key: current[key] for key in keys}
-    written['format'] = COMPOSITION_FORMAT if current['own_clips'] else COMPOSITION_V2_FORMAT
+    written['format'] = (COMPOSITION_FORMAT if is_seeded(current['clocking']) else COMPOSITION_V4_FORMAT
+                         if current['mode'] else COMPOSITION_V3_FORMAT if current['own_clips'] else COMPOSITION_V2_FORMAT)
     return stringify(written, 2) + '\n'
 
 
 __all__ = [
     'COMPOSITION_FILE_MAX_UNITS', 'COMPOSITION_FORMAT', 'COMPOSITION_FORMAT_PREFIX', 'COMPOSITION_KEYS',
     'COMPOSITION_V1_DEFAULTS', 'COMPOSITION_V1_KEYS', 'COMPOSITION_V2_FORMAT', 'COMPOSITION_V2_KEYS', 'COMPOSITION_V1_LIMITS', 'COMPOSITION_VERSION',
+    'COMPOSITION_V3_FORMAT', 'COMPOSITION_V3_KEYS', 'COMPOSITION_V4_FORMAT', 'PLAY_MODES', 'CLOCKING_V2_KEYS', 'SEEDED',
+    'is_seeded',
     'CLOCKING_DEFAULTS', 'CLOCKING_KEYS', 'CLOCKING_LIMITS', 'CLOCKING_MODES', 'CompositionFileError',
     'FILTER_SETTING_KEYS', 'REFUSAL_PREFIX', 'canonical_rational', 'clock_rates', 'composition_file',
     'composition_name', 'composition_version', 'normalize_clocking', 'normalize_composition',

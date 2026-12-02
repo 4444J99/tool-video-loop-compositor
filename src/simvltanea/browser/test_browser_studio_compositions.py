@@ -5,12 +5,18 @@ record and the same bytes, links written by older Studios read as the field they
 malformed or newer files are refused with a reason. The staged Studio is then driven in headless
 Chrome (through the same harness as test_browser_studio): a composition saved by name, its link, its
 downloaded file and its saved entry each reopen the same panels, play mode and levels on a fresh page.
+Videos dropped or picked one by one (#288) save the same way, named only by the SHA-256 of their bytes, and
+reopen when the same videos are dropped again under any names and in any order.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
+import sys
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import simvltanea.browser.test_browser_studio as harness
 from simvltanea import subprocess_retry as retry
@@ -67,9 +73,9 @@ process.stdout.write(JSON.stringify(data.map(link => {
                                                           'blurPx': 2})
         self.assertEqual(out[10]['search'], 'seed=8&fx_attack=2.5&fx_curve=smooth')
         for item in records:
-            # Read into the current version (3); none of these links names own clips.
-            self.assertEqual((item['format'], item['name'], item['volume'], item['muted_panels'], item['own_clips']),
-                             ('simvltanea.composition/3', '', 70, [], None))
+            # Read into the current version (5); none of these links names own clips or a play mode.
+            self.assertEqual((item['format'], item['name'], item['volume'], item['muted_panels'], item['own_clips'],
+                              item['mode']), ('simvltanea.composition/5', '', 70, [], None, None))
         # The canonical link is a fixed point.
         self.assertEqual([item['search'] for item in out], [item['again'] for item in out])
 
@@ -114,9 +120,10 @@ process.stdout.write(JSON.stringify({file, other: S.compositionFile(b), again: S
         self.assertEqual(out['other'], expected, 'key order in the input must not change the bytes')
         self.assertEqual(out['again'], expected)
         # In memory a record always carries the interaction (0, off, here); the file leaves it out at 0.
-        # Read into the current version (3); without own clips the file is still written as version 2.
-        self.assertEqual(out['parsed'], {**record, 'format': 'simvltanea.composition/3', 'interaction': 0,
-                                         'clocking': None, 'own_clips': None})
+        # Read into the current version (5); without own clips, a play mode or seeded clocking the file is still
+        # written as version 2.
+        self.assertEqual(out['parsed'], {**record, 'format': 'simvltanea.composition/5', 'interaction': 0,
+                                         'clocking': None, 'own_clips': None, 'mode': None})
         self.assertEqual(out['link'], 'seed=4242&rv=2&mix=s5.3.11&gen=1&seconds=90&loop=forward&evolve=0&'
                                       'fx_attack=2.5&fx_curve=smooth&fx_tail=0.3&vol=35&mute=1.3&name=Night+window')
         self.assertEqual(out['viaLink'], expected, 'the link and the file carry the same record')
@@ -134,7 +141,7 @@ process.stdout.write(JSON.stringify({file, other: S.compositionFile(b), again: S
             ('not json', 'it is not valid JSON'),
             ('[]', 'it is not a composition record'),
             (json.dumps({'format': 'simvltanea.layout-preset/1'}), 'it is not a SIMVLTANEA composition'),
-            (json.dumps({'format': 'simvltanea.composition/4', 'seed': 1}), 'it was made by a newer Studio (simvltanea.composition/4)'),
+            (json.dumps({'format': 'simvltanea.composition/6', 'seed': 1}), 'it was made by a newer Studio (simvltanea.composition/6)'),
             (json.dumps({'format': 'simvltanea.composition/one', 'seed': 1}), 'unknown format'),
             (json.dumps({'format': FORMAT}), 'the seed must be a whole number'),
             (json.dumps({**base, 'seed': -1}), 'the seed must be a whole number'),
@@ -191,9 +198,13 @@ let unnamed; try { shelf.save(record('')); } catch (error) { unnamed = error.mes
 const refusing = {getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }};
 const memory = S.createCompositionShelf(refusing);
 const memoryKept = memory.save(record('only now'));
+const quota = {getItem() { return JSON.stringify([{...record('old'), format: 'simvltanea.composition/1'}]); },
+  setItem() { throw new Error('quota'); }};
+const quotaShelf = S.createCompositionShelf(quota), quotaKept = quotaShelf.save(record('new'));
 store.set('simvltanea.compositions/1', 'not json');
 process.stdout.write(JSON.stringify({kept, listed, reread, afterRemove, unnamed, memoryKept,
-  memoryList: memory.list().map(r => r.name), corrupt: S.createCompositionShelf(storage).list(),
+  memoryList: memory.list().map(r => r.name), quotaKept, quotaList: quotaShelf.list().map(r => r.name),
+  corrupt: S.createCompositionShelf(storage).list(),
   stored: raw.slice(0, 2).map(entry => Object.keys(entry))}));''')
         self.assertEqual(out['kept'], [True, True, True])
         self.assertEqual(out['listed'], [['a dawn', 70], ['b night', 10]])
@@ -201,10 +212,24 @@ process.stdout.write(JSON.stringify({kept, listed, reread, afterRemove, unnamed,
         self.assertEqual(out['afterRemove'], ['b night'])
         self.assertEqual(out['unnamed'], 'A composition needs a name to be saved.')
         self.assertEqual((out['memoryKept'], out['memoryList']), (False, ['only now']))
+        self.assertEqual((out['quotaKept'], out['quotaList']), (False, ['new', 'old']))
         self.assertEqual(out['corrupt'], [])
         self.assertEqual(out['stored'][0], ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop',
                                             'evolve', 'filters', 'filter_settings', 'volume', 'muted_panels'])
 
+
+    def test_a_read_that_fails_later_keeps_the_last_list_read(self):
+        out = run_node(r'''
+const record = name => ({format: S.COMPOSITION_FORMAT, name, seed: name.length});
+let fail = false;
+const saved = JSON.stringify([record('dawn'), record('night')].map(r => JSON.parse(S.compositionFile(r))));
+const flaky = {getItem() { if (fail) throw new Error('denied'); return saved; }, setItem() {}};
+const shelf = S.createCompositionShelf(flaky);
+const before = shelf.list().map(r => r.name);
+fail = true;
+const after = shelf.list().map(r => r.name), got = shelf.get('night') && shelf.get('night').name;
+process.stdout.write(JSON.stringify({before, after, got}));''')
+        self.assertEqual(out, {'before': ['dawn', 'night'], 'after': ['dawn', 'night'], 'got': 'night'})
 
 SHARED = ('seed', 'family', 'panels', 'selection', 'style', 'volume', 'mutedPanels', 'evolving', 'filters',
           'effectSettings', 'loopMode', 'compositionName', 'source')
@@ -356,27 +381,135 @@ class CompositionBrowserTests(unittest.TestCase):
                           watch.evaluate('SimvltaneaStudio.snapshot().compositionName')), (99, 'Shell'))
         self.assertEqual(errors, [])
 
-    def test_refusals_keep_the_page_and_own_videos_are_not_shareable(self):
+    def test_refusals_keep_the_page_and_dropped_videos_are_shareable(self):
         page = self.open('?seed=31&rv=2&gen=1')
         before = self.field(page)
         bad = harness.ROOT / 'newer.simvltanea.json'
         bad.parent.mkdir(parents=True, exist_ok=True)
-        bad.write_text(json.dumps({'format': 'simvltanea.composition/4', 'seed': 1}), encoding='utf-8')
+        bad.write_text(json.dumps({'format': 'simvltanea.composition/6', 'seed': 1}), encoding='utf-8')
         self.open_dialog(page)
         page.set_input_files('#cmp-file', str(bad))
         page.wait_for_function("() => document.querySelector('#cmp-status').textContent !== ''")
         self.assertEqual(page.text_content('#cmp-status'),
-                         'This composition cannot be opened: it was made by a newer Studio (simvltanea.composition/4).')
+                         'This composition cannot be opened: it was made by a newer Studio (simvltanea.composition/6).')
         self.assertEqual(self.field(page), before)
         page.click('#cmp-save')
         self.assertEqual(page.text_content('#cmp-status'), 'Give the composition a name first.')
         page.keyboard.press('Escape')
         self.add(page, self.loops[:3])
+        self.settled(page)
         self.open_dialog(page)
-        self.assertTrue(page.is_visible('#cmp-unavailable'))
+        # Dropped videos are named by fingerprint (#288): the composition saves and shares; only layout files cannot.
+        self.assertTrue(page.is_hidden('#cmp-unavailable'))
+        self.assertTrue(page.is_visible('#cmp-own'))
         self.assertEqual(page.eval_on_selector_all('#cmp-save, #cmp-copy, #cmp-download', 'items => items.map(i => i.disabled)'),
-                         [True, True, True])
-        self.assertEqual(page.input_value('#cmp-link'), '')
+                         [False, False, False])
+        self.assertIn('own=', page.input_value('#cmp-link'))
+
+    # ---- videos dropped one by one (#288) -------------------------------------------------------------------
+
+    def fingerprints(self, paths) -> dict[str, str]:
+        return {Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in paths}
+
+    def panel_fingerprints(self, page, by_name: dict[str, str]) -> list[str]:
+        return [by_name[name] for name in self.settled(page)['selection']]
+
+    def renamed(self, folder: str, paths) -> list[Path]:
+        """Copies of ``paths`` under other names, in reverse order."""
+        target = harness.ROOT / folder
+        if target.exists():
+            shutil.rmtree(target)
+        target.mkdir(parents=True)
+        out = []
+        for index, path in enumerate(reversed(list(paths))):
+            copy = target / f'other-name-{index}{Path(path).suffix}'
+            shutil.copyfile(path, copy)
+            out.append(copy)
+        return out
+
+    def test_dropped_videos_save_by_fingerprint_and_reopen_from_the_same_videos_in_any_order(self):
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=31&rv=2')
+        self.add(page, videos)
+        made = self.settled(page)
+        self.assertEqual((made['source'], made['panels']), ('own', 4))
+        original = self.fingerprints(videos)
+        expected = self.panel_fingerprints(page, original)
+        # Save under a name, then read the link, the downloaded file and the saved list.
+        self.open_dialog(page)
+        page.fill('#cmp-name', 'Kitchen table')
+        page.click('#cmp-save')
+        link = page.input_value('#cmp-link')
+        with page.expect_download() as download_info:
+            page.click('#cmp-download')
+        file_text = Path(download_info.value.path()).read_text(encoding='utf-8')
+        stored = page.evaluate("localStorage.getItem('simvltanea.compositions/1')")
+        record = json.loads(file_text)
+        self.assertEqual((record['format'], record['name'], record['own_clips'], record['builtin']),
+                         ('simvltanea.composition/3', 'Kitchen table', expected, False))
+        self.assertEqual(json.loads(stored), [record])
+        query = parse_qs(urlsplit(link).query)
+        self.assertEqual(query['own'], ['.'.join(expected)])
+        # No file name, path or size reaches the address, the file or the saved list.
+        sizes = {Path(path).stat().st_size for path in videos}
+        for text in (link, file_text, stored, page.evaluate('location.href')):
+            for path in videos:
+                self.assertNotIn(Path(path).name, text)
+                self.assertNotIn(Path(path).stem, text)
+                self.assertNotIn(str(Path(path).parent), text)
+        numbers = [value for value in (*query.values(), *record.values()) if isinstance(value, (int, list))]
+        flat = [item for value in numbers for item in (value if isinstance(value, list) else [value])]
+        self.assertEqual({str(item) for item in flat} & {str(size) for size in sizes}, set())
+        self.assertNotIn('size', file_text)
+        # The file passes the command-line check.
+        saved = harness.ROOT / 'kitchen-table.simvltanea.json'
+        saved.write_text(file_text, encoding='utf-8')
+        checked = retry.run([sys.executable, '-m', 'independent_loop_compositor', 'composition', 'check', str(saved)],
+                            capture_output=True, text=True, timeout=120, cwd=harness.REPOSITORY)
+        self.assertEqual((checked.returncode, checked.stdout.strip()), (0, f'ok {saved}'))
+
+        # A fresh page from the link has none of the videos: it says what it needs and offers the picker.
+        fresh = self.open('?' + urlsplit(link).query)
+        waiting = self.snapshot(fresh)
+        self.assertEqual(waiting['ownComposition'], {'pending': True, 'clips': 4})
+        self.assertTrue(fresh.is_visible('#own-wait'))
+        self.assertIn('4 videos of your own', fresh.text_content('#own-wait-text'))
+        self.assertEqual(fresh.text_content('#own-wait-pick'), 'Choose the videos')
+        # The same videos, under other names and in another order, open the same clips in the same panels.
+        again = self.renamed('dropped-again', videos)
+        self.add(fresh, again)
+        opened = self.settled(fresh)
+        self.assertEqual(self.panel_fingerprints(fresh, self.fingerprints(again)), expected)
+        self.assertEqual((opened['compositionName'], opened['ownComposition']),
+                         ('Kitchen table', {'pending': False, 'clips': 4, 'found': 4, 'missing': 0, 'read': 4}))
+        self.assertTrue(fresh.is_hidden('#own-wait'))
+        self.assertIn('opened with its 4 clips', self.snapshot(fresh)['toast'])
+
+    def test_a_video_with_other_bytes_is_never_taken_for_a_missing_clip(self):
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=7&rv=2')
+        self.add(page, videos)
+        expected = self.panel_fingerprints(page, self.fingerprints(videos))
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        # Three of the four, and a fifth video named like the missing one: the missing panel is left out.
+        missing = next(path for path in videos if self.fingerprints([path])[Path(path).name] == expected[1])
+        kept = [path for path in videos if path != missing]
+        impostor_dir = harness.ROOT / 'dropped-impostor'
+        if impostor_dir.exists():
+            shutil.rmtree(impostor_dir)
+        impostor_dir.mkdir(parents=True)
+        impostor = impostor_dir / Path(missing).name
+        shutil.copyfile(self.loops[5], impostor)
+        dropped = self.renamed('dropped-three', kept) + [impostor]
+        self.add(fresh, dropped)
+        opened = self.settled(fresh)
+        by_name = self.fingerprints(dropped)
+        self.assertEqual(self.panel_fingerprints(fresh, by_name), [expected[0], expected[2], expected[3]])
+        self.assertEqual(opened['ownComposition'], {'pending': False, 'clips': 4, 'found': 3, 'missing': 1, 'read': 4})
+        self.assertNotIn(by_name[impostor.name], self.panel_fingerprints(fresh, by_name))
+        self.assertIn('1 of 4 clips are missing from the videos you added', self.snapshot(fresh)['toast'])
 
 
 if __name__ == '__main__':

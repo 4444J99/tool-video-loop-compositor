@@ -95,7 +95,7 @@ same copy (run 46811485000). So the guard samples videos one of three ways:
   animation frames at 30 Hz as well as at 60 Hz. A video's transparency is
   kept, as the 2D canvas keeps it. If the GPU has not finished after
   100 ms (`GPU_WAIT_MS`), the guard waits for it, so measuring never stops.
-  Every video is measured every sample at the 30 ms interval, as it was when
+  Every video is measured in every sample, as it was when
   the sample began; a paused video whose time has not moved is not uploaded
   again. The first PR run of this path (run 46815012641, before the read was
   made asynchronous) cut the stalls from 65 episodes to between 4 and 14. The

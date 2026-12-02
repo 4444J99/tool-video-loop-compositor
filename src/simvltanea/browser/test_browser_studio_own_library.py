@@ -719,9 +719,10 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         self.assertEqual(page.text_content('#cmp-status'), 'The composition names a loop that is not in this library.')
         valid = harness.ROOT / 'public-past-the-folder.simvltanea.json'
         valid.write_text(json.dumps({**base, 'mix': f's3.0.1.{local}'}), encoding='utf-8')
-        page.set_input_files('#cmp-file', str(valid))
-        page.wait_for_function('m => new URLSearchParams(location.search).get("mix") === m', arg=f's3.0.1.{local}',
-                               timeout=30000)
+        # Opening navigates to the composition's address (the fake public clips may then fail there: not this test).
+        wanted = f'mix=s3.0.1.{local}'
+        with page.expect_navigation(url=lambda url: wanted in url, wait_until='commit', timeout=30000):
+            page.set_input_files('#cmp-file', str(valid))
 
     def test_a_superseded_opening_does_not_delete_the_newer_remembered_choice(self):
         # The first choice's write to storage completes, but its opening hears of it only after a newer

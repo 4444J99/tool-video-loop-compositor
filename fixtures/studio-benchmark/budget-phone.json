@@ -1,0 +1,61 @@
+{
+  "about": "Times are in calibration units (milliseconds divided by the reference workload's milliseconds in the same browser, on the emulated phone); heap_after_evolve_mib is the JavaScript heap after a garbage collection once the field has evolved. Regenerate with python3 -m tools.media.studio_benchmark --profile phone --changes 3 --shuffles 1 --write-budget fixtures/studio-benchmark/budget-phone.json; see docs/architecture/PLAY_PERFORMANCE.md.",
+  "kinds": {
+    "library-4-panels": {
+      "heap_after_evolve_mib": 9.3,
+      "time_units": {
+        "change_median_ms": 42.402,
+        "first_frame_ms": 522.8,
+        "shuffle_median_ms": 242.894
+      }
+    }
+  },
+  "margins": {
+    "heap": 1.25,
+    "heap_floor_mib": 8.0,
+    "time": 2.0,
+    "time_floor_units": 2.0
+  },
+  "parameters": {
+    "changes": 3,
+    "device_scale_factor": 3,
+    "evolve_seconds": 600,
+    "folder_size": 500,
+    "library_size": 5000,
+    "network": {
+      "connectionType": "cellular4g",
+      "downloadThroughput": 188743.68,
+      "latency": 562.5,
+      "offline": false,
+      "uploadThroughput": 86400.0
+    },
+    "panel_counts": [
+      4
+    ],
+    "panels": 4,
+    "parallel": false,
+    "phone_calibration_ms": 75.0,
+    "profile": "phone",
+    "seed": 11,
+    "shuffles": 1,
+    "touch": true,
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  "recorded_with": {
+    "browser": "158.0.8127.36",
+    "calibration_ms": {
+      "library-4-panels": 68.3
+    },
+    "cpu_throttling_rate": {
+      "library-4-panels": 2.616
+    },
+    "cpus": 4,
+    "host_calibration_ms": {
+      "library-4-panels": 23.4
+    }
+  },
+  "schema": "simvltanea.studio-benchmark-budget/1"
+}

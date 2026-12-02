@@ -46,11 +46,26 @@ library is measured in a browser of its own, calibrated on its own; ``--parallel
 time in two processes, as the gate does to keep its time under a minute. The fixture (the manifest and folder
 digests) is the same bytes for the same parameters and is reported apart from the timings.
 
+The phone profile (``--profile phone``, issue 290) measures the public library the way a visitor on a phone
+meets it, emulated in the same headless Chromium: a 390x844 viewport at device scale factor 3 with touch (so the
+Studio allows four panels, as it does on every touch device), the CPU slowed through the DevTools protocol
+(``Emulation.setCPUThrottlingRate``) and the network held to slow 4G (``Network.emulateNetworkConditions``). It
+runs the same phases at each of ``PHONE_PANEL_COUNTS``. The CPU is not slowed by a fixed factor but to a fixed
+speed: the rate is chosen on each machine so the reference workload takes ``PHONE_CALIBRATION_MS`` (four times
+the desktop calibration of the gate's machine), and the phone's times are divided by that throttled
+calibration, as the desktop's are divided by theirs. The emulated phone is then the same speed on any machine,
+so its times, network waits included, mean the same everywhere. Its budget is
+``fixtures/studio-benchmark/budget-phone.json``. This is emulation on a desktop CPU, not a
+phone: no phone GPU, decoder, thermal limit or memory pressure is modelled.
+
   python3 -m tools.media.studio_benchmark                     # both libraries, a table
   python3 -m tools.media.studio_benchmark --json --out var/work/studio-benchmark.json
   python3 -m tools.media.studio_benchmark --check-budget      # exit 1 when a metric is over budget
   python3 -m tools.media.studio_benchmark --changes 3 --shuffles 1 --parallel \
       --write-budget fixtures/studio-benchmark/budget.json   # the gate's parameters
+  python3 -m tools.media.studio_benchmark --profile phone --changes 3 --shuffles 1 \
+      --write-budget fixtures/studio-benchmark/budget-phone.json   # the phone gate's parameters
+  python3 -m tools.media.studio_benchmark --profile phone --check-budget
 
 Exit: 0 measured (and within budget when checked), 1 over budget, 2 the Studio or browser could not be prepared.
 """
@@ -102,6 +117,52 @@ TIME_FLOOR_UNITS = 2.0    # no time budget is tighter than this (about 40 ms): f
 HEAP_FLOOR_MIB = 8.0      # nor any heap budget tighter than this
 BUDGET_PARAMETERS = ('library_size', 'folder_size', 'panels', 'seed', 'changes', 'shuffles', 'evolve_seconds', 'parallel')
 EXIT_OVER, EXIT_UNPREPARED = 1, 2
+
+# The phone profile. CPU: Lighthouse's mobile preset slows a desktop CPU four times to stand for a mid-tier phone
+# (its `mobileSlow4G.cpuSlowdownMultiplier`). In the benchmark's own unit that is a phone on which the reference
+# workload takes four times what it takes on the gate's machine (18.5 and 18.9 ms, budget.json `recorded_with`):
+# PHONE_CALIBRATION_MS. Each run picks the throttling rate that brings the reference workload there on its machine
+# (a network wait does not get faster on a faster machine, so a fixed factor would not mean the same phone
+# everywhere), corrects it up to PHONE_RATE_ROUNDS times, and refuses to measure unless the throttled reference
+# lands within PHONE_CPU_TOLERANCE of the target. Network: Lighthouse's slow 4G (150 ms round
+# trip, 1,638.4 kbit/s down, 750 kbit/s up) as DevTools applies it, with Lighthouse's own adjustment for
+# request-level throttling (round trip x 3.75, throughput x 0.9).
+PROFILES = ('desktop', 'phone')
+PHONE_BUDGET_FILE = LAYOUT.path('fixtures') / 'studio-benchmark' / 'budget-phone.json'
+PHONE_VIEWPORT = {'width': 390, 'height': 844}
+PHONE_SCALE = 3
+PHONE_CALIBRATION_MS = 75.0
+PHONE_CPU_TOLERANCE = (0.85, 1.15)
+PHONE_RATE_ROUNDS = 4
+PHONE_PANEL_COUNTS = (4,)
+SLOW_4G = {'rtt_ms': 150, 'down_kbps': 1638.4, 'up_kbps': 750}
+DEVTOOLS_RTT_FACTOR, DEVTOOLS_THROUGHPUT_FACTOR = 3.75, 0.9
+
+
+def network_conditions(conditions: Mapping[str, float] = SLOW_4G) -> dict[str, Any]:
+    """``Network.emulateNetworkConditions`` parameters for a Lighthouse network preset (bytes a second)."""
+    def throughput(kbps: float) -> float:
+        return round(kbps * 1024 / 8 * DEVTOOLS_THROUGHPUT_FACTOR, 2)
+    return {'offline': False, 'latency': round(conditions['rtt_ms'] * DEVTOOLS_RTT_FACTOR, 2),
+            'downloadThroughput': throughput(conditions['down_kbps']),
+            'uploadThroughput': throughput(conditions['up_kbps']), 'connectionType': 'cellular4g'}
+
+
+def throttling_rate(host_calibration_ms: float, target_ms: float = PHONE_CALIBRATION_MS) -> float:
+    """The CPU throttling rate that should bring the reference workload from ``host_calibration_ms`` to the
+    target; a machine already slower than the target cannot emulate the phone."""
+    if not host_calibration_ms > 0:
+        raise ValueError('the host calibration must be positive')
+    rate = target_ms / host_calibration_ms
+    if rate < 1:
+        raise Unprepared(f'the reference workload takes {host_calibration_ms:.1f} ms here, slower than the emulated '
+                         f'phone ({target_ms:g} ms): this machine cannot emulate it')
+    return round(rate, 3)
+
+
+def phone_kind(panels: int) -> str:
+    """The report's name for the public library measured on the phone profile with ``panels`` panels."""
+    return f'library-{panels}-panels'
 
 
 # ---------------------------------------------------------------------------------------------- fixture
@@ -388,10 +449,14 @@ def _median(values: list[float]) -> float:
     return float(statistics.median(values)) if values else 0.0
 
 
-def calibrate(browser: Any, rounds: int = 7) -> float:
-    """Milliseconds of the reference workload in this browser now (the minimum of ``rounds`` runs)."""
+def calibrate(browser: Any, rounds: int = 7, cpu_rate: float = 1) -> float:
+    """Milliseconds of the reference workload in this browser now (the minimum of ``rounds`` runs), with the
+    page's CPU slowed ``cpu_rate`` times."""
     page = browser.new_page()
     try:
+        if cpu_rate != 1:
+            session = page.context.new_cdp_session(page)
+            session.send('Emulation.setCPUThrottlingRate', {'rate': cpu_rate})
         return min(page.evaluate(REFERENCE_SCRIPT) for _ in range(rounds))
     finally:
         page.context.close()
@@ -505,9 +570,24 @@ def measure_session(page: Any, *, panels: int, changes: int, shuffles: int, evol
     return result
 
 
-def _open(browser: Any, url: str) -> Any:
-    context = browser.new_context(viewport=VIEWPORT, reduced_motion='no-preference')
+def _emulate_phone(page: Any, cpu_rate: float) -> Any:
+    """Slow the page's CPU and network as the phone profile does; the session is kept for the page's life."""
+    session = page.context.new_cdp_session(page)
+    session.send('Emulation.setCPUThrottlingRate', {'rate': cpu_rate})
+    session.send('Network.enable')
+    session.send('Network.emulateNetworkConditions', network_conditions())
+    return session
+
+
+def _open(browser: Any, url: str, profile: str = 'desktop', cpu_rate: float = 1) -> Any:
+    if profile == 'phone':
+        context = browser.new_context(viewport=PHONE_VIEWPORT, device_scale_factor=PHONE_SCALE, is_mobile=True,
+                                      has_touch=True, reduced_motion='no-preference')
+    else:
+        context = browser.new_context(viewport=VIEWPORT, reduced_motion='no-preference')
     page = context.new_page()
+    if profile == 'phone':
+        page.emulation = _emulate_phone(page, cpu_rate)
     page.errors = []
     page.on('pageerror', lambda error: page.errors.append(str(error)))
     page.add_init_script(PAGE_SCRIPT)
@@ -524,7 +604,8 @@ def library_mix(params: Mapping[str, Any]) -> str:
 
 
 def measure_library(browser: Any, origin: str, params: Mapping[str, Any]) -> dict[str, Any]:
-    page = _open(browser, f"{origin}/public/watch.html?seed={params['seed']}&mix={library_mix(params)}")
+    page = _open(browser, f"{origin}/public/watch.html?seed={params['seed']}&mix={library_mix(params)}",
+                 params.get('profile', 'desktop'), params.get('cpu_rate', 1))
     try:
         if page.evaluate('SimvltaneaStudio.snapshot().source') != 'library':
             raise Unprepared('the Studio did not accept the benchmark library')
@@ -612,6 +693,47 @@ def measure_kind(kind: str, root: Path, params: Mapping[str, Any], executable: s
             browser.close()
 
 
+def phone_throttling(browser: Any, host_ms: float) -> tuple[float, float]:
+    """The throttling rate that makes the reference workload take PHONE_CALIBRATION_MS in ``browser``, and what it
+    took at that rate. Throttling is not exactly proportional, so the rate is corrected from what it gave."""
+    low, high = (PHONE_CALIBRATION_MS * bound for bound in PHONE_CPU_TOLERANCE)
+    rate = throttling_rate(host_ms)
+    for _ in range(PHONE_RATE_ROUNDS):
+        throttled = calibrate(browser, cpu_rate=rate)
+        if low <= throttled <= high:
+            return rate, throttled
+        rate = round(max(1.0, rate * PHONE_CALIBRATION_MS / throttled), 3)
+    raise Unprepared(f'CPU throttling could not bring the reference workload to {PHONE_CALIBRATION_MS:g} ms: '
+                     f'{throttled:.1f} ms at {rate:g}x (from {host_ms:.1f} ms unthrottled)')
+
+
+def measure_phone(panels: int, root: Path, params: Mapping[str, Any], executable: str,
+                  progress: Any = None) -> dict[str, Any]:
+    """The public library on the phone profile with ``panels`` panels, in a browser of its own."""
+    from playwright.sync_api import sync_playwright
+
+    say = progress or (lambda text: None)
+    bases = build_base_clips(root)
+    _, served_clips = build_library(bases, params['library_size'])
+    kind = phone_kind(panels)
+    with served(root / 'site', bases, served_clips) as origin, sync_playwright() as playwright:
+        browser = _launch(playwright, executable)
+        try:
+            host = calibrate(browser)
+            rate, throttled = phone_throttling(browser, host)
+            say(f'measuring the {kind} on the phone profile (CPU {rate:g}x slower)')
+            settings = {**params, 'panels': panels, 'profile': 'phone', 'cpu_rate': rate,
+                        'say': lambda text: say(f'{kind}: {text}')}
+            result = summarize(measure_library(browser, origin, settings), throttled)
+            result['calibration_ms'] = round(throttled, 3)
+            result['host_calibration_ms'] = round(host, 3)
+            result['cpu_throttling_rate'] = rate
+            result['browser'] = browser.version
+            return result
+        finally:
+            browser.close()
+
+
 def _measure_in_process(kind: str, root: str, params: dict[str, Any], executable: str) -> dict[str, Any]:
     return measure_kind(kind, Path(root), params, executable)
 
@@ -620,12 +742,21 @@ def run_benchmark(*, library_size: int = DEFAULTS['library_size'], folder_size: 
                   panels: int = DEFAULTS['panels'], seed: int = DEFAULTS['seed'], changes: int = DEFAULTS['changes'],
                   shuffles: int = DEFAULTS['shuffles'], evolve_seconds: float = DEFAULTS['evolve_seconds'],
                   kinds: tuple[str, ...] = KINDS, parallel: bool = False, root: Path = ROOT,
-                  executable: str | None = None, progress: Any = None) -> dict[str, Any]:
+                  executable: str | None = None, progress: Any = None, profile: str = 'desktop',
+                  panel_counts: tuple[int, ...] = PHONE_PANEL_COUNTS) -> dict[str, Any]:
     """Build the fixtures, stage the Studio and measure each of ``kinds``; returns the report.
 
     Each library is measured in a browser of its own, with its own calibration. ``parallel`` measures them at
     the same time in separate processes (the gate does, to keep its time down); otherwise one after the other.
+    The phone profile measures the public library alone, once for each of ``panel_counts`` (``kinds``,
+    ``folder_size``, ``panels`` and ``parallel`` do not apply to it).
     """
+    if profile not in PROFILES:
+        raise ValueError(f'profile must be one of {PROFILES}, not {profile!r}')
+    if profile == 'phone':
+        if not panel_counts or any(count < 1 for count in panel_counts) or len(set(panel_counts)) != len(panel_counts):
+            raise ValueError('panel_counts must be distinct counts of at least 1')
+        kinds, parallel, panels = ('library',), False, panel_counts[0]
     unknown = sorted(set(kinds) - set(KINDS))
     if unknown or not kinds:
         raise ValueError(f'kinds must be among {KINDS}, not {list(kinds)}')
@@ -646,7 +777,9 @@ def run_benchmark(*, library_size: int = DEFAULTS['library_size'], folder_size: 
     executable = executable or browser_executable()
     params = {'seed': seed, 'panels': panels, 'library_size': library_size, 'changes': changes,
               'shuffles': shuffles, 'evolve_seconds': evolve_seconds}
-    if parallel and len(kinds) > 1:
+    if profile == 'phone':
+        results = {phone_kind(count): measure_phone(count, root, params, executable, say) for count in panel_counts}
+    elif parallel and len(kinds) > 1:
         say(f"measuring the {' and the '.join(kinds)} at the same time")
         with concurrent.futures.ProcessPoolExecutor(len(kinds), mp_context=multiprocessing.get_context('spawn')) as pool:
             futures = {kind: pool.submit(_measure_in_process, kind, str(root), params, executable) for kind in kinds}
@@ -654,16 +787,25 @@ def run_benchmark(*, library_size: int = DEFAULTS['library_size'], folder_size: 
     else:
         results = {kind: measure_kind(kind, root, params, executable, say) for kind in kinds}
     browsers = sorted({result.pop('browser') for result in results.values()})
+    parameters = {**params, 'folder_size': folder_size, 'parallel': bool(parallel and len(kinds) > 1),
+                  'fixture_clips': len(bases), 'viewport': dict(VIEWPORT), 'profile': profile}
+    if profile == 'phone':
+        parameters.update(phone_parameters(panel_counts))
     return {
         'schema': SCHEMA,
-        'parameters': {**params, 'folder_size': folder_size, 'parallel': bool(parallel and len(kinds) > 1),
-                       'fixture_clips': len(bases), 'viewport': dict(VIEWPORT)},
+        'parameters': parameters,
         'fixture': {'library_manifest_sha256': hashlib.sha256(manifest_text(manifest).encode()).hexdigest(),
                     'folder_sha256': folder_digest},
         'environment': {'browser': ', '.join(browsers), 'python': platform.python_version(),
                         'machine': platform.machine(), 'system': platform.system(), 'cpus': os.cpu_count()},
         'kinds': dict(sorted(results.items())),
     }
+
+
+def phone_parameters(panel_counts: tuple[int, ...] = PHONE_PANEL_COUNTS) -> dict[str, Any]:
+    """What the phone profile emulates, as the report and the budget record it."""
+    return {'panel_counts': list(panel_counts), 'viewport': dict(PHONE_VIEWPORT), 'device_scale_factor': PHONE_SCALE,
+            'touch': True, 'phone_calibration_ms': PHONE_CALIBRATION_MS, 'network': network_conditions()}
 
 
 # ---------------------------------------------------------------------------------------------- budget
@@ -688,16 +830,23 @@ def budget_from_report(report: Mapping[str, Any]) -> dict[str, Any]:
             'heap_after_evolve_mib': round(max(HEAP_FLOOR_MIB, result['heap_after_evolve_mib'] * HEAP_MARGIN), 1),
         }
     params = report['parameters']
+    phone = params.get('profile', 'desktop') == 'phone'
+    parameters = {key: params[key] for key in BUDGET_PARAMETERS}
+    recorded = {'browser': report['environment']['browser'], 'cpus': report['environment']['cpus'],
+                'calibration_ms': {kind: result['calibration_ms'] for kind, result in sorted(report['kinds'].items())}}
+    if phone:
+        parameters.update({'profile': 'phone', **phone_parameters(tuple(params['panel_counts']))})
+        for key in ('host_calibration_ms', 'cpu_throttling_rate'):
+            recorded[key] = {kind: result[key] for kind, result in sorted(report['kinds'].items())}
+    regenerate = ('--profile phone --changes 3 --shuffles 1 --write-budget fixtures/studio-benchmark/budget-phone.json'
+                  if phone else '--changes 3 --shuffles 1 --parallel --write-budget fixtures/studio-benchmark/budget.json')
     return {'schema': BUDGET_SCHEMA,
             'about': 'Times are in calibration units (milliseconds divided by the reference workload\'s milliseconds '
-                     'in the same browser); heap_after_evolve_mib is the JavaScript heap after a garbage collection '
-                     'once the field has evolved. Regenerate with python3 -m tools.media.studio_benchmark '
-                     '--changes 3 --shuffles 1 --parallel --write-budget fixtures/studio-benchmark/budget.json; '
-                     'see docs/architecture/PLAY_PERFORMANCE.md.',
-            'parameters': {key: params[key] for key in BUDGET_PARAMETERS},
-            'recorded_with': {'browser': report['environment']['browser'], 'cpus': report['environment']['cpus'],
-                              'calibration_ms': {kind: result['calibration_ms']
-                                                 for kind, result in sorted(report['kinds'].items())}},
+                     'in the same browser' + (', on the emulated phone' if phone else '') + '); heap_after_evolve_mib '
+                     'is the JavaScript heap after a garbage collection once the field has evolved. Regenerate with '
+                     f'python3 -m tools.media.studio_benchmark {regenerate}; see docs/architecture/PLAY_PERFORMANCE.md.',
+            'parameters': parameters,
+            'recorded_with': recorded,
             'margins': {'time': TIME_MARGIN, 'heap': HEAP_MARGIN, 'time_floor_units': TIME_FLOOR_UNITS,
                         'heap_floor_mib': HEAP_FLOOR_MIB},
             'kinds': kinds}
@@ -731,6 +880,18 @@ def check_budget(budget: Mapping[str, Any], *, progress: Any = None, root: Path 
     """Measure with the budget's parameters; a library over budget is measured once more before it fails."""
     params = budget['parameters']
     common = {key: params[key] for key in BUDGET_PARAMETERS}
+    if params.get('profile', 'desktop') == 'phone':
+        counts = tuple(params['panel_counts'])
+        if sorted(budget['kinds']) != sorted(phone_kind(count) for count in counts):
+            raise ValueError('the phone budget must have one entry for each of its panel_counts')
+        measure = functools.partial(run_benchmark, profile='phone', progress=progress, root=root, **common)
+        report = measure(panel_counts=counts)
+        suspects = tuple(sorted({line.split(':', 1)[0] for line in over_budget(report, budget)}))
+        if suspects:
+            again = measure(panel_counts=tuple(count for count in counts if phone_kind(count) in suspects))
+            for kind in suspects:
+                report['kinds'][kind] = again['kinds'][kind]
+        return report, over_budget(report, budget)
     report = run_benchmark(kinds=tuple(sorted(budget['kinds'])), progress=progress, root=root, **common)
     suspects = tuple(sorted({line.split(':', 1)[0] for line in over_budget(report, budget)}))
     if suspects:
@@ -744,13 +905,19 @@ def check_budget(budget: Mapping[str, Any], *, progress: Any = None, root: Path 
 
 def format_table(report: Mapping[str, Any]) -> str:
     p = report['parameters']
-    lines = [f"Studio in headless Chromium {report['environment']['browser']}; seed {p['seed']}, {p['panels']} panels, "
+    phone = p.get('profile', 'desktop') == 'phone'
+    width = max(8, *(len(kind) for kind in report['kinds']))
+    where = (f"emulated phone ({p['viewport']['width']}x{p['viewport']['height']} @{p['device_scale_factor']}x, touch, "
+             f"CPU slowed to a {p['phone_calibration_ms']:g} ms reference, slow 4G) in headless Chromium" if phone
+             else 'headless Chromium')
+    panels = '/'.join(str(count) for count in p['panel_counts']) if phone else p['panels']
+    lines = [f"Studio in {where} {report['environment']['browser']}; seed {p['seed']}, {panels} panels, "
              f"{p['changes']} changes, {p['shuffles']} shuffles, {p['evolve_seconds']:g} s evolving"
              f"{', both libraries at once' if p['parallel'] else ''}",
-             f"{'library':8s} {'calib':>7s} {'clips':>6s} {'panels':>6s} {'1st frame':>10s} {'change p50':>11s} {'max':>7s} "
+             f"{'library':{width}s} {'calib':>7s} {'clips':>6s} {'panels':>6s} {'1st frame':>10s} {'change p50':>11s} {'max':>7s} "
              f"{'shuffle p50':>12s} {'max':>7s} {'heap MiB':>9s} {'evolved':>9s} {'changed':>8s}"]
-    for kind, r in sorted(report['kinds'].items()):
-        lines.append(f"{kind:8s} {r['calibration_ms']:5.1f}ms {r['clips']:6d} {r['panels']:6d} {r['first_frame_ms']:8.0f}ms "
+    for kind, r in sorted(report['kinds'].items(), key=lambda item: (len(item[0]), item[0])):
+        lines.append(f"{kind:{width}s} {r['calibration_ms']:5.1f}ms {r['clips']:6d} {r['panels']:6d} {r['first_frame_ms']:8.0f}ms "
                      f"{r['change_median_ms']:9.0f}ms {r['change_max_ms']:5.0f}ms {r['shuffle_median_ms']:10.0f}ms "
                      f"{r['shuffle_max_ms']:5.0f}ms {r['heap_start_mib']:4.1f}>{r['heap_after_evolve_mib']:<4.1f} "
                      f"{r['evolve']['composition_seconds']:7.0f}s {r['evolve']['clips_changed']:8d}")
@@ -760,6 +927,8 @@ def format_table(report: Mapping[str, Any]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='python3 -m tools.media.studio_benchmark', description=__doc__.split('\n\n')[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--profile', choices=PROFILES, default='desktop',
+                        help='desktop (both libraries, 1280x720) or phone (the public library, emulated phone)')
     parser.add_argument('--library-size', type=int, default=DEFAULTS['library_size'],
                         help='entries in the public library manifest (at most 5,000, the Studio\'s limit)')
     parser.add_argument('--folder-size', type=int, default=DEFAULTS['folder_size'], help='clips in the chosen folder')
@@ -773,8 +942,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help='seconds of composition time to evolve before the last heap reading')
     parser.add_argument('--json', action='store_true', help='print the report as JSON instead of a table')
     parser.add_argument('--out', help='also write the JSON report to this file')
-    parser.add_argument('--check-budget', nargs='?', const=str(BUDGET_FILE), metavar='FILE',
-                        help="measure with the budget's parameters and exit 1 when a metric is over budget")
+    parser.add_argument('--check-budget', nargs='?', const='', metavar='FILE',
+                        help="measure with the budget's parameters and exit 1 when a metric is over budget "
+                             '(default: the profile\'s budget file)')
     parser.add_argument('--write-budget', metavar='FILE', help='write a budget from this run (margins in the file)')
     return parser
 
@@ -783,8 +953,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     progress = (lambda text: print(f'  {text}', file=sys.stderr, flush=True))  # noqa: E731
     try:
-        if args.check_budget:
-            report, problems = check_budget(load_budget(Path(args.check_budget)), progress=progress)
+        if args.check_budget is not None:
+            default = PHONE_BUDGET_FILE if args.profile == 'phone' else BUDGET_FILE
+            report, problems = check_budget(load_budget(Path(args.check_budget or default)), progress=progress)
         else:
             if not 1 <= args.library_size <= 5000 or args.folder_size < 1 or args.panels < 1:
                 print('--library-size must be 1 to 5000, --folder-size and --panels at least 1', file=sys.stderr)
@@ -792,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
             report = run_benchmark(library_size=args.library_size, folder_size=args.folder_size, panels=args.panels,
                                    seed=args.seed, changes=args.changes, shuffles=args.shuffles,
                                    evolve_seconds=args.evolve, kinds=tuple(args.kind or KINDS),
-                                   parallel=args.parallel, progress=progress)
+                                   parallel=args.parallel, progress=progress, profile=args.profile)
             problems = []
     except (Unprepared, subprocess.SubprocessError, OSError) as error:
         print(f'studio benchmark: could not prepare the Studio: {error}', file=sys.stderr)

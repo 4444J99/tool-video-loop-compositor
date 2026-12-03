@@ -949,6 +949,34 @@ class SafetyBrowserTests(unittest.TestCase):
         }""")
         self.assertEqual(result, [{'now': 0, 'force': False}, {'now': 1, 'force': True}])
 
+    def test_duplicate_presented_frame_callback_does_not_force_another_sample(self):
+        """WebKit callback churn must not pin the same decoder picture a second time."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div');
+          const guard = new SimvltaneaSafety.StageGuard(host, {intervalMs: 30});
+          const media = document.createElement('video');
+          const callbacks = [];
+          media.requestVideoFrameCallback = next => { callbacks.push(next); return callbacks.length; };
+          media.cancelVideoFrameCallback = () => {};
+          const record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false,
+            presentedFrames: null, presentationSource: null};
+          guard.frames.set(media, record); guard.running = true;
+          const samples = [];
+          guard.sample = (now, force) => samples.push({now, force});
+          guard.watch(media, record);
+          callbacks.shift()(1, {presentedFrames: 7});
+          guard.tick(1);
+          callbacks.shift()(2, {presentedFrames: 7});
+          guard.tick(2);
+          callbacks.shift()(3, {presentedFrames: 8});
+          guard.tick(3);
+          guard.stop();
+          return samples;
+        }""")
+        self.assertEqual(result, [{'now': 1, 'force': True}, {'now': 2, 'force': False},
+                                  {'now': 3, 'force': True}])
+
     def test_without_video_frames_each_sample_reads_each_video_at_most_once(self):
         result = self.flashing_videos({'videoFrames': False})
         state = result['state']

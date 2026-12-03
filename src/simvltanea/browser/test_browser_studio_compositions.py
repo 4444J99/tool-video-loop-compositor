@@ -100,18 +100,40 @@ const r = S.compositionFromSearch('?seed=3&mute=4.1&mix=a0.1.2.3.4');
 process.stdout.write(JSON.stringify([r.muted_panels, S.compositionSearch(r)]));''')
         self.assertEqual(sorted_out, [[1, 4], 'seed=3&mix=a0.1.2.3.4&mute=1.4'])
 
-    def test_own_clip_mix_marks_new_framing_without_changing_legacy_records(self):
+    def test_a_mix_family_initial_is_lowercase_for_every_record(self):
+        """An uppercase initial is not a mix, with or without own clips, in the page and in Python alike."""
         own = '.'.join(['a' * 64, 'b' * 64])
         out = run_node(r'''
 const own = data;
-const legacy = S.compositionFromSearch(`?seed=17&rv=2&mix=s0.1&own=${own}`);
-const current = S.compositionFromSearch(`?seed=17&rv=2&mix=S0.1&own=${own}`);
-process.stdout.write(JSON.stringify({legacy: S.compositionSearch(legacy), current: S.compositionSearch(current),
-  legacyMix: legacy.mix, currentMix: current.mix}));''', own)
-        self.assertEqual(out['legacyMix'], 's0.1')
-        self.assertEqual(out['currentMix'], 'S0.1')
-        self.assertIn('mix=s0.1', out['legacy'])
-        self.assertIn('mix=S0.1', out['current'])
+const read = q => { const r = S.compositionFromSearch(q); return [r.mix, r.own_clips]; };
+const file = mix => JSON.stringify({format: 'simvltanea.composition/1', seed: 1, mix});
+process.stdout.write(JSON.stringify({
+  links: [read('?seed=17&rv=2&mix=s0.1&own=' + own), read('?seed=17&rv=2&mix=S0.1&own=' + own),
+          read('?seed=5&mix=S3.7.1'), read('?seed=5&mix=A3.7.1')],
+  files: ['s3.7.1', 'S3.7.1', 'A3.7.1'].map(mix => { try { return S.parseCompositionFile(file(mix)).mix; }
+    catch (error) { return 'refused'; } })}));''', own)
+        self.assertEqual(out['links'][0], ['s0.1', ['a' * 64, 'b' * 64]])
+        self.assertEqual(out['links'][1:], [[None, None], [None, None], [None, None]])
+        self.assertEqual(out['files'], ['s3.7.1', 'refused', 'refused'])
+        from simvltanea.authoring import composition_file as reader
+        self.assertIsNotNone(reader.normalize_composition({'format': 'simvltanea.composition/1', 'seed': 1, 'mix': 's3.7.1'}))
+        for mix in ('S3.7.1', 'A3.7.1'):
+            with self.assertRaises(Exception):
+                reader.normalize_composition({'format': 'simvltanea.composition/1', 'seed': 1, 'mix': mix})
+
+    def test_own_clip_framing_is_the_framing_the_library_roll_draws_for_the_seed(self):
+        """A folder composition saved by any earlier Studio reopens with its framing: seedStyle is rollLibrary's."""
+        out = run_node(r'''
+const clips = Array.from({length: 9}, (_, index) => ({id: `clip-${index}`, look: null, mood: [], orientation: 'landscape'}));
+const families = {strips: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], authored: [2, 3, 4, 5, 6, 7]};
+const seeds = Array.from({length: 60}, (_, index) => index * 7919 + 17);
+process.stdout.write(JSON.stringify(seeds.map(seed => {
+  const rolled = S.rollLibrary(seed, families, clips, [], 2);
+  return [rolled ? rolled.style : null, S.seedStyle(seed)];
+})));''')
+        self.assertTrue(all(rolled is not None for rolled, _ in out))
+        for rolled, seeded in out:
+            self.assertEqual(rolled, seeded)
 
     def test_file_is_canonical_and_round_trips_byte_for_byte(self):
         record = {'format': FORMAT, 'name': 'Night window', 'seed': 4242, 'roll': 2, 'mix': 's5.3.11',

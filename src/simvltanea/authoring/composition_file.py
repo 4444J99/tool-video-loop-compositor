@@ -114,9 +114,7 @@ RATE_GRID = 1_000_000
 RATE_LOW, RATE_HIGH = '1/16', '8'
 
 _FORMAT = re.compile(r'simvltanea\.composition/([1-9][0-9]{0,5})')
-# Uppercase is the browser's backward-compatible marker for own-clip fields
-# saved with seed-only framing; lowercase retains legacy roll framing.
-_MIX = re.compile(r'([saSA])([0-9]{1,4}(?:\.[0-9]{1,4}){0,11})')
+_MIX = re.compile(r'([sa])([0-9]{1,4}(?:\.[0-9]{1,4}){0,11})')
 # JavaScript's \s and String.prototype.trim: WhiteSpace and LineTerminator (Unicode Zs, not Python's isspace).
 _JS_SPACE = '\t\n\v\f\r    -     　﻿'
 _CONTROL = re.compile('[\u0000-\u001f\u007f-\u009f  ]')

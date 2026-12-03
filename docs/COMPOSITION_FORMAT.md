@@ -82,7 +82,7 @@ too, with the same meanings and defaults.
 | `name` | text | The composition's name | One line in Unicode NFC, at most 80 characters, no control characters, no leading, trailing or repeated spaces | `""` |
 | `seed` | whole number | The roll: family, panel count, loops and strips framing | 0 to 4294967295 | required |
 | `roll` | whole number | Which version of the roll the seed names | 1 or 2 | 2 |
-| `mix` | text or `null` | Hand edits: the family's initial (`s` strips, `a` authored), then the loops by number, panel by panel | Like `s3.7.1`: 1 to 12 distinct numbers of up to 4 digits. For own clips, an uppercase initial marks the seed-only framing used by newly saved records; lowercase preserves legacy roll framing. | `null` (no hand edits) |
+| `mix` | text or `null` | Hand edits: the family's initial (`s` strips, `a` authored), then the loops by number, panel by panel | Like `s3.7.1`: 1 to 12 distinct numbers of up to 4 digits | `null` (no hand edits) |
 | `builtin` | `true` or `false` | Play the built-in loops even where a library is deployed | | `false` |
 | `seconds` | whole number | Length of one pass of the piece | 1 to 600 | 120 |
 | `loop` | text | Loop direction | `boomerang` or `forward` | `boomerang` |
@@ -352,9 +352,7 @@ An address is how Studios before #186 kept a composition. It has its own history
   arrived with #238. `clock` is `sync` or `free`; without it the others are ignored.
 - `own`, which carries `own_clips` as the fingerprints joined by `.`, arrived
   with #239. It counts only beside a `mix` that numbers the panels from 0, one
-  per clip, and without `gen=1`. New records capitalize that mix's family
-  initial to mark seed-only framing; lowercase retains the framing of records
-  saved before that rule. Otherwise the page reads it as no own clips.
+  per clip, and without `gen=1`. Otherwise the page reads it as no own clips.
   Lists are separated by commas.
 - `mode`, which carries `mode`, arrived with #285. A name that is not a play
   mode, or `mode` beside `gen=1` or own clips, reads as no play mode.

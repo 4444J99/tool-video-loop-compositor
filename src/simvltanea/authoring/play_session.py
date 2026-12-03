@@ -261,7 +261,9 @@ def reopen_session(session: Any, pool: list[dict[str, Any]], extra_excluded_shas
     playable = {c for c in session["clips"] if c in records}
     preset = layout_preset if layout_preset is not None else session["layout_preset"]
     if (layout_preset is None and isinstance(preset, str) and preset not in BUILTIN_PRESETS
-            and Path(preset).is_file()):           # a built-in name never resolves to a same-named file
+            and (("/" in preset or "\\" in preset) or Path(preset).is_file())):
+        # A built-in name never resolves to a same-named file. Path-like saved values remain paths even
+        # when the file has gone missing, while an existing basename supports relocatable session files.
         preset = Path(preset)
     try:
         base = build_strips(n, preset) if preset is not None else base_state_for(n)

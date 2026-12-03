@@ -137,7 +137,6 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
 
 
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-HTML_HREF = re.compile(r"<a\b[^>]*?\bhref\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 LABELLED_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)")
 # A CommonMark open or closing tag (spec 6.6). `x < 3` or a `>` blockquote marker is prose, not a tag.
 RAW_HTML_TAG = re.compile(
@@ -145,6 +144,11 @@ RAW_HTML_TAG = re.compile(
     r"|<[A-Za-z][A-Za-z0-9-]*"
     r"(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?)*"
     r"\s*/?>"
+)
+HTML_OPEN_NAME = re.compile(r"<([A-Za-z][A-Za-z0-9-]*)")
+HTML_ATTRIBUTE = re.compile(
+    r"\s+([A-Za-z_:][A-Za-z0-9_.:-]*)"
+    r"(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+)))?"
 )
 # A reference link: full [text][label], collapsed [label][] or shortcut [label] (GFM). Inline links and
 # definitions are taken out of the text before this runs.
@@ -166,6 +170,17 @@ def image_opener(text: str, match: re.Match[str]) -> bool:
         backslashes += 1
         position -= 1
     return backslashes % 2 == 0
+
+
+def anchor_href(tag: str) -> str | None:
+    """Return an anchor tag's effective href, accepting every CommonMark attribute value form."""
+    element = HTML_OPEN_NAME.match(tag)
+    if element is None or element.group(1).casefold() != "a":
+        return None
+    for attribute in HTML_ATTRIBUTE.finditer(tag, element.end()):
+        if attribute.group(1).casefold() == "href":
+            return next((value for value in attribute.groups()[1:] if value is not None), None)
+    return None
 
 
 def rendered_targets(text: str) -> set[str]:
@@ -216,8 +231,14 @@ def rendered_targets(text: str) -> set[str]:
             tag = RAW_HTML_TAG.search(body, position)
         if link is None and tag is None:
             break
-        if tag is not None and (link is None or tag.start() < link.start()):
-            targets.update(match.group(1) for match in HTML_HREF.finditer(tag.group(0)))
+        # A raw tag that begins in apparent link text owns that span too: CommonMark recognizes the tag
+        # before considering the surrounding brackets. A tag-looking angle destination begins at group 1,
+        # however, and remains part of the valid Markdown link.
+        tag_owns_span = tag is not None and (link is None or tag.start() < link.start(1))
+        if tag_owns_span:
+            href = anchor_href(tag.group(0))
+            if href is not None:
+                targets.add(href)
             span = tag
         else:
             span = link

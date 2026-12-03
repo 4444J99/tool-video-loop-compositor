@@ -207,6 +207,26 @@ class DocLinkTests(unittest.TestCase):
         self.assertEqual(links.rendered_targets('[G](<a b>) <span title="[x](y.md)">[z](w.md)</span>'),
                          {"a b", "w.md"})
 
+    def test_a_raw_tag_crossing_an_apparent_link_delimiter_wins(self):
+        # CodeRabbit review of 3ec879e on #310: the tag begins in link text, so its title is not a destination.
+        self.assertEqual(links.rendered_targets(
+            '[prefix <span title="](authoring/GUIDE.md)">text</span>'), set())
+
+    def test_html_anchor_href_attribute_forms(self):
+        # CodeRabbit review of 3ec879e on #310: parse the validated tag rather than searching its text.
+        cases = {
+            "unquoted": ('<a href=authoring/GUIDE.md>Guide</a>', {"authoring/GUIDE.md"}),
+            "single quoted": ("<a href='authoring/GUIDE.md'>Guide</a>", {"authoring/GUIDE.md"}),
+            "double quoted": ('<a href="authoring/GUIDE.md">Guide</a>', {"authoring/GUIDE.md"}),
+            "quoted greater-than": ('<a title=">" href="authoring/GUIDE.md">Guide</a>',
+                                    {"authoring/GUIDE.md"}),
+            "data href": ('<a data-href="authoring/GUIDE.md">Guide</a>', set()),
+            "custom element": ('<a-card href="authoring/GUIDE.md">Guide</a-card>', set()),
+        }
+        for name, (source, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(links.rendered_targets(source), expected)
+
     def test_an_image_inside_a_link_still_links_its_destination(self):
         files = dict(HEALTHY)
         files["docs/README.md"] = files["docs/README.md"].replace(

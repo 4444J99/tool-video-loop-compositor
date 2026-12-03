@@ -336,12 +336,31 @@ export class Player {
   }
 
   // ---- audio ----
+  // One AudioContext for the page. Started without a gesture (?perform=1), its resume() can stay pending;
+  // a later call, on a trusted gesture, resumes that same context instead of making another one.
   async startAudio() {
-    if (this.audio.started) return true;
+    if (this.audio.started) {
+      if (this.audio.ctx.state === 'suspended') { try { await this.audio.ctx.resume(); } catch { /* the next gesture */ } }
+      return true;
+    }
+    if (this._audioStarting) {
+      this._audioStarting.ctx.resume().catch(() => {});
+      return this._audioStarting.done;
+    }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return false;
     const ctx = new Ctx({ latencyHint: 'interactive' });
-    try { await ctx.resume(); } catch { /* resumed later by the gesture */ }
+    const starting = { ctx, done: null };
+    this._audioStarting = starting;
+    starting.done = (async () => {
+      try { await ctx.resume(); } catch { /* resumed later by the gesture */ }
+      this._audioStarting = null;
+      return this._connectAudio(ctx);
+    })();
+    return starting.done;
+  }
+
+  _connectAudio(ctx) {
     const master = ctx.createGain();
     const comp = ctx.createDynamicsCompressor();
     master.connect(comp); comp.connect(ctx.destination);

@@ -152,6 +152,21 @@
     return out;
   }
 
+  /* One panel's level in dB from the decks it is sounding: through a clip change both the outgoing and the
+   * incoming deck play, each at its crossfade weight. Each deck is {asset, seconds, weight}; a deck at weight
+   * 0, or without an envelope (levelDb's null), takes no part, and a panel with none left is null, so a
+   * silent or unmeasured incoming clip never stands in as a 0 dB leader. */
+  function panelLevelDb(decks) {
+    const levels = [];
+    for (const deck of decks || []) {
+      if (!deck || !(deck.weight > 0)) continue;
+      const db = levelDb(deck.asset, deck.seconds);
+      if (db === null) continue;
+      levels.push(db + 20 * Math.log10(Math.max(0.0001, Math.min(1, deck.weight))));
+    }
+    return levels.length ? Math.max(...levels) : null;
+  }
+
   // Outgoing and incoming weights at `progress` (0 to 1) through a clip change: equal power.
   function equalPowerWeights(progress) {
     const p = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
@@ -162,7 +177,7 @@
 
   const api = {INTERACTION_DEFAULT, INTERACTION_MAX, DUCK_MAX_DB, DUCK_RANGE_DB, DUCK_ATTACK_SECONDS,
     DUCK_RELEASE_SECONDS, SILENCE_DB, ENVELOPE_HZ, normalizeInteraction, parseInteraction, hasEnvelope, levelDb,
-    duckTargets, leadingPanels, followDuck, duckGain, createDucker, duckingTrack, equalPowerWeights};
+    duckTargets, leadingPanels, followDuck, duckGain, createDucker, duckingTrack, equalPowerWeights, panelLevelDb};
   root.SimvltaneaMix = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

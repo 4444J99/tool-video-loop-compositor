@@ -263,6 +263,42 @@ process.stdout.write(JSON.stringify(seen));''')
         self.assertEqual(out[5], {'outgoing': 0, 'incoming': 1, 'fade': None})
 
 
+class PanelLevelTests(unittest.TestCase):
+    """A panel's level through a clip change comes from every deck it sounds (Codex review of #223, #310)."""
+
+    def level(self, decks):
+        return node('process.stdout.write(JSON.stringify(M.panelLevelDb(data)));', decks)
+
+    def test_a_loud_incoming_deck_leads_its_panel_through_the_crossfade(self):
+        quiet, loud = clip(steady(0.05, 3)), clip(steady(0.9, 3))
+        alone = self.level([{'asset': quiet, 'seconds': 1, 'weight': 1}])
+        crossing = self.level([{'asset': quiet, 'seconds': 1, 'weight': math.cos(math.pi / 4)},
+                               {'asset': loud, 'seconds': 0.2, 'weight': math.sin(math.pi / 4)}])
+        loud_alone = self.level([{'asset': loud, 'seconds': 0.2, 'weight': 1}])
+        self.assertGreater(crossing, alone + 20)
+        # Each deck counts at its crossfade weight: -3 dB at the midpoint of an equal-power fade.
+        self.assertAlmostEqual(crossing, loud_alone + 20 * math.log10(math.sin(math.pi / 4)), places=9)
+        # A deck at weight 0 (not yet entered) takes no part.
+        self.assertEqual(self.level([{'asset': quiet, 'seconds': 1, 'weight': 1}, {'asset': loud, 'seconds': 0, 'weight': 0}]),
+                         alone)
+
+    def test_a_deck_without_an_envelope_never_stands_in_as_a_leader(self):
+        quiet = clip(steady(0.01, 3))
+        # An incoming clip without audio (null level) at full weight: the panel keeps the measured deck's level.
+        self.assertEqual(self.level([{'asset': quiet, 'seconds': 1, 'weight': 0.5}, {'asset': None, 'seconds': 1, 'weight': 1}]),
+                         self.level([{'asset': quiet, 'seconds': 1, 'weight': 0.5}]))
+        self.assertIsNone(self.level([{'asset': None, 'seconds': 1, 'weight': 1}]))
+        self.assertIsNone(self.level([]))
+        # Fed to the ducker, a null panel makes no one yield: [null, -20] stays a panel at unity.
+        targets = node('process.stdout.write(JSON.stringify(M.duckTargets([M.panelLevelDb(data), -20], 100)));',
+                       [{'asset': None, 'seconds': 1, 'weight': 1}])
+        self.assertEqual(targets, [0, 0])
+
+    def test_the_studio_measures_panels_with_it(self):
+        source = (HERE / 'browser.studio.js').read_text(encoding='utf-8')
+        self.assertIn('Mix.panelLevelDb(node.decks', source)
+
+
 class ExportDuckingTests(unittest.TestCase):
     """The export schedules the ducking on each panel's gain."""
 

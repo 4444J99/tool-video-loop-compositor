@@ -263,6 +263,14 @@ process.stdout.write(JSON.stringify({cases, same: K.keepPanels(same, [0, 1], 2) 
         self.assertIsNone(out['none'])
         # The example the review gave: ratios 1, 2, 3 without the middle clip play at 1 and 3, not 1 and 2.
         self.assertEqual([clock['rate'] for clock in out['cases'][0]['resolved']], ['1', '3'])
+        # The seeded-drift regression from the review: seed 3 draws 97/25000 for the surviving second panel.
+        # That value cannot be serialized directly (composition rationals have denominator <= 1000), so the
+        # partial composition stores the nearest safe value towards zero and drops seeded-only drift_max.
+        seeded = out['cases'][2]
+        self.assertEqual(seeded['original'][1]['drift'], '97/25000')
+        self.assertEqual(seeded['kept']['drift'], ['1/258'])
+        self.assertNotIn('drift_max', seeded['kept'])
+        self.assertTrue(seeded['reread']['ok'], seeded)
         for (values, panels, slots, seed), case in zip(
                 [(None, 3, [0, 2], None), (None, 4, [1, 3], None), (None, 2, [1], 3), (None, 6, [5, 0, 3], 41),
                  (None, 3, [2, 1], None)], out['cases']):

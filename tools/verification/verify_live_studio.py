@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Post-deploy check: drive the LIVE public Studio in headless Chromium, end to end.
 
-Loads ``watch.html``, fetches the manifest, starts panels, confirms video frames
-advance and audio graphs are connected, switches each play mode, opens one preset
-composition by link, and reports any console error or failed request. Exits
-non-zero on failure.
+Loads ``watch.html`` and confirms it fetches the manifest; opens one preset composition
+(four panels) by its canonical link, turns sound on and confirms every panel presents
+new video frames, has its audio graph bound and puts a signal on its graph; switches
+each play mode and confirms each one plays its own panels; and reports any console
+error or failed request. Exits non-zero on failure, printing the browser diagnostics
+gathered up to that point.
 
 Documented in docs/LAUNCH.md as the post-deploy check. Run against the live site::
 
     python3 -m tools.verification.verify_live_studio
 
-or against a locally staged site for testing::
+or against a locally staged site for testing (the path is kept, so a site staged
+under a sub-path is checked there and not at the host root)::
 
-    python3 -m tools.verification.verify_live_studio --url http://127.0.0.1:PORT/
+    python3 -m tools.verification.verify_live_studio --url http://127.0.0.1:PORT/staging/
 
 Requires Python Playwright with a Chromium (``PORTVS_BROWSER_EXECUTABLE`` or one on
 PATH). Nothing is uploaded or deployed; the check is read-only.
@@ -26,22 +29,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
+from typing import Any, Iterable
 
-from simvltanea.browser import PUBLIC_SITE_URL
-from simvltanea.browser.silent_browser import silent_launch
-from simvltanea.browser.test_browser_runtime import browser_executable
+from simvltanea.browser import PUBLIC_SITE_URL, silent_launch
+from tools.verification.verify_library_playback import browser_executable
 
 LIVE_URL = PUBLIC_SITE_URL  # https://loop-compositor-studio.pages.dev/
 WATCH = 'watch.html'
 SETTLE_MS = 60000
+PANELS = 4
 # One preset composition, opened by its canonical link. The "unison" starting point:
 # four loops of the same length playing in unison (browser_starting_points).
 STARTING_POINT_SEARCH = 'seed=1&rv=2&mix=s59.92.105.139&seconds=134&evolve=0'
+# A panel's graph carries a signal once its analyser has seen a sample this far from zero.
+SIGNAL_FLOOR = 1e-4
 
 # The play modes (browser.play.js PRESET_TABLE). Kept in step with the port;
 # the check also reads them from the page when it can.
@@ -52,19 +57,83 @@ PLAY_MODES = (
     'calm_to_intense', 'dark_to_light', 'rainbow', 'polyrhythm', 'phasing',
 )
 
+# The order axes a simvltanea.public-demo/1 library never gives the Studio: the
+# manifest carries no capture time or picture analysis, and the Studio's library
+# record (browser.play.js libraryRecord) passes only tags and orientation to a play
+# mode. A mode ordered on one of these refuses on every deployed library and the
+# Studio plays its random roll and says so. That refusal, with its exact message,
+# is the only one the check accepts; it is listed in the report as a refused mode,
+# never counted as the mode playing. Any other refusal fails the check.
+ABSENT_LIBRARY_AXES = frozenset({'captured_at', 'motion', 'luma', 'hue'})
+ABSENT_AXIS_REFUSAL = re.compile(r'^need \d+ clips with a value on order\.axis=(\w+), have 0;')
+
 
 class LiveStudioError(RuntimeError):
-    """The live Studio check could not be completed."""
+    """The live Studio check could not be completed.
+
+    ``problems`` holds the browser diagnostics (console errors, page errors, failed
+    requests) gathered before the failure, so they are reported with it.
+    """
+
+    def __init__(self, message: str, problems: Iterable[str] = ()):
+        super().__init__(message)
+        self.problems = list(problems)
+
+
+def refusal_is_absent_axis(refusal: str | None) -> str | None:
+    """The absent library axis a mode refusal names, or None for any other refusal."""
+    if not refusal:
+        return None
+    match = ABSENT_AXIS_REFUSAL.match(refusal)
+    if match and match.group(1) in ABSENT_LIBRARY_AXES:
+        return match.group(1)
+    return None
+
+
+# Bound once per page: an analyser on each panel's own gain node (after its filter,
+# pan and level) and one on the master input every panel feeds. An analyser has no
+# output, so it listens without changing what is heard. Returns, per panel, whether
+# a binding exists and the largest sample seen so far on it.
+AUDIO_PROBE = '''() => {
+  const r = compositionRuntime, context = r.audio && r.audio.context;
+  if (!context) return null;
+  const probe = window.__liveStudioAudioProbe || (window.__liveStudioAudioProbe = {nodes: new Map(), peaks: new Map()});
+  const listen = (key, node) => {
+    let analyser = probe.nodes.get(key);
+    if (!analyser) {
+      analyser = context.createAnalyser(); analyser.fftSize = 2048; node.connect(analyser);
+      probe.nodes.set(key, analyser);
+    }
+    const samples = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(samples);
+    let peak = probe.peaks.get(key) || 0;
+    for (const value of samples) peak = Math.max(peak, Math.abs(value));
+    probe.peaks.set(key, peak);
+    return peak;
+  };
+  const panels = [...r.nodes.values()].map(n => {
+    const binding = n.audio, asset = n.item && n.item.asset;
+    return {id: n.id, bound: Boolean(binding && binding.gain && binding.source),
+      peak: binding && binding.gain ? listen(binding.gain, binding.gain) : 0,
+      hasAudio: asset && typeof asset.has_audio === 'boolean' ? asset.has_audio : null,
+      muted: n.media.muted, audioBytes: n.media.webkitAudioDecodedByteCount || 0};
+  });
+  const master = r.audio.input ? listen(r.audio.input, r.audio.input) : 0;
+  return {state: context.state, enabled: r.audio.enabled, master, panels};
+}'''
 
 
 class Visit:
-    """One browser context on the Studio, recording every error and request it makes."""
+    """One browser context on the Studio, recording every error and request it makes.
 
-    def __init__(self, browser, origin: str, path: str):
+    Problems go into the caller's ``problems`` list, so nothing gathered is lost when
+    the page never becomes a Studio or a later check raises.
+    """
+
+    def __init__(self, browser, root: str, path: str, problems: list[str]):
         self.context = browser.new_context(viewport={'width': 1280, 'height': 720})
         self.page = self.context.new_page()
         self.requests: list[str] = []
-        self.problems: list[str] = []
+        self.problems = problems
         page = self.page
         page.on('request', lambda request: self.requests.append(request.url))
         page.on('pageerror', lambda error: self.problems.append(f'page error: {error}'))
@@ -73,7 +142,10 @@ class Visit:
         page.on('requestfailed', lambda request: self.failed(request))
         page.on('response', lambda response: response.status >= 400 and
                 self.problems.append(f'HTTP {response.status}: {response.url}'))
-        page.goto(origin + path)
+        self.open(root + path)
+
+    def open(self, url: str) -> None:
+        self.page.goto(url)
         self.wait_for('() => window.SimvltaneaStudio && window.compositionRuntime && '
                       'window.compositionRuntime.ready')
 
@@ -116,15 +188,14 @@ class Visit:
         return self.page.evaluate('''() => {
           const r = compositionRuntime;
           return {running: r.running,
-            audio: Boolean(r.audio && r.audio.enabled && r.audio.context && r.audio.context.state === 'running'),
             panels: [...r.nodes.values()].map(n => ({id: n.id, asset: n.item.asset ? n.item.asset.id : null,
               logical: n.item.name, time: n.media.currentTime, duration: n.media.duration,
-              muted: n.media.muted, ready: n.media.readyState, audioBytes:
-              n.media.webkitAudioDecodedByteCount || 0, paused: n.media.paused}))
+              ready: n.media.readyState, paused: n.media.paused,
+              frames: n.decoded ? n.decoded.presentedFrames : null}))
           } }''')
 
     def playing(self, count: int) -> dict:
-        """Wait until exactly ``count`` panels are playing with decoded frames, all advancing."""
+        """Wait until exactly ``count`` panels are playing with decoded frames."""
         self.wait_for(
             f'(() => {{ const r = compositionRuntime; return r.error || (r.running && '
             f'r.nodes.size === {count} && [...r.nodes.values()].every(n => !n.busy && n.media && '
@@ -134,21 +205,72 @@ class Visit:
             raise LiveStudioError(f'runtime error: {error}')
         return self.runtime()
 
-    def advancing(self) -> None:
-        """Every panel's own media clock moves forward (allowing for wrap)."""
-        before = {panel['id']: panel['time'] for panel in self.runtime()['panels']}
+    def advancing(self, timeout_ms: int = SETTLE_MS) -> None:
+        """Every panel presents new video frames, not only a moving media clock.
+
+        Reads ``presentedFrames`` from each panel's latest ``requestVideoFrameCallback``
+        metadata (``node.decoded`` in browser.live.js) and waits for it to change on
+        every panel. A frozen panel keeps its count however its clock moves, including
+        across a loop wrap; the count is the browser's own, so a callback missed under
+        load does not hide frames that were presented.
+        """
+        before = {panel['id']: panel['frames'] for panel in self.runtime()['panels']}
         before_json = json.dumps(before)
         self.wait_for(
             f'(() => {{ const before = {before_json}; return '
-            f'[...compositionRuntime.nodes.values()].every(n => '
-            f'Math.abs(n.media.currentTime - before[n.id]) > 0.1); }})()')
+            f'[...compositionRuntime.nodes.values()].every(n => n.decoded && '
+            f'Number.isFinite(n.decoded.presentedFrames) && n.decoded.presentedFrames !== before[n.id]); }})()',
+            timeout_ms)
 
-    def press(self, key: str, until: str) -> None:
-        self.page.keyboard.press(key)
-        self.wait_for(until)
+    def sound_on(self) -> None:
+        """Turn sound on with the keyboard (a user gesture) and wait for a running context."""
+        if self.snapshot().get('sound') != 'on':
+            self.page.keyboard.press(' ')
+        self.wait_for('() => SimvltaneaStudio.snapshot().sound === "on" && compositionRuntime.audio.enabled && '
+                      'compositionRuntime.audio.context.state === "running"')
+
+    def audio(self, count: int, timeout_ms: int = SETTLE_MS) -> dict:
+        """Every panel's graph is bound and carries a signal; the master input does too.
+
+        A panel whose clip the manifest marks ``has_audio: false``, or that is muted,
+        must still be bound but is not expected to carry a signal.
+        """
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        while True:
+            probe = self.page.evaluate(AUDIO_PROBE)
+            failures = audio_failures(probe, count)
+            if not failures:
+                return probe
+            if time.monotonic() > deadline:
+                raise LiveStudioError('audio graphs are not connected and sounding: ' + '; '.join(failures))
+            time.sleep(0.25)
 
     def close(self) -> None:
         self.context.close()
+
+
+def audio_failures(probe: dict | None, count: int) -> list[str]:
+    """What is wrong with the audio probe's reading, or nothing when every graph sounds."""
+    if not probe:
+        return ['no audio context']
+    failures = []
+    if probe['state'] != 'running' or not probe['enabled']:
+        failures.append(f"audio context {probe['state']} (enabled={probe['enabled']})")
+    panels = probe['panels']
+    if len(panels) != count:
+        failures.append(f'{len(panels)} panels, expected {count}')
+    sounding = [panel for panel in panels if panel['hasAudio'] is not False and not panel['muted']]
+    for panel in panels:
+        if not panel['bound']:
+            failures.append(f"panel {panel['id']} has no audio binding")
+    for panel in sounding:
+        if panel['audioBytes'] <= 0:
+            failures.append(f"panel {panel['id']} decoded no audio")
+        if panel['peak'] <= SIGNAL_FLOOR:
+            failures.append(f"panel {panel['id']} graph is silent (peak {panel['peak']:.2g})")
+    if sounding and probe['master'] <= SIGNAL_FLOOR:
+        failures.append(f"master input is silent (peak {probe['master']:.2g})")
+    return failures
 
 
 def modes_from_page(page) -> list[str]:
@@ -162,8 +284,8 @@ def modes_from_page(page) -> list[str]:
     return list(PLAY_MODES)
 
 
-def check_load(visit: Visit, origin: str) -> None:
-    """Confirm the Studio loads, fetches its manifest and plays its panels with sound."""
+def check_load(visit: Visit) -> None:
+    """Confirm the Studio loads and fetches its manifest into a public library."""
     visit.wait_for_library()
     snapshot = visit.snapshot()
     library = snapshot.get('library') or {}
@@ -172,96 +294,112 @@ def check_load(visit: Visit, origin: str) -> None:
     if not any(url.endswith('/library/manifest.json') for url in visit.requests):
         raise LiveStudioError('watch.html never fetched library/manifest.json')
 
-    visit.press(' ', '() => SimvltaneaStudio.snapshot().sound === "on" && '
-                     'compositionRuntime.audio.enabled && compositionRuntime.audio.context.state === "running"')
-    runtime = visit.playing(len(snapshot.get('selection') or []))
-    panels = runtime['panels']
-    if not panels:
-        raise LiveStudioError('no panels are playing')
-    if not runtime['audio']:
-        raise LiveStudioError('audio graph is not connected (context not running)')
-    if not all(panel['audioBytes'] > 0 for panel in panels):
-        raise LiveStudioError(f'not every panel decoded audio: {[p["audioBytes"] for p in panels]}')
+
+def open_starting_point(visit: Visit, root: str) -> None:
+    """Open one preset composition by its canonical link: four panels, playing, with sound."""
+    visit.open(root + WATCH + '?' + STARTING_POINT_SEARCH + '#watch')
+    snapshot = visit.snapshot()
+    if snapshot.get('panels') != PANELS:
+        raise LiveStudioError(f'starting point did not open {PANELS} panels (panels={snapshot.get("panels")!r})')
+    if not snapshot.get('selection') or len(snapshot['selection']) != PANELS:
+        raise LiveStudioError(f'starting point did not select {PANELS} clips ({snapshot.get("selection")!r})')
+    visit.sound_on()
+    runtime = visit.playing(PANELS)
+    if not runtime['running']:
+        raise LiveStudioError('starting point composition is not running')
+    visit.audio(PANELS)
     visit.advancing()
 
 
-def switch_modes(visit: Visit, origin: str, modes: list[str]) -> None:
-    """Open each play mode in turn and confirm the Studio adopts it without error."""
+def switch_modes(visit: Visit, root: str, modes: list[str]) -> dict[str, str]:
+    """Open each play mode in turn; each must adopt the mode and play its panels.
+
+    Returns the modes refused for an absent library axis, with the Studio's reason.
+    """
     before_errors = len(visit.problems)
+    refused: dict[str, str] = {}
     for mode in modes:
-        visit.page.goto(origin + WATCH + f'?mode={mode}&loop=forward&evolve=0')
-        visit.wait_for('window.SimvltaneaStudio && window.compositionRuntime.ready')
+        visit.open(root + WATCH + f'?mode={mode}&loop=forward&evolve=0')
         snapshot = visit.snapshot()
+        refusal = snapshot.get('modeRefusal')
         if snapshot.get('mode') != mode:
-            refusal = snapshot.get('modeRefusal')
             raise LiveStudioError(f'play mode {mode} not active (mode={snapshot.get("mode")!r}, '
                                   f'refusal={refusal!r})')
+        if refusal:
+            if not refusal_is_absent_axis(refusal):
+                raise LiveStudioError(f'play mode {mode} refused and fell back to a random roll: {refusal}')
+            refused[mode] = refusal
         runtime = visit.runtime()
         if not runtime['running']:
             raise LiveStudioError(f'play mode {mode} is not running')
+        if not runtime['panels']:
+            raise LiveStudioError(f'play mode {mode} opened no panels')
+        visit.playing(len(runtime['panels']))
+        visit.advancing()
     if len(visit.problems) != before_errors:
         raise LiveStudioError(f'errors appeared while switching play modes: {visit.problems[before_errors:]}')
+    return refused
 
 
-def open_starting_point(visit: Visit, origin: str) -> None:
-    """Open one preset composition by its canonical link and confirm it plays."""
-    visit.page.goto(origin + WATCH + '?' + STARTING_POINT_SEARCH + '#watch')
-    visit.wait_for('window.SimvltaneaStudio && window.compositionRuntime.ready')
-    snapshot = visit.snapshot()
-    if snapshot.get('panels') != 4:
-        raise LiveStudioError(f'starting point did not open four panels (panels={snapshot.get("panels")!r})')
-    if not snapshot.get('selection') or len(snapshot['selection']) != 4:
-        raise LiveStudioError(f'starting point did not select four clips ({snapshot.get("selection")!r})')
-    runtime = visit.playing(4)
-    if not runtime['running']:
-        raise LiveStudioError('starting point composition is not running')
-    visit.advancing()
+def site_root(url: str) -> str:
+    """The site root as given, path kept, always ending in a slash."""
+    return url if url.endswith('/') else url + '/'
 
 
 def verify_live_studio(url: str = LIVE_URL) -> dict[str, Any]:
-    """Run the full live Studio journey; return a report dict. Raises LiveStudioError on failure."""
-    root = url if url.endswith('/') else url + '/'
-    parts = urlsplit(root)
-    origin = f"{parts.scheme}://{parts.netloc}/"
+    """Run the full live Studio journey; return a report dict.
+
+    Raises LiveStudioError on failure, carrying every browser problem gathered so far.
+    """
+    root = site_root(url)
     problems: list[str] = []
     modes = list(PLAY_MODES)
-    executable = browser_executable()
-    from playwright.sync_api import sync_playwright
-    pw = sync_playwright().start()
+    refused: dict[str, str] = {}
     try:
-        browser = silent_launch(pw.chromium, executable_path=executable, headless=True,
-                                args=['--no-sandbox', '--disable-dev-shm-usage'])
+        executable = browser_executable()
+        from playwright.sync_api import sync_playwright
+        pw = sync_playwright().start()
         try:
-            visit = Visit(browser, origin, WATCH)
+            browser = silent_launch(pw.chromium, executable_path=executable, headless=True,
+                                    args=['--no-sandbox', '--disable-dev-shm-usage'])
             try:
-                check_load(visit, origin)
-                modes = modes_from_page(visit.page)
-                switch_modes(visit, origin, modes)
-                open_starting_point(visit, origin)
+                visit = Visit(browser, root, WATCH, problems)
+                try:
+                    check_load(visit)
+                    modes = modes_from_page(visit.page)
+                    open_starting_point(visit, root)
+                    refused = switch_modes(visit, root, modes)
+                finally:
+                    visit.close()
             finally:
-                visit.close()
-                problems = list(visit.problems)
+                browser.close()
         finally:
-            browser.close()
-    finally:
-        pw.stop()
-    clean = not problems
+            pw.stop()
+    except LiveStudioError as error:
+        raise LiveStudioError(str(error), problems) from error
+    except Exception as error:  # browser / network failure is a failed check
+        raise LiveStudioError(f'{type(error).__name__}: {error}', problems) from error
     return {'url': root, 'checked_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-            'modes': modes, 'problems': problems, 'clean': clean}
+            'modes': modes, 'refused_modes': refused, 'problems': list(problems), 'clean': not problems}
+
+
+def print_problems(problems: list[str]) -> None:
+    for problem in problems[:50]:
+        print(f'problem: {problem}', file=sys.stderr)
+    if len(problems) > 50:
+        print(f'problem: ... {len(problems) - 50} more', file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--url', default=LIVE_URL, help=f'live site root (default {LIVE_URL})')
-    parser.add_argument('--receipt', type=None, help='write the JSON report here')
+    parser.add_argument('--receipt', help='write the JSON report here')
     args = parser.parse_args(argv)
     try:
         result = verify_live_studio(args.url)
     except LiveStudioError as error:
+        print_problems(error.problems)
         print(f'refused: {error}', file=sys.stderr)
-        return 2
-    except Exception as error:  # browser / network failure is a failed check
-        print(f'refused: {type(error).__name__}: {error}', file=sys.stderr)
         return 2
     if args.receipt:
         receipt = Path(args.receipt)
@@ -269,10 +407,9 @@ def main(argv: list[str] | None = None) -> int:
         receipt.write_text(json.dumps(result, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     print(f"live Studio: {result['url']}")
     print(f"modes: {', '.join(result['modes'])}")
-    for problem in result['problems'][:50]:
-        print(f'problem: {problem}', file=sys.stderr)
-    if len(result['problems']) > 50:
-        print(f"problem: ... {len(result['problems']) - 50} more", file=sys.stderr)
+    for mode, reason in result['refused_modes'].items():
+        print(f'mode refused for missing library data (Studio played its random roll): {mode}: {reason}')
+    print_problems(result['problems'])
     print('clean' if result['clean'] else f"refused: {len(result['problems'])} problems")
     return 0 if result['clean'] else 1
 

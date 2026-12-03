@@ -579,6 +579,12 @@ GROUPS: tuple[Group, ...] = (
             proofs=(
                 "tools/verification/test_verify_live_studio.py::"
                 "LiveStudioCheckTests::test_live_studio_check_passes_against_staged_site",
+                "tools/verification/test_verify_live_studio.py::"
+                "LiveStudioCheckTests::test_a_panel_that_stops_presenting_frames_fails_while_its_clock_moves",
+                "tools/verification/test_verify_live_studio.py::"
+                "LiveStudioCheckTests::test_a_panel_graph_that_carries_no_signal_fails",
+                "tools/verification/test_verify_live_studio.py::"
+                "LiveStudioCheckTests::test_live_studio_check_fails_on_a_site_that_is_not_a_studio",
             ),
             commands=("python3 -m tools.verification.verify_live_studio",),
             guides=("docs/authoring/BROWSER_STUDIO.md",),

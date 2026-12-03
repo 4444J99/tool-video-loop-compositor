@@ -81,10 +81,18 @@ class _Without(Sequence):
     time proportional to the few skipped clips, and reads exactly as the copied list would (same length,
     same element at every index, same iteration order).
     """
-    __slots__ = ("items", "skip")
+    __slots__ = ("items", "skip", "positions")
 
     def __init__(self, items: list[str], skip: list[int]) -> None:
         self.items, self.skip = items, skip
+        # Translate view indices once only when repeated skip scans would cost
+        # more than filtering.  The common large-library/few-busy-clips path
+        # keeps its O(skips) construction instead of copying the library.
+        if len(skip) * len(skip) > len(items):
+            skipped = set(skip)
+            self.positions = [i for i in range(len(items)) if i not in skipped]
+        else:
+            self.positions = None
 
     def __len__(self) -> int:
         return len(self.items) - len(self.skip)
@@ -92,9 +100,11 @@ class _Without(Sequence):
     def __getitem__(self, k: int) -> str:            # type: ignore[override]
         if not isinstance(k, int) or not 0 <= k < len(self):
             raise IndexError(k)
+        if self.positions is not None:
+            return self.items[self.positions[k]]
         pos = k
-        for s in self.skip:                          # the k-th item not skipped
-            if s > pos:
+        for skipped in self.skip:
+            if skipped > pos:
                 break
             pos += 1
         return self.items[pos]

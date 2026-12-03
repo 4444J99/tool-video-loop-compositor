@@ -700,6 +700,64 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         self.assertIsNone(self.snapshot(page)['local']['remembered'])
         self.playing(page)
 
+    def test_a_public_composition_is_checked_against_the_public_library_while_a_folder_plays(self):
+        public = 12
+        served = NO_HANDLES + '''
+          const original = window.fetch;
+          window.fetch = (input, init) => String(input).endsWith('library/manifest.json') ?
+            Promise.resolve(new Response(MANIFEST, {headers: {'content-type': 'application/json'}})) : original(input, init);
+        '''.replace('MANIFEST', json.dumps(json.dumps(harness.fake_manifest(public))))
+        page = self.open('?seconds=30', init_script=served)
+        local = self.choose_folder(page)['local']['clips']
+        self.assertGreater(public, local + 1)
+        base = {'format': 'simvltanea.composition/1', 'name': 'Public', 'seed': 5, 'roll': 2}
+        beyond = harness.ROOT / 'beyond-public.simvltanea.json'
+        beyond.parent.mkdir(parents=True, exist_ok=True)
+        beyond.write_text(json.dumps({**base, 'mix': f's3.0.1.{public}'}), encoding='utf-8')
+        page.set_input_files('#cmp-file', str(beyond))
+        page.wait_for_function("() => document.querySelector('#cmp-status').textContent !== ''")
+        self.assertEqual(page.text_content('#cmp-status'), 'The composition names a loop that is not in this library.')
+        valid = harness.ROOT / 'public-past-the-folder.simvltanea.json'
+        valid.write_text(json.dumps({**base, 'mix': f's3.0.1.{local}'}), encoding='utf-8')
+        # Opening navigates to the composition's address (the fake public clips may then fail there: not this test).
+        wanted = f'mix=s3.0.1.{local}'
+        with page.expect_navigation(url=lambda url: wanted in url, wait_until='commit', timeout=30000):
+            page.set_input_files('#cmp-file', str(valid))
+
+    def test_a_superseded_opening_does_not_delete_the_newer_remembered_choice(self):
+        # The first choice's write to storage completes, but its opening hears of it only after a newer
+        # choice has opened and been remembered: the stale opening must leave the newer record alone.
+        hold = NO_HANDLES + '''
+          window.releaseFirst = null; window.firstHeld = false;
+          const gate = new Promise(resolve => { window.releaseFirst = resolve; });
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (value, key) {
+            const request = put.call(this, value, key);
+            if (this.name === 'choice' && value && value.name === 'Chosen files' && !window.firstHeld) {
+              window.firstHeld = true;
+              const tx = this.transaction;
+              Object.defineProperty(tx, 'oncomplete', {configurable: true, set(handler) {
+                tx.addEventListener('complete', event => gate.then(() => handler.call(tx, event)));
+              }});
+            }
+            return request;
+          };'''
+        page = self.open('?seconds=30', init_script=hold)
+        self.open_library(page)
+        page.set_input_files('#lib-files-input', [str(path) for path in self.videos[:2]])
+        page.wait_for_function('() => window.firstHeld', timeout=90000)
+        page.set_input_files('#lib-folder-input', str(FOLDER / 'Clips'))
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().local && SimvltaneaStudio.snapshot().local.name === 'Clips' "
+                               "&& SimvltaneaStudio.snapshot().local.remembered && "
+                               "SimvltaneaStudio.snapshot().local.remembered.name === 'Clips'", timeout=90000)
+        page.evaluate('releaseFirst()')
+        page.wait_for_timeout(1000)
+        stored = page.evaluate('''() => new Promise(resolve => { const open = indexedDB.open('simvltanea-local-library');
+          open.onsuccess = () => { const tx = open.result.transaction('choice'), got = tx.objectStore('choice').get('last');
+            tx.oncomplete = () => resolve(got.result ? got.result.name : null); }; })''')
+        self.assertEqual(stored, 'Clips')
+        self.assertEqual(self.snapshot(page)['local']['remembered']['name'], 'Clips')
+
     def test_the_newest_choice_wins_even_when_an_earlier_folder_is_slower_to_read(self):
         # Two private folders; the first one's listing is held until the second has opened.
         picker = '''

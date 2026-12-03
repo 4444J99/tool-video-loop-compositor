@@ -198,9 +198,13 @@ let unnamed; try { shelf.save(record('')); } catch (error) { unnamed = error.mes
 const refusing = {getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }};
 const memory = S.createCompositionShelf(refusing);
 const memoryKept = memory.save(record('only now'));
+const quota = {getItem() { return JSON.stringify([{...record('old'), format: 'simvltanea.composition/1'}]); },
+  setItem() { throw new Error('quota'); }};
+const quotaShelf = S.createCompositionShelf(quota), quotaKept = quotaShelf.save(record('new'));
 store.set('simvltanea.compositions/1', 'not json');
 process.stdout.write(JSON.stringify({kept, listed, reread, afterRemove, unnamed, memoryKept,
-  memoryList: memory.list().map(r => r.name), corrupt: S.createCompositionShelf(storage).list(),
+  memoryList: memory.list().map(r => r.name), quotaKept, quotaList: quotaShelf.list().map(r => r.name),
+  corrupt: S.createCompositionShelf(storage).list(),
   stored: raw.slice(0, 2).map(entry => Object.keys(entry))}));''')
         self.assertEqual(out['kept'], [True, True, True])
         self.assertEqual(out['listed'], [['a dawn', 70], ['b night', 10]])
@@ -208,10 +212,24 @@ process.stdout.write(JSON.stringify({kept, listed, reread, afterRemove, unnamed,
         self.assertEqual(out['afterRemove'], ['b night'])
         self.assertEqual(out['unnamed'], 'A composition needs a name to be saved.')
         self.assertEqual((out['memoryKept'], out['memoryList']), (False, ['only now']))
+        self.assertEqual((out['quotaKept'], out['quotaList']), (False, ['new', 'old']))
         self.assertEqual(out['corrupt'], [])
         self.assertEqual(out['stored'][0], ['format', 'name', 'seed', 'roll', 'mix', 'builtin', 'seconds', 'loop',
                                             'evolve', 'filters', 'filter_settings', 'volume', 'muted_panels'])
 
+
+    def test_a_read_that_fails_later_keeps_the_last_list_read(self):
+        out = run_node(r'''
+const record = name => ({format: S.COMPOSITION_FORMAT, name, seed: name.length});
+let fail = false;
+const saved = JSON.stringify([record('dawn'), record('night')].map(r => JSON.parse(S.compositionFile(r))));
+const flaky = {getItem() { if (fail) throw new Error('denied'); return saved; }, setItem() {}};
+const shelf = S.createCompositionShelf(flaky);
+const before = shelf.list().map(r => r.name);
+fail = true;
+const after = shelf.list().map(r => r.name), got = shelf.get('night') && shelf.get('night').name;
+process.stdout.write(JSON.stringify({before, after, got}));''')
+        self.assertEqual(out, {'before': ['dawn', 'night'], 'after': ['dawn', 'night'], 'got': 'night'})
 
 SHARED = ('seed', 'family', 'panels', 'selection', 'style', 'volume', 'mutedPanels', 'evolving', 'filters',
           'effectSettings', 'loopMode', 'compositionName', 'source')

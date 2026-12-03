@@ -975,6 +975,8 @@ class StudioBrowserTests(unittest.TestCase):
         # The help overlay lists every key and closes with Escape, returning focus to its button.
         page.keyboard.press('?')
         self.assertTrue(page.is_visible('#about'))
+        self.assertGreater(int(page.evaluate("getComputedStyle(document.querySelector('#about')).zIndex")),
+                           int(page.evaluate("getComputedStyle(document.querySelector('#bar')).zIndex")))
         # It names the build, from the same single source as `independent-loop-compositor --version`.
         self.assertTrue(page.is_visible('#studio-version'))
         self.assertEqual(page.inner_text('#studio-version'), f'Version {get_version()}')

@@ -335,6 +335,25 @@ class StudioFailureBrowserTests(unittest.TestCase):
         self.assertTrue(page.locator('#trouble').is_hidden())
         self.playing(page, self.snapshot(page)['panels'])
 
+    def test_an_explanation_that_arrives_while_about_is_open_is_not_hidden_behind_it(self):
+        held = []
+        page = self.page('', wait=False, route=lambda page: page.route('**/layouts.json', lambda route: held.append(route)))
+        page.wait_for_function('() => !document.querySelector("#help").hidden && document.readyState === "complete"')
+        page.wait_for_function('() => (document.querySelector("#help").click(), '
+                               '!document.querySelector("#about").hidden)')
+        while not held:
+            page.wait_for_timeout(50)
+        held[0].fulfill(status=404)
+        page.wait_for_function('() => !document.querySelector("#trouble").hidden', timeout=30000)
+        self.assertTrue(page.locator('#about').is_hidden())
+        box = page.locator('#trouble-retry').bounding_box()
+        top = page.evaluate('([x, y]) => document.elementFromPoint(x, y).id', [box['x'] + box['width'] / 2,
+                                                                             box['y'] + box['height'] / 2])
+        self.assertEqual(top, 'trouble-retry')
+        z = page.evaluate('[getComputedStyle(document.querySelector("#trouble")).zIndex, '
+                          'getComputedStyle(document.querySelector("#about")).zIndex].map(Number)')
+        self.assertGreater(z[0], z[1])
+
     def test_a_browser_without_the_needed_features_gets_one_plain_explanation(self):
         page = self.page('', wait=False, init_script='delete window.structuredClone;')
         page.wait_for_function('() => !document.querySelector("#trouble").hidden', timeout=15000)

@@ -471,7 +471,8 @@ FAKE_STUDIO = r'''
   window.fakeSnapshot = {selection: ['clip-1', 'clip-2'], panels: 2};
   window.fakeSelectionPending = false;
   window.SimvltaneaStudio = {
-    snapshot: () => window.fakeSnapshot,
+    // Counted, so a test can wait for the page script to have looked at the Studio.
+    snapshot: () => { window.snapshotReads = (window.snapshotReads || 0) + 1; return window.fakeSnapshot; },
     selectionPending: () => Boolean(window.fakeSelectionPending),
   };
 })();
@@ -506,8 +507,9 @@ class PageScriptTests(unittest.TestCase):
     def test_the_first_frame_waits_for_every_requested_panel(self):
         page = self.page()
         # A provisional composition of two of the three panels asked for, on screen: not the first frame.
-        page.evaluate("() => { compositionRuntime.nodes.delete(3); }")
-        page.wait_for_timeout(300)
+        reads = page.evaluate("() => { compositionRuntime.nodes.delete(3); return window.snapshotReads || 0; }")
+        # watchFirst has looked at the provisional composition at least twice since then (once may have begun before).
+        page.wait_for_function(f'(window.snapshotReads || 0) >= {reads + 2}', timeout=5000)
         self.assertEqual(page.evaluate('StudioBenchmark.requested'), 3)
         self.assertIsNone(page.evaluate('StudioBenchmark.first'))
         page.evaluate("""() => { compositionRuntime.nodes.set(3, {item: {name: 'clip-3'}, busy: false, decks: [],

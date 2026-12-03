@@ -178,6 +178,24 @@ class DocLinkTests(unittest.TestCase):
     def test_reference_link_in_html_element_text_still_counts(self):
         self.assertEqual(links.rendered_targets("<span>[guide]</span>\n[guide]: target.md"), {"target.md"})
 
+    def test_an_inline_link_inside_an_html_attribute_links_nothing(self):
+        # CodeRabbit review of f431956 on #310: Markdown in an attribute value is raw HTML, not a link.
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", '- <span title="[Guide](authoring/GUIDE.md)">text</span>')
+        self.assertEqual(self.check(files),
+                         ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"])
+        self.assertEqual(links.rendered_targets('<span title="[a](x.md)">[b](y.md)</span>'), {"y.md"})
+
+    def test_angle_brackets_in_prose_do_not_hide_a_reference(self):
+        # CodeRabbit review of f431956 on #310: `x < 3` and a `>` blockquote marker are not an HTML tag.
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)",
+            "Keep x < 3.\n\n- [Guide]\n\n> quoted\n\n[guide]: authoring/GUIDE.md")
+        self.assertEqual(self.check(files), [])
+        self.assertEqual(links.rendered_targets("Keep x < 3.\n\n- [Guide]\n\n> quoted\n\n[guide]: g.md"), {"g.md"})
+
     def test_an_image_inside_a_link_still_links_its_destination(self):
         files = dict(HEALTHY)
         files["docs/README.md"] = files["docs/README.md"].replace(

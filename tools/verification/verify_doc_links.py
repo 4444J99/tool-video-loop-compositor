@@ -139,6 +139,13 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 HTML_HREF = re.compile(r"<a\b[^>]*?\bhref\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 LABELLED_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)")
+# A CommonMark open or closing tag (spec 6.6). `x < 3` or a `>` blockquote marker is prose, not a tag.
+RAW_HTML_TAG = re.compile(
+    r"</[A-Za-z][A-Za-z0-9-]*\s*>"
+    r"|<[A-Za-z][A-Za-z0-9-]*"
+    r"(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?)*"
+    r"\s*/?>"
+)
 # A reference link: full [text][label], collapsed [label][] or shortcut [label] (GFM). Inline links and
 # definitions are taken out of the text before this runs.
 REFERENCE_LINK = re.compile(r"!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\](?:\[([^\[\]]*)\])?")
@@ -195,6 +202,11 @@ def rendered_targets(text: str) -> set[str]:
             prose.append(line)
     body = "\n".join(prose)
     targets: set[str] = set()
+    # An HTML anchor renders a hyperlink (an <img> does not link anything). Its attributes are raw
+    # HTML, not Markdown, so take the real hrefs and then blank every tag, keeping element text.
+    targets.update(match.group(1) for tag in RAW_HTML_TAG.finditer(body)
+                   for match in HTML_HREF.finditer(tag.group(0)))
+    body = RAW_HTML_TAG.sub(lambda match: " " * len(match.group(0)), body)
     for match in INLINE_LINK.finditer(body):
         if image_opener(body, match):
             continue  # an image embeds its destination; it links nothing
@@ -202,11 +214,7 @@ def rendered_targets(text: str) -> set[str]:
         if target.startswith("<") and target.endswith(">"):
             target = target[1:-1]
         targets.add(target.replace("\\)", ")").replace("\\(", "("))
-    body = INLINE_LINK.sub(lambda match: " " * len(match.group(0)), body)
-    # An HTML anchor renders a hyperlink too (an <img> does not link anything).
-    targets.update(match.group(1) for match in HTML_HREF.finditer(body))
-    # Attribute contents are raw HTML, not Markdown. Keep element text eligible.
-    reference_body = HTML_TAG.sub(lambda match: " " * len(match.group(0)), body)
+    reference_body = INLINE_LINK.sub(lambda match: " " * len(match.group(0)), body)
     for match in REFERENCE_LINK.finditer(reference_body):
         if image_opener(reference_body, match):
             continue  # a reference image links nothing either

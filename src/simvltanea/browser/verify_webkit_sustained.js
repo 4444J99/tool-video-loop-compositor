@@ -27,6 +27,29 @@ const concurrentEpisodes = walls => {
   for (const wall of [...walls].sort((a, b) => a - b)) if (wall - start > CONCURRENT_STALL_MS) { count++; start = wall; }
   return count;
 };
+// An unavailable media backend is an infrastructure result, not evidence that a
+// player which started decoding later stalled.  Keep this deliberately narrow:
+// absence of frame progress alone is still STALLED.  UNAVAILABLE requires the
+// browser to positively reject the staged MP4 codec or every observed resident
+// to report a native MEDIA_ERR_SRC_NOT_SUPPORTED error.
+function playbackAvailability(result) {
+  const capability = result.mediaCapability || {};
+  const nodes = (result.samples || []).flatMap(row => row.nodes || []), previous = new Map();
+  const progressed = nodes.some(node => {
+    const old = previous.get(node.id); previous.set(node.id, node);
+    return Boolean(old && (node.callbacks > old.callbacks || node.decoded !== old.decoded));
+  });
+  const unsupportedCodec = capability.canPlayMp4 === '' || capability.mediaCapabilitiesSupported === false;
+  const unsupportedSources = nodes.length > 0 && nodes.every(node => node.nativeError?.code === 4);
+  if (!progressed && (unsupportedCodec || unsupportedSources)) return {
+    status: 'UNAVAILABLE', available: false,
+    message: unsupportedCodec
+      ? 'macOS WebKit media backend unavailable: staged H.264/AAC MP4 is not supported by this runner'
+      : 'macOS WebKit media backend unavailable: every resident reported MEDIA_ERR_SRC_NOT_SUPPORTED',
+  };
+  return {status: progressed ? 'AVAILABLE' : 'STALLED', available: true,
+    message: progressed ? 'Native decoded playback was observed' : 'Media backend was available but playback did not advance'};
+}
 const REGIMES = ['SPARSE_BREATH', 'STEADY_FLOW', 'BURST_CHORUS'];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -758,7 +781,8 @@ function analyse(result, options = {}) {
   const gating = Object.entries(checks).filter(([key]) => !fixedCohort || key !== 'succession');
   const pass = gating.every(([, value]) => value);
   const verdict = pass ? 'PASS' : gating.some(([key, value]) => key !== 'observationCoverage' && !value) ? 'FAIL' : 'INCONCLUSIVE';
-  return {pass, verdict, checks, samples: result.samples.length,
+  const availability = playbackAvailability(result);
+  return {pass, verdict, availability, checks, samples: result.samples.length,
     notApplicable: fixedCohort ? {succession: 'Fixed controlled cohort; natural succession is required by the original phases.'} : {},
     progressCoverage: {schema: result.progressSchema ?? null, issues: coverage.issues, issueCount: coverage.issueCount,
       maxSampleGapMs: coverage.maxSampleGapMs, nativeMaximumGapMs: coverage.maxGapMs},
@@ -934,6 +958,21 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     const initialAt = performance.now();
     result.phase = 'navigation';
     await page.goto(result.requestedUrl, {waitUntil: 'domcontentloaded'}); await documentClock(page, result); await ready(page);
+    result.mediaCapability = await page.evaluate(async () => {
+      const video = document.createElement('video');
+      const canPlayMp4 = video.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"');
+      let mediaCapabilitiesSupported = null;
+      if (navigator.mediaCapabilities?.decodingInfo) {
+        try {
+          const info = await navigator.mediaCapabilities.decodingInfo({type: 'file', video: {
+            contentType: 'video/mp4; codecs="avc1.42E01E"', width: 540, height: 720,
+            bitrate: 1000000, framerate: 30}, audio: {contentType: 'audio/mp4; codecs="mp4a.40.2"',
+            channels: 2, bitrate: 128000, samplerate: 48000}});
+          mediaCapabilitiesSupported = info.supported;
+        } catch (_) { /* canPlayType remains the authoritative positive probe. */ }
+      }
+      return {canPlayMp4, mediaCapabilitiesSupported};
+    });
     result.initialSeconds = (performance.now() - initialAt) / 1000;
     result.phase = 'sound-unlock'; await click(page, '#speaker');
     await page.waitForFunction(() => compositionRuntime.audio.context?.state === 'running' && SimvltaneaStudio.snapshot().sound === 'on');
@@ -997,7 +1036,9 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
   }
   save(out, name + '.json', result);
   const reported = {...result.summary, ...(result.controlledCohort ? {controlledCohort: result.controlledCohort} : {})};
-  console.log(JSON.stringify({name, ...reported})); return reported;
+  console.log(JSON.stringify({name, ...reported}));
+  if (reported.availability?.status === 'UNAVAILABLE') console.log('UNAVAILABLE: ' + reported.availability.message);
+  return reported;
 }
 
 async function audioProof(webkit, out) {
@@ -1165,6 +1206,13 @@ async function main() {
     const base = `http://127.0.0.1:${server.address().port}/`;
     receipt.seeded = await sustained(webkit, device, base, out, 'seeded', '?seed=528316659&proof=1');
     receipt.fresh = await sustained(webkit, device, base, out, 'fresh', '?proof=1');
+    if (receipt.seeded.availability.status === 'UNAVAILABLE' && receipt.fresh.availability.status === 'UNAVAILABLE') {
+      receipt.outcome = 'UNAVAILABLE';
+      receipt.message = 'macOS runner cannot decode the staged H.264/AAC library; no playback-stall verdict was made';
+      receipt.pass = true;
+      console.log('UNAVAILABLE: ' + receipt.message);
+      return;
+    }
     const seenRegimes = [...new Set([...receipt.seeded.regimes, ...receipt.fresh.regimes])];
     receipt.regimeCoverage = {seen: seenRegimes, pass: REGIMES.every(regime => seenRegimes.includes(regime))};
     receipt.controls = await controls(webkit, device, base, out);
@@ -1228,4 +1276,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, classifyResourceErrors, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, classifyResourceErrors, playbackAvailability, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};

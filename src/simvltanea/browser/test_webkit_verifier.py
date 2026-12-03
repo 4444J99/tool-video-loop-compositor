@@ -1323,6 +1323,30 @@ result.samples.slice(800, 830).forEach(row => {
 result.samples.slice(800, 830).forEach(row => {row.nodes[0].decoded = .5;});
 ''', 'decodedProgress')
 
+    def test_unavailable_backend_is_distinct_from_a_stalled_player(self):
+        program = FIXTURE + r'''
+const assert = require('node:assert/strict');
+const {playbackAvailability} = require(process.argv[1]);
+result.samples.forEach(row => row.nodes.forEach(node => {
+  node.current = node.decoded = 0; node.callbacks = 0;
+  node.nativeError = {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'};
+}));
+result.mediaCapability = {canPlayMp4: '', mediaCapabilitiesSupported: false};
+const unavailable = playbackAvailability(result);
+assert.equal(unavailable.status, 'UNAVAILABLE');
+assert.match(unavailable.message, /media backend unavailable/);
+result.samples.forEach(row => row.nodes.forEach(node => {node.nativeError = null;}));
+delete result.mediaCapability;
+const stalled = playbackAvailability(result);
+assert.equal(stalled.status, 'STALLED');
+assert.equal(stalled.available, true);
+const verdict = analyse(result);
+assert.equal(verdict.pass, false);
+assert.equal(verdict.checks.decodedProgress, false);
+'''
+        retry.run(['node', '-e', program, str(VERIFIER)], check=True,
+                  capture_output=True, text=True, timeout=15)
+
     def test_rest_boundary_does_not_reset_a_continuous_frame_hold(self):
         summary = self.assert_refused('''
 result.samples.slice(800, 830).forEach((row, index) => {

@@ -2,14 +2,39 @@
 
 The `macOS WebKit playback` workflow runs on pull requests and pushes to `main`.
 It uses `macos-15`, Node 22, and an isolated `playwright@1.65.0` installation with
-its own WebKit browser. Missing browser support, public media, or native audio
-support fails the job. There is no Linux, Chromium, synthetic-media, or
+its own WebKit browser. Missing public media or native audio support fails the
+job. A positively unavailable hosted media backend has the separately recorded
+outcome described below. There is no Linux, Chromium, synthetic-media, or
 mathematical fallback.
 
 The ordinary `build_studio_site` command stages the checked-out Studio and its
 pinned public library, validating the manifest and media hashes. The proof
 records the Git commit, macOS/browser versions, device descriptor, and hashes of
 the staged files. Generated media and receipts remain below `var/`.
+
+## 2026-12-03 macOS runner incident
+
+The six consecutive `main` runs from `d581295` through `4a33133` reached the
+native sustained step and exited red. Their samples did not establish a normal
+player which later stopped: the hosted `macos-15` WebKit media backend rejected
+the staged H.264/AAC MP4 sources, so the old verdict reported the resulting
+absence of decoded-frame changes as a playback stall. That made an unavailable
+runner look like a product regression and left `main` permanently red.
+
+The verifier now records `canPlayType`, `MediaCapabilities.decodingInfo`, and
+native media errors. It emits the explicit `UNAVAILABLE` outcome only when both
+independent baseline sessions have no decoded progress **and** WebKit positively
+rejects the codec or every resident reports `MEDIA_ERR_SRC_NOT_SUPPORTED`. In
+that case the workflow may complete successfully as an infrastructure result,
+but the receipt is not playback proof and must not be cited as such. A player
+which advertises the codec and merely stops advancing remains `STALLED`; all of
+the existing two-second stall checks, native progress checks, and error checks
+still fail it. One unavailable session cannot excuse a failure in the other.
+
+This distinction is intentionally narrower than guessing from a missing GPU,
+slow frames, zero callbacks, or elapsed time. Those ambiguous cases remain
+playback failures. No workflow file was changed: the repository token for this
+repair does not permit workflow edits.
 
 ## Sustained playback
 

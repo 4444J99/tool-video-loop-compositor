@@ -167,6 +167,34 @@
     return levels.length ? Math.max(...levels) : null;
   }
 
+  /* A panel's measured energy for the ecology, 0 to about 1, kept per panel. A deck with an envelope is
+   * normalized by its own asset's loudest envelope sample, which never changes; a deck without one is
+   * read from the panel's analyser and normalized by an adaptive maximum that decays slowly. The two are
+   * kept apart, so during a crossfade the analyser deck cannot shift the enveloped deck's scale. */
+  const ENVELOPE_MAXIMA = new WeakMap();
+  function envelopeMaximum(asset) {
+    let maximum = ENVELOPE_MAXIMA.get(asset);
+    if (maximum === undefined) {
+      maximum = 0.00001;
+      for (const value of asset.rms_envelope) if (value > maximum) maximum = value;
+      ENVELOPE_MAXIMA.set(asset, maximum);
+    }
+    return maximum;
+  }
+  function createEnergyMeter() {
+    let analyserMaximum = null;
+    return {
+      envelope(asset, seconds) {
+        const index = Math.min(asset.rms_envelope.length - 1, Math.floor(seconds * asset.envelope_hz));
+        return asset.rms_envelope[Math.max(0, index)] / envelopeMaximum(asset);
+      },
+      analyser(rms) {
+        analyserMaximum = Math.max(0.01, rms, (analyserMaximum || .1) * .995);
+        return rms / analyserMaximum;
+      },
+    };
+  }
+
   // Outgoing and incoming weights at `progress` (0 to 1) through a clip change: equal power.
   function equalPowerWeights(progress) {
     const p = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
@@ -177,7 +205,8 @@
 
   const api = {INTERACTION_DEFAULT, INTERACTION_MAX, DUCK_MAX_DB, DUCK_RANGE_DB, DUCK_ATTACK_SECONDS,
     DUCK_RELEASE_SECONDS, SILENCE_DB, ENVELOPE_HZ, normalizeInteraction, parseInteraction, hasEnvelope, levelDb,
-    duckTargets, leadingPanels, followDuck, duckGain, createDucker, duckingTrack, equalPowerWeights, panelLevelDb};
+    duckTargets, leadingPanels, followDuck, duckGain, createDucker, duckingTrack, equalPowerWeights, panelLevelDb,
+    createEnergyMeter};
   root.SimvltaneaMix = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

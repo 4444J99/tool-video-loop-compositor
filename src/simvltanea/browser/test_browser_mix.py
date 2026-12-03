@@ -282,6 +282,25 @@ class PanelLevelTests(unittest.TestCase):
         self.assertEqual(self.level([{'asset': quiet, 'seconds': 1, 'weight': 1}, {'asset': loud, 'seconds': 0, 'weight': 0}]),
                          alone)
 
+    def test_an_analyser_deck_does_not_rescale_an_enveloped_deck(self):
+        # CodeRabbit review of 2b52d7b on #310: through a crossfade one deck reads its envelope and the other
+        # the analyser. The analyser's decaying maximum must not change the envelope's scale: its loudest
+        # sample stays exactly 1, tick after tick.
+        out = node('''const meter = M.createEnergyMeter(), asset = data;
+          const peak = [];
+          for (let tick = 0; tick < 5; tick += 1) { peak.push(meter.envelope(asset, 1.25)); meter.analyser(0); }
+          const alone = M.createEnergyMeter();
+          process.stdout.write(JSON.stringify({peak, quiet: meter.envelope(asset, 0), alone: alone.envelope(asset, 0),
+            analyser: [alone.analyser(0.2), alone.analyser(0.1), alone.analyser(0)]}));''',
+                   clip(burst(0.02, 0.1, 3, 1.2, 1.3)))
+        self.assertEqual(out['peak'], [1, 1, 1, 1, 1])
+        self.assertAlmostEqual(out['quiet'], 0.2, places=12)
+        self.assertEqual(out['quiet'], out['alone'])
+        # The analyser keeps its own adaptive maximum: a new loudest reading is 1, a later one is relative to it.
+        self.assertEqual(out['analyser'][0], 1)
+        self.assertAlmostEqual(out['analyser'][1], 0.1 / (0.2 * 0.995), places=12)
+        self.assertEqual(out['analyser'][2], 0)
+
     def test_a_deck_without_an_envelope_never_stands_in_as_a_leader(self):
         quiet = clip(steady(0.01, 3))
         # An incoming clip without audio (null level) at full weight: the panel keeps the measured deck's level.

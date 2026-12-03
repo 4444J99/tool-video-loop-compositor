@@ -484,6 +484,26 @@ class SafetyBrowserTests(unittest.TestCase):
                 page.wait_for_function('() => window.pressed === 1 && !SimvltaneaStudio.snapshot().welcome')
                 page.wait_for_function("() => document.querySelector('#safety').hidden")
 
+    def test_only_the_pressing_pointers_release_puts_the_warning_away(self):
+        # CodeRabbit review of 2b52d7b on #310: finger B lifting while finger A still presses a welcome button
+        # must not hide the warning (which would move the button out from under A).
+        page = self.open(width=360, height=740)
+        self.assertTrue(page.is_visible('#safety') and page.is_visible('#welcome-play'))
+        before = page.locator('#welcome-play').bounding_box()
+        page.evaluate("""() => {
+          const button = document.querySelector('#welcome-play');
+          const fire = (type, id) => button.dispatchEvent(new PointerEvent(type, {pointerId: id, bubbles: true,
+            isPrimary: id === 1, pointerType: 'touch'}));
+          window.__fire = fire;
+          // Finger 2 presses and lifts while finger 1 holds; a release of a pointer never pressed is ignored.
+          fire('pointerdown', 1); fire('pointerdown', 2); fire('pointerup', 2); fire('pointercancel', 3);
+        }""")
+        page.wait_for_timeout(100)
+        self.assertFalse(page.evaluate("() => document.querySelector('#safety').hidden"))
+        self.assertEqual(page.locator('#welcome-play').bounding_box(), before)
+        page.evaluate("() => window.__fire('pointerup', 1)")
+        page.wait_for_function("() => document.querySelector('#safety').hidden")
+
     def test_a_press_elsewhere_puts_the_warning_away_for_this_visit_only(self):
         page = self.open()
         self.assertTrue(page.is_visible('#safety'))

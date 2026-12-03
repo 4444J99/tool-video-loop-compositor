@@ -129,6 +129,14 @@ function play(steps) {
                                      ['up', 2, 20, 20], ['up', 1, 10, 10], ['down', 4, 40, 40], ['wait', 50],
                                      ['up', 4, 40, 40]]), [{'at': 650, 'kind': 'tap', 'x': 40, 'y': 40}])
 
+    def test_a_second_finger_after_a_hold_does_not_hold_again(self):
+        # CodeRabbit review of 2b52d7b on #310: finger 1's hold has fired and it stays down, so finger 2 makes
+        # no second hold (it would mute another panel); a fresh single press afterwards is read as usual.
+        self.assertEqual(self.track([['down', 1, 10, 10], ['wait', 600], ['down', 2, 200, 10], ['wait', 600],
+                                     ['up', 2, 200, 10], ['up', 1, 10, 10], ['down', 3, 30, 30], ['wait', 50],
+                                     ['up', 3, 30, 30]]),
+                         [{'at': 600, 'kind': 'hold', 'x': 10, 'y': 10}, {'at': 1250, 'kind': 'tap', 'x': 30, 'y': 30}])
+
     def test_the_same_samples_give_the_same_gestures(self):
         steps = [['down', 1, 100, 100], ['move', 1, 100, 30], ['wait', 120], ['up', 1, 100, 20],
                  ['down', 2, 5, 5], ['wait', 700], ['up', 2, 5, 5], ['down', 3, 9, 9], ['wait', 20], ['up', 3, 9, 9]]

@@ -166,9 +166,13 @@ export function initPerform({ store, player, start = null, presetSelect = null }
     }, () => { /* no gesture yet: a click retries */ });
   }
   // Sound asked for when performance mode opened without a gesture (?perform=1) may still be waiting: a
-  // trusted key or click in performance mode retries it, until the player's audio has started.
+  // trusted key or click in performance mode retries it until the context is running. `started` is not
+  // enough: a resume() the browser rejected leaves a started player on a suspended context.
   const retrySound = () => {
-    if (start && !(player.audio && player.audio.started)) Promise.resolve(start()).catch(() => {});
+    const audio = player.audio;
+    if (start && !(audio && audio.started && audio.ctx && audio.ctx.state === 'running')) {
+      Promise.resolve(start()).catch(() => {});
+    }
   };
   function enter() {
     if (state.active) return;

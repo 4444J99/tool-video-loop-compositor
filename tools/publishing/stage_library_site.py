@@ -37,6 +37,7 @@ import sys
 from pathlib import Path
 
 from simvltanea.browser import STUDIO_FILES
+from tools.media.flash_traces import write_index as write_trace_index
 LAB_REQUIRED = ('index.html', 'player.js')
 SCHEMA = 'simvltanea.public-demo/1'
 MANIFEST = 'manifest.json'
@@ -434,6 +435,8 @@ def stage_library_site(studio_out: Path, library: Path, site: Path) -> int:
         (site / 'library' / THUMBS).mkdir()
     for thumbnail in thumbnails:
         shutil.copyfile(library / thumbnail, site / 'library' / thumbnail)
+    # An empty flash-trace index: the Studio asks for it, and build_studio_site replaces it with the traces.
+    write_trace_index(site / 'library')
     return len(clips)
 
 

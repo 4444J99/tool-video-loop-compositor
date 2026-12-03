@@ -11,11 +11,11 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from simvltanea import subprocess_retry as retry
 from tools.media import flash_traces as ft
 
 FFMPEG = unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg prerequisite')
@@ -23,7 +23,7 @@ FFMPEG = unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg prerequisite')
 
 def make_clip(path: Path, source: str, seconds: float = 2, size: str = '64x48', codec: str = 'libx264') -> Path:
     extra = ['-pix_fmt', 'yuv420p'] if codec == 'libx264' else ['-b:v', '1M']
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'{source}:s={size}:r=30:d={seconds}'
+    retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'{source}:s={size}:r=30:d={seconds}'
                     if source.startswith('color') else source, '-t', str(seconds), '-r', '30', '-c:v', codec, *extra,
                     str(path)], check=True, timeout=120)
     return path

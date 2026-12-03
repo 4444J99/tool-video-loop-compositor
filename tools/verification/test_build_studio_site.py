@@ -114,6 +114,14 @@ class BuildStudioSiteTests(unittest.TestCase):
         result = self.run_build(extra=('--flash-traces', 'required', '--ffmpeg', str(self.root / 'no-ffmpeg')))
         self.assert_refused(result, 'flash traces')
 
+    def test_auto_flash_traces_without_ffmpeg_build_with_an_empty_index(self):
+        from tools.media import flash_traces
+        result = self.run_build(extra=('--flash-traces', 'auto', '--ffmpeg', str(self.root / 'no-ffmpeg')))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('built without flash traces', result.stderr)
+        self.assertEqual(flash_traces.read_index(self.output / 'library')['clips'], {})
+        self.assertFalse((self.output / 'library' / flash_traces.FOLDER).exists())
+
     @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg prerequisite')
     def test_flash_traces_are_written_beside_the_pinned_manifest_keyed_by_clip_digest(self):
         from tools.media import flash_traces
@@ -137,7 +145,9 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.output = off
         result = self.run_build(extra=('--flash-traces', 'off'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((off / 'library' / flash_traces.INDEX_NAME).exists())
+        # Without traces the Studio still finds an index, empty, so every clip is measured as untraced.
+        self.assertEqual(flash_traces.read_index(off / 'library')['clips'], {})
+        self.assertFalse((off / 'library' / flash_traces.FOLDER).exists())
 
     def test_build_record_names_the_source_commit(self):
         # check.html reads build.json and puts the commit in its receipt (issue 231).

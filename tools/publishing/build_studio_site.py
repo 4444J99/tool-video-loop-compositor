@@ -31,7 +31,7 @@ from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offlin
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files
 from tools.publishing.iteration_replays import historical_replay_files
-from tools.media.flash_traces import FOLDER as TRACE_FOLDER, INDEX_NAME as TRACE_INDEX, TraceError, build_traces
+from tools.media.flash_traces import FOLDER as TRACE_FOLDER, TraceError, build_traces, write_index
 from tools.publishing.stage_library_site import (LibrarySiteError, check_library, manifest_assets,
                                                  stage_library_site, validate_manifest)
 
@@ -126,7 +126,8 @@ def trace_release(library: Path, clips: list[dict], mode: str, ffmpeg: str | Non
     """Write the flash traces the viewer-safety guard measures from (tools.media.flash_traces).
 
     ``required`` refuses the build without them; ``auto`` builds without them when ffmpeg is missing or a
-    clip cannot be traced, and the Studio then softens every cut on WebKit instead of reading video back."""
+    clip cannot be traced, and the Studio then softens every cut on WebKit instead of reading video back.
+    Without traces (``off`` or a failed ``auto``) the library keeps the empty index staging wrote."""
     if mode not in TRACE_MODES:
         raise LibrarySiteError(f'flash traces must be one of {", ".join(TRACE_MODES)}')
     if mode == 'off':
@@ -135,7 +136,7 @@ def trace_release(library: Path, clips: list[dict], mode: str, ffmpeg: str | Non
         build_traces(library, clips, ffmpeg)
     except TraceError as error:
         shutil.rmtree(library / TRACE_FOLDER, ignore_errors=True)
-        (library / TRACE_INDEX).unlink(missing_ok=True)
+        write_index(library)
         if mode == 'required':
             raise LibrarySiteError(f'flash traces: {error}') from None
         print(f'notice: built without flash traces ({error})', file=sys.stderr)

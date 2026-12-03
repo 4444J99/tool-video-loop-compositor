@@ -142,9 +142,15 @@ def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | N
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs or os.cpu_count() or 4)) as pool:
         entries = dict(pool.map(one, assets))
+    return write_index(library, entries)
+
+
+def write_index(library: Path, entries: dict | None = None) -> dict:
+    """Write the index for ``entries`` (none: an empty index, so a library without traces still answers
+    the Studio's request for it, and every clip is measured as untraced). Returns the index."""
     index = {'schema': SCHEMA, 'version': TRACE_VERSION, 'fps': TRACE_FPS, 'long_side': TRACE_LONG_SIDE,
-             'clips': dict(sorted(entries.items()))}
-    (library / INDEX_NAME).write_text(json.dumps(index, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+             'clips': dict(sorted((entries or {}).items()))}
+    (Path(library) / INDEX_NAME).write_text(json.dumps(index, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     return index
 
 

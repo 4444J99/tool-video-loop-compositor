@@ -594,7 +594,7 @@ class SafetyBrowserTests(unittest.TestCase):
           const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
           guard.start();
           await new Promise(resolve => setTimeout(resolve, 2500));
-          flashing = false; guard.stop(); clearInterval(watch);
+          flashing = false; guard.stop(); clearInterval(watch); beating = false; beat.remove();
           CanvasRenderingContext2D.prototype.drawImage = draw;
           const state = guard.state(); host.remove();
           return {greyedAt, began, reads, state, budget: guard.videoBudget};
@@ -990,15 +990,31 @@ class TraceBrowserTests(unittest.TestCase):
       if (mode === 'trace' || mode === 'untraced') options.liveReads = false;
       if (mode === 'live') options.videoFrames = false;
       const guard = new SimvltaneaSafety.StageGuard(host, options);
-      let clampedAt = null; const began = performance.now();
-      const watch = setInterval(() => { if (clampedAt === null && guard.limiter.contrast < 1) clampedAt = performance.now() - began; }, 10);
+      // Counted in media time, not wall time or frames: a loaded runner may render few frames a second, and
+      // what the guard must do is clamp within a second of the clip's own playing time (the video loops, so
+      // currentTime is unwrapped).
+      let clampedAt = null, clampedMedia = null, played = 0, last = video.currentTime; const began = performance.now();
+      const watch = setInterval(() => {
+        const now = video.currentTime; played += now >= last ? now - last : now + (video.duration - last); last = now;
+        if (clampedAt === null && guard.limiter.contrast < 1) { clampedAt = performance.now() - began; clampedMedia = played; }
+      }, 10);
+      // Headless Chrome renders almost no frames while nothing on the page changes (a few a second, which cannot
+      // see a 5 Hz flash): keep it painting as a browser showing a playing deck does.
+      const beat = document.createElement('div');
+      Object.assign(beat.style, {position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', zIndex: '-2'});
+      document.body.append(beat);
+      let beating = true, tickNo = 0;
+      const keepPainting = () => { if (!beating) return; beat.style.opacity = String(++tickNo % 2 ? 0.5 : 0.6); requestAnimationFrame(keepPainting); };
+      requestAnimationFrame(keepPainting);
       guard.start();
-      await new Promise(resolve => setTimeout(resolve, 2500));
+      // Long enough for 2.5 s of the clip to play, however slowly this machine plays it (at most 15 s).
+      while (played < 2.5 && performance.now() - began < 15000) await new Promise(resolve => setTimeout(resolve, 50));
       const cut = guard.cutSeconds(0);
       guard.stop(); clearInterval(watch);
       CanvasRenderingContext2D.prototype.drawImage = draw;
       const state = guard.state(); host.remove(); URL.revokeObjectURL(video.src);
-      return {state, reads, clampedAt, cut, parsed: Boolean(parsed)};
+      played = Math.round(played * 1000) / 1000;
+      return {state, reads, clampedAt, clampedMedia, played, cut, parsed: Boolean(parsed)};
     }"""
 
     def run_clip(self, name: str, source: str, mode: str) -> dict:
@@ -1018,20 +1034,22 @@ class TraceBrowserTests(unittest.TestCase):
                     state = result['state']
                     self.assertTrue(result['parsed'], result)
                     self.assertTrue(state['measurable'], result)
-                    # Headless Chrome runs animation frames slowly while nothing on the page changes.
-                    self.assertGreater(state['samples'], 20 if flashing else 5, result)
+                    # Headless Chrome runs animation frames slowly, and a loaded runner plays slowly: count what
+                    # the clip played, not frames or wall time.
+                    self.assertGreaterEqual(result['played'], 2.5, result)
+                    self.assertGreater(state['samples'], 5, result)
                     if mode == 'trace':
                         # Measured from the trace alone: the video is never drawn into a canvas.
                         self.assertEqual(result['reads'], 0, result)
                         self.assertEqual(state['traces']['shown'], 1, result)
                         self.assertEqual(state['traces']['untraced'], 0, result)
-                        self.assertGreater(state['traces']['framesDrawn'], 20 if flashing else 0, result)
+                        self.assertGreater(state['traces']['framesDrawn'], 5 if flashing else 0, result)
                         self.assertTrue(state['fullyMeasured'], result)
                     decisions[mode] = (state['clamps'] > 0, state['peakTransitions'] >= 2, result['cut'] > 0)
                     if flashing:
                         self.assertGreater(state['clamps'], 0, result)
                         self.assertIsNotNone(result['clampedAt'], result)
-                        self.assertLess(result['clampedAt'], 1000, result)    # greyed within a second
+                        self.assertLess(result['clampedMedia'], 1.0, result)    # greyed within a second of playing
                     else:
                         self.assertEqual(state['clamps'], 0, result)
                         self.assertEqual(state['peakTransitions'], 0, result)

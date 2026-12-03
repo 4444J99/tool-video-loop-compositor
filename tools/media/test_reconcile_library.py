@@ -139,6 +139,7 @@ class ReconcileTests(unittest.TestCase):
         (self.fx.library / "manifest.json").write_text(json.dumps({"schema": "other", "clips": []}))
         code, _, err = self.fx.run("--index", str(self.fx.index), "--library", str(self.fx.library))
         self.assertEqual(code, rec.EXIT_BAD_INPUT)
+        self.assertIn("library manifest is not a simvltanea.public-demo/1 manifest", err)
         self.assertNotIn(str(self.fx.folder), err)
         self.fx.album.write_text("{not json")
         code, _, err = self.fx.run("--tags", str(self.fx.tags))

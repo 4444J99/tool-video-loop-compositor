@@ -329,6 +329,15 @@ class StudioFailureBrowserTests(unittest.TestCase):
                                                            'nothing can play. Check the connection and try again.')
         self.assertTrue(page.locator('#trouble-retry').is_visible())
         self.assertEqual(page.locator('#trouble').get_attribute('aria-live'), 'polite')
+        # The controls behind the panel are set aside, so their keys do nothing: no dialog opens over it.
+        page.wait_for_function('() => document.activeElement === document.querySelector("#trouble-retry")')
+        for key in ('g', 'G', 's', 'o', 't', 'v', '?', 'd', 'r', 'l', 'ArrowUp'):
+            page.keyboard.press(key)
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate('() => [...document.querySelectorAll("dialog")].filter(d => d.open)'
+                                       '.map(d => d.id)'), [])
+        self.assertTrue(page.locator('#about').is_hidden())
+        self.assertEqual(page.evaluate('() => document.activeElement.id'), 'trouble-retry')
         page.unroute('**/layouts.json')
         page.click('#trouble-retry')
         page.wait_for_function('() => window.SimvltaneaStudio?.snapshot && SimvltaneaStudio.snapshot().seed !== null')

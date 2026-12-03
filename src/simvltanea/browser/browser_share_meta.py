@@ -21,6 +21,15 @@ SHARE_PREVIEW_FILE = 'share-preview.png'
 SHARE_PREVIEW_SIZE = (1200, 630)
 SHARE_PREVIEW_ALT = 'Four panels side by side, coloured from the public demo library.'
 
+FEED_FILE = 'feed.xml'
+SITEMAP_FILE = 'sitemap.xml'
+
+
+def feed_links() -> str:
+    """The ``<head>`` links to the Atom feed and the sitemap the Pages build writes (``tools.publishing.site_feeds``)."""
+    return (f'<link rel="alternate" type="application/atom+xml" title="SIMVLTANEA versions and process" href="{FEED_FILE}">'
+            f'<link rel="sitemap" type="application/xml" href="{SITEMAP_FILE}">')
+
 
 def share_meta(path: str = '') -> str:
     """Return the description, Open Graph and Twitter card tags for the page at ``path`` on the site."""

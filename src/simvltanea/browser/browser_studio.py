@@ -44,7 +44,7 @@ from simvltanea.browser.browser_lab import LAB_FILES, lab_files
 from simvltanea.browser.browser_check import CHECK_FILES, check_files
 from simvltanea.browser.browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, OFFLINE_FILES, offline_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
-from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, share_meta
+from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, feed_links, share_meta
 
 HERE = Path(__file__).resolve().parent
 STUDIO_TITLE = SHARE_TITLE
@@ -362,6 +362,7 @@ INDEX_HTML = '''<!doctype html>
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0b">
 ''' + share_meta('watch.html') + '''
+''' + feed_links() + '''
 ''' + OFFLINE_HEAD_TAGS + '''
 <title>''' + STUDIO_TITLE + '''</title>
 <style>''' + STYLE + '''</style>

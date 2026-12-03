@@ -991,7 +991,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * by default; the file leaves the field out then, so an unclocked composition reads as it always did. */
   const clockingApi = () => root.SimvltaneaClocking ||
     (typeof module === 'object' && module.exports ? require('./browser.clocking.js') : null);
-  const MIX_PATTERN = /^([sa])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
+  // Uppercase family initials mark own-clip records saved with seed-only
+  // framing; lowercase keeps the historical roll-derived framing.
+  const MIX_PATTERN = /^([saSA])(\d{1,4}(?:\.\d{1,4}){0,11})$/;
 
   // A name is one line of at most 80 characters; control characters and runs of spaces become one space.
   function compositionName(value) {
@@ -2512,16 +2514,21 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         // duplicate residents nor recursively relaunch forever.
         if (exact && !duplicateRepair)
           return launch({atLoopBoundary, shareMix, repair, duplicateRepair: true});
-        if (duplicateRepair === true) {
+        if (duplicateRepair) {
           // The resident-aware retry can still retain an outgoing clip when a
           // handoff persistently refuses to move.  Degrade to the distinct
           // residents which really reached the stage: reconciling the smaller
           // plan retires the duplicate panels, and the nested launch publishes
           // metadata for exactly the field that remains visible.
-          const hashes = new Set();
+          const hashes = new Set(), duplicateIds = [];
+          for (const {id, item} of cohort) {
+            if (hashes.has(item.sha256)) duplicateIds.push(id); else hashes.add(item.sha256);
+          }
+          hashes.clear();
           const distinct = actualItems.filter(item => !hashes.has(item.sha256) && hashes.add(item.sha256));
+          if (!r.retireDuplicateNodes(duplicateIds)) { settledCohort = null; return false; }
           selection = residentSelection(requested, distinct, sourcePool);
-          return launch({atLoopBoundary, shareMix, repair, duplicateRepair: 'cleanup'});
+          return launch({atLoopBoundary, shareMix, repair, exact: true, duplicateRepair: 'cleanup'});
         }
         settledCohort = null;
         return false;
@@ -3867,9 +3874,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const {record, found} = opening;
     const kept = found.map((index, slot) => ({index, slot})).filter(({index}) => index !== null);
     if (!kept.length) return null;
-    const loops = kept.map(({index}) => index), family = FAMILY_CODES[record.mix[0]];
-    // The framing comes from the seed alone, as it did when the field was saved (seedStyle).
-    const chosen = boundedSelection({seed: record.seed >>> 0, style: seedStyle(record.seed), family, panels: loops.length, loops});
+    const loops = kept.map(({index}) => index), code = record.mix[0], family = FAMILY_CODES[code.toLowerCase()];
+    // Uppercase own mixes are new seed-framed records. Lowercase records keep
+    // the pool-sensitive roll framing written by earlier Studios.
+    const style = code === code.toUpperCase() ? seedStyle(record.seed) :
+      rollComposition(record.seed, familyCounts(), pool().length, record.roll)?.style;
+    const chosen = boundedSelection({seed: record.seed >>> 0, style, family, panels: loops.length, loops});
     if (!chosen) return null;
     // Muted panels follow their clips when panels are left out.
     const muted = new Set(record.muted_panels.map(panel => panel - 1));
@@ -3888,6 +3898,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
     // Any choice of a folder settles a composition that was waiting for one.
     pendingOwn = null; droppedOpening = null; renderOwnWait();
+    useLibrary(clips);
     const opened = opening ? ownSelection(opening) : null;
     /* Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
      * An opened composition of them keeps the loop direction it was saved with. */
@@ -3899,7 +3910,6 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         history.replaceState(null, '', `${root.location.pathname}?${params}`);
       }
     }
-    useLibrary(clips);
     manualPopulation = false;
     if (opened) {
       // The opened composition: its seed, roll version, family and clips, as hand edits.
@@ -5152,6 +5162,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     if (pendingOwn) return 'This composition is waiting for its clips: choose the folder that holds them first.';
     if (!selection || layout.loading) return 'The composition is still starting. Try again in a moment.';
+    if (exportFailure || pendingSelection) return 'The composition is still settling. Try another edit first.';
     if (own.length && !selectedItems().every(item => FINGERPRINT_PATTERN.test(item.sha256 || ''))) {
       return 'The composition is still starting. Try again in a moment.';
     }
@@ -5171,9 +5182,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // they play instead of a folder chosen before them, so they are what is named.
     const dropped = own.length > 0, local = dropped ? null : library.local;
     // A clip's own fingerprint, not that of a boomerang variant built from it on the device.
+    const originalFingerprint = item => library.local?.checked.get(item.clip?.id)?.sha256 ??
+      own.find(candidate => candidate.clip?.id === item.clip?.id)?.sha256 ?? item.sha256;
     const fingerprints = local ? selectedItems().map(item => local.checked.get(item.clip.id)?.sha256 ?? null) :
-      dropped ? selectedItems().map(item => item.sha256) : null;
-    const ownClips = fingerprints ? {mix: ownMix(formatMix(selection.family, [0])[0], count), builtin: false,
+      dropped ? selectedItems().map(originalFingerprint) : null;
+    const ownClips = fingerprints ? {mix: ownMix(formatMix(selection.family, [0])[0].toUpperCase(), count), builtin: false,
       own_clips: fingerprints, mode: null} : {own_clips: null};
     // The field of own clips is not in the address (it carries no ?mix), so its roll comes from the field itself.
     const roll = fingerprints ? pendingRollVersion || rollVersion : base.seed === null ? rollVersion : base.roll;
@@ -5512,7 +5525,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   root.SimvltaneaStudio = Object.assign({}, api, {
     exportComposition,
     snapshot: () => ({
-      busy: busy > 0, frames, loading: layout.loading, seed: selection ? selection.seed : null,
+      busy: busy > 0 || pendingSelection, frames, loading: layout.loading, seed: selection ? selection.seed : null,
       family: selection ? selection.family : null, panels: selection ? selection.loops.length : null,
       counts: selection ? layout.families[selection.family].counts.slice() : [],
       families: Object.entries(layout.families).map(([name, family]) => ({name, label: family.label, counts: family.counts.slice()})),

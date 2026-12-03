@@ -100,6 +100,19 @@ const r = S.compositionFromSearch('?seed=3&mute=4.1&mix=a0.1.2.3.4');
 process.stdout.write(JSON.stringify([r.muted_panels, S.compositionSearch(r)]));''')
         self.assertEqual(sorted_out, [[1, 4], 'seed=3&mix=a0.1.2.3.4&mute=1.4'])
 
+    def test_own_clip_mix_marks_new_framing_without_changing_legacy_records(self):
+        own = '.'.join(['a' * 64, 'b' * 64])
+        out = run_node(r'''
+const own = data;
+const legacy = S.compositionFromSearch(`?seed=17&rv=2&mix=s0.1&own=${own}`);
+const current = S.compositionFromSearch(`?seed=17&rv=2&mix=S0.1&own=${own}`);
+process.stdout.write(JSON.stringify({legacy: S.compositionSearch(legacy), current: S.compositionSearch(current),
+  legacyMix: legacy.mix, currentMix: current.mix}));''', own)
+        self.assertEqual(out['legacyMix'], 's0.1')
+        self.assertEqual(out['currentMix'], 'S0.1')
+        self.assertIn('mix=s0.1', out['legacy'])
+        self.assertIn('mix=S0.1', out['current'])
+
     def test_file_is_canonical_and_round_trips_byte_for_byte(self):
         record = {'format': FORMAT, 'name': 'Night window', 'seed': 4242, 'roll': 2, 'mix': 's5.3.11',
                   'builtin': True, 'seconds': 90, 'loop': 'forward', 'evolve': False, 'filters': True,
@@ -584,6 +597,7 @@ class CompositionBrowserTests(unittest.TestCase):
         fresh = self.open('?' + urlsplit(link).query)
         again = self.renamed('dropped-persistent-handoff', videos)
         self.add(fresh, again[:2])
+        self.settled(fresh)
         fresh.evaluate("""() => { const live = compositionRuntime, native = live.replace;
           live.replace = function (node, ...rest) {
             // Report occupied-panel handoffs as complete without changing the
@@ -595,9 +609,9 @@ class CompositionBrowserTests(unittest.TestCase):
         }""")
         fresh.on('pageerror', lambda error: None)
         self.add(fresh, again[2:])
-        fresh.wait_for_function('() => compositionRuntime.nodes.size === 2 && !SimvltaneaStudio.snapshot().busy',
-                                timeout=15000)
-        snapshot = fresh.evaluate('() => SimvltaneaStudio.snapshot()')
+        snapshot = self.settled(fresh)
+        fresh.wait_for_function('() => compositionRuntime.nodes.size === 2 && '
+                                'SimvltaneaStudio.snapshot().selection.length === 2', timeout=15000)
         live = fresh.evaluate("() => [...compositionRuntime.nodes.values()].map(node => node.item.sha256)")
         self.assertEqual(len(live), 2, live)
         self.assertEqual(len(set(live)), 2, live)
@@ -605,6 +619,8 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(self.panel_fingerprints(fresh, self.fingerprints(again)), live)
         # The exact attempt, resident-aware repair and duplicate-panel cleanup
         # are bounded; no further launch is left spinning after they settle.
+        if snapshot['evolving']:
+            fresh.keyboard.press('h')
         launches = fresh.evaluate('() => compositionRuntime.revision')
         fresh.wait_for_timeout(250)
         self.assertEqual(fresh.evaluate('() => compositionRuntime.revision'), launches)

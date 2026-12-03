@@ -2512,6 +2512,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         // duplicate residents nor recursively relaunch forever.
         if (exact && !duplicateRepair)
           return launch({atLoopBoundary, shareMix, repair, duplicateRepair: true});
+        if (duplicateRepair === true) {
+          // The resident-aware retry can still retain an outgoing clip when a
+          // handoff persistently refuses to move.  Degrade to the distinct
+          // residents which really reached the stage: reconciling the smaller
+          // plan retires the duplicate panels, and the nested launch publishes
+          // metadata for exactly the field that remains visible.
+          const hashes = new Set();
+          const distinct = actualItems.filter(item => !hashes.has(item.sha256) && hashes.add(item.sha256));
+          selection = residentSelection(requested, distinct, sourcePool);
+          return launch({atLoopBoundary, shareMix, repair, duplicateRepair: 'cleanup'});
+        }
         settledCohort = null;
         return false;
       }

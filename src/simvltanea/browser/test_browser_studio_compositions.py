@@ -584,17 +584,27 @@ class CompositionBrowserTests(unittest.TestCase):
         fresh = self.open('?' + urlsplit(link).query)
         again = self.renamed('dropped-persistent-handoff', videos)
         self.add(fresh, again[:2])
-        fresh.evaluate("""() => { const live = compositionRuntime;
-          live.replace = () => Promise.reject(new Error('handoff refused'));
+        fresh.evaluate("""() => { const live = compositionRuntime, native = live.replace;
+          live.replace = function (node, ...rest) {
+            // Report occupied-panel handoffs as complete without changing the
+            // resident. This deterministically produces [A, B, A, B] when the
+            // two missing saved clips are admitted in their own new panels.
+            if (node.item) return Promise.resolve(true);
+            return native.call(this, node, ...rest);
+          };
         }""")
         fresh.on('pageerror', lambda error: None)
         self.add(fresh, again[2:])
-        fresh.wait_for_function('() => !SimvltaneaStudio.snapshot().busy', timeout=15000)
+        fresh.wait_for_function('() => compositionRuntime.nodes.size === 2 && !SimvltaneaStudio.snapshot().busy',
+                                timeout=15000)
         snapshot = fresh.evaluate('() => SimvltaneaStudio.snapshot()')
-        self.assertEqual(len(snapshot['selection']), 4)
-        self.assertEqual(len(set(snapshot['selection'])), 4, snapshot)
-        # One exact attempt and one resident-aware repair are bounded; no
-        # further launch is left spinning after both handoff batches fail.
+        live = fresh.evaluate("() => [...compositionRuntime.nodes.values()].map(node => node.item.sha256)")
+        self.assertEqual(len(live), 2, live)
+        self.assertEqual(len(set(live)), 2, live)
+        self.assertEqual(len(snapshot['selection']), 2, snapshot)
+        self.assertEqual(self.panel_fingerprints(fresh, self.fingerprints(again)), live)
+        # The exact attempt, resident-aware repair and duplicate-panel cleanup
+        # are bounded; no further launch is left spinning after they settle.
         launches = fresh.evaluate('() => compositionRuntime.revision')
         fresh.wait_for_timeout(250)
         self.assertEqual(fresh.evaluate('() => compositionRuntime.revision'), launches)

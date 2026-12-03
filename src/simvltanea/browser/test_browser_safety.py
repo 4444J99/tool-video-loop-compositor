@@ -730,6 +730,41 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(state['clamps'], 0, result)
         self.assertEqual(result['filter'], '', result)
 
+    def test_overlapping_decks_are_composed_in_their_css_paint_order(self):
+        """A crossfade whose incoming deck comes first in the DOM but sits above by z-index is measured as shown."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div'), layer = document.createElement('div');
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          // As replacePrepared() leaves a reused first deck: incoming 80% white above, outgoing opaque black below.
+          const deck = (fill, opacity, zIndex) => {
+            const box = document.createElement('div'), canvas = document.createElement('canvas');
+            box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0', opacity, zIndex});
+            canvas.width = 64; canvas.height = 48;
+            const paint = canvas.getContext('2d'); paint.fillStyle = fill; paint.fillRect(0, 0, 64, 48);
+            Object.assign(canvas.style, {width: '100%', height: '100%'});
+            box.append(canvas); layer.append(box);
+          };
+          deck('#fff', '.8', '2');
+          deck('#000', '1', '1');
+          host.append(layer); document.body.append(host);
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          const measure = () => {
+            guard.draw(0);
+            const {data} = guard.context.getImageData(0, 0, guard.canvas.width, guard.canvas.height);
+            let sum = 0; for (let at = 0; at < data.length; at += 4) sum += data[at];
+            return sum / (data.length / 4);
+          };
+          const above = measure();
+          // Lowering the incoming deck under the opaque black one makes the picture black.
+          layer.children[0].style.zIndex = '0';
+          const below = measure();
+          host.remove();
+          return {above, below};
+        }""")
+        self.assertAlmostEqual(result['above'], 204, delta=2, msg=result)
+        self.assertAlmostEqual(result['below'], 0, delta=2, msg=result)
+
     def test_presented_frame_forces_sample_before_interval_expires(self):
         """A frame callback cannot be aliased away by a positive sampling interval."""
         page = self.open()

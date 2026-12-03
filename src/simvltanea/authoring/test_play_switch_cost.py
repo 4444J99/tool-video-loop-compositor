@@ -53,6 +53,30 @@ class WithoutViewTests(unittest.TestCase):
         view = pe._Without([f"c{i}" for i in range(100_000)], [2, 10, 99])
         self.assertIsNone(view.positions)
 
+    def test_each_lookup_costs_at_most_the_square_root_of_the_library(self):
+        """Many cooling clips cannot make every candidate pick rescan them (Codex on #202)."""
+        class Counted(list):
+            scanned = 0
+
+            def __iter__(self):
+                for value in super().__iter__():
+                    Counted.scanned += 1
+                    yield value
+
+        # The finding's case: 3,000 eligible clips with 1,000 cooling. The view translates once instead.
+        heavy = pe._Without([f"c{i}" for i in range(3000)], list(range(0, 3000, 3)))
+        self.assertIsNotNone(heavy.positions)
+        rng = random.Random(202)
+        for _ in range(200):
+            size = rng.randint(1, 5000)
+            skip = Counted(sorted(rng.sample(range(size), rng.randint(0, min(size, 200)))))
+            view = pe._Without([f"c{i}" for i in range(size)], skip)
+            bound = math.isqrt(size) + 1
+            for k in rng.sample(range(len(view)), min(len(view), 20)):
+                Counted.scanned = 0
+                view[k]
+                self.assertLessEqual(Counted.scanned, bound, (size, len(skip), k))
+
     def test_the_view_is_the_list_without_the_skipped_positions(self):
         rng = random.Random(180)
         for _ in range(300):

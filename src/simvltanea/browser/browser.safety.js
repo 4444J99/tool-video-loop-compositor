@@ -784,8 +784,14 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       const contrast = this.limiter.observe(now, pixels, this.canvas.width, this.canvas.height);
       if (contrast !== this.applied) {
         this.applied = contrast;
-        if (contrast >= 1) this.target.style.removeProperty('filter');
-        else this.target.style.setProperty('filter', `contrast(${contrast.toFixed(3)})`);
+        // DIAGNOSTIC: the same contrast as an sRGB alpha blend with mid grey, no CSS filter.
+        if (!this.veil) {
+          this.veil = document.createElement('div');
+          Object.assign(this.veil.style, {position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: '2147483000',
+            background: 'rgb(127.5, 127.5, 127.5)', opacity: '0'});
+          this.target.append(this.veil);
+        }
+        this.veil.style.opacity = String(1 - Math.min(1, Math.max(0, contrast)));
         this.onChange?.(this.state());
       }
     }

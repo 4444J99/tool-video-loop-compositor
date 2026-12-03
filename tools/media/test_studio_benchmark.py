@@ -279,23 +279,16 @@ class EvolvePacingTests(unittest.TestCase):
         out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)
         self.assertIn('selectionPending', out.get('rejected', ''), out)
 
-    def test_the_real_studio_exposes_a_live_selection_pending_accessor(self):
-        # The benchmark throws without this accessor (test above); this keeps the Studio publishing it on
-        # SimvltaneaStudio, reading the variable launch() sets before a library fetch, without starting a browser.
-        studio = (Path(sb.__file__).parents[2] / 'src/simvltanea/browser/browser.studio.js').read_text()
-        published = studio[studio.index('root.SimvltaneaStudio = Object.assign({}, api, {'):]
-        published = published[:published.index('snapshot: () => ({')]
-        self.assertIn('selectionPending: () => pendingSelection,', published)
-        self.assertIn('pendingSelection = true;', studio)
-
     def test_both_tick_kinds_are_reported(self):
         raw = {'clips': 10, 'panels': 1, 'first_frame_ms': 1, 'change_ms': [2], 'shuffle_ms': [3],
                'heap_start_mib': 4, 'heap_after_evolve_mib': 5, 'page_errors': [],
                'evolve': {'composition_seconds': 600.05, 'changes': 2, 'wall_ms': 6, 'error': None,
-                          'failures': 0, 'accelerated_ticks': 5900, 'real_ticks': 101}}
+                          'failures': 0, 'accelerated_ticks': 5900, 'real_ticks': 101,
+                          'replacement_ticks': 90}}
         evolved = sb.summarize(raw, 1)['evolve']
         self.assertEqual(evolved['accelerated_ticks'], 5900)
         self.assertEqual(evolved['real_ticks'], 101)
+        self.assertEqual(evolved['replacement_ticks'], 90)
 
 
 class BudgetArithmeticTests(unittest.TestCase):
@@ -464,6 +457,11 @@ class StudioBudgetTests(unittest.TestCase):
             # Ten minutes of composition time is evolved without waiting ten minutes, and the field changes.
             self.assertLess(kind['evolve']['wall_ms'], params['evolve_seconds'] * 1000 / 4)
             self.assertGreater(kind['evolve']['clips_changed'], 0)
+            # This value comes from polling the real Studio during real replacements. Unlike a source-text
+            # assertion, it fails if the accessor is absent, disconnected from launch(), or never becomes true.
+            self.assertGreater(kind['evolve']['replacement_ticks'], 0)
+            self.assertLess(kind['evolve']['replacement_ticks'],
+                            kind['evolve']['accelerated_ticks'] + kind['evolve']['real_ticks'])
             self.assertTrue(all(kind['units'][key] > 0 for key in sb.REPORTED_TIMES))
 
     def test_the_fixture_is_deterministic(self):

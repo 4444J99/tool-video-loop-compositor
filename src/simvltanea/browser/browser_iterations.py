@@ -1,4 +1,6 @@
-"""Named, source-pinned engineered iterations of the artwork's software."""
+"""Named, source-pinned versions of the artwork and its software."""
+
+from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 
 ARCHIVED_ITERATIONS = (
     dict(slug="studio-authored", title="Authored-loop Studio", date="2026-11-06",
@@ -97,6 +99,19 @@ DEPLOYED_ITERATIONS = (
          description="Compose becomes its own environment alongside the generative Studio."),
 )
 
+def _with_context(item):
+    """Give legacy records the same factual two-sentence shape as generated records."""
+    if item["description"].count(".") < 2:
+        item = dict(item, description=item["description"].rstrip(".") + ". " +
+                    ("It is preserved at its original deployment URL."
+                     if item["kind"] == "deployment" else
+                     "Its replay uses only the current admitted public clip library."))
+    return item
+
+
 ENGINEERED_ITERATIONS = tuple(sorted(
-    [dict(item, url="iterations/"+item["slug"]+"/") for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
-    + list(DEPLOYED_ITERATIONS), key=lambda item: item["committed_at"]))
+    [_with_context(dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"]))
+     for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
+    + [_with_context(dict(item, source_id=item["slug"])) for item in DEPLOYED_ITERATIONS]
+    + list(TAG_ITERATIONS) + list(EDITION_ITERATIONS),
+    key=lambda item: (item["committed_at"], item["kind"], item["title"])))

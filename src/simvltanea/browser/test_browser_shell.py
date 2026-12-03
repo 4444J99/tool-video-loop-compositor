@@ -103,14 +103,14 @@ assert.equal(s.value('frames.size'),1);
 """)
 
     def test_catalog_links_exist_before_javascript_runs(self):
-        expected_urls = {item['url'] for item in ENGINEERED_ITERATIONS}
+        expected_urls = {item['url'] for item in ENGINEERED_ITERATIONS if item.get('url')}
         for markup in (SHELL_HTML, ITERATIONS_HTML):
             with self.subTest(page='direct' if markup == ITERATIONS_HTML else 'shell'):
                 page = PageElements(markup)
                 entries = [attrs for tag, attrs in page.elements
                            if tag == 'a' and attrs.get('class') == 'iteration-open']
                 self.assertEqual({entry['href'] for entry in entries}, expected_urls)
-                self.assertEqual(len(entries), len(ENGINEERED_ITERATIONS))
+                self.assertEqual(len(entries), len(expected_urls))
                 self.assertTrue(all(entry.get('target') == '_blank' and
                                     entry.get('rel') == 'noopener' for entry in entries))
                 self.assertIn('current public clip library', markup)

@@ -89,7 +89,9 @@ on #281, issue #284). So the guard samples videos two ways:
   frame of a 30 fps or slower clip, every other one at 60 fps. A video seen
   before it has called back, or a paused one whose time has moved (a seek), is
   taken once on the spot; a paused video whose time has not moved is not taken
-  again. A video no longer on show, and every frame when the guard stops, is
+  again. Duplicate callbacks for the same presented-frame number are ignored,
+  avoiding a second decoder handle for one picture around a seek or visibility
+  change. A video no longer on show, and every frame when the guard stops, is
   let go.
   If the browser refuses to take a frame of a video that has one to show, the
   guard switches to the path below for good, so no video is left unmeasured.

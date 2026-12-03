@@ -185,7 +185,7 @@ class CompositionCheckTests(unittest.TestCase):
         completed = retry.run([sys.executable, '-m', 'independent_loop_compositor', 'composition',
                                'check', '--json', named], cwd=ROOT, env=env, capture_output=True, timeout=120)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        line = completed.stdout.decode('utf-8').rstrip('\n')
+        line = completed.stdout.decode('utf-8').rstrip('\r\n')
         self.assertIn('"name":"café \U0001f600"', line)
         self.assertIn('"gainDepth":1e-7,', line)
         from simvltanea.authoring import json_stringify, read_composition_bytes

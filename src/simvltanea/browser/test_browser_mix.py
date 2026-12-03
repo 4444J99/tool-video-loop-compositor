@@ -263,6 +263,61 @@ process.stdout.write(JSON.stringify(seen));''')
         self.assertEqual(out[5], {'outgoing': 0, 'incoming': 1, 'fade': None})
 
 
+class PanelLevelTests(unittest.TestCase):
+    """A panel's level through a clip change comes from every deck it sounds (Codex review of #223, #310)."""
+
+    def level(self, decks):
+        return node('process.stdout.write(JSON.stringify(M.panelLevelDb(data)));', decks)
+
+    def test_a_loud_incoming_deck_leads_its_panel_through_the_crossfade(self):
+        quiet, loud = clip(steady(0.05, 3)), clip(steady(0.9, 3))
+        alone = self.level([{'asset': quiet, 'seconds': 1, 'weight': 1}])
+        crossing = self.level([{'asset': quiet, 'seconds': 1, 'weight': math.cos(math.pi / 4)},
+                               {'asset': loud, 'seconds': 0.2, 'weight': math.sin(math.pi / 4)}])
+        loud_alone = self.level([{'asset': loud, 'seconds': 0.2, 'weight': 1}])
+        self.assertGreater(crossing, alone + 20)
+        # Each deck counts at its crossfade weight: -3 dB at the midpoint of an equal-power fade.
+        self.assertAlmostEqual(crossing, loud_alone + 20 * math.log10(math.sin(math.pi / 4)), places=9)
+        # A deck at weight 0 (not yet entered) takes no part.
+        self.assertEqual(self.level([{'asset': quiet, 'seconds': 1, 'weight': 1}, {'asset': loud, 'seconds': 0, 'weight': 0}]),
+                         alone)
+
+    def test_an_analyser_deck_does_not_rescale_an_enveloped_deck(self):
+        # CodeRabbit review of 2b52d7b on #310: through a crossfade one deck reads its envelope and the other
+        # the analyser. The analyser's decaying maximum must not change the envelope's scale: its loudest
+        # sample stays exactly 1, tick after tick.
+        out = node('''const meter = M.createEnergyMeter(), asset = data;
+          const peak = [];
+          for (let tick = 0; tick < 5; tick += 1) { peak.push(meter.envelope(asset, 1.25)); meter.analyser(0); }
+          const alone = M.createEnergyMeter();
+          process.stdout.write(JSON.stringify({peak, quiet: meter.envelope(asset, 0), alone: alone.envelope(asset, 0),
+            analyser: [alone.analyser(0.2), alone.analyser(0.1), alone.analyser(0)]}));''',
+                   clip(burst(0.02, 0.1, 3, 1.2, 1.3)))
+        self.assertEqual(out['peak'], [1, 1, 1, 1, 1])
+        self.assertAlmostEqual(out['quiet'], 0.2, places=12)
+        self.assertEqual(out['quiet'], out['alone'])
+        # The analyser keeps its own adaptive maximum: a new loudest reading is 1, a later one is relative to it.
+        self.assertEqual(out['analyser'][0], 1)
+        self.assertAlmostEqual(out['analyser'][1], 0.1 / (0.2 * 0.995), places=12)
+        self.assertEqual(out['analyser'][2], 0)
+
+    def test_a_deck_without_an_envelope_never_stands_in_as_a_leader(self):
+        quiet = clip(steady(0.01, 3))
+        # An incoming clip without audio (null level) at full weight: the panel keeps the measured deck's level.
+        self.assertEqual(self.level([{'asset': quiet, 'seconds': 1, 'weight': 0.5}, {'asset': None, 'seconds': 1, 'weight': 1}]),
+                         self.level([{'asset': quiet, 'seconds': 1, 'weight': 0.5}]))
+        self.assertIsNone(self.level([{'asset': None, 'seconds': 1, 'weight': 1}]))
+        self.assertIsNone(self.level([]))
+        # Fed to the ducker, a null panel makes no one yield: [null, -20] stays a panel at unity.
+        targets = node('process.stdout.write(JSON.stringify(M.duckTargets([M.panelLevelDb(data), -20], 100)));',
+                       [{'asset': None, 'seconds': 1, 'weight': 1}])
+        self.assertEqual(targets, [0, 0])
+
+    def test_the_studio_measures_panels_with_it(self):
+        source = (HERE / 'browser.studio.js').read_text(encoding='utf-8')
+        self.assertIn('Mix.panelLevelDb(node.decks', source)
+
+
 class ExportDuckingTests(unittest.TestCase):
     """The export schedules the ducking on each panel's gain."""
 

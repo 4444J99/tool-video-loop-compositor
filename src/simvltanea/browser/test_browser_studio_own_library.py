@@ -586,7 +586,6 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         own = parse_qs(urlparse(page.input_value('#cmp-link')).query)['own'][0].split('.')
         self.assertEqual(own, [digests[name] for name in snap['selection']])
         self.assertEqual(page.errors, [])
-
     def test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself(self):
         picker = ('window.showDirectoryPicker = async () => (await navigator.storage.getDirectory())'
                   ".getDirectoryHandle('Clips');")

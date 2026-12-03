@@ -119,7 +119,11 @@ CYCLES_LIVE = """() => {
     || node.tagName === 'OUTPUT';
   const live = node => node.hasAttribute('aria-live') ? node.getAttribute('aria-live').trim() !== 'off' : implicit(node);
   const cycles = document.querySelector('#cycles');
-  for (let node = cycles; node && node.nodeType === 1; node = node.parentElement) if (live(node)) return true;
+  // The nearest explicit aria-live decides what #cycles inherits: an "off" stops the search up the tree.
+  for (let node = cycles; node && node.nodeType === 1; node = node.parentElement) {
+    if (node.hasAttribute('aria-live')) { if (live(node)) return true; break; }
+    if (implicit(node)) return true;
+  }
   return [...cycles.querySelectorAll('*')].some(live);
 }"""
 # Keys that open a dialog or an overlay when the Studio can play; behind the trouble panel they must do nothing.

@@ -311,6 +311,8 @@ for (const item of library.items) {
 // b plays forward now: its item holds its clip, not the variant, and keeps it.
 Object.assign(library.items[1], {asset: null, file: {bytes: 10}});
 const selectedItems = () => [library.items[2]];
+// Nothing else holds a clip: no accepted session, live deck or prefetch.
+const keptIds = () => new Set(['c']);
 ${trim}
 assert.equal(trimBoomerangs(local), true);
 assert.deepEqual([...local.boomerangs.keys()], ['c']);
@@ -321,6 +323,33 @@ assert.equal(library.cache.has('a'), false);
 // b's item holds its own clip, which eviction of the variant leaves alone; c is on screen and kept.
 assert.deepEqual(b.file, {bytes: 10}); assert.equal(library.cache.has('b'), true);
 assert.equal(c.asset.id, 'boomerang-c'); assert.equal(library.cache.has('c'), true);
+`); run(assert);''')
+
+    def test_evicting_a_boomerang_keeps_an_item_the_session_still_plays(self):
+        self.run_js(r'''
+const run = Function('assert', `
+const Boomerang = {CACHE_BYTES: 100};
+const clips = ['a', 'b', 'c'].map(id => ({id, local: true}));
+const library = {items: clips.map(clip => ({name: clip.id, clip, file: null, sha256: null, asset: null})), cache: new Map()};
+const local = {boomerangs: new Map()};
+for (const item of library.items) {
+  const built = {size: 60, blob: {bytes: 60}};
+  local.boomerangs.set(item.clip.id, built);
+  Object.assign(item, {file: built.blob, sha256: 'x' + item.name, asset: {id: 'boomerang-' + item.clip.id, local: true}});
+  library.cache.set(item.name, item);
+}
+// A launch is in flight: c is the new selection, while the accepted session still plays a.
+const selectedItems = () => [library.items[2]];
+const keptIds = () => new Set(['a', 'c']);
+${trim}
+assert.equal(trimBoomerangs(local), true);
+assert.deepEqual([...local.boomerangs.keys()], ['c']);
+const [a, b] = library.items;
+// a's build leaves the boomerang budget, but its item keeps the Blob, digest and asset the session reads.
+assert.deepEqual(a.file, {bytes: 60}); assert.equal(a.sha256, 'xa'); assert.equal(a.asset.id, 'boomerang-a');
+assert.equal(library.cache.has('a'), true);
+// b is held by nothing, so its copies go.
+assert.equal(b.file, null); assert.equal(b.sha256, null); assert.equal(library.cache.has('b'), false);
 `); run(assert);''')
 
 

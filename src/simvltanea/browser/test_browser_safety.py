@@ -476,6 +476,22 @@ function fakePage(S, colourAt, {count = 4} = {}) {
 class StageGuardElementPathTests(unittest.TestCase):
     """The element path (no VideoFrame) measured deterministically: frames at exactly 60 Hz."""
 
+    def test_default_element_path_samples_every_rendering_update(self):
+        # The Studio does not pass intervalMs. Sampling its element fallback every 30 ms aliases a 60 fps
+        # black/white source to one phase, so a 30 Hz flash is never seen or limited.
+        out = node_json(FAKE_PAGE + r'''
+globalThis.reads = 0;
+const page = fakePage(S, video => video.colourNow, {count: 1});
+const [video] = page.videos, guard = page.guard({});
+for (let frame = 0; frame < 180; frame++) {
+  video.colourNow = frame % 2 ? [255, 255, 255] : [0, 0, 0];
+  video.currentTime = frame / 60;
+  guard.tick(frame * 1000 / 60);
+}
+process.stdout.write(JSON.stringify(guard.state()));''')
+        self.assertEqual(out['samples'], 180, out)
+        self.assertGreaterEqual(out['clamps'], 1, out)
+
     def test_four_videos_flashing_in_step_at_15_hz_are_limited(self):
         # #280: two reads a sample of four videos read each one every fourth frame, a 15 Hz flash's own period,
         # so every read of a video saw the same phase: no transition, no clamp, while the screen flashed.
@@ -564,6 +580,45 @@ class SafetyBrowserTests(unittest.TestCase):
         page.wait_for_function('() => window.SimvltaneaStudio && SimvltaneaStudio.snapshot().seed !== null')
         self.assertFalse(page.is_visible('#safety'))
         self.assertFalse(self.snapshot(page)['safetyNotice'])
+
+    def test_welcome_buttons_stay_under_the_press_that_puts_the_warning_away(self):
+        # Codex review of #217: on a short phone screen, putting the warning away shows the welcome card's key
+        # list again. That must wait for the release, or the button moves out from under the finger.
+        for button in ('#welcome-own', '#welcome-play'):
+            with self.subTest(button=button):
+                page = self.open(width=360, height=740)
+                self.assertTrue(page.is_visible('#safety') and page.is_visible(button))
+                before = page.locator(button).bounding_box()
+                x, y = before['x'] + before['width'] / 2, before['y'] + before['height'] / 2
+                page.evaluate("""b => { window.pressed = 0;
+                  document.querySelector(b).addEventListener('click', () => { window.pressed++; }); }""", button)
+                page.mouse.move(x, y)
+                page.mouse.down()
+                self.assertEqual(page.locator(button).bounding_box(), before)
+                page.mouse.up()
+                # The button's own click came, and with it the welcome card went.
+                page.wait_for_function('() => window.pressed === 1 && !SimvltaneaStudio.snapshot().welcome')
+                page.wait_for_function("() => document.querySelector('#safety').hidden")
+
+    def test_only_the_pressing_pointers_release_puts_the_warning_away(self):
+        # CodeRabbit review of 2b52d7b on #310: finger B lifting while finger A still presses a welcome button
+        # must not hide the warning (which would move the button out from under A).
+        page = self.open(width=360, height=740)
+        self.assertTrue(page.is_visible('#safety') and page.is_visible('#welcome-play'))
+        before = page.locator('#welcome-play').bounding_box()
+        page.evaluate("""() => {
+          const button = document.querySelector('#welcome-play');
+          const fire = (type, id) => button.dispatchEvent(new PointerEvent(type, {pointerId: id, bubbles: true,
+            isPrimary: id === 1, pointerType: 'touch'}));
+          window.__fire = fire;
+          // Finger 2 presses and lifts while finger 1 holds; a release of a pointer never pressed is ignored.
+          fire('pointerdown', 1); fire('pointerdown', 2); fire('pointerup', 2); fire('pointercancel', 3);
+        }""")
+        page.wait_for_timeout(100)
+        self.assertFalse(page.evaluate("() => document.querySelector('#safety').hidden"))
+        self.assertEqual(page.locator('#welcome-play').bounding_box(), before)
+        page.evaluate("() => window.__fire('pointerup', 1)")
+        page.wait_for_function("() => document.querySelector('#safety').hidden")
 
     def test_a_press_elsewhere_puts_the_warning_away_for_this_visit_only(self):
         page = self.open()
@@ -836,6 +891,41 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(state['clamps'], 0, result)
         self.assertEqual(result['filter'], '', result)
 
+    def test_overlapping_decks_are_composed_in_their_css_paint_order(self):
+        """A crossfade whose incoming deck comes first in the DOM but sits above by z-index is measured as shown."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div'), layer = document.createElement('div');
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          // As replacePrepared() leaves a reused first deck: incoming 80% white above, outgoing opaque black below.
+          const deck = (fill, opacity, zIndex) => {
+            const box = document.createElement('div'), canvas = document.createElement('canvas');
+            box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0', opacity, zIndex});
+            canvas.width = 64; canvas.height = 48;
+            const paint = canvas.getContext('2d'); paint.fillStyle = fill; paint.fillRect(0, 0, 64, 48);
+            Object.assign(canvas.style, {width: '100%', height: '100%'});
+            box.append(canvas); layer.append(box);
+          };
+          deck('#fff', '.8', '2');
+          deck('#000', '1', '1');
+          host.append(layer); document.body.append(host);
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          const measure = () => {
+            guard.draw(0);
+            const {data} = guard.context.getImageData(0, 0, guard.canvas.width, guard.canvas.height);
+            let sum = 0; for (let at = 0; at < data.length; at += 4) sum += data[at];
+            return sum / (data.length / 4);
+          };
+          const above = measure();
+          // Lowering the incoming deck under the opaque black one makes the picture black.
+          layer.children[0].style.zIndex = '0';
+          const below = measure();
+          host.remove();
+          return {above, below};
+        }""")
+        self.assertAlmostEqual(result['above'], 204, delta=2, msg=result)
+        self.assertAlmostEqual(result['below'], 0, delta=2, msg=result)
+
     def test_presented_frame_forces_sample_before_interval_expires(self):
         """A frame callback cannot be aliased away by a positive sampling interval."""
         page = self.open()
@@ -858,6 +948,34 @@ class SafetyBrowserTests(unittest.TestCase):
           return samples;
         }""")
         self.assertEqual(result, [{'now': 0, 'force': False}, {'now': 1, 'force': True}])
+
+    def test_duplicate_presented_frame_callback_does_not_force_another_sample(self):
+        """WebKit callback churn must not pin the same decoder picture a second time."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div');
+          const guard = new SimvltaneaSafety.StageGuard(host, {intervalMs: 30});
+          const media = document.createElement('video');
+          const callbacks = [];
+          media.requestVideoFrameCallback = next => { callbacks.push(next); return callbacks.length; };
+          media.cancelVideoFrameCallback = () => {};
+          const record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false,
+            presentedFrames: null, presentationSource: null};
+          guard.frames.set(media, record); guard.running = true;
+          const samples = [];
+          guard.sample = (now, force) => samples.push({now, force});
+          guard.watch(media, record);
+          callbacks.shift()(1, {presentedFrames: 7});
+          guard.tick(1);
+          callbacks.shift()(2, {presentedFrames: 7});
+          guard.tick(2);
+          callbacks.shift()(3, {presentedFrames: 8});
+          guard.tick(3);
+          guard.stop();
+          return samples;
+        }""")
+        self.assertEqual(result, [{'now': 1, 'force': True}, {'now': 2, 'force': False},
+                                  {'now': 3, 'force': True}])
 
     def test_without_video_frames_each_sample_reads_each_video_at_most_once(self):
         result = self.flashing_videos({'videoFrames': False})
@@ -906,7 +1024,9 @@ class SafetyBrowserTests(unittest.TestCase):
         page.evaluate("""() => { const Native = VideoFrame; let made = 0;
           window.VideoFrame = class extends Native {
             constructor(source, ...rest) {
-              if (source instanceof HTMLVideoElement && ++made > 12) throw new DOMException('refused', 'NotSupportedError');
+              // Only the fixture's own videos (fed by a stream) count: the Studio page's guard takes frames too.
+              if (source instanceof HTMLVideoElement && source.srcObject && ++made > 12)
+                throw new DOMException('refused', 'NotSupportedError');
               super(source, ...rest); } }; }""")
         result = page.evaluate('async () => { const OPTIONS = {}; %s }' % self.FLASHING_VIDEOS)
         state = result['state']

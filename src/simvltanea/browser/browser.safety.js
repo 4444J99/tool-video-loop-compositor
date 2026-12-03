@@ -498,7 +498,11 @@
         if (media.tagName !== 'VIDEO') continue;
         shown.add(media);
         let record = this.frames.get(media);
-        if (!record) { record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false}; this.frames.set(media, record); }
+        if (!record) {
+          record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false,
+            presentedFrames: null, presentationSource: null};
+          this.frames.set(media, record);
+        }
         if (!record.frame || record.presented || (media.paused && record.time !== media.currentTime)) this.take(media, record, now);
         if (!record.frame) complete = false;
         if (record.handle === null && this.running) this.watch(media, record);
@@ -507,9 +511,20 @@
       return complete || this.unreadable;
     }
     watch(media, record) {
-      const presented = () => {
+      const presented = (_now, metadata = {}) => {
         record.handle = null;
         if (!this.running || this.frames.get(media) !== record) return;
+        // WebKit can deliver another callback for the same presented frame around seeks and visibility
+        // changes. Do not take (and temporarily pin) a second decoder surface for that same picture.
+        // `presentedFrames` is monotonic when supplied; older implementations and test doubles that omit
+        // it retain the normal one-callback/one-frame behaviour.
+        const count = Number.isFinite(metadata.presentedFrames) ? metadata.presentedFrames : null;
+        const source = videoSource(media);
+        if (count !== null && count === record.presentedFrames && source === record.presentationSource) {
+          record.handle = media.requestVideoFrameCallback(presented);
+          return;
+        }
+        if (count !== null) { record.presentedFrames = count; record.presentationSource = source; }
         record.presented = true;
         // Do not let the sampling interval hide a newly presented frame. The
         // next animation update takes every pending video frame as one cohort.

@@ -237,7 +237,9 @@ class EvolvePacingTests(unittest.TestCase):
     def test_ignoring_the_pending_selection_reproduces_issue_303(self):
         # The same script reading only node.busy and the fade, as before the fix: the clock runs through the whole
         # minute while the fetch waits for real frames, and no clip changes.
-        before = sb.PAGE_SCRIPT.replace('const replacing = selectionPending();', 'const replacing = false;')
+        before = (sb.PAGE_SCRIPT
+                  .replace('const replacing = selectionPending();', 'const replacing = false;')
+                  .replace('while (selectionPending() || ', 'while ('))
         self.assertNotEqual(before, sb.PAGE_SCRIPT)
         out = evolve_in_node(before, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 0, out)
@@ -468,9 +470,12 @@ FAKE_STUDIO = r'''
   };
   // Still until the benchmark evolves it, so its composition time starts at 0.
   window.fakeSnapshot = {selection: ['clip-1', 'clip-2'], panels: 2};
-  // As in browser.studio.js, a replacement is pending from its selection until it has finished: here the
-  // selection and the crossfade start together, so it is pending while the crossfade runs.
-  window.SimvltaneaStudio = {snapshot: () => window.fakeSnapshot, selectionPending: () => r.fade !== null};
+  window.fakeSelectionPending = false;
+  window.SimvltaneaStudio = {
+    // Counted, so a test can wait for the page script to have looked at the Studio.
+    snapshot: () => { window.snapshotReads = (window.snapshotReads || 0) + 1; return window.fakeSnapshot; },
+    selectionPending: () => Boolean(window.fakeSelectionPending),
+  };
 })();
 '''
 
@@ -503,8 +508,9 @@ class PageScriptTests(unittest.TestCase):
     def test_the_first_frame_waits_for_every_requested_panel(self):
         page = self.page()
         # A provisional composition of two of the three panels asked for, on screen: not the first frame.
-        page.evaluate("() => { compositionRuntime.nodes.delete(3); }")
-        page.wait_for_timeout(300)
+        reads = page.evaluate("() => { compositionRuntime.nodes.delete(3); return window.snapshotReads || 0; }")
+        # watchFirst has looked at the provisional composition at least twice since then (once may have begun before).
+        page.wait_for_function(f'(window.snapshotReads || 0) >= {reads + 2}', timeout=5000)
         self.assertEqual(page.evaluate('StudioBenchmark.requested'), 3)
         self.assertIsNone(page.evaluate('StudioBenchmark.first'))
         page.evaluate("""() => { compositionRuntime.nodes.set(3, {item: {name: 'clip-3'}, busy: false, decks: [],
@@ -531,6 +537,42 @@ class PageScriptTests(unittest.TestCase):
         # The clock runs on after evolving, on real animation frames.
         ticks = page.evaluate('compositionRuntime.clock.ticks')
         page.wait_for_function(f'compositionRuntime.clock.ticks > {ticks + 3}', timeout=5000)
+
+    def test_evolving_settles_a_fetching_replacement_and_counts_its_failure(self):
+        page = self.page()
+        # A replacement still fetching when the accelerated interval ends (selectionPending() holds while r.fade is
+        # null and no node is busy): the post-interval settle loop waits until the fetch settles and counts its failure.
+        result = page.evaluate("""async () => {
+          const r = compositionRuntime, clock = r.clock, baseTick = clock.boundTick;
+          let started = false, settled = false, sawClearFadeAndIdle = false;
+          clock.boundTick = () => {
+            baseTick();
+            if (!started && clock.simTime >= 1.5) {
+              started = true;
+              window.fakeSelectionPending = true;
+              // Clear and fail after real animation frames on the restored clock, before FAKE_STUDIO's first fade at 3 s.
+              let wait = 6;
+              (function step() {
+                if (--wait > 0) { requestAnimationFrame(step); return; }
+                sawClearFadeAndIdle = r.fade === null && ![...r.nodes.values()].some(n => n.busy);
+                window.fakeSelectionPending = false;
+                settled = true;
+                r.report(new Error('the replacement clip could not be fetched'), null);
+              })();
+            }
+          };
+          const result = await StudioBenchmark.evolve(2, 20000);
+          return {...result, settled, sawClearFadeAndIdle, pending: SimvltaneaStudio.selectionPending(),
+            reports: r.reports};
+        }""")
+        self.assertTrue(result['settled'])
+        self.assertTrue(result['sawClearFadeAndIdle'])
+        self.assertFalse(result['pending'])
+        self.assertGreaterEqual(result['composition_seconds'], 2)
+        self.assertLess(result['composition_seconds'], 2.2)
+        self.assertEqual(result['failures'], 1, result)
+        self.assertEqual(result['reports'], 1)
+        self.assertEqual(result['error'], 'the replacement clip could not be fetched')
 
 
 class StudioBudgetTests(unittest.TestCase):

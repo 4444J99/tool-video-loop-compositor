@@ -47,12 +47,17 @@
    * onGesture receives {kind, direction?, x, y} with the position where the press began. Timers are
    * injected so the tracker runs the same in a page and in a test. */
   function createTracker({onGesture, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id)}) {
-    let press = null;
+    let press = null, cancelled = false;
+    const contacts = new Set();
     const stop = () => { if (press && press.timer !== null) clearTimer(press.timer); press = null; };
     const emit = (gesture, at) => onGesture(Object.assign({x: at.x, y: at.y}, gesture));
     return {
       down(id, x, y, t) {
-        if (press) { stop(); return; }  // a second finger: no gesture at all
+        contacts.add(id);
+        if (cancelled) return;
+        // A second finger, including one that lands after the first finger's hold already fired, starts a
+        // multitouch interaction: no gesture until every finger lifts.
+        if (press || contacts.size > 1) { stop(); cancelled = true; return; }
         press = {id, x, y, t, far: false, timer: null};
         const mine = press;
         press.timer = setTimer(() => {
@@ -69,6 +74,8 @@
         }
       },
       up(id, x, y, t) {
+        contacts.delete(id);
+        if (cancelled) { if (!contacts.size) cancelled = false; return null; }
         if (!press || press.id !== id) return null;
         const begun = press;
         stop();
@@ -78,7 +85,13 @@
         emit(result, begun);
         return result;
       },
-      cancel() { stop(); },
+      /* cancel(id): that finger was taken by the browser (pointercancel). cancel(): the press is dropped (the
+       * screen turned) but every finger still down stays down. Either way a press in progress ends, and while
+       * other fingers remain no new press begins until each has lifted. */
+      cancel(id = null) {
+        if (id !== null) contacts.delete(id);
+        stop(); cancelled = contacts.size > 0;
+      },
       active: () => press !== null,
     };
   }

@@ -197,3 +197,113 @@ def test_printable_key_map_is_served_and_lists_every_action(lab):
     for label in LABELS:
         assert label in text, label
     assert lab.page.locator("tbody tr:not(.group)").count() == len(LABELS)
+
+
+# ---- Codex review of #209 ----
+
+def modes():
+    script = ("import('%s/presets.js').then(m => console.log(JSON.stringify("
+              "m.PRESETS.filter(p => p.kind === 'preset').map(p => p.id))))") % APP_DIR.as_posix()
+    return json.loads(retry.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+
+
+def test_next_and_previous_mode_step_from_the_preset_chosen_in_the_rack(lab):
+    order = modes()
+    lab.page.locator("#preset-select").select_option("chronological")
+    lab.settle()
+    enter(lab)
+    assert state(lab)["mode"] == "chronological"
+    lab.page.keyboard.press(".")
+    assert state(lab)["mode"] == order[(order.index("chronological") + 1) % len(order)]
+    lab.page.keyboard.press("Escape")
+    # Changed in the rack between performances: the next step starts from there.
+    lab.page.locator("#preset-select").select_option("random")
+    lab.settle()
+    enter(lab)
+    lab.page.keyboard.press(",")
+    assert state(lab)["mode"] == order[(order.index("random") - 1) % len(order)]
+    assert lab.errors == []
+
+
+def test_a_controller_button_released_between_performances_fires_on_the_next_press(lab):
+    enter(lab)
+    lab.page.keyboard.press("l")
+    lab.page.keyboard.press("f")
+    assert lab.js("__lab.perform.midi([0xb0, 20, 127])") == "learned"
+    assert state(lab)["bindings"]["cc:20"] == "freeze"
+    assert lab.js("__lab.perform.midi([0xb0, 20, 0])") is None
+    assert lab.js("__lab.perform.midi([0xb0, 20, 127])") == "freeze"
+    assert lab.js("__lab.paused()") is True
+    lab.page.keyboard.press("Escape")
+    # The button is let go while performance mode is off; the next press after returning still fires.
+    assert lab.js("__lab.perform.midi([0xb0, 20, 0])") is None
+    enter(lab)
+    assert lab.js("__lab.perform.midi([0xb0, 20, 127])") == "freeze"
+    assert lab.errors == []
+
+
+# An AudioContext whose resume() is honoured only on a user gesture, as in a browser that enforces autoplay:
+# a call without one stays pending until a later call with one. Counts the contexts the page makes.
+GESTURE_AUDIO = """(() => {
+  const Native = window.AudioContext;
+  window.__contexts = 0;
+  window.AudioContext = class extends Native {
+    constructor(...args) { super(...args); window.__contexts += 1; this.__waiting = []; super.suspend(); }
+    resume() {
+      if (!navigator.userActivation.isActive) return new Promise(resolve => this.__waiting.push(resolve));
+      return super.resume().then(() => { this.__waiting.splice(0).forEach(go => go()); });
+    }
+  };
+})();"""
+
+
+# An AudioContext whose first resume() is rejected (the browser could not acquire the audio device), leaving it
+# suspended; a later resume() on a user gesture succeeds, as the Web Audio resume algorithm allows.
+REJECTED_AUDIO = """(() => {
+  const Native = window.AudioContext;
+  window.__resumes = 0;
+  window.AudioContext = class extends Native {
+    constructor(...args) { super(...args); super.suspend(); }
+    resume() {
+      window.__resumes += 1;
+      if (!navigator.userActivation.isActive) return Promise.reject(new DOMException('no device', 'InvalidStateError'));
+      return super.resume();
+    }
+  };
+})();"""
+
+
+def test_a_rejected_first_resume_is_retried_on_the_next_key(make_lab):
+    # CodeRabbit review of 2b52d7b on #310: the rejected resume still marks the player started, so the retry
+    # must follow the context's state, not `started`.
+    lab = make_lab()
+    lab.page.add_init_script(REJECTED_AUDIO)
+    lab.open(query="&perform=1")
+    assert state(lab)["active"]
+    lab.page.wait_for_function("__lab.audioStarted()", timeout=5000)
+    assert lab.js("__lab.player.audio.ctx.state") == "suspended"
+    lab.page.keyboard.press("2")
+    lab.page.wait_for_function("__lab.player.audio.ctx.state === 'running'", timeout=5000)
+    resumes = lab.js("window.__resumes")
+    lab.page.keyboard.press("3")
+    lab.settle(200)
+    assert lab.js("window.__resumes") == resumes, "a running context is not started again"
+    assert lab.errors == []
+
+
+def test_a_performance_opened_by_link_starts_its_sound_on_the_first_key(make_lab):
+    for gesture in ("key", "clicks"):
+        lab = make_lab()
+        lab.page.add_init_script(GESTURE_AUDIO)
+        lab.open(query="&perform=1")
+        assert state(lab)["active"]
+        lab.settle(300)
+        assert lab.js("__lab.audioStarted()") is False, "no gesture yet: the sound waits"
+        if gesture == "key":
+            lab.page.keyboard.press("2")
+        else:
+            for _ in range(3):
+                lab.page.mouse.click(200, 200)
+        lab.page.wait_for_function("__lab.audioStarted()", timeout=5000)
+        assert lab.js("window.__contexts") == 1, "the gesture resumes the context already made, not a new one"
+        assert lab.errors == []

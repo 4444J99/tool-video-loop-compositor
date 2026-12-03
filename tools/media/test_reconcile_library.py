@@ -141,6 +141,8 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(code, rec.EXIT_BAD_INPUT)
         self.assertIn("library manifest is not a simvltanea.public-demo/1 manifest", err)
         self.assertNotIn(str(self.fx.folder), err)
+
+    def test_malformed_album_json_exits_two_without_paths(self):
         self.fx.album.write_text("{not json")
         code, _, err = self.fx.run("--tags", str(self.fx.tags))
         self.assertEqual(code, rec.EXIT_BAD_INPUT)

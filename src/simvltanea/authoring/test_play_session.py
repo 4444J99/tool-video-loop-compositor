@@ -83,6 +83,25 @@ class RoundTripTests(unittest.TestCase):
                 os.chdir(previous)
         self.assertEqual(canonical(reopened.state), canonical(result['state']))
 
+    def test_a_missing_saved_layout_file_path_reports_unreadable_file_not_unknown_preset(self):
+        _result, session = run("drift", n=4, duration=10, seed=5)
+        with tempfile.TemporaryDirectory() as folder:
+            previous = Path.cwd()
+            try:
+                os.chdir(folder)
+                for missing_path in ("missing/custom-preset.json", "missing\\custom-preset.json"):
+                    with self.subTest(layout_preset=missing_path):
+                        saved = copy.deepcopy(session)
+                        saved["layout_preset"] = missing_path
+                        with self.assertRaisesRegex(PlayError, "cannot read layout file"):
+                            reopen_session(session_to_json(saved), POOL)
+                unknown = copy.deepcopy(session)
+                unknown["layout_preset"] = "no-such-preset"
+                with self.assertRaisesRegex(PlayError, "unknown preset"):
+                    reopen_session(session_to_json(unknown), POOL)
+            finally:
+                os.chdir(previous)
+
     def test_reopening_enforces_the_saved_render_segment_limit(self):
         config = copy.deepcopy(PRESETS['random'])
         config['limits'] = {'max_render_segments': 45, 'refuse_unrenderable': True}

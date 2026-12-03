@@ -3897,6 +3897,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
     // Any choice of a folder settles a composition that was waiting for one.
     pendingOwn = null; droppedOpening = null; renderOwnWait();
+    useLibrary(clips);
     const opened = opening ? ownSelection(opening) : null;
     /* Your own clips start as forward loops: their boomerang variants are built only once ↔ is chosen.
      * An opened composition of them keeps the loop direction it was saved with. */

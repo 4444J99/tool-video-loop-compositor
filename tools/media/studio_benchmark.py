@@ -407,7 +407,7 @@ PAGE_SCRIPT = r'''
     const yieldNow = () => new Promise(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0); });
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
     const start = clock.simTime, began = performance.now();
-    let changes = 0, accelerated = 0, real = 0, busyTicks = 0, previous = bench.names();
+    let changes = 0, accelerated = 0, real = 0, busyTicks = 0, replacementTicks = 0, previous = bench.names();
     try {
       while (clock.simTime - start < seconds) {
         if (performance.now() - began > limitMs)
@@ -420,6 +420,7 @@ PAGE_SCRIPT = r'''
         // flight most of the run. Any other busy state waits one real frame per BUSY_TICKS steps; idle time waits
         // only for the page's other tasks.
         const replacing = selectionPending();
+        if (replacing) replacementTicks += 1;
         const busy = replacing || !!r.fade || [...r.nodes.values()].some(n => n.busy) || loading();
         if (busy) busyTicks += 1;
         if (busy ? busyTicks % (replacing ? REPLACE_TICKS : BUSY_TICKS) === 0 : !pending) { await nextFrame(); real += 1; }
@@ -437,6 +438,7 @@ PAGE_SCRIPT = r'''
       if (pending && clock.running) clock.frameId = requestFrame(pending);
     }
     return {composition_seconds: clock.simTime - start, changes, accelerated_ticks: accelerated, real_ticks: real,
+      replacement_ticks: replacementTicks,
       wall_ms: performance.now() - began, error: r.error ? String(r.error) : failures.length ? failures.slice(0, 3).join('; ') : null,
       failures: failures.length};
   };
@@ -675,7 +677,8 @@ def summarize(raw: Mapping[str, Any], calibration_ms: float) -> dict[str, Any]:
                    'clips_changed': raw['evolve']['changes'], 'wall_ms': round(raw['evolve']['wall_ms']),
                    'error': raw['evolve']['error'], 'failures': raw['evolve']['failures'],
                    'accelerated_ticks': raw['evolve']['accelerated_ticks'],
-                   'real_ticks': raw['evolve']['real_ticks']},
+                   'real_ticks': raw['evolve']['real_ticks'],
+                   'replacement_ticks': raw['evolve']['replacement_ticks']},
         'page_errors': raw['page_errors'],
     }
     if 'refused' in raw:

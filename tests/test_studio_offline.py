@@ -121,7 +121,7 @@ class StudioOfflineTests(unittest.TestCase):
         return origin
 
     def context(self):
-        context = self.browser.new_context(viewport={'width': 1280, 'height': 720})
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, accept_downloads=True)
         self.addCleanup(context.close)
         page = context.new_page()
         problems = []
@@ -248,11 +248,33 @@ class StudioOfflineTests(unittest.TestCase):
         # The panels may be placed in another order; they are the two clips the link names.
         self.assertEqual((shown['panels'], sorted(shown['selection'])), (2, sorted(wanted)), page.url)
         self.assertEqual(page.evaluate("new URLSearchParams(location.search).get('mix')"), mix)
+
+        # A composition file saved with those published clip indices reopens offline without being rejected
+        # against the smaller cached subset (#334).
+        page.wait_for_function('() => !SimvltaneaStudio.snapshot().busy', timeout=SETTLE_MS)
+        page.keyboard.press('s')
+        page.wait_for_function("() => document.querySelector('#compositions').open")
+        with page.expect_download() as download_info:
+            page.click('#cmp-download')
+        saved_file = self.root / 'offline.simvltanea.json'
+        saved_file.write_bytes(Path(download_info.value.path()).read_bytes())
+        saved_record = json.loads(saved_file.read_text(encoding='utf-8'))
+        self.assertEqual(saved_record['mix'], mix)
+        page.goto(f'{origin}/watch.html?seed=1&evolve=0')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.keyboard.press('s')
+        page.wait_for_function("() => document.querySelector('#compositions').open")
+        with page.expect_navigation():
+            page.set_input_files('#cmp-file', str(saved_file))
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        reopened = page.evaluate('(({panels, selection}) => ({panels, selection}))(SimvltaneaStudio.snapshot())')
+        self.assertEqual((reopened['panels'], sorted(reopened['selection'])), (2, sorted(wanted)), page.url)
         self.assertEqual(problems, [])
 
     def test_pages_style_html_redirects_still_install_the_worker(self):
         """Cloudflare Pages answers /watch.html with a redirect to /watch: the worker follows a same-site
-        redirect, still checks every file's digest, and installs (#272)."""
+        redirect, still checks every file's digest, and installs, and serves /watch offline (#272, #334)."""
         site = self.root / 'pages'
         stage_studio(site)
         build = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))
@@ -265,8 +287,14 @@ class StudioOfflineTests(unittest.TestCase):
         self.assertEqual(self.studio_caches(page), [build['cache']])
         cached = page.evaluate(f'''async () => (await (await caches.open({json.dumps(build['cache'])})).keys())
           .map(request => new URL(request.url).pathname.slice(1)).sort()''')
-        self.assertEqual(cached, sorted(build['files']))
+        self.assertTrue(set(build['files']) <= set(cached), (build['files'], cached))
+        self.assertIn('watch', cached)
         self.assertGreater(PagesHandler.redirected, 0, 'the server redirected .html requests')
+
+        context.set_offline(True)
+        page.reload()
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
         self.assertEqual(problems, [])
 
 

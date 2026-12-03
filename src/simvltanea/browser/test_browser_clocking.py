@@ -243,6 +243,13 @@ class KeptPanelsTests(unittest.TestCase):
     """An opened composition with some clips missing keeps each surviving panel's own clock (#267)."""
 
     def test_each_kept_panel_keeps_its_clock_and_the_record_can_be_saved_again(self):
+        cases = [
+            [{'mode': 'sync', 'ratios': ['1', '2', '3'], 'phases': ['0', '1/4', '1/2']}, 3, [0, 2], None],
+            [{'mode': 'sync', 'ratios': ['1', '3/2'], 'phases': 'even'}, 4, [1, 3], None],
+            [{'mode': 'free', 'ratios': ['1', '2'], 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/100'}, 2, [1], 3],
+            [{'mode': 'free', 'ratios': ['1'], 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/50'}, 6, [5, 0, 3], 41],
+            [{'mode': 'free', 'ratios': ['1', '2/3'], 'drift': ['1/200', '-1/100', '0']}, 3, [2, 1], None],
+        ]
         out = node(r'''
 const cases = data.map(([values, panels, slots, seed]) => {
   const record = K.normalizeClocking(values, panels);
@@ -252,20 +259,12 @@ const cases = data.map(([values, panels, slots, seed]) => {
     reread: attempt(() => K.normalizeClocking(JSON.parse(JSON.stringify(kept)), slots.length, {seeded: false}))};
 });
 const same = K.normalizeClocking({mode: 'sync', ratios: ['1', '2']}, 2);
-process.stdout.write(JSON.stringify({cases, same: K.keepPanels(same, [0, 1], 2) === same, none: K.keepPanels(null, [1], 3)}));''', [
-            [{'mode': 'sync', 'ratios': ['1', '2', '3'], 'phases': ['0', '1/4', '1/2']}, 3, [0, 2], None],
-            [{'mode': 'sync', 'ratios': ['1', '3/2'], 'phases': 'even'}, 4, [1, 3], None],
-            [{'mode': 'free', 'ratios': ['1', '2'], 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/100'}, 2, [1], 3],
-            [{'mode': 'free', 'ratios': ['1'], 'phases': 'seeded', 'drift': 'seeded', 'drift_max': '1/50'}, 6, [5, 0, 3], 41],
-            [{'mode': 'free', 'ratios': ['1', '2/3'], 'drift': ['1/200', '-1/100', '0']}, 3, [2, 1], None],
-        ])
+process.stdout.write(JSON.stringify({cases, same: K.keepPanels(same, [0, 1], 2) === same, none: K.keepPanels(null, [1], 3)}));''', cases)
         self.assertTrue(out['same'], 'a record whose panels all stay in place is kept as it is')
         self.assertIsNone(out['none'])
         # The example the review gave: ratios 1, 2, 3 without the middle clip play at 1 and 3, not 1 and 2.
         self.assertEqual([clock['rate'] for clock in out['cases'][0]['resolved']], ['1', '3'])
-        for (values, panels, slots, seed), case in zip(
-                [(None, 3, [0, 2], None), (None, 4, [1, 3], None), (None, 2, [1], 3), (None, 6, [5, 0, 3], 41),
-                 (None, 3, [2, 1], None)], out['cases']):
+        for (_values, _panels, slots, _seed), case in zip(cases, out['cases'], strict=True):
             with self.subTest(slots=slots):
                 self.assertTrue(case['reread']['ok'], case)
                 self.assertEqual(case['reread']['value'], case['kept'])

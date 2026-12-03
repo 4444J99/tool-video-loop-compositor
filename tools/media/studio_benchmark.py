@@ -332,7 +332,9 @@ PAGE_SCRIPT = r'''
 (() => {
   try { localStorage.setItem('simvltanea.welcome', 'seen'); localStorage.setItem('simvltanea.safety-notice', 'seen'); }
   catch (error) { /* private mode */ }
-  const bench = window.StudioBenchmark = {key: null, chosen: null, first: null};
+  const initialMix = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('mix') : null;
+  const requested = initialMix ? initialMix.slice(1).split('.').length : null;
+  const bench = window.StudioBenchmark = {key: null, chosen: null, first: null, requested};
   addEventListener('keydown', event => { bench.key = {key: event.key, at: performance.now()}; }, true);
   addEventListener('change', event => {
     if (event.target && event.target.id === 'lib-folder-input') bench.chosen = performance.now();
@@ -370,7 +372,8 @@ PAGE_SCRIPT = r'''
   // composition the Studio may start early while slower clips load.
   (function watchFirst() {
     const studio = window.SimvltaneaStudio && SimvltaneaStudio.snapshot ? SimvltaneaStudio.snapshot() : null;
-    if (studio && studio.selection.length && (!bench.requested || studio.panels === bench.requested) &&
+    if (studio && studio.selection.length && studio.panels === studio.selection.length &&
+        (!bench.requested || studio.panels === bench.requested) &&
         bench.showing(studio.selection)) { bench.first = performance.now(); return; }
     requestAnimationFrame(watchFirst);
   })();
@@ -407,7 +410,7 @@ PAGE_SCRIPT = r'''
     const yieldNow = () => new Promise(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0); });
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
     const start = clock.simTime, began = performance.now();
-    let changes = 0, accelerated = 0, real = 0, busyTicks = 0, previous = bench.names(), evolved = null;
+    let changes = 0, accelerated = 0, real = 0, busyTicks = 0, replacementTicks = 0, previous = bench.names(), evolved = null;
     try {
       try {
         while (clock.simTime - start < seconds) {
@@ -421,6 +424,7 @@ PAGE_SCRIPT = r'''
           // flight most of the run. Any other busy state waits one real frame per BUSY_TICKS steps; idle time waits
           // only for the page's other tasks.
           const replacing = selectionPending();
+          if (replacing) replacementTicks += 1;
           const busy = replacing || !!r.fade || [...r.nodes.values()].some(n => n.busy) || loading();
           if (busy) busyTicks += 1;
           if (busy ? busyTicks % (replacing ? REPLACE_TICKS : BUSY_TICKS) === 0 : !pending) { await nextFrame(); real += 1; }
@@ -442,7 +446,7 @@ PAGE_SCRIPT = r'''
       }
       // A replacement begun inside the measured interval belongs to it: keep collecting its failures until every
       // fetch, decode and crossfade it started has settled, on the restored clock.
-      while (r.fade || [...r.nodes.values()].some(n => n.busy)) {
+      while (selectionPending() || r.fade || [...r.nodes.values()].some(n => n.busy)) {
         if (performance.now() - began > limitMs) throw new Error('evolution replacement did not settle');
         await nextFrame();
       }
@@ -451,6 +455,7 @@ PAGE_SCRIPT = r'''
     }
     // The composition time evolved on the accelerated clock (the settling after it is not part of the interval).
     return {composition_seconds: evolved, changes, accelerated_ticks: accelerated, real_ticks: real,
+      replacement_ticks: replacementTicks,
       wall_ms: performance.now() - began, error: r.error ? String(r.error) : failures.length ? failures.slice(0, 3).join('; ') : null,
       failures: failures.length};
   };
@@ -689,7 +694,8 @@ def summarize(raw: Mapping[str, Any], calibration_ms: float) -> dict[str, Any]:
                    'clips_changed': raw['evolve']['changes'], 'wall_ms': round(raw['evolve']['wall_ms']),
                    'error': raw['evolve']['error'], 'failures': raw['evolve']['failures'],
                    'accelerated_ticks': raw['evolve']['accelerated_ticks'],
-                   'real_ticks': raw['evolve']['real_ticks']},
+                   'real_ticks': raw['evolve']['real_ticks'],
+                   'replacement_ticks': raw['evolve']['replacement_ticks']},
         'page_errors': raw['page_errors'],
     }
     if 'refused' in raw:

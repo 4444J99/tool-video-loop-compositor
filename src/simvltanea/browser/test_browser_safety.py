@@ -786,8 +786,8 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(result['reads'], 0, result)
         self.assertGreater(result['frameDraws'], 0, result)
         self.assertEqual(result['held'], 4, result)       # one frame held per video on show
-        # A frame is taken at most once per three quarters of the 30 ms interval, per video (2.5 s, 4 videos).
-        self.assertLessEqual(result['taken'], 4 * (2500 // 22.5 + 2), result)
+        # A frame is taken at most once a sample per video (4 videos), never on every presentation.
+        self.assertLessEqual(result['taken'], 4 * (state['samples'] + 1), result)
         # Every frame taken is closed once replaced or once the guard stops.
         self.assertEqual(result['closes'], result['taken'], result)
         self.assertEqual(result['left'], 0, result)
@@ -852,6 +852,29 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(state['clamps'], 0, result)
         self.assertEqual(result['filter'], '', result)
 
+    def test_presented_frame_forces_sample_before_interval_expires(self):
+        """A frame callback cannot be aliased away by a positive sampling interval."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div');
+          const guard = new SimvltaneaSafety.StageGuard(host, {intervalMs: 30});
+          const media = document.createElement('video');
+          let callback;
+          media.requestVideoFrameCallback = next => { callback = next; return 1; };
+          media.cancelVideoFrameCallback = () => {};
+          const record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false};
+          guard.frames.set(media, record); guard.running = true;
+          const samples = [];
+          guard.sample = (now, force) => samples.push({now, force});
+          guard.watch(media, record);
+          guard.tick(0);
+          callback(1);
+          guard.tick(1);
+          guard.stop();
+          return samples;
+        }""")
+        self.assertEqual(result, [{'now': 0, 'force': False}, {'now': 1, 'force': True}])
+
     def test_without_video_frames_each_sample_reads_each_video_at_most_once(self):
         result = self.flashing_videos({'videoFrames': False})
         state = result['state']
@@ -892,6 +915,62 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertLessEqual(result['mostReads'], 4, result)
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_a_browser_that_refuses_video_frames_later_falls_back_to_budgeted_reads(self):
+        """A refusal after frames were taken must not leave the guard measuring the last frame it held."""
+        page = self.open()
+        page.evaluate("""() => { const Native = VideoFrame; let made = 0;
+          window.VideoFrame = class extends Native {
+            constructor(source, ...rest) {
+              if (source instanceof HTMLVideoElement && ++made > 12) throw new DOMException('refused', 'NotSupportedError');
+              super(source, ...rest); } }; }""")
+        result = page.evaluate('async () => { const OPTIONS = {}; %s }' % self.FLASHING_VIDEOS)
+        state = result['state']
+        self.assertEqual(result['taken'], 12, result)
+        self.assertEqual(state['videoSource'], 'elements', result)
+        self.assertTrue(state['measurable'], result)
+        self.assertGreater(result['reads'], 0, result)
+        self.assertEqual(result['closes'], result['taken'], result)
+        self.assertGreaterEqual(state['clamps'], 1, result)
+        self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_each_sample_measures_the_frame_shown_then_not_one_phase_of_a_fast_video(self):
+        """A 50 fps video alternating every frame, sampled every 30 ms on a 100 Hz display: every sample
+        holds the frame the video shows at that moment, so both phases reach the meter."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const Native = window.VideoFrame, nativeWatch = HTMLVideoElement.prototype.requestVideoFrameCallback;
+          let shown = 0, pending = [], closes = 0;
+          window.VideoFrame = class { constructor(media) { this.phase = shown; } close() { closes++; } };
+          HTMLVideoElement.prototype.requestVideoFrameCallback = function (callback) { pending.push(callback); return pending.length; };
+          try {
+            const video = document.createElement('video');
+            const guard = new SimvltaneaSafety.StageGuard(document.createElement('div'));
+            guard.running = true;
+            const held = [], expected = [];
+            for (let now = 0; now <= 1200; now += 10) {          // 100 Hz display
+              if (now % 20 === 0) {                              // 50 fps: a new frame of the other phase
+                shown = (now / 20) % 2;
+                const due = pending; pending = []; for (const callback of due) callback(now);
+              }
+              if (now % 30 === 0) {                              // the guard's 30 ms sample
+                if (!guard.takeFrames([{media: video}], now)) return {refused: true};
+                held.push(guard.frames.get(video).frame.phase); expected.push(shown);
+              }
+            }
+            const usable = guard.videoFrames, taken = guard.framesTaken;
+            guard.running = false; guard.forget(video);
+            return {held, expected, usable, taken, closes};
+          } finally {
+            window.VideoFrame = Native; HTMLVideoElement.prototype.requestVideoFrameCallback = nativeWatch;
+          }
+        }""")
+        self.assertTrue(result['usable'], result)
+        self.assertNotIn('refused', result)
+        self.assertEqual(result['held'], result['expected'], result)
+        self.assertEqual(set(result['held']), {0, 1}, result)
+        self.assertLessEqual(result['taken'], len(result['held']), result)
+        self.assertEqual(result['closes'], result['taken'], result)
 
     def test_a_paused_video_is_taken_once_and_again_only_when_its_time_moves(self):
         page = self.open()

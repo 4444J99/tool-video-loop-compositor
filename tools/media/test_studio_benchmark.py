@@ -236,7 +236,9 @@ class EvolvePacingTests(unittest.TestCase):
     def test_ignoring_the_pending_selection_reproduces_issue_303(self):
         # The same script reading only node.busy and the fade, as before the fix: the clock runs through the whole
         # minute while the fetch waits for real frames, and no clip changes.
-        before = sb.PAGE_SCRIPT.replace('const replacing = selectionPending();', 'const replacing = false;')
+        before = (sb.PAGE_SCRIPT
+                  .replace('const replacing = selectionPending();', 'const replacing = false;')
+                  .replace('while (selectionPending() || ', 'while ('))
         self.assertNotEqual(before, sb.PAGE_SCRIPT)
         out = evolve_in_node(before, fetch_frames=300)
         self.assertEqual(out['result']['changes'], 0, out)
@@ -292,10 +294,12 @@ class EvolvePacingTests(unittest.TestCase):
         raw = {'clips': 10, 'panels': 1, 'first_frame_ms': 1, 'change_ms': [2], 'shuffle_ms': [3],
                'heap_start_mib': 4, 'heap_after_evolve_mib': 5, 'page_errors': [],
                'evolve': {'composition_seconds': 600.05, 'changes': 2, 'wall_ms': 6, 'error': None,
-                          'failures': 0, 'accelerated_ticks': 5900, 'real_ticks': 101}}
+                          'failures': 0, 'accelerated_ticks': 5900, 'real_ticks': 101,
+                          'replacement_ticks': 90}}
         evolved = sb.summarize(raw, 1)['evolve']
         self.assertEqual(evolved['accelerated_ticks'], 5900)
         self.assertEqual(evolved['real_ticks'], 101)
+        self.assertEqual(evolved['replacement_ticks'], 90)
 
 
 class BudgetArithmeticTests(unittest.TestCase):
@@ -465,7 +469,11 @@ FAKE_STUDIO = r'''
   };
   // Still until the benchmark evolves it, so its composition time starts at 0.
   window.fakeSnapshot = {selection: ['clip-1', 'clip-2'], panels: 2};
-  window.SimvltaneaStudio = {snapshot: () => window.fakeSnapshot};
+  window.fakeSelectionPending = false;
+  window.SimvltaneaStudio = {
+    snapshot: () => window.fakeSnapshot,
+    selectionPending: () => Boolean(window.fakeSelectionPending),
+  };
 })();
 '''
 
@@ -527,6 +535,42 @@ class PageScriptTests(unittest.TestCase):
         ticks = page.evaluate('compositionRuntime.clock.ticks')
         page.wait_for_function(f'compositionRuntime.clock.ticks > {ticks + 3}', timeout=5000)
 
+    def test_evolving_settles_a_fetching_replacement_and_counts_its_failure(self):
+        page = self.page()
+        # A replacement still fetching when the accelerated interval ends (selectionPending() holds while r.fade is
+        # null and no node is busy): the post-interval settle loop waits until the fetch settles and counts its failure.
+        result = page.evaluate("""async () => {
+          const r = compositionRuntime, clock = r.clock, baseTick = clock.boundTick;
+          let started = false, settled = false, sawClearFadeAndIdle = false;
+          clock.boundTick = () => {
+            baseTick();
+            if (!started && clock.simTime >= 1.5) {
+              started = true;
+              window.fakeSelectionPending = true;
+              // Clear and fail after real animation frames on the restored clock, before FAKE_STUDIO's first fade at 3 s.
+              let wait = 6;
+              (function step() {
+                if (--wait > 0) { requestAnimationFrame(step); return; }
+                sawClearFadeAndIdle = r.fade === null && ![...r.nodes.values()].some(n => n.busy);
+                window.fakeSelectionPending = false;
+                settled = true;
+                r.report(new Error('the replacement clip could not be fetched'), null);
+              })();
+            }
+          };
+          const result = await StudioBenchmark.evolve(2, 20000);
+          return {...result, settled, sawClearFadeAndIdle, pending: SimvltaneaStudio.selectionPending(),
+            reports: r.reports};
+        }""")
+        self.assertTrue(result['settled'])
+        self.assertTrue(result['sawClearFadeAndIdle'])
+        self.assertFalse(result['pending'])
+        self.assertGreaterEqual(result['composition_seconds'], 2)
+        self.assertLess(result['composition_seconds'], 2.2)
+        self.assertEqual(result['failures'], 1, result)
+        self.assertEqual(result['reports'], 1)
+        self.assertEqual(result['error'], 'the replacement clip could not be fetched')
+
 
 class StudioBudgetTests(unittest.TestCase):
     """The real Studio on 5,000 public clips and a 500-clip folder, held to the recorded budget."""
@@ -554,6 +598,11 @@ class StudioBudgetTests(unittest.TestCase):
             # Ten minutes of composition time is evolved without waiting ten minutes, and the field changes.
             self.assertLess(kind['evolve']['wall_ms'], params['evolve_seconds'] * 1000 / 4)
             self.assertGreater(kind['evolve']['clips_changed'], 0)
+            # This value comes from polling the real Studio during real replacements. Unlike a source-text
+            # assertion, it fails if the accessor is absent, disconnected from launch(), or never becomes true.
+            self.assertGreater(kind['evolve']['replacement_ticks'], 0)
+            self.assertLess(kind['evolve']['replacement_ticks'],
+                            kind['evolve']['accelerated_ticks'] + kind['evolve']['real_ticks'])
             self.assertTrue(all(kind['units'][key] > 0 for key in sb.REPORTED_TIMES))
 
     def test_the_fixture_is_deterministic(self):

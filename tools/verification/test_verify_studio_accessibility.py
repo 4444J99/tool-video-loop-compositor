@@ -309,6 +309,23 @@ class AuditFindsStudioFaultsTests(unittest.TestCase):
         violations = self.run_part("document.querySelector('#cycles').setAttribute('aria-live', 'polite');", 'cycles')
         self.assertFound(violations, 'cycle display 1280x720', '#cycles redraws many times a second inside a live region')
 
+    def test_a_cycle_display_that_is_an_implicit_live_region(self):
+        violations = self.run_part("document.querySelector('#cycles').setAttribute('role', 'status');", 'cycles')
+        self.assertFound(violations, 'cycle display 1280x720', '#cycles redraws many times a second inside a live region')
+
+    def test_a_cycle_display_inside_an_output_element(self):
+        violations = self.run_part("const c = document.querySelector('#cycles'), o = document.createElement('output'); "
+                                   "c.before(o); o.append(c);", 'cycles')
+        self.assertFound(violations, 'cycle display 390x844', '#cycles redraws many times a second inside a live region')
+
+    def test_a_trouble_panel_whose_shortcuts_still_open_a_dialog(self):
+        violations = self.run_part(
+            "document.addEventListener('keydown', event => { if (event.key === 'g' && "
+            "!document.querySelector('#trouble').hidden) document.querySelector('#clocking-settings').showModal(); }, true);",
+            'trouble')
+        self.assertFound(violations, 'trouble 1280x720',
+                         'shortcut keys behind the trouble panel opened #clocking-settings')
+
     def test_a_trouble_panel_that_leaves_the_controls_reachable(self):
         violations = self.run_part(
             "new MutationObserver(changes => changes.forEach(change => change.target.removeAttribute('inert')))"

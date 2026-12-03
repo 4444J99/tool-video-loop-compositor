@@ -568,6 +568,24 @@ class LocalLibraryBrowserTests(unittest.TestCase):
                          {'found': len(shown) - 1, 'missing': 1})
         self.assertEqual(self.playing(page, len(shown) - 1)['sha'], shown[1:])
 
+    def test_videos_dropped_after_a_folder_are_named_by_their_own_fingerprints(self):
+        """The dropped videos play instead of the folder, so the composition names them, not the folder's clips."""
+        page = self.open('?seconds=30&evolve=0')
+        self.choose_folder(page)
+        drops = [self.fixtures['loop-10.mp4'], self.fixtures['loop-11.mp4']]
+        page.set_input_files('#files', [str(path) for path in drops])
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'own' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=60000)
+        snap = self.settled(page)
+        self.assertIsNotNone(snap['local'])
+        self.compositions(page)
+        self.assertEqual(page.text_content('#cmp-status'), '')
+        self.assertEqual(page.eval_on_selector_all('#cmp-save, #cmp-copy, #cmp-download', 'items => items.map(i => i.disabled)'),
+                         [False, False, False])
+        digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in drops}
+        own = parse_qs(urlparse(page.input_value('#cmp-link')).query)['own'][0].split('.')
+        self.assertEqual(own, [digests[name] for name in snap['selection']])
+        self.assertEqual(page.errors, [])
     def test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself(self):
         picker = ('window.showDirectoryPicker = async () => (await navigator.storage.getDirectory())'
                   ".getDirectoryHandle('Clips');")

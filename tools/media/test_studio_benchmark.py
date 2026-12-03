@@ -164,7 +164,8 @@ const onFrame = () => {
 let stopped = false;
 const queued = [];
 const sandbox = {
-  console, performance, MessageChannel, localStorage: {setItem() {}}, addEventListener() {},
+  console, performance, MessageChannel, URLSearchParams, location: {search: ''}, localStorage: {setItem() {}},
+  addEventListener() {},
   // One frame runs every callback queued before it, as in a browser.
   requestAnimationFrame: fn => {
     if (!queued.length) setTimeout(() => {
@@ -467,7 +468,9 @@ FAKE_STUDIO = r'''
   };
   // Still until the benchmark evolves it, so its composition time starts at 0.
   window.fakeSnapshot = {selection: ['clip-1', 'clip-2'], panels: 2};
-  window.SimvltaneaStudio = {snapshot: () => window.fakeSnapshot};
+  // As in browser.studio.js, a replacement is pending from its selection until it has finished: here the
+  // selection and the crossfade start together, so it is pending while the crossfade runs.
+  window.SimvltaneaStudio = {snapshot: () => window.fakeSnapshot, selectionPending: () => r.fade !== null};
 })();
 '''
 

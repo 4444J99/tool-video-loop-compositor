@@ -1,16 +1,20 @@
 """Home-screen install and offline files: manifest validity, icons, and a worker bound to its build."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from simvltanea.browser.browser_offline import (
     APPLE_ICON, CACHE_PREFIX, CLIP_CACHE, CLIP_CACHE_MAX_BYTES, CLIP_CACHE_MAX_CLIPS, ICONS, MANIFEST_FILE,
-    OFFLINE_FILES, REGISTER_FILE, THEME_COLOR, WORKER_FILE, WORKER_SOURCE, cache_name, check_offline_site,
+    OFFLINE_FILES, REGISTER_FILE, THEME_COLOR, WORKER_FILE, WORKER_SOURCE, build_cache_name, cache_name, check_offline_site,
     check_web_manifest, icon_png, offline_files, png_size, precache_digests, read_worker_build,
 )
 from simvltanea.browser.browser_studio import STUDIO_FILES, STYLE, stage_studio, studio_files
@@ -95,7 +99,10 @@ class OfflineFilesTests(unittest.TestCase):
         build = read_worker_build(files[WORKER_FILE].decode())
         self.assertEqual(set(build['files']), set(STUDIO_FILES) - {WORKER_FILE})
         self.assertEqual(build['files'], precache_digests(files))
-        self.assertEqual(build['cache'], cache_name(build['files']))
+        # The name is the precached files' digests and the worker's own source (the worker is not precached).
+        self.assertEqual(build['cache'], build_cache_name(build['files']))
+        self.assertEqual(build['cache'], cache_name({**build['files'],
+                                                     '\0worker': hashlib.sha256(WORKER_SOURCE.read_bytes()).hexdigest()}))
         self.assertRegex(build['cache'], '^' + re.escape(CACHE_PREFIX) + '[0-9a-f]{16}$')
         self.assertEqual((build['clipCache'], build['maxClips'], build['maxBytes']),
                          (CLIP_CACHE, CLIP_CACHE_MAX_CLIPS, CLIP_CACHE_MAX_BYTES))
@@ -105,6 +112,20 @@ class OfflineFilesTests(unittest.TestCase):
         rebuilt = read_worker_build(offline_files(changed)[WORKER_FILE].decode())
         self.assertNotEqual(rebuilt['cache'], build['cache'])
         self.assertEqual(offline_files(base)[WORKER_FILE], files[WORKER_FILE])
+
+    def test_a_change_to_the_worker_alone_names_a_different_cache(self):
+        """A worker-only deploy must install into a cache of its own: a failed install then deletes only its
+        own cache, never the one the active worker serves (#272)."""
+        files = studio_files()
+        base = {name: body for name, body in files.items() if name not in OFFLINE_FILES}
+        before = read_worker_build(offline_files(base)[WORKER_FILE].decode())
+        edited = Path(self.temp.name) / 'browser.offline.js'
+        edited.write_bytes(WORKER_SOURCE.read_bytes() + b'\n// a worker-only change\n')
+        with mock.patch('simvltanea.browser.browser_offline.WORKER_SOURCE', edited):
+            after = read_worker_build(offline_files(base)[WORKER_FILE].decode())
+        self.assertEqual(after['files'], before['files'], 'no precached file changed')
+        self.assertNotEqual(after['cache'], before['cache'])
+        self.assertRegex(after['cache'], '^' + re.escape(CACHE_PREFIX) + '[0-9a-f]{16}$')
 
     def test_check_refuses_a_worker_whose_cache_name_or_digest_does_not_match(self):
         worker = self.site / WORKER_FILE
@@ -147,6 +168,62 @@ class OfflineFilesTests(unittest.TestCase):
         self.assertIn("'simvltanea:clip-played'", studio)
         self.assertNotIn('manifest.json\').then', source)
 
+
+    def test_worker_serves_a_redirected_page_offline_under_its_final_address(self):
+        """A host that redirects watch.html to /watch: the worker keeps both, so reloading /watch offline works."""
+        if shutil.which('node') is None:
+            self.skipTest('node is not installed')
+        script = r"""
+const fs = require('fs'), assert = require('assert'), crypto = require('crypto');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const BASE = 'https://studio.example/app/';
+const site = process.argv[2];
+const stores = new Map(), listeners = {};
+const key = request => (typeof request === 'string' ? request : request.url);
+const openCache = name => {
+  if (!stores.has(name)) stores.set(name, new Map());
+  const store = stores.get(name);
+  return {put: async (request, response) => { store.set(key(request), response); },
+    match: async request => store.get(key(request)), keys: async () => [...store.keys()].map(url => ({url})),
+    delete: async request => store.delete(key(request))};
+};
+const caches = {open: async name => openCache(name), keys: async () => [...stores.keys()],
+  delete: async name => stores.delete(name),
+  match: async (request, options) => (stores.get(options.cacheName) || new Map()).get(key(request))};
+let online = true;
+const fetch = async request => {
+  if (!online) throw new TypeError('offline');
+  const url = new URL(key(request));
+  const name = url.pathname.slice('/app/'.length) || 'index.html';
+  // This host serves watch.html from /watch.
+  const served = name === 'watch.html' ? 'watch' : name;
+  const bytes = fs.readFileSync(require('path').join(site, name === 'watch' ? 'watch.html' : name));
+  const response = new Response(bytes, {headers: {'content-type': 'text/html'}});
+  Object.defineProperty(response, 'url', {value: BASE + served});
+  return response;
+};
+const self = {location: {href: BASE + 'sw.js'}, skipWaiting: () => {},
+  addEventListener: (type, fn) => { listeners[type] = fn; }};
+Function('self', 'caches', 'fetch', 'crypto', source)(self, caches, fetch, crypto.webcrypto);
+(async () => {
+  let installed;
+  listeners.install({waitUntil: promise => { installed = promise; }});
+  await installed;
+  online = false;
+  for (const path of ['watch', 'watch.html']) {
+    let answer;
+    listeners.fetch({request: {method: 'GET', url: BASE + path, headers: new Map()}, respondWith: promise => { answer = promise; }});
+    assert.ok(answer, path + ' is answered by the worker');
+    const body = Buffer.from(await (await answer).arrayBuffer());
+    assert.ok(body.equals(fs.readFileSync(require('path').join(site, 'watch.html'))), path + ' is the cached page');
+  }
+  console.log('ok');
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+        completed = subprocess.run(['node', '-e', script, str(self.site / WORKER_FILE), str(self.site)],
+                                   capture_output=True, text=True, timeout=120)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip(), 'ok')
 
 def png_chunks_offset(data: bytes) -> int:
     """Byte offset of the first IDAT chunk's payload."""

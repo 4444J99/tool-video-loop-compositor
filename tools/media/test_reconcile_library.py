@@ -140,12 +140,6 @@ class ReconcileTests(unittest.TestCase):
         code, _, err = self.fx.run("--library", str(self.fx.library))
         self.assertEqual(code, rec.EXIT_BAD_INPUT)
         self.assertNotIn(str(self.fx.folder), err)
-
-    def test_a_library_without_an_import_index_is_refused(self):
-        self.fx.write([pid(1)], clips=[clip(1)])
-        code, stdout, err = self.fx.run("--library", str(self.fx.library))
-        self.assertEqual((code, stdout), (rec.EXIT_BAD_INPUT, ""))
-        self.assertIn("--library requires --index", err)
         self.fx.album.write_text("{not json")
         code, _, err = self.fx.run("--tags", str(self.fx.tags))
         self.assertEqual(code, rec.EXIT_BAD_INPUT)

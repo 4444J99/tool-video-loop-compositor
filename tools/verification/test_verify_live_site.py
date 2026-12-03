@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import shutil
 import struct
@@ -15,6 +16,13 @@ from pathlib import Path
 from simvltanea import subprocess_retry as retry
 from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS
 from tools.verification import verify_live_site as live
+
+try:
+    from simvltanea.browser import browser_executable
+    browser_executable()
+    HAS_BROWSER = True
+except (ImportError, RuntimeError):
+    HAS_BROWSER = False
 
 FFMPEG = unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg prerequisite')
 ROOT = 'https://loop-compositor-studio.pages.dev/'
@@ -271,6 +279,50 @@ class FetchTests(unittest.TestCase):
         (self.root / 'a.jpg').write_bytes(jpeg())
         shutil.rmtree(mirror)
         self.assertEqual(live.main(['--url', self.base, '--mirror', str(mirror), '--jobs', '1']), 0)
+
+
+class PagesTests(unittest.TestCase):
+    """Public navigation and replay failures are release-blocking."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='live-pages-'))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        (self.root / 'index.html').write_text(
+            '<!doctype html><title>Home</title><a href="iterations.html">Iterations</a>', encoding='utf-8')
+        (self.root / 'iterations.html').write_text(
+            '<!doctype html><title>Versions</title><a href="iterations/replay/">Replay</a>', encoding='utf-8')
+        replay = self.root / 'iterations' / 'replay'
+        replay.mkdir(parents=True)
+        (replay / 'index.html').write_text('<!doctype html><title>Replay</title>', encoding='utf-8')
+        self.server = ThreadingHTTPServer(
+            ('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=str(self.root)))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f'http://127.0.0.1:{self.server.server_address[1]}/'
+
+    def test_a_planted_broken_link_fails(self):
+        (self.root / 'index.html').write_text(
+            '<!doctype html><title>Home</title><a href="missing.html">broken</a>', encoding='utf-8')
+        result = live.verify_pages(self.base)
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('missing.html: HTTP 404' in problem for problem in result['problems']))
+
+    def test_a_planted_404_replay_fails(self):
+        shutil.rmtree(self.root / 'iterations' / 'replay')
+        result = live.verify_pages(self.base)
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('iterations/replay/: HTTP 404' in problem for problem in result['problems']))
+
+    @unittest.skipUnless(importlib.util.find_spec('playwright') and HAS_BROWSER, 'Playwright Chromium prerequisite')
+    def test_a_planted_third_party_replay_request_fails(self):
+        (self.root / 'iterations' / 'replay' / 'index.html').write_text(
+            "<!doctype html><title>Replay</title><script>fetch('https://example.com/tracker').catch(()=>{})</script>",
+            encoding='utf-8')
+        result = live.verify_pages(self.base)
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('third-party request: https://example.com/tracker' in problem
+                            for problem in result['problems']), result['problems'])
 
 
 if __name__ == '__main__':

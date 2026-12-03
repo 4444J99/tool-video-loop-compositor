@@ -12,6 +12,7 @@ are kept, so an interrupted run resumes.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
@@ -22,6 +23,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from html.parser import HTMLParser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urldefrag, urljoin, urlparse
@@ -57,6 +61,40 @@ def html_fallback(data: bytes) -> bool:
 
 class LiveSiteError(RuntimeError):
     """The live site could not be mirrored."""
+
+
+class PageDocument(HTMLParser):
+    """The navigation facts needed by the public-pages check."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[str] = []
+        self.fragments: set[str] = set()
+        self.title_parts: list[str] = []
+        self.in_title = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == 'a' and values.get('href'):
+            self.links.append(values['href'] or '')
+        if values.get('id'):
+            self.fragments.add(values['id'] or '')
+        if tag == 'a' and values.get('name'):
+            self.fragments.add(values['name'] or '')
+        if tag == 'title':
+            self.in_title = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == 'title':
+            self.in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self.in_title:
+            self.title_parts.append(data)
+
+    @property
+    def title(self) -> str:
+        return ''.join(self.title_parts).strip()
 
 
 def allowed_host(root: str) -> Callable[[str], bool]:
@@ -354,25 +392,177 @@ def verify_live_site(root: str, mirror: Path, *, jobs: int = 8, max_files: int =
             'library': library, 'pages': pages, 'problems': problems, 'clean': not problems}
 
 
+def _page_fetch(url: str) -> tuple[int, str, bytes]:
+    """Return status, declared media type, and bytes without accepting error pages."""
+    try:
+        with urlopen(Request(url, headers={'User-Agent': USER_AGENT}), timeout=120) as response:
+            data = response.read(MAX_DOWNLOAD_BYTES + 1)
+            if len(data) > MAX_DOWNLOAD_BYTES:
+                raise LiveSiteError(f'{url}: larger than the Pages 25 MiB file limit')
+            return response.status, response.headers.get_content_type(), data
+    except HTTPError as error:
+        return error.code, error.headers.get_content_type(), error.read(MAX_DOWNLOAD_BYTES + 1)
+    except (URLError, TimeoutError, ConnectionError, OSError) as error:
+        raise LiveSiteError(f'{url}: {error}') from error
+
+
+def _expected_content_type(url: str) -> str | None:
+    suffix = PurePosixPath(urlparse(url).path).suffix.lower()
+    return {'.html': 'text/html', '.htm': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
+            '.json': 'application/json', '.xml': 'application/xml', '.txt': 'text/plain',
+            '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
+            '.mp4': 'video/mp4', '.webm': 'video/webm'}.get(suffix)
+
+
+def _browser_replays(root: str, replay_urls: list[str]) -> list[str]:
+    """Load each replay in Chromium and return console and cross-origin diagnostics."""
+    if not replay_urls:
+        return []
+    try:
+        from playwright.sync_api import sync_playwright
+        from simvltanea.browser import browser_executable, silent_launch
+    except ImportError as error:
+        raise LiveSiteError(f'--pages requires Playwright: {error}') from error
+    origin = urlparse(root).netloc
+    problems: list[str] = []
+    with sync_playwright() as playwright:
+        executable = browser_executable()
+        kwargs = {'headless': True}
+        if executable:
+            kwargs['executable_path'] = executable
+        browser = silent_launch(playwright.chromium, **kwargs)
+        try:
+            for url in replay_urls:
+                context = browser.new_context()
+                page = context.new_page()
+                page.on('console', lambda message, u=url: message.type == 'error' and
+                        problems.append(f'{u}: console error: {message.text}'))
+                page.on('pageerror', lambda error, u=url: problems.append(f'{u}: page error: {error}'))
+                page.on('request', lambda request, u=url: urlparse(request.url).netloc not in ('', origin) and
+                        problems.append(f'{u}: third-party request: {request.url}'))
+                try:
+                    page.goto(url, wait_until='domcontentloaded', timeout=60000)
+                    page.wait_for_timeout(1000)
+                except Exception as error:
+                    problems.append(f'{url}: browser load failed: {error}')
+                finally:
+                    context.close()
+        finally:
+            browser.close()
+    return problems
+
+
+def verify_pages(root: str) -> dict[str, Any]:
+    """Follow all same-origin navigation and drive every Iterations replay."""
+    root = root if root.endswith('/') else root + '/'
+    origin = urlparse(root).netloc
+    queue: list[tuple[str, str | None]] = [(root, None)]
+    fetched: dict[str, tuple[int, str, bytes, PageDocument | None]] = {}
+    problems: list[str] = []
+    replay_urls: set[str] = set()
+    while queue:
+        raw_url, fragment = queue.pop(0)
+        url = urldefrag(raw_url)[0]
+        if url in fetched:
+            document = fetched[url][3]
+            if fragment and (document is None or fragment not in document.fragments):
+                problems.append(f'{raw_url}: unresolved fragment #{fragment}')
+            continue
+        status, content_type, data = _page_fetch(url)
+        document = None
+        if status != 200:
+            problems.append(f'{url}: HTTP {status}')
+        expected = _expected_content_type(url)
+        path = urlparse(url).path
+        is_html = content_type == 'text/html' or (not PurePosixPath(path).suffix and status == 200)
+        if expected and content_type != expected and not (expected == 'text/javascript' and
+                                                            content_type in ('application/javascript', 'text/javascript')):
+            problems.append(f'{url}: content type {content_type!r}, expected {expected!r}')
+        if is_html:
+            if content_type != 'text/html':
+                problems.append(f'{url}: content type {content_type!r}, expected \'text/html\'')
+            document = PageDocument()
+            try:
+                document.feed(data.decode('utf-8'))
+            except UnicodeDecodeError:
+                problems.append(f'{url}: HTML is not UTF-8')
+            if not document.title:
+                problems.append(f'{url}: missing <title>')
+            for reference in document.links:
+                if reference.startswith(('mailto:', 'javascript:', 'data:', 'blob:')):
+                    continue
+                target, target_fragment = urldefrag(urljoin(url, reference))
+                if urlparse(target).scheme not in ('http', 'https') or urlparse(target).netloc != origin:
+                    continue
+                queue.append((target, target_fragment or None))
+                target_path = urlparse(target).path
+                if target_path.startswith('/iterations/') and target_path.rstrip('/') != '/iterations':
+                    replay_urls.add(target)
+        fetched[url] = (status, content_type, data, document)
+        if fragment and (document is None or fragment not in document.fragments):
+            problems.append(f'{raw_url}: unresolved fragment #{fragment}')
+    runnable_replays = sorted(url for url in replay_urls if url in fetched and fetched[url][0] == 200)
+    problems.extend(_browser_replays(root, runnable_replays))
+    rows = [{'url': url, 'status': status, 'bytes': len(data)}
+            for url, (status, _content_type, data, _document) in sorted(fetched.items())]
+    return {'url': root, 'pages': rows, 'replays': sorted(replay_urls),
+            'problems': problems, 'clean': not problems}
+
+
+@contextlib.contextmanager
+def serve_site(site: Path):
+    """Serve a built tree for the offline form of ``--pages``."""
+    if not site.is_dir():
+        raise LiveSiteError(f'built site directory does not exist: {site}')
+    handler = lambda *args, **kwargs: SimpleHTTPRequestHandler(*args, directory=str(site), **kwargs)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f'http://127.0.0.1:{server.server_address[1]}/'
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--url', default=LIVE_URL, help=f'live site root (default {LIVE_URL})')
-    parser.add_argument('--mirror', type=Path, required=True, help='directory to download into (reused on rerun)')
+    parser.add_argument('--mirror', type=Path, help='directory to download into (required without --pages)')
     parser.add_argument('--receipt', type=Path, help='write the JSON result here')
     parser.add_argument('--jobs', type=int, default=8)
     parser.add_argument('--max-files', type=int, default=5000)
+    parser.add_argument('--pages', action='store_true', help='check every linked page and drive every replay')
+    parser.add_argument('--live', action='store_true', help=f'with --pages, check {LIVE_URL} instead of a built site')
+    parser.add_argument('--site-dir', type=Path, default=Path('site'), help='built site used by offline --pages')
     args = parser.parse_args(argv)
     try:
-        result = verify_live_site(args.url, args.mirror, jobs=args.jobs, max_files=args.max_files)
+        if args.pages:
+            if args.live:
+                result = verify_pages(LIVE_URL)
+            else:
+                with serve_site(args.site_dir) as root:
+                    result = verify_pages(root)
+            print(f"{'URL':<72} {'STATUS':>6} {'BYTES':>10}")
+            for row in result['pages']:
+                print(f"{row['url']:<72} {row['status']:>6} {row['bytes']:>10}")
+        else:
+            if args.live:
+                parser.error('--live requires --pages')
+            if args.mirror is None:
+                parser.error('--mirror is required without --pages')
+            result = verify_live_site(args.url, args.mirror, jobs=args.jobs, max_files=args.max_files)
     except LiveSiteError as error:
         print(f'refused: {error}', file=sys.stderr)
         return 2
     if args.receipt:
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
         args.receipt.write_text(json.dumps(result, indent=1, sort_keys=True) + '\n', encoding='utf-8')
-    library, pages = result['library'], result['pages']
-    print(f"library: {library.get('files', 0)} files, manifest {library.get('manifest_sha256', 'absent')}")
-    print(f"pages: {pages['fetched']} files on {len(pages['hosts'])} hosts, {pages['media']} media")
+    if not args.pages:
+        library, pages = result['library'], result['pages']
+        print(f"library: {library.get('files', 0)} files, manifest {library.get('manifest_sha256', 'absent')}")
+        print(f"pages: {pages['fetched']} files on {len(pages['hosts'])} hosts, {pages['media']} media")
     for problem in result['problems'][:50]:
         print(f'problem: {problem}', file=sys.stderr)
     if len(result['problems']) > 50:

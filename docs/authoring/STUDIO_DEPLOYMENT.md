@@ -37,6 +37,30 @@ must be absent or empty. To preserve a previous build, choose another directory:
 python3 -m tools.publishing.build_studio_site --output var/site/release-check
 ```
 
+After building, the read-only page check follows every internal link from the
+site root, including every entry in the Iterations/version catalog and the
+Process page. It requires a 200 response with the right content type, a title on
+each HTML page, and a real target for every fragment. Each historical replay is
+also loaded in silent headless Chromium; a console error or request to another
+host fails the check. The command prints the URL, status, and byte count for
+every response. It never deploys or uploads anything.
+
+For the gate and CI, build into `site/` and run the offline form, which starts a
+temporary loopback-only static server:
+
+```bash
+python3 -m tools.publishing.build_studio_site --output site
+python3 -m tools.verification.verify_live_site --pages
+```
+
+Immediately after a deploy, run the same checks against the production origin:
+
+```bash
+python3 -m tools.verification.verify_live_site --pages --live
+```
+
+Use `--site-dir PATH` when an offline build is somewhere other than `site/`.
+
 An intentional future library replacement requires a reviewed immutable source
 URL and its manifest digest. The `--library-url` and `--manifest-sha256` options
 allow checking that replacement before updating the pinned defaults.

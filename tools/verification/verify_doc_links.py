@@ -202,19 +202,33 @@ def rendered_targets(text: str) -> set[str]:
             prose.append(line)
     body = "\n".join(prose)
     targets: set[str] = set()
-    # An HTML anchor renders a hyperlink (an <img> does not link anything). Its attributes are raw
-    # HTML, not Markdown, so take the real hrefs and then blank every tag, keeping element text.
-    targets.update(match.group(1) for tag in RAW_HTML_TAG.finditer(body)
-                   for match in HTML_HREF.finditer(tag.group(0)))
-    body = RAW_HTML_TAG.sub(lambda match: " " * len(match.group(0)), body)
-    for match in INLINE_LINK.finditer(body):
-        if image_opener(body, match):
-            continue  # an image embeds its destination; it links nothing
-        target = match.group(1)
-        if target.startswith("<") and target.endswith(">"):
-            target = target[1:-1]
-        targets.add(target.replace("\\)", ")").replace("\\(", "("))
-    reference_body = INLINE_LINK.sub(lambda match: " " * len(match.group(0)), body)
+    # Read inline links and raw HTML tags left to right, as a CommonMark parser does: whichever starts first
+    # owns its span. So Markdown inside an attribute value is raw HTML, not a link, and an angle-bracket
+    # destination such as `[G](<a guide.md>)` belongs to its link, not to a tag. An HTML anchor renders a
+    # hyperlink (an <img> does not link anything). Both are blanked afterwards, keeping element text.
+    blanked = list(body)
+    position, link, tag = 0, None, None
+    while True:
+        # A match still ahead of the cursor stays valid, so each pattern is searched again only once passed.
+        if link is None or link.start() < position:
+            link = INLINE_LINK.search(body, position)
+        if tag is None or tag.start() < position:
+            tag = RAW_HTML_TAG.search(body, position)
+        if link is None and tag is None:
+            break
+        if tag is not None and (link is None or tag.start() < link.start()):
+            targets.update(match.group(1) for match in HTML_HREF.finditer(tag.group(0)))
+            span = tag
+        else:
+            span = link
+            if not image_opener(body, link):  # an image embeds its destination; it links nothing
+                target = link.group(1)
+                if target.startswith("<") and target.endswith(">"):
+                    target = target[1:-1]
+                targets.add(target.replace("\\)", ")").replace("\\(", "("))
+        blanked[span.start():span.end()] = " " * (span.end() - span.start())
+        position = max(span.end(), span.start() + 1)
+    reference_body = "".join(blanked)
     for match in REFERENCE_LINK.finditer(reference_body):
         if image_opener(reference_body, match):
             continue  # a reference image links nothing either

@@ -196,6 +196,17 @@ class DocLinkTests(unittest.TestCase):
         self.assertEqual(self.check(files), [])
         self.assertEqual(links.rendered_targets("Keep x < 3.\n\n- [Guide]\n\n> quoted\n\n[guide]: g.md"), {"g.md"})
 
+    def test_an_angle_bracket_destination_is_a_link_not_a_tag(self):
+        # Claude review of f4ac09d on #310: `<a b>` inside a link's parentheses is its destination, not an HTML tag.
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", "- [Guide](<authoring/GUIDE.md#first-steps>)")
+        self.assertEqual(self.check(files), [])
+        self.assertEqual(links.rendered_targets("[G](<authoring guide.md>)"), {"authoring guide.md"})
+        self.assertEqual(links.rendered_targets("[G](<guide>)"), {"guide"})
+        self.assertEqual(links.rendered_targets('[G](<a b>) <span title="[x](y.md)">[z](w.md)</span>'),
+                         {"a b", "w.md"})
+
     def test_an_image_inside_a_link_still_links_its_destination(self):
         files = dict(HEALTHY)
         files["docs/README.md"] = files["docs/README.md"].replace(

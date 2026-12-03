@@ -419,7 +419,10 @@ class BuildLibraryManifestTests(unittest.TestCase):
         studio, site = self.temp / 'studio', self.temp / 'site'
         stage_studio(studio)
         self.assertEqual(stage_library_site(studio, self.out, site), 2)
-        self.assertEqual(tree_bytes(site / 'library'), tree_bytes(self.out))
+        staged = tree_bytes(site / 'library')
+        # The flash-trace index is staged empty; build_studio_site fills it (tools.media.flash_traces).
+        self.assertEqual(json.loads(staged.pop('flash-traces.json'))['clips'], {})
+        self.assertEqual(staged, tree_bytes(self.out))
         extra = self.out / 'thumbs' / 'aaaaaaaaaaaa.jpg'
         extra.write_bytes(b'\xff\xd8\xff')
         with self.assertRaisesRegex(LibrarySiteError, 'thumbs/ holds 1 files'):

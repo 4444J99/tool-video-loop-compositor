@@ -279,6 +279,15 @@ class EvolvePacingTests(unittest.TestCase):
         out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)
         self.assertIn('selectionPending', out.get('rejected', ''), out)
 
+    def test_the_real_studio_exposes_a_live_selection_pending_accessor(self):
+        # The benchmark throws without this accessor (test above); this keeps the Studio publishing it on
+        # SimvltaneaStudio, reading the variable launch() sets before a library fetch, without starting a browser.
+        studio = (Path(sb.__file__).parents[2] / 'src/simvltanea/browser/browser.studio.js').read_text()
+        published = studio[studio.index('root.SimvltaneaStudio = Object.assign({}, api, {'):]
+        published = published[:published.index('snapshot: () => ({')]
+        self.assertIn('selectionPending: () => pendingSelection,', published)
+        self.assertIn('pendingSelection = true;', studio)
+
     def test_both_tick_kinds_are_reported(self):
         raw = {'clips': 10, 'panels': 1, 'first_frame_ms': 1, 'change_ms': [2], 'shuffle_ms': [3],
                'heap_start_mib': 4, 'heap_after_evolve_mib': 5, 'page_errors': [],

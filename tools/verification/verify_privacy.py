@@ -21,8 +21,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCANNED_ROOTS = ("archive/", "docs/", "editions/", "examples/")
-DENYLIST = "config/privacy-denylist.txt"
+SCANNED_ROLES = ("archive", "docs", "editions", "examples")
+DENYLIST_NAME = "privacy-denylist.txt"
+DENYLIST = f"config/{DENYLIST_NAME}"  # where the default layout keeps it; see ``denylist_path``
 
 # The look-behind starts a candidate only at the start of a run of local-part characters, so a long run
 # without an "@" is scanned in linear time.
@@ -57,8 +58,25 @@ def tracked_files(root: Path) -> list[str]:
     return sorted(path for path in output.split("\0") if path)
 
 
-def load_denylist(root: Path) -> list[str]:
-    path = root / DENYLIST
+def _layout(layout=None):
+    if layout is not None:
+        return layout
+    from tools.paths import LAYOUT
+    return LAYOUT
+
+
+def scanned_roots(layout=None) -> tuple[str, ...]:
+    """The scanned directories as the layout manifest places them (they may be relocated)."""
+    layout = _layout(layout)
+    return tuple(layout.relative(role).rstrip("/") + "/" for role in SCANNED_ROLES)
+
+
+def denylist_path(layout=None) -> str:
+    return f"{_layout(layout).relative('config').rstrip('/')}/{DENYLIST_NAME}"
+
+
+def load_denylist(root: Path, layout=None) -> list[str]:
+    path = root / denylist_path(layout)
     if not path.is_file():
         return []
     entries = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
@@ -100,10 +118,11 @@ def site_files(site: Path) -> list[Path]:
     return sorted(path for path in site.rglob("*") if path.is_file()) if site.is_dir() else []
 
 
-def check(root: Path, files: list[str], sites: list[Path] = ()) -> list[str]:
+def check(root: Path, files: list[str], sites: list[Path] = (), layout=None) -> list[str]:
     """Failures for the tracked ``files`` under the scanned roots and every file of the ``sites``."""
-    deny = load_denylist(root)
-    targets = [(name, root / name) for name in files if name.startswith(SCANNED_ROOTS)]
+    deny = load_denylist(root, layout)
+    roots = scanned_roots(layout)
+    targets = [(name, root / name) for name in files if name.startswith(roots)]
     for site in sites:
         targets.extend((str(path.relative_to(site.parent)), path) for path in site_files(site))
     failures = []

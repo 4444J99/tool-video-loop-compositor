@@ -62,6 +62,25 @@ class PrivacyGateTests(unittest.TestCase):
         self.assertEqual(privacy.scan_text("A" * 200000, []), [])
         self.assertLess(time.perf_counter() - started, 2.0)
 
+    def test_relocated_roots_and_deny_list_follow_the_layout(self):
+        class Moved:
+            places = {"archive": "keep", "docs": "words", "editions": "content/editions", "examples": "inputs/templates",
+                      "config": "settings"}
+
+            def relative(self, role):
+                return self.places[role]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, text in {"inputs/templates/a.json": PLANTED["email address"], "content/editions/b.md": "ok",
+                               "settings/privacy-denylist.txt": "hidden name", "words/c.md": "a Hidden Name"}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            files = ["inputs/templates/a.json", "content/editions/b.md", "words/c.md"]
+            self.assertEqual(privacy.check(root, files, layout=Moved()),
+                             ["inputs/templates/a.json:1: email address", "words/c.md:1: deny-list entry 1"])
+            self.assertEqual(privacy.check(root, files), [])  # the default layout would have missed all of it
+
     def test_oversize_text_is_still_scanned(self):
         text = "x" * (9 * 1024 * 1024) + "\n" + PLANTED["email address"] + "\n"
         self.assertEqual(run_check({"docs/big.md": text}), ["docs/big.md:2: email address"])

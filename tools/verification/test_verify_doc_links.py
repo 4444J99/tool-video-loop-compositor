@@ -94,6 +94,16 @@ class DocLinkTests(unittest.TestCase):
         files["README.md"] += "\n[notes](notes(v2).md)\n[missing](\n  DOES_NOT_EXIST.md\n)\n"
         self.assertEqual(self.check(files), ["README.md:6: DOES_NOT_EXIST.md (no such file)"])
 
+    def test_nested_balanced_parentheses_are_checked(self):
+        files = dict(HEALTHY)
+        files["README.md"] += "\n[missing](MISSING(v(2)).md)\n"
+        self.assertEqual(self.check(files), ["README.md:5: MISSING(v(2)).md (no such file)"])
+
+    def test_blank_lines_do_not_turn_prose_into_an_inline_link(self):
+        text = "[Guide](\n\nauthoring/GUIDE.md\n)"
+        self.assertIsNone(links.INLINE_LINK.search(text))
+        self.assertEqual(links.rendered_targets(text), set())
+
     def test_generated_heading_ids_are_reserved(self):
         files = dict(HEALTHY)
         files["docs/authoring/GUIDE.md"] += "\n## Intro-1\n"
@@ -148,6 +158,25 @@ class DocLinkTests(unittest.TestCase):
                 files["docs/README.md"] = files["docs/README.md"].replace(
                     "- [Guide](authoring/GUIDE.md#first-steps)", line)
                 self.assertEqual(self.check(files), unlinked)
+
+    def test_an_escaped_image_opener_leaves_a_hyperlink(self):
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", r"- \![Guide](authoring/GUIDE.md)")
+        self.assertEqual(self.check(files), [])
+        self.assertEqual(links.rendered_targets(r"\![Guide](authoring/GUIDE.md)"), {"authoring/GUIDE.md"})
+
+    def test_reference_labels_in_html_attributes_are_not_links(self):
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)",
+            '<img src="../README.md" alt="[guide]">') + "\n[guide]: authoring/GUIDE.md\n"
+        self.assertEqual(self.check(files),
+                         ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"])
+        self.assertEqual(links.rendered_targets('<span alt="[guide]">text</span>\n[guide]: target.md'), set())
+
+    def test_reference_link_in_html_element_text_still_counts(self):
+        self.assertEqual(links.rendered_targets("<span>[guide]</span>\n[guide]: target.md"), {"target.md"})
 
     def test_an_image_inside_a_link_still_links_its_destination(self):
         files = dict(HEALTHY)

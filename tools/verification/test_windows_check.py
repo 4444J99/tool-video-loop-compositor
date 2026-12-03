@@ -158,7 +158,7 @@ class PrerequisiteTests(VarScratch):
         # simvltanea.browser.test_browser_runtime.browser_executable (which knows the macOS applications);
         # the prerequisite and the version in the receipt must come from the same resolver.
         from playwright import sync_api
-        from simvltanea.browser import test_browser_runtime
+        import simvltanea.browser as browser_api
 
         launched = []
 
@@ -183,7 +183,7 @@ class PrerequisiteTests(VarScratch):
             launched.append(options["executable_path"])
             return Browser()
 
-        with mock.patch.object(test_browser_runtime, "browser_executable", lambda: "/Applications/Chrome"), \
+        with mock.patch.object(browser_api, "browser_executable", lambda: "/Applications/Chrome"), \
                 mock.patch.object(sync_api, "sync_playwright", Playwright), \
                 mock.patch("simvltanea.browser.silent_launch", launch):
             facts = wc.browser_version()

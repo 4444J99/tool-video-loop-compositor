@@ -197,8 +197,7 @@ def check_pytest() -> Prerequisite:
 def browser_version() -> dict[str, str]:
     """Launch the browser the checks will use, headless and muted, and read its version."""
     from playwright.sync_api import sync_playwright
-    from simvltanea.browser import silent_launch
-    from simvltanea.browser.test_browser_runtime import browser_executable
+    from simvltanea.browser import browser_executable, silent_launch
     executable = browser_executable()
     with sync_playwright() as playwright:
         browser = silent_launch(playwright.chromium, headless=True, executable_path=executable)

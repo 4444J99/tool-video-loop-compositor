@@ -26,7 +26,19 @@ SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 # an ATX heading or an underline of its own.
 PARAGRAPH_BREAKER = re.compile(r"^\s*$|^ {0,3}([-+*]|\d+[.)])(\s|$)|^ {0,3}[>|#]|^ {0,3}(=+|-+)[ \t]*$")
 INLINE_CODE = re.compile(r"(`+)(.+?)\1")
-INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|(?:\\.|[^()\s\\]|\([^()]*\))+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)", re.DOTALL)
+# CommonMark permits at most one line ending around an inline destination and up to 32
+# balanced pairs inside an unbracketed destination.
+LINK_SPACE = r"[ \t]*(?:\r?\n[ \t]*)?"
+LINK_SEPARATOR = r"(?:[ \t]+|[ \t]*\r?\n[ \t]*)"
+DESTINATION_ATOM = r"\\[^\r\n]|[^()\s\\]"
+BALANCED_DESTINATION = rf"\((?:{DESTINATION_ATOM})*\)"
+for _depth in range(31):
+    BALANCED_DESTINATION = rf"\((?:{DESTINATION_ATOM}|{BALANCED_DESTINATION})*\)"
+INLINE_LINK = re.compile(
+    rf"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\({LINK_SPACE}"
+    rf"(<(?:\\[^\r\n]|[^<>\r\n\\])*>|(?:{DESTINATION_ATOM}|{BALANCED_DESTINATION})+)"
+    rf"(?:{LINK_SEPARATOR}(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|\([^\r\n)]*\)))?{LINK_SPACE}\)"
+)
 REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 HTML_TARGET = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 HTML_ANCHOR = re.compile(r"<a\b[^>]*?\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
@@ -137,6 +149,18 @@ def label_key(label: str) -> str:
     return " ".join(label.split()).casefold()
 
 
+def image_opener(text: str, match: re.Match[str]) -> bool:
+    """Whether a Markdown match starts with an unescaped image opener."""
+    if not match.group(0).startswith("!"):
+        return False
+    backslashes = 0
+    position = match.start() - 1
+    while position >= 0 and text[position] == "\\":
+        backslashes += 1
+        position -= 1
+    return backslashes % 2 == 0
+
+
 def rendered_targets(text: str) -> set[str]:
     """Return the destination of every hyperlink the page renders: inline links, HTML anchors, and each reference
     definition that a full, collapsed or shortcut reference link actually uses. An unused definition
@@ -172,7 +196,7 @@ def rendered_targets(text: str) -> set[str]:
     body = "\n".join(prose)
     targets: set[str] = set()
     for match in INLINE_LINK.finditer(body):
-        if match.group(0).startswith("!"):
+        if image_opener(body, match):
             continue  # an image embeds its destination; it links nothing
         target = match.group(1)
         if target.startswith("<") and target.endswith(">"):
@@ -181,8 +205,10 @@ def rendered_targets(text: str) -> set[str]:
     body = INLINE_LINK.sub(lambda match: " " * len(match.group(0)), body)
     # An HTML anchor renders a hyperlink too (an <img> does not link anything).
     targets.update(match.group(1) for match in HTML_HREF.finditer(body))
-    for match in REFERENCE_LINK.finditer(body):
-        if match.group(0).startswith("!"):
+    # Attribute contents are raw HTML, not Markdown. Keep element text eligible.
+    reference_body = HTML_TAG.sub(lambda match: " " * len(match.group(0)), body)
+    for match in REFERENCE_LINK.finditer(reference_body):
+        if image_opener(reference_body, match):
             continue  # a reference image links nothing either
         label = match.group(2) if match.group(2) else match.group(1)
         if label_key(label) in definitions:

@@ -8,7 +8,9 @@ import io
 import json
 import re
 import shutil
+from subprocess import CompletedProcess
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from simvltanea import subprocess_retry as retry
@@ -293,7 +295,8 @@ class StagedPageTests(unittest.TestCase):
 class FrameShapeTests(unittest.TestCase):
     """The Studio's frame takes the page's orientation, so turning any phone turns the Studio's layout."""
 
-    def test_frame_follows_the_page_orientation_on_small_phones(self):
+    @staticmethod
+    def probe() -> list[list[int]]:
         program = r'''
 const {chromium} = require('playwright');
 (async () => {
@@ -310,12 +313,30 @@ const {chromium} = require('playwright');
         done = retry.run(['node', '-e', program, CHECK_HTML], capture_output=True, text=True, timeout=120,
                          cwd=REPO_ROOT)
         if done.returncode != 0:
-            self.skipTest(f'Playwright Chromium is not available: {done.stderr.strip()[-200:]}')
-        shapes = json.loads(done.stdout)
+            unavailable = ('Executable doesn\'t exist', 'browserType.launch: Executable',
+                           'Please run the following command to download new browsers')
+            if any(message in done.stderr for message in unavailable):
+                raise unittest.SkipTest(f'Playwright Chromium is not available: {done.stderr.strip()[-200:]}')
+            raise AssertionError(f'Chromium frame probe failed: {done.stderr.strip()[-500:]}')
+        return json.loads(done.stdout)
+
+    def test_frame_follows_the_page_orientation_on_small_phones(self):
+        shapes = self.probe()
         portrait = [shapes[0], shapes[2], shapes[4]]
         landscape = [shapes[1], shapes[3], shapes[5], shapes[6]]
         self.assertTrue(all(height > width for width, height in portrait), shapes)
         self.assertTrue(all(width > height for width, height in landscape), shapes)
+
+    def test_a_page_measurement_failure_is_not_skipped(self):
+        result = CompletedProcess([], 1, stdout='', stderr='Error: failed to find element matching selector "#check-frame"')
+        with mock.patch.object(retry, 'run', return_value=result), self.assertRaisesRegex(
+                AssertionError, 'frame probe failed'):
+            self.probe()
+
+    def test_a_confirmed_missing_chromium_installation_is_skipped(self):
+        result = CompletedProcess([], 1, stdout='', stderr="browserType.launch: Executable doesn't exist")
+        with mock.patch.object(retry, 'run', return_value=result), self.assertRaises(unittest.SkipTest):
+            self.probe()
 
 
 @needs_ffmpeg

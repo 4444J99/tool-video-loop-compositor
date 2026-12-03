@@ -428,6 +428,17 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(page.text_content('#cmp-status'),
                          'This composition cannot be opened: it was made by a newer Studio (simvltanea.composition/6).')
         self.assertEqual(self.field(page), before)
+        # The twelve built-in loops are indices 0..11: a built-in file naming loop 12 is refused here,
+        # before navigating, rather than reopening as the seed's unrelated roll.
+        beyond = harness.ROOT / 'builtin-beyond.simvltanea.json'
+        beyond.write_text(json.dumps({'format': 'simvltanea.composition/1', 'seed': 1, 'builtin': True,
+                                      'mix': 's3.0.1.12'}), encoding='utf-8')
+        address = page.url
+        page.evaluate("() => { document.querySelector('#cmp-status').textContent = ''; }")
+        page.set_input_files('#cmp-file', str(beyond))
+        page.wait_for_function("() => document.querySelector('#cmp-status').textContent !== ''")
+        self.assertEqual(page.text_content('#cmp-status'), 'The composition names a loop that is not in this library.')
+        self.assertEqual((page.url, self.field(page)), (address, before))
         page.click('#cmp-save')
         self.assertEqual(page.text_content('#cmp-status'), 'Give the composition a name first.')
         page.keyboard.press('Escape')

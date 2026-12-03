@@ -1707,7 +1707,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * Studio always has. With a clocking, each panel plays at its rate, and its clock starts `offset` seconds
    * in when the clocks are set (the first frame every panel shows, and every change of the clocking). A clip
    * that comes into a panel later joins that panel's clock where it stands. The link carries it. */
-  let clocking = clockingApi().clockingFromSearch(search);
+  // Read against the link's own panel count, as the composition reader does: a list entry past the last panel
+  // is not refused here when the file reader accepts it.
+  let clocking = linkedComposition.clocking;
   let clockEpoch = null, clockToken = 0, cyclesShown = false, cyclesDrawnAt = -1;
   // The seed the running clock was drawn from: seeded clocking starts a new clock when the seed changes (#287).
   let clockSeed = null;
@@ -2183,9 +2185,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (old) { old.input.disconnect(); liveVoices.delete(deck); }
     if (builtins.includes(item)) {
       const input = context.createGain(); input.connect(deck.binding.filter || deck.binding.pan);
-      liveVoices.set(deck, {item, binding: deck.binding, period: item.quantized.seconds,
+      // A voice made after the panel joined its clock (sound unlocked later) starts on that clock: its
+      // period shrinks with the picture's rate, as tickClocks sets it for a voice that already existed.
+      const rate = deck.media.playbackRate > 0 ? deck.media.playbackRate : 1;
+      liveVoices.set(deck, {item, binding: deck.binding, period: item.quantized.seconds / rate,
         events: VOICES[item.name], input, until: context.currentTime - 0.15,
-        offset: live.clock.simTime - deck.media.currentTime});
+        offset: live.clock.simTime - deck.media.currentTime / rate});
     }
     refreshVoiceClock();
   }
@@ -2458,9 +2463,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         if (ok === EARLY) {
           if (token !== launches) return false;
           if (pool() !== sourcePool) { finish(); return false; }
-          const early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
-          if (!early) ok = await pending;
-          else return startEarly(requested, early, pending, sourcePool);
+          let early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
+          // The deadline is a start checking point, not a second all-or-nothing gate. Keep admitting
+          // each completed download while a slow sibling remains outstanding.
+          // When the whole batch settles first, its own result decides: a failed batch goes to repairSelection.
+          while (!early) {
+            const settled = await Promise.race([pending.then(result => ({result})), new Promise(resolve => setTimeout(resolve, 100, null))]);
+            if (settled) { ok = settled.result; break; }
+            if (token !== launches || pool() !== sourcePool) { finish(); return false; }
+            early = earlySelection(requested, requested.loops.filter(index => sourcePool[index]?.sha256), familyCounts());
+          }
+          if (early) return startEarly(requested, early, pending, sourcePool);
         }
         if (token !== launches) return false;
         // A local import can change pools while this library fetch is pending.
@@ -2773,6 +2786,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     let count = selection.loops.length;
     while (count !== target) { count += step; if (offered.includes(count)) break; }
     if (count === selection.loops.length) return;
+    // A clocking whose list goes on past today's panels was checked for these panels only: a panel more
+    // must still play at a rate the browser can play, or the edit is refused with the reason.
+    if (clocking && count > selection.loops.length) {
+      try { clockingApi().resolveClocks(clocking, count, selection.seed); }
+      catch (error) { toast(`Not ${plural(count, 'panel')}: ${String(error && error.message || error)}.`); return; }
+    }
     selection = {...selection, loops: count > selection.loops.length ?
       selection.loops.concat(moreLoops(selection.loops, count - selection.loops.length, selection.family)) :
       selection.loops.slice(0, count), retained: new Map([...(selection.retained || [])].filter(([slot]) => slot < count))};
@@ -3346,6 +3365,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   function loadClip(item, priority = 'panel') {
     if (item.sha256) { remember(item); return Promise.resolve(true); }
+    // A clip that already failed is not fetched again: repairSelection leaves it out instead.
+    if (library.broken.has(item.index)) return Promise.resolve(false);
     const running = library.inflight.get(item.name);
     if (running) {
       // A panel now needs a clip queued as a spare: it moves ahead of the other spares.
@@ -4140,15 +4161,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // ---- Finite lives and ecological competition ------------------------------------
 
-  function sourceEnergy(node) {
-    const asset = node.item.asset;
+  function deckEnergy(node, deck) {
+    const asset = deck.item.asset;
     if (asset && Array.isArray(asset.rms_envelope) && asset.rms_envelope.length) {
       if (node.energyAsset !== asset) {
         node.energyAsset = asset;
         node.energyMaximum = Math.max(0.00001, ...asset.rms_envelope);
       }
       const index = Math.min(asset.rms_envelope.length - 1,
-        Math.floor(node.media.currentTime * asset.envelope_hz));
+        Math.floor(deck.media.currentTime * asset.envelope_hz));
       return asset.rms_envelope[Math.max(0, index)] / node.energyMaximum;
     }
     const audio = node.audio;
@@ -4161,6 +4182,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return rms / node.energyMaximum;
     }
     return .4;
+  }
+  function sourceEnergy(node) {
+    const audible = node.decks.filter(deck => deck.item && deck.media && deck.weight > 0);
+    return audible.length ? Math.max(...audible.map(deck => deckEnergy(node, deck) * deck.weight)) : .4;
   }
 
   function ecologyTick(time, dt) {
@@ -4208,8 +4233,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // Each panel's loudness now, from its clip's envelope; a muted or resting panel takes no part.
     const Mix = mixApi(), levels = residents.map(model => {
       const node = live.nodes.get(model.id);
-      return model.resting || mutedPanels.has(model.index) || !node?.media ? null :
-        Mix.levelDb(node.item.asset, node.media.currentTime);
+      if (model.resting || mutedPanels.has(model.index) || !node?.media) return null;
+      // Through a clip change the incoming deck sounds too: the panel's level is its loudest deck at its weight.
+      return Mix.panelLevelDb(node.decks.filter(deck => deck.item && deck.media)
+        .map(deck => ({asset: deck.item.asset, seconds: deck.media.currentTime, weight: deck.weight})));
     });
     const ducking = ducker.step(residents.map(model => model.index), levels, interaction, dt);
     lastDucking = new Array(residents.length).fill(1);
@@ -4342,7 +4369,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // The clocks of the panels now on screen, in panel order, or null when clocking is off.
   function currentClocks() {
     // Seeded phases and drift are drawn from the composition's seed: the roll's seed, which the address carries.
-    return clocking && selection ? clockingApi().resolveClocks(clocking, selection.loops.length, selection.seed) : null;
+    if (!clocking || !selection) return null;
+    // Any other change of population (a new roll, a family) that the clocking cannot play turns the clocking
+    // off, says why, and takes it out of the address, so every panel is back at rate 1, the ticks that call
+    // this keep running, and a shared link still reproduces what is on screen.
+    try { return clockingApi().resolveClocks(clocking, selection.loops.length, selection.seed); }
+    catch (error) { clockingUnplayable(error); return null; }
+  }
+  function clockingUnplayable(error) {
+    const reason = String(error && error.message || error);
+    clocking = null; clockEpoch = null; clockToken++;
+    writeClockingUrl(); renderClockingSettings();
+    toast(`Clocking off for ${plural(selection.loops.length, 'panel')}: ${reason}.`);
   }
   const rationalNumber = value => { const [num, den = '1'] = String(value).split('/'); return Number(num) / Number(den); };
   const clockSeconds = () => (clockEpoch === null ? 0 : Math.max(0, live.clock.simTime - clockEpoch));
@@ -4352,9 +4390,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function tickClocks(time) {
     const clocks = currentClocks();
     if (!clocks) {
-      if (clockEpoch !== null) {
-        clockEpoch = null; clockToken++;
-        for (const node of live.nodes.values()) for (const deck of node.decks) {
+      if (clockEpoch !== null) { clockEpoch = null; clockToken++; }
+      for (const node of live.nodes.values()) for (const deck of node.decks) {
+        if (deck.media.playbackRate !== 1 || deck.media.defaultPlaybackRate !== 1) {
           deck.media.defaultPlaybackRate = 1; deck.media.playbackRate = 1;
           const voice = liveVoices.get(deck);
           if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds,
@@ -4379,27 +4417,34 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     const elapsed = clockSeconds();
     for (const node of live.nodes.values()) {
-      const index = Number(String(node.id).replace('loop-', '')) - 1, clock = clocks[index], deck = node.active;
-      if (!clock || !deck || !deck.media || !deck.url) continue;
+      const index = Number(String(node.id).replace('loop-', '')) - 1, clock = clocks[index];
+      for (const deck of node.decks) {
+      if (!clock || !deck || !deck.media || !deck.url || deck.enteredAt === null) continue;
       const mark = clockAligned.get(deck);
-      if (mark && mark.token === clockToken && mark.url === deck.url) continue;
+      if (mark && mark.token === clockToken && mark.url === deck.url && mark.offset === clock.offset) continue;
       const media = deck.media, duration = media.duration;
       if (media.readyState < 1 || !Number.isFinite(duration) || duration <= 0) continue;
       const rate = rationalNumber(clock.rate), local = rationalNumber(clock.offset) + elapsed * rate;
       media.defaultPlaybackRate = rate; media.playbackRate = rate;
       media.currentTime = ((local % duration) + duration) % duration;
-      clockAligned.set(deck, {token: clockToken, url: deck.url});
+      clockAligned.set(deck, {token: clockToken, url: deck.url, offset: clock.offset});
       // A built-in loop's voice follows its picture: its period shrinks with the rate.
       const voice = liveVoices.get(deck);
       if (voice && voice.item) Object.assign(voice, {period: voice.item.quantized.seconds / rate,
         offset: live.clock.simTime - media.currentTime / rate});
+      }
     }
     renderCycles(time);
   }
   function clockingSnapshot() {
     const clocks = currentClocks();
     return {record: clocking, shown: cyclesShown, epoch: clockEpoch, seconds: clocks ? clockSeconds() : null,
-      clocks, rates: [...live.nodes.values()].map(node => (node.active ? node.active.media.playbackRate : null))};
+      clocks, rates: [...live.nodes.values()].map(node => (node.active ? node.active.media.playbackRate : null)),
+      // A built-in loop's generated voice: its period and its loop's length at rate 1 (null without one).
+      voices: [...live.nodes.values()].map(node => {
+        const voice = node.active ? liveVoices.get(node.active) : null;
+        return voice && voice.item ? {period: voice.period, seconds: voice.item.quantized.seconds} : null;
+      })};
   }
   // The address follows the clocking, so a link always reproduces it.
   function writeClockingUrl() {
@@ -4414,7 +4459,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function installClocking(record) {
     clocking = record;
     // A new clocking starts a new clock for every panel; off returns every deck to rate 1 at once.
-    if (clocking) { clockEpoch = null; clockToken++; } else tickClocks(live.clock.simTime);
+    if (clocking) { clockEpoch = null; clockToken++; } else { clockEpoch = null; clockToken++; tickClocks(live.clock.simTime); }
     writeClockingUrl(); renderClockingSettings();
   }
   function setClocking(record) {
@@ -4675,8 +4720,26 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       !(event.target.closest && event.target.closest(INTERACTIVE))) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
   let consumeClick = false, touchTapTaken = false;
+  /* The first touch only turns the sound on: the press that began while sound was locked (the first finger
+   * down; the gesture tracker follows only that one) makes no gesture either, a swipe or a hold included.
+   * Only that finger's own lift or cancel ends it: lifting a second finger leaves it pending. */
+  let lockedPress = null;
+  const touchesDown = new Set();
   window.addEventListener('pointerdown', firstGesture, true);
+  window.addEventListener('pointerdown', event => {
+    if (!event.pointerType || event.pointerType === 'mouse') return;
+    if (!touchesDown.size) lockedPress = sound.unlocked ? null : event.pointerId;
+    touchesDown.add(event.pointerId);
+  }, true);
   window.addEventListener('pointerup', firstGesture, true);
+  const touchLifted = event => {
+    if (!event.pointerType || event.pointerType === 'mouse') return;
+    touchesDown.delete(event.pointerId);
+    // Cleared after this lift's own handlers, so the gesture its lift completes is still consumed.
+    if (event.pointerId === lockedPress) setTimeout(() => { if (lockedPress === event.pointerId) lockedPress = null; }, 0);
+  };
+  window.addEventListener('pointerup', touchLifted, true);
+  window.addEventListener('pointercancel', touchLifted, true);
   window.addEventListener('keydown', firstGesture, true);
 
   // A tap on a panel rerolls that panel; the runtime's own stage click (play/pause) never fires.
@@ -5087,6 +5150,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function onGesture(gesture) {
     const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);
     lastGesture = action;
+    if (lockedPress !== null) { touchTapTaken = true; return; }
     if (action === 'reroll') { if (idleAtTouch) touchTapTaken = true; return; }
     touchTapTaken = true;
     if (!selection || action === null) return;
@@ -5118,7 +5182,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.frame.addEventListener('pointerup', event => {
       if (fingered(event)) gestureTracker.up(event.pointerId, event.clientX, event.clientY, event.timeStamp);
     });
-    ui.frame.addEventListener('pointercancel', () => gestureTracker.cancel());
+    ui.frame.addEventListener('pointercancel', event => { if (fingered(event)) gestureTracker.cancel(event.pointerId); });
   }
   // A long press would otherwise open the browser's menu for the video under the finger.
   ui.frame.addEventListener('contextmenu', event => { if (touchPointer) event.preventDefault(); });
@@ -5548,10 +5612,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   renderFirstScreen();
   // Like the welcome card, a press anywhere else puts the notice away so it never covers a panel; only OK
   // remembers that, so it shows again on the next visit until the visitor has acknowledged it.
+  // It goes once the press is over, not as it begins: hiding it changes the first-screen layout (a short
+  // screen shows the welcome card's key list again), and a button pressed on that card must still be under
+  // the finger when it is released, or its click never comes.
   window.addEventListener('pointerdown', event => {
     if (!ui.safety || ui.safety.hidden || ui.safety.contains(event.target)) return;
-    ui.safety.hidden = true;
-    renderFirstScreen();
+    const away = () => {
+      root.removeEventListener('pointerup', away, true); root.removeEventListener('pointercancel', away, true);
+      setTimeout(() => { if (!ui.safety.hidden) { ui.safety.hidden = true; renderFirstScreen(); } }, 0);
+    };
+    root.addEventListener('pointerup', away, true); root.addEventListener('pointercancel', away, true);
   }, true);
   // With no choice made here, calm mode follows the system setting as it changes.
   reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });

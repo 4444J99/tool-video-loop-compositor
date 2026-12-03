@@ -581,6 +581,25 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertFalse(page.is_visible('#safety'))
         self.assertFalse(self.snapshot(page)['safetyNotice'])
 
+    def test_welcome_buttons_stay_under_the_press_that_puts_the_warning_away(self):
+        # Codex review of #217: on a short phone screen, putting the warning away shows the welcome card's key
+        # list again. That must wait for the release, or the button moves out from under the finger.
+        for button in ('#welcome-own', '#welcome-play'):
+            with self.subTest(button=button):
+                page = self.open(width=360, height=740)
+                self.assertTrue(page.is_visible('#safety') and page.is_visible(button))
+                before = page.locator(button).bounding_box()
+                x, y = before['x'] + before['width'] / 2, before['y'] + before['height'] / 2
+                page.evaluate("""b => { window.pressed = 0;
+                  document.querySelector(b).addEventListener('click', () => { window.pressed++; }); }""", button)
+                page.mouse.move(x, y)
+                page.mouse.down()
+                self.assertEqual(page.locator(button).bounding_box(), before)
+                page.mouse.up()
+                # The button's own click came, and with it the welcome card went.
+                page.wait_for_function('() => window.pressed === 1 && !SimvltaneaStudio.snapshot().welcome')
+                page.wait_for_function("() => document.querySelector('#safety').hidden")
+
     def test_a_press_elsewhere_puts_the_warning_away_for_this_visit_only(self):
         page = self.open()
         self.assertTrue(page.is_visible('#safety'))
@@ -851,6 +870,41 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(state['peakTransitions'], 0, result)
         self.assertEqual(state['clamps'], 0, result)
         self.assertEqual(result['filter'], '', result)
+
+    def test_overlapping_decks_are_composed_in_their_css_paint_order(self):
+        """A crossfade whose incoming deck comes first in the DOM but sits above by z-index is measured as shown."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div'), layer = document.createElement('div');
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          // As replacePrepared() leaves a reused first deck: incoming 80% white above, outgoing opaque black below.
+          const deck = (fill, opacity, zIndex) => {
+            const box = document.createElement('div'), canvas = document.createElement('canvas');
+            box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0', opacity, zIndex});
+            canvas.width = 64; canvas.height = 48;
+            const paint = canvas.getContext('2d'); paint.fillStyle = fill; paint.fillRect(0, 0, 64, 48);
+            Object.assign(canvas.style, {width: '100%', height: '100%'});
+            box.append(canvas); layer.append(box);
+          };
+          deck('#fff', '.8', '2');
+          deck('#000', '1', '1');
+          host.append(layer); document.body.append(host);
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          const measure = () => {
+            guard.draw(0);
+            const {data} = guard.context.getImageData(0, 0, guard.canvas.width, guard.canvas.height);
+            let sum = 0; for (let at = 0; at < data.length; at += 4) sum += data[at];
+            return sum / (data.length / 4);
+          };
+          const above = measure();
+          // Lowering the incoming deck under the opaque black one makes the picture black.
+          layer.children[0].style.zIndex = '0';
+          const below = measure();
+          host.remove();
+          return {above, below};
+        }""")
+        self.assertAlmostEqual(result['above'], 204, delta=2, msg=result)
+        self.assertAlmostEqual(result['below'], 0, delta=2, msg=result)
 
     def test_presented_frame_forces_sample_before_interval_expires(self):
         """A frame callback cannot be aliased away by a positive sampling interval."""

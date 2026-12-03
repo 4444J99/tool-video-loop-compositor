@@ -69,6 +69,9 @@ python3 -m tools.media.reconcile_library --album /path/to/live-photos/album-ids.
 | Proxy library | `--library` | Directory with `manifest.json` (`simvltanea.public-demo/1`) |
 | Tag records | `--tags` | `analysis/tags/<uuid>.json` from `tag_clips` |
 
+`--library` is always paired with `--index`: the manifest alone cannot prove
+which Photos assets were refused during import.
+
 `--album` is required, together with at least one of the others. The report
 names each kind of mismatch:
 

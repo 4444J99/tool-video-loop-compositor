@@ -81,6 +81,10 @@ class ParserTests(unittest.TestCase):
         self.assertTrue(live.text_problems('see /Users/someone/Pictures'))
         self.assertTrue(live.text_problems('{"source_uuid": "x"}'))
 
+    def test_extensionless_deployment_urls_are_references(self):
+        text = '{"url":"https://3d678bfa.loop-compositor-studio.pages.dev"}'
+        self.assertIn(OLD_DEPLOYMENT, live.references(text, ROOT))
+
 
 class FakeSite:
     def __init__(self):
@@ -187,11 +191,36 @@ class LiveSiteTests(unittest.TestCase):
         self.assertFalse(result['clean'])
         self.assertTrue(any('left unchecked past --max-files 1' in problem for problem in result['problems']))
 
-    def test_a_rerun_reuses_the_mirror(self):
+    def test_a_rerun_revalidates_the_live_pages(self):
         self.verify()
         self.site.requests.clear()
         self.assertTrue(self.verify()['clean'])
-        self.assertEqual(self.site.requests, [ROOT + 'library/manifest.json'])
+        self.assertIn(ROOT, self.site.requests)
+        self.site.files[ROOT] += b'<img src="new.jpg">'
+        self.site.files[ROOT + 'new.jpg'] = jpeg((b'\xe1', exif(gps=True)))
+        self.assertFalse(self.verify()['clean'])
+
+    def test_private_text_in_the_manifest_is_refused(self):
+        document = json.loads(self.site.files[ROOT + 'library/manifest.json'])
+        document['clips'][0]['tags']['source_uuid'] = 'private'
+        self.site.files[ROOT + 'library/manifest.json'] = json.dumps(document).encode()
+        self.assertTrue(any("source_uuid" in p for p in self.verify()['problems']))
+
+    def test_private_text_hidden_behind_json_escapes_is_refused(self):
+        document = json.loads(self.site.files[ROOT + 'library/manifest.json'])
+        document['clips'][0]['tags']['source_uuid'] = 'private'
+        text = json.dumps(document).replace('source_uuid', 'source_\\u0075uid')
+        self.assertNotIn('source_uuid', text)
+        self.site.files[ROOT + 'library/manifest.json'] = text.encode()
+        result = self.verify()
+        self.assertFalse(result['clean'])
+        self.assertTrue(any("source_uuid" in p for p in result['problems']), result['problems'])
+
+    def test_an_unavailable_root_is_not_a_clean_verification(self):
+        del self.site.files[ROOT]
+        result = self.verify()
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('root page was not served' in p for p in result['problems']))
 
 
 class FetchTests(unittest.TestCase):

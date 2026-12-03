@@ -329,11 +329,39 @@ class StudioFailureBrowserTests(unittest.TestCase):
                                                            'nothing can play. Check the connection and try again.')
         self.assertTrue(page.locator('#trouble-retry').is_visible())
         self.assertEqual(page.locator('#trouble').get_attribute('aria-live'), 'polite')
+        # The controls behind the panel are set aside, so their keys do nothing: no dialog opens over it.
+        page.wait_for_function('() => document.activeElement === document.querySelector("#trouble-retry")')
+        for key in ('g', 'G', 's', 'o', 't', 'v', '?', 'd', 'r', 'l', 'ArrowUp'):
+            page.keyboard.press(key)
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate('() => [...document.querySelectorAll("dialog")].filter(d => d.open)'
+                                       '.map(d => d.id)'), [])
+        self.assertTrue(page.locator('#about').is_hidden())
+        self.assertEqual(page.evaluate('() => document.activeElement.id'), 'trouble-retry')
         page.unroute('**/layouts.json')
         page.click('#trouble-retry')
         page.wait_for_function('() => window.SimvltaneaStudio?.snapshot && SimvltaneaStudio.snapshot().seed !== null')
         self.assertTrue(page.locator('#trouble').is_hidden())
         self.playing(page, self.snapshot(page)['panels'])
+
+    def test_an_explanation_that_arrives_while_about_is_open_is_not_hidden_behind_it(self):
+        held = []
+        page = self.page('', wait=False, route=lambda page: page.route('**/layouts.json', lambda route: held.append(route)))
+        page.wait_for_function('() => !document.querySelector("#help").hidden && document.readyState === "complete"')
+        page.wait_for_function('() => (document.querySelector("#help").click(), '
+                               '!document.querySelector("#about").hidden)')
+        while not held:
+            page.wait_for_timeout(50)
+        held[0].fulfill(status=404)
+        page.wait_for_function('() => !document.querySelector("#trouble").hidden', timeout=30000)
+        self.assertTrue(page.locator('#about').is_hidden())
+        box = page.locator('#trouble-retry').bounding_box()
+        top = page.evaluate('([x, y]) => document.elementFromPoint(x, y).id', [box['x'] + box['width'] / 2,
+                                                                             box['y'] + box['height'] / 2])
+        self.assertEqual(top, 'trouble-retry')
+        z = page.evaluate('[getComputedStyle(document.querySelector("#trouble")).zIndex, '
+                          'getComputedStyle(document.querySelector("#about")).zIndex].map(Number)')
+        self.assertGreater(z[0], z[1])
 
     def test_a_browser_without_the_needed_features_gets_one_plain_explanation(self):
         page = self.page('', wait=False, init_script='delete window.structuredClone;')

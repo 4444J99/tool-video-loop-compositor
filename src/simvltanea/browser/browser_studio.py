@@ -70,7 +70,8 @@ clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 #studio.idle{cursor:none}
 #frame,#stage,#preview,#ghost{position:absolute;inset:0}
 #frame{z-index:0}
-#bar,#corner,#start,#toast,#about,#drop{z-index:2}
+#bar,#corner,#start,#toast,#drop{z-index:2}
+#about{z-index:4}
 #stage{overflow:hidden;background:#000}
 #stage:focus-visible{outline:none}
 #preview,#ghost{pointer-events:none;opacity:0;transition:opacity 220ms var(--ease)}
@@ -286,7 +287,7 @@ text-align:center;pointer-events:none;white-space:nowrap;overflow:hidden;text-ov
 width:min(88vw,26rem);margin:0;padding:14px 16px;border-radius:18px;background:rgba(16,16,18,.94);
 border:1px solid var(--edge);box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:14px}
 #own-wait p{margin:0 0 10px}#own-wait button{width:auto;padding:0 16px;border:1px solid rgba(255,255,255,.5);color:#fff}
-#trouble{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
+#trouble{position:fixed;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,26rem);margin:0;
 padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.94);border:1px solid var(--edge);
 box-shadow:0 20px 60px rgba(0,0,0,.5);font-size:15px}
 #trouble h2{font-size:16px;margin:0 0 8px;color:#fff}#trouble p{margin:0 0 12px}
@@ -579,8 +580,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
 <dl id="key-list" aria-labelledby="keys-title"></dl>
-<h2 id="modes-title">Play modes</h2>
-<p id="modes-note">A play mode chooses the public library's clips. Add <code>?mode=</code> and its name to the address, like <code>?mode=magnetic</code>.</p>
+<h2 id="modes-title">Play modes: add <code>?mode=</code> and a name to the address</h2>
 <dl id="mode-list" aria-labelledby="modes-title"></dl>
 <p>Press ? for these keys at any time; Esc closes. <span id="studio-version">Version ''' + html.escape(STUDIO_VERSION) + '''</span></p>
 </div>

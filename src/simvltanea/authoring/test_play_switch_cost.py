@@ -49,6 +49,10 @@ def _engine(size: int, cooldown: float, max_candidates: int = 400) -> pe.Engine:
 
 
 class WithoutViewTests(unittest.TestCase):
+    def test_large_library_with_few_skips_does_not_build_a_positions_copy(self):
+        view = pe._Without([f"c{i}" for i in range(100_000)], [2, 10, 99])
+        self.assertIsNone(view.positions)
+
     def test_the_view_is_the_list_without_the_skipped_positions(self):
         rng = random.Random(180)
         for _ in range(300):

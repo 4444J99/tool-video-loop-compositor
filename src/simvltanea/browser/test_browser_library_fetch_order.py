@@ -74,6 +74,16 @@ process.stdin.on('data', chunk => { input += chunk; }).on('end', async () => {
     try { q.run('z', async () => 0, 0); out.badPriority = 'accepted'; } catch (error) { out.badPriority = error.message; }
     out.idle = q.state();
   }
+  // 5. Promoting an already-active spare blocks the next spare until it finishes.
+  {
+    const q = S.createFetchQueue(2), log = [], s = scripted(q, log);
+    s.run('spare-a', 'spare'); s.run('spare-b', 'spare'); s.run('spare-c', 'spare');
+    await tick(); out.activePromoted = q.promote('spare-a');
+    s.release('spare-b'); await tick(); await tick();
+    out.whilePromotedActive = log.slice();
+    s.release('spare-a'); await tick(); await tick();
+    out.afterPromoted = log.slice(); s.release('spare-c'); await tick(); await tick();
+  }
   process.stdout.write(JSON.stringify(out));
 });
 '''
@@ -110,6 +120,11 @@ class FetchQueueTests(unittest.TestCase):
         self.assertEqual(self.out['failure'], 'boom')
         self.assertEqual(self.out['badPriority'], 'unknown fetch priority 0')
         self.assertEqual(self.out['idle'], {'active': 0, 'activePanels': 0, 'queued': []})
+
+    def test_an_active_spare_promoted_for_a_panel_blocks_queued_spares(self):
+        self.assertTrue(self.out['activePromoted'])
+        self.assertNotIn('start spare-c', self.out['whilePromotedActive'])
+        self.assertEqual(self.out['afterPromoted'][-1], 'start spare-c')
 
 
 class LibraryFetchOrderBrowserTests(unittest.TestCase):

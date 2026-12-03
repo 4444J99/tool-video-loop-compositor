@@ -172,6 +172,15 @@ process.stdout.write(JSON.stringify({cols: S.COLS, rows: S.ROWS, full, flat, hal
 
 
 class FlashMeterTests(unittest.TestCase):
+    def test_initial_mid_grey_cannot_hide_later_flashing_extremes(self):
+        out = node_json(r'''
+const meter = new S.FlashMeter({cols: 1, rows: 1, regionCols: 1, regionRows: 1});
+const linear = byte => { const v = byte / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+meter.push(0, [linear(188)]);
+for (let t = 50; t <= 1000; t += 50) meter.push(t, [linear((t / 50) % 2 ? 174 : 200)]);
+process.stdout.write(JSON.stringify(meter.transitions()));''')
+        self.assertGreaterEqual(out, 10)
+
     def test_full_screen_flicker_counts_two_transitions_per_cycle(self):
         out = node_json(r'''process.stdout.write(JSON.stringify(
           ['flicker1', 'flicker3', 'flicker5', 'flicker10'].map(name => measured(name))));''')
@@ -655,14 +664,94 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(result['reads'], 0, result)
         self.assertGreater(result['frameDraws'], 0, result)
         self.assertEqual(result['held'], 4, result)       # one frame held per video on show
-        # A frame is taken at most once per three quarters of the 30 ms interval, per video (2.5 s, 4 videos).
-        self.assertLessEqual(result['taken'], 4 * (2500 // 22.5 + 2), result)
+        # A frame is taken at most once a sample per video (4 videos), never on every presentation.
+        self.assertLessEqual(result['taken'], 4 * (state['samples'] + 1), result)
         # Every frame taken is closed once replaced or once the guard stops.
         self.assertEqual(result['closes'], result['taken'], result)
         self.assertEqual(result['left'], 0, result)
         self.assertIsNotNone(result['greyedAt'], result)
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_videos_presenting_in_one_update_are_measured_together(self):
+        """A crossfade of two complementary flashing decks is a steady grey: no phantom flash between their frames."""
+        page = self.open()
+        result = page.evaluate(r"""async () => {
+          // Two stacked decks: the lower one opaque, the upper at half opacity. Each update the lower turns white
+          // while the upper turns black, and back, so the composed picture is the same grey every time.
+          const host = document.createElement('div'), layer = document.createElement('div'), videos = [];
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          for (const opacity of ['1', '.5']) {
+            const box = document.createElement('div'), canvas = document.createElement('canvas'), video = document.createElement('video');
+            box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0', opacity});
+            canvas.width = 64; canvas.height = 48; canvas.getContext('2d').fillRect(0, 0, 64, 48);
+            video.muted = true; video.playsInline = true; video.srcObject = canvas.captureStream(30);
+            Object.assign(video.style, {width: '100%', height: '100%'});
+            box.append(video); layer.append(box); videos.push(video);
+          }
+          host.append(layer); document.body.append(host);
+          for (const video of videos) await video.play();
+          await new Promise(resolve => { const wait = () => videos.every(video => video.readyState >= 2) ? resolve() : setTimeout(wait, 20); wait(); });
+          // Presentation is driven by hand: each video's frame callbacks wait in a queue until an update runs them.
+          const queue = [];
+          for (const video of videos) {
+            video.requestVideoFrameCallback = callback => { queue.push(callback); return queue.length; };
+            video.cancelVideoFrameCallback = () => {};
+          }
+          const solid = grey => { const canvas = new OffscreenCanvas(64, 48), context = canvas.getContext('2d');
+            context.fillStyle = grey; context.fillRect(0, 0, 64, 48); return canvas; };
+          const white = solid('#fff'), black = solid('#000');
+          let phase = 0;
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer]});
+          guard.take = (media, record, now) => {
+            const lowerWhite = phase % 2 === 0, lower = media === videos[0];
+            record.frame?.close();
+            record.frame = new VideoFrame(lower === lowerWhite ? white : black, {timestamp: phase});
+            record.time = media.currentTime; record.at = now; guard.framesTaken++;
+            return true;
+          };
+          guard.running = true;
+          guard.tick(0);                                     // takes both first frames and starts watching
+          for (let update = 1; update <= 60; update++) {
+            phase = update;
+            const now = update * 1000 / 60;
+            for (const callback of queue.splice(0)) callback(now);   // both videos present in this update
+            guard.tick(now);                                 // then the animation frame measures
+          }
+          guard.stop();
+          const state = guard.state(); host.remove();
+          return {state, filter: host.style.filter, taken: guard.framesTaken};
+        }""")
+        state = result['state']
+        self.assertEqual(state['videoSource'], 'frames', result)
+        self.assertEqual(state['samples'], 61, result)      # once per update, not once per video
+        self.assertEqual(result['taken'], 2 * 61, result)
+        self.assertEqual(state['peakTransitions'], 0, result)
+        self.assertEqual(state['clamps'], 0, result)
+        self.assertEqual(result['filter'], '', result)
+
+    def test_presented_frame_forces_sample_before_interval_expires(self):
+        """A frame callback cannot be aliased away by a positive sampling interval."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div');
+          const guard = new SimvltaneaSafety.StageGuard(host, {intervalMs: 30});
+          const media = document.createElement('video');
+          let callback;
+          media.requestVideoFrameCallback = next => { callback = next; return 1; };
+          media.cancelVideoFrameCallback = () => {};
+          const record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false};
+          guard.frames.set(media, record); guard.running = true;
+          const samples = [];
+          guard.sample = (now, force) => samples.push({now, force});
+          guard.watch(media, record);
+          guard.tick(0);
+          callback(1);
+          guard.tick(1);
+          guard.stop();
+          return samples;
+        }""")
+        self.assertEqual(result, [{'now': 0, 'force': False}, {'now': 1, 'force': True}])
 
     def test_without_video_frames_each_sample_reads_at_most_the_budget(self):
         result = self.flashing_videos({'videoFrames': False})
@@ -690,6 +779,62 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertLessEqual(result['reads'], result['budget'] * state['samples'], result)
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_a_browser_that_refuses_video_frames_later_falls_back_to_budgeted_reads(self):
+        """A refusal after frames were taken must not leave the guard measuring the last frame it held."""
+        page = self.open()
+        page.evaluate("""() => { const Native = VideoFrame; let made = 0;
+          window.VideoFrame = class extends Native {
+            constructor(source, ...rest) {
+              if (source instanceof HTMLVideoElement && ++made > 12) throw new DOMException('refused', 'NotSupportedError');
+              super(source, ...rest); } }; }""")
+        result = page.evaluate('async () => { const OPTIONS = {}; %s }' % self.FLASHING_VIDEOS)
+        state = result['state']
+        self.assertEqual(result['taken'], 12, result)
+        self.assertEqual(state['videoSource'], 'elements', result)
+        self.assertTrue(state['measurable'], result)
+        self.assertGreater(result['reads'], 0, result)
+        self.assertEqual(result['closes'], result['taken'], result)
+        self.assertGreaterEqual(state['clamps'], 1, result)
+        self.assertLessEqual(state['peakTransitions'], 6, result)
+
+    def test_each_sample_measures_the_frame_shown_then_not_one_phase_of_a_fast_video(self):
+        """A 50 fps video alternating every frame, sampled every 30 ms on a 100 Hz display: every sample
+        holds the frame the video shows at that moment, so both phases reach the meter."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const Native = window.VideoFrame, nativeWatch = HTMLVideoElement.prototype.requestVideoFrameCallback;
+          let shown = 0, pending = [], closes = 0;
+          window.VideoFrame = class { constructor(media) { this.phase = shown; } close() { closes++; } };
+          HTMLVideoElement.prototype.requestVideoFrameCallback = function (callback) { pending.push(callback); return pending.length; };
+          try {
+            const video = document.createElement('video');
+            const guard = new SimvltaneaSafety.StageGuard(document.createElement('div'));
+            guard.running = true;
+            const held = [], expected = [];
+            for (let now = 0; now <= 1200; now += 10) {          // 100 Hz display
+              if (now % 20 === 0) {                              // 50 fps: a new frame of the other phase
+                shown = (now / 20) % 2;
+                const due = pending; pending = []; for (const callback of due) callback(now);
+              }
+              if (now % 30 === 0) {                              // the guard's 30 ms sample
+                if (!guard.takeFrames([{media: video}], now)) return {refused: true};
+                held.push(guard.frames.get(video).frame.phase); expected.push(shown);
+              }
+            }
+            const usable = guard.videoFrames, taken = guard.framesTaken;
+            guard.running = false; guard.forget(video);
+            return {held, expected, usable, taken, closes};
+          } finally {
+            window.VideoFrame = Native; HTMLVideoElement.prototype.requestVideoFrameCallback = nativeWatch;
+          }
+        }""")
+        self.assertTrue(result['usable'], result)
+        self.assertNotIn('refused', result)
+        self.assertEqual(result['held'], result['expected'], result)
+        self.assertEqual(set(result['held']), {0, 1}, result)
+        self.assertLessEqual(result['taken'], len(result['held']), result)
+        self.assertEqual(result['closes'], result['taken'], result)
 
     def test_a_paused_video_is_taken_once_and_again_only_when_its_time_moves(self):
         page = self.open()

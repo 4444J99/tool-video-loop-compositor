@@ -227,6 +227,50 @@ class DocLinkTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(links.rendered_targets(source), expected)
 
+    def test_a_complete_tag_inside_link_text_keeps_the_link(self):
+        # Codex review of ec4a813 on #310: `[<em>Guide</em>](...)` renders a hyperlink, so it links the guide.
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", "- [<em>Guide</em>](authoring/GUIDE.md#first-steps)")
+        self.assertEqual(self.check(files), [])
+        self.assertEqual(links.rendered_targets('[<em>Guide</em>](authoring/GUIDE.md)'), {"authoring/GUIDE.md"})
+        self.assertEqual(links.rendered_targets('[a <span title="x">b</span> c](<g b.md>)'), {"g b.md"})
+        # An anchor written inside the link text renders too, beside the Markdown link.
+        self.assertEqual(links.rendered_targets('[a <a href="x.md">b</a> c](y.md)'), {"x.md", "y.md"})
+        # A tag that crosses the `](` still owns the span.
+        self.assertEqual(links.rendered_targets('[<em>a</em> <span title="](g.md)">t</span>'), set())
+
+    def test_an_escaped_bracket_is_text_not_a_link(self):
+        # CodeRabbit review of 3ec879e on #310: `\[Guide](...)` and `\[guide]` render as literal text.
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", "- \\[Guide](authoring/GUIDE.md#first-steps)")
+        self.assertEqual(self.check(files),
+                         ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"])
+        cases = {
+            "escaped inline": ("\\[Guide](g.md)", set()),
+            "escaped backslash": ("\\\\[Guide](g.md)", {"g.md"}),
+            "escaped shortcut": ("\\[guide]\n\n[guide]: g.md", set()),
+            "escaped bracket in text": ("[link \\[bar](/uri)", {"/uri"}),
+            "link later in escaped text": ("\\[a [b](c.md)", {"c.md"}),
+            "escaped image opener": ("\\![G](g.md)", {"g.md"}),
+            "escape in a reference label": ("[a\\]b]\n\n[a\\]b]: g.md", {"g.md"}),
+            "escaped destination parenthesis": ("[G](g\\(1\\).md)", {"g(1).md"}),
+            "escaped tag opener in link text": ('[a \\<span title="](g.md)">](h.md)', {"g.md"}),
+        }
+        for name, (source, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(links.rendered_targets(source), expected)
+
+    def test_unclosed_brackets_tags_and_escapes_scan_in_linear_time(self):
+        # Each of these took seconds (quadratic rescans of the whole page) before the review of ec4a813 on #310.
+        import time
+        started = time.perf_counter()
+        self.assertEqual(links.rendered_targets("[x <em>y</em>" * 5000), set())
+        self.assertEqual(links.rendered_targets("[" + "\\[" * 20000), set())
+        self.assertEqual(links.rendered_targets("[a](b.md) " * 20000 + "<span>"), {"b.md"})
+        self.assertLess(time.perf_counter() - started, 2.0)
+
     def test_an_image_inside_a_link_still_links_its_destination(self):
         files = dict(HEALTHY)
         files["docs/README.md"] = files["docs/README.md"].replace(

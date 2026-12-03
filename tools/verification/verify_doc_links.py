@@ -137,7 +137,7 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
 
 
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-LABELLED_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)")
+LABELLED_DEFINITION = re.compile(r"^ {0,3}\[((?:\\.|[^\]\\])+)\]:\s*(<[^>]*>|\S+)")
 # A CommonMark open or closing tag (spec 6.6). `x < 3` or a `>` blockquote marker is prose, not a tag.
 RAW_HTML_TAG = re.compile(
     r"</[A-Za-z][A-Za-z0-9-]*\s*>"
@@ -170,6 +170,32 @@ def image_opener(text: str, match: re.Match[str]) -> bool:
         backslashes += 1
         position -= 1
     return backslashes % 2 == 0
+
+
+# A backslash escape: in Markdown text it makes the next character literal, so `\[` neither opens nor closes link text.
+BACKSLASH_ESCAPE = re.compile(r"\\[\s\S]")
+
+
+def mask_escapes(text: str) -> str:
+    """The text with every backslash escape replaced by two inert characters, keeping every offset."""
+    return BACKSLASH_ESCAPE.sub("\x00\x00", text)
+
+
+def tag_crosses(text: str, markdown: str, start: int, label_close: int) -> bool:
+    """Whether a raw HTML tag that begins in link text `text[start:label_close]` runs past its closing `]`.
+    `markdown` is `text` with its escapes masked, so an escaped `\\<` starts no tag. Only the `<` inside the
+    link text are tried, so the cost is the length of the link text."""
+    position = markdown.find("<", start, label_close)
+    while position != -1:
+        tag = RAW_HTML_TAG.match(text, position)
+        if tag is not None:
+            if tag.end() > label_close:
+                return True
+            position = tag.end()
+        else:
+            position += 1
+        position = markdown.find("<", position, label_close)
+    return False
 
 
 def anchor_href(tag: str) -> str | None:
@@ -221,20 +247,38 @@ def rendered_targets(text: str) -> set[str]:
     # owns its span. So Markdown inside an attribute value is raw HTML, not a link, and an angle-bracket
     # destination such as `[G](<a guide.md>)` belongs to its link, not to a tag. An HTML anchor renders a
     # hyperlink (an <img> does not link anything). Both are blanked afterwards, keeping element text.
+    # Markdown structure is read from `markdown`, where backslash escapes are inert (`\[Guide](g.md)` is text,
+    # `[a \[b](c.md)` is one link); destinations are read from `body` at the same offsets. Raw HTML has no
+    # backslash escapes, so tags are read from `body`, except one whose `<` is itself escaped.
+    markdown = mask_escapes(body)
     blanked = list(body)
     position, link, tag = 0, None, None
+    links_left, tags_left = True, True
     while True:
-        # A match still ahead of the cursor stays valid, so each pattern is searched again only once passed.
-        if link is None or link.start() < position:
-            link = INLINE_LINK.search(body, position)
-        if tag is None or tag.start() < position:
+        # A match still ahead of the cursor stays valid, so each pattern is searched again only once passed,
+        # and not at all once a search found nothing further.
+        if links_left and (link is None or link.start() < position):
+            link = INLINE_LINK.search(markdown, position)
+            links_left = link is not None
+        if tags_left and (tag is None or tag.start() < position):
             tag = RAW_HTML_TAG.search(body, position)
+            while tag is not None and markdown[tag.start()] != "<":
+                tag = RAW_HTML_TAG.search(body, tag.start() + 1)
+            tags_left = tag is not None
+        if not links_left:
+            link = None
+        if not tags_left:
+            tag = None
         if link is None and tag is None:
             break
-        # A raw tag that begins in apparent link text owns that span too: CommonMark recognizes the tag
-        # before considering the surrounding brackets. A tag-looking angle destination begins at group 1,
-        # however, and remains part of the valid Markdown link.
-        tag_owns_span = tag is not None and (link is None or tag.start() < link.start(1))
+        # A raw tag that begins before the link, or begins in its text and runs past the closing `](`, owns
+        # that span: CommonMark recognizes the tag before considering the surrounding brackets. A complete tag
+        # inside the link text (`[<em>Guide</em>](dest)`) leaves the link intact, and a tag-looking angle
+        # destination such as `[G](<a b>)` begins after the `](`, so it remains part of the link too.
+        label_close = -1 if link is None else markdown.rfind("](", link.start(), link.start(1))
+        tag_owns_span = tag is not None and (
+            link is None or tag.start() < link.start() or tag_crosses(body, markdown, link.start(), label_close)
+        )
         if tag_owns_span:
             href = anchor_href(tag.group(0))
             if href is not None:
@@ -242,18 +286,29 @@ def rendered_targets(text: str) -> set[str]:
             span = tag
         else:
             span = link
-            if not image_opener(body, link):  # an image embeds its destination; it links nothing
-                target = link.group(1)
+            # An anchor written inside the link text renders as well (raw HTML is not a nested Markdown link).
+            inner = markdown.find("<", link.start(), label_close)
+            while inner != -1:
+                anchor = RAW_HTML_TAG.match(body, inner, label_close)
+                href = None if anchor is None else anchor_href(anchor.group(0))
+                if href is not None:
+                    targets.add(href)
+                inner = markdown.find("<", inner + 1 if anchor is None else anchor.end(), label_close)
+            if not image_opener(markdown, link):  # an image embeds its destination; it links nothing
+                target = body[link.start(1):link.end(1)]
                 if target.startswith("<") and target.endswith(">"):
                     target = target[1:-1]
                 targets.add(target.replace("\\)", ")").replace("\\(", "("))
         blanked[span.start():span.end()] = " " * (span.end() - span.start())
         position = max(span.end(), span.start() + 1)
-    reference_body = "".join(blanked)
+    reference_source = "".join(blanked)
+    reference_body = mask_escapes(reference_source)
     for match in REFERENCE_LINK.finditer(reference_body):
         if image_opener(reference_body, match):
             continue  # a reference image links nothing either
-        label = match.group(2) if match.group(2) else match.group(1)
+        # The label is compared as written, escapes included, as its definition was read.
+        group = 2 if match.group(2) else 1
+        label = reference_source[match.start(group):match.end(group)]
         if label_key(label) in definitions:
             targets.add(definitions[label_key(label)])
     return targets

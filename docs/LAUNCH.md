@@ -490,7 +490,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 ### Viewer safety: flash limits and a calm mode
 
-- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198), [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241), [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242)
+- **Asked in:** [#198](https://github.com/4444J99/tool-video-loop-compositor/issues/198), [#241](https://github.com/4444J99/tool-video-loop-compositor/issues/241), [#242](https://github.com/4444J99/tool-video-loop-compositor/issues/242), [#284](https://github.com/4444J99/tool-video-loop-compositor/issues/284)
 - **Ask:** Flashes are measured and limited, with a calm, reduced-motion mode and a first-screen warning; an exported video holds the same limit as the screen.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/VIEWER_SAFETY.md](authoring/VIEWER_SAFETY.md)
@@ -499,6 +499,8 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `src/simvltanea/browser/test_browser_safety.py::FlashLimiterTests`
   - `src/simvltanea/browser/test_browser_safety.py::RedFlashTests`
   - `src/simvltanea/browser/test_browser_safety.py::SafetyBrowserTests`
+  - `src/simvltanea/browser/test_browser_safety_gpu.py::VideoSourceChoiceTests`
+  - `src/simvltanea/browser/test_browser_safety_gpu.py::GpuSafetyBrowserTests`
   - `src/simvltanea/browser/test_browser_export_safety.py::ExportGuardTests`
   - `src/simvltanea/browser/test_browser_export_safety.py::ExportSafetyBrowserTests`
 

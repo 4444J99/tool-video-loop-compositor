@@ -76,10 +76,33 @@ into a canvas, then reading that canvas) is a synchronous copy out of the media
 pipeline in Safari (macOS WebKit). Reading several different videos that way
 starved playback, whether every video every sample, two a sample or one a
 sample in turn, while reading none or always the same one did not (the bisect
-on #281, issue #284). So the guard samples videos two ways:
+on #281, issue #284). Taking a `VideoFrame` from the element costs Safari the
+same copy (run 46811485000). So the guard samples videos one of three ways:
 
-- **From presented frames**, in any browser with `requestVideoFrameCallback`
-  and WebCodecs `VideoFrame` (current Safari, Chrome and Edge). The guard never
+- **On the GPU**, in Safari and every other WebKit browser (`navigator.vendor`
+  is `Apple Computer, Inc.`, which covers every browser on iPhone and iPad) with
+  WebGL 2. No `<video>` is drawn into a 2D canvas and no `VideoFrame` is taken.
+  Each sample uploads every video on show whose time has moved into one WebGL
+  texture (`texImage2D`, a copy that stays on the GPU), builds its mipmaps, and
+  draws the part `object-fit: cover` shows into that video's rows of a small
+  atlas, so each pixel is the mean of the area of the frame it covers. One
+  `readPixels` of the atlas into a pixel buffer brings back every video's small
+  picture (72 by 54 pixels at most). The page does not wait for it: the read is
+  fenced, and the sample is composed and measured on the first animation frame
+  after the GPU has finished (usually the next one), with the small pictures
+  drawn exactly as on the element path below. The next read begins on that
+  same frame once the interval has passed, so sampling keeps pace with
+  animation frames at 30 Hz as well as at 60 Hz. A video's transparency is
+  kept, as the 2D canvas keeps it. If the GPU has not finished after
+  100 ms (`GPU_WAIT_MS`), the guard waits for it, so measuring never stops.
+  Every video is measured in every sample, as it was when
+  the sample began; a paused video whose time has not moved is not uploaded
+  again. The first PR run of this path (run 46815012641, before the read was
+  made asynchronous) cut the stalls from 65 episodes to between 4 and 14. The
+  WebGL context is let go when the guard stops. If WebGL 2 is missing or its
+  context is lost, the guard takes the next path that the browser offers.
+- **From presented frames**, in any other browser with `requestVideoFrameCallback`
+  and WebCodecs `VideoFrame` (current Chrome and Edge). The guard never
   draws a `<video>` element. Each video on show calls back when it presents a
   new frame, and the guard takes that frame as a `VideoFrame`, a handle on the
   decoded picture that copies no pixels, and closes the one it held before.
@@ -104,7 +127,7 @@ on #281, issue #284). So the guard samples videos two ways:
 Either way the picture measured, the grid, the thresholds, the 30 ms interval
 and the limiter are the same, and a video from another origin that cannot be
 read stops measuring and softens every cut, as above. `guard.state()` says
-which way videos are sampled (`videoSource`: `frames` or `elements`).
+which way videos are sampled (`videoSource`: `gl`, `frames` or `elements`).
 
 ## Calm mode
 

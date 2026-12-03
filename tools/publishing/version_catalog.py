@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+from datetime import datetime, timezone
 
 from tools.paths import REPO_ROOT
 
@@ -32,6 +33,23 @@ def local_tags() -> set[str]:
     return {line for line in _git("tag", "--list").splitlines() if line}
 
 
+def tag_snapshot() -> dict:
+    """Build the tracked tag index from a complete local Git checkout."""
+    records = []
+    for name in sorted(local_tags()):
+        revision = _git("rev-list", "-n", "1", name).strip()
+        committed = _git("show", "-s", "--format=%cI", revision).strip()
+        committed_at = datetime.fromisoformat(committed).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        records.append({
+            "name": name,
+            "revision": revision,
+            "committed_at": committed_at,
+            "message": _git("show", "-s", "--format=%s", revision).strip(),
+        })
+    return {"schema": "simvltanea.git-tags/1",
+            "repository": "4444J99/tool-video-loop-compositor", "tags": records}
+
+
 def source_records() -> tuple[list[dict], list[dict]]:
     tags = json.loads(TAG_SNAPSHOT.read_text())["tags"]
     editions = json.loads(REGISTRY.read_text())["editions"]
@@ -45,15 +63,15 @@ def source_records() -> tuple[list[dict], list[dict]]:
             description=(f"This archival Git tag records the repository state named `{tag['name']}`. "
                          f"Its tagged commit changed the preceding state by: {message}.")))
     edition_records = []
-    for number, edition in enumerate(editions):
+    for edition in editions:
         title = edition.get("work_title") or edition["name"]
-        note = edition["note"].rstrip(".") + "."
-        family = edition.get("family", "unclassified").replace("_", " ")
+        catalog = edition["public_catalog"]
+        if not catalog["public"]:
+            continue
         edition_records.append(dict(
-            slug="edition-" + edition["slug"], title=title, date="2026-11-28",
-            committed_at=f"2026-11-28T00:00:{number:02d}Z", kind="edition", revision="registry",
-            source_id=edition["slug"], description=(f"{note} Compared with the preceding catalog entry, this adds "
-                f"a {family} edition in `{edition['status']}` status to the production registry.")))
+            slug="edition-" + edition["slug"], title=title, date=catalog["committed_at"][:10],
+            committed_at=catalog["committed_at"], kind="edition", revision=catalog["revision"],
+            source_id=edition["slug"], description=catalog["description"]))
     return tag_records, edition_records
 
 
@@ -87,10 +105,13 @@ def render_markdown(records: list[dict]) -> str:
 
 def verify_inputs() -> list[str]:
     errors = []
-    snapshot = {t["name"] for t in json.loads(TAG_SNAPSHOT.read_text())["tags"]}
-    actual = local_tags()
-    if actual and actual != snapshot:
-        errors.append(f"tag snapshot differs (missing {sorted(actual-snapshot)!r}; stale {sorted(snapshot-actual)!r})")
+    snapshot = json.loads(TAG_SNAPSHOT.read_text())
+    actual = tag_snapshot()
+    if actual != snapshot:
+        expected_names = {item["name"] for item in snapshot["tags"]}
+        actual_names = {item["name"] for item in actual["tags"]}
+        errors.append(f"tag snapshot differs (missing {sorted(actual_names-expected_names)!r}; "
+                      f"stale {sorted(expected_names-actual_names)!r})")
     return errors
 
 
@@ -101,19 +122,8 @@ def generate(check: bool = False) -> None:
         GENERATED.write_text(python)
     elif GENERATED.read_text() != python:
         raise SystemExit("generated browser version data is stale")
-    # Reloading in a separate invocation keeps this deliberately simple; assemble directly here.
-    from simvltanea.browser.browser_iterations import EARLY_ITERATIONS, ARCHIVED_ITERATIONS, DEPLOYED_ITERATIONS
-    def contextual(item: dict) -> dict:
-        if item["description"].count(".") < 2:
-            item = dict(item, description=item["description"].rstrip(".") + ". " +
-                        ("It is preserved at its original deployment URL."
-                         if item["kind"] == "deployment" else
-                         "Its replay uses only the current admitted public clip library."))
-        return item
-    records = [contextual(dict(x, url="iterations/"+x["slug"]+"/", source_id=x["slug"]))
-               for x in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
-    records += [contextual(dict(x, source_id=x["slug"])) for x in DEPLOYED_ITERATIONS] + tags + editions
-    records.sort(key=lambda x: (x["committed_at"], x["kind"], x["title"]))
+    from simvltanea.browser.browser_iterations import build_iterations
+    records = build_iterations(tags, editions)
     markdown = render_markdown(records)
     if check:
         if MARKDOWN.read_text() != markdown:
@@ -128,7 +138,11 @@ def generate(check: bool = False) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    generate(parser.parse_args().check)
+    parser.add_argument("--refresh-tags", action="store_true")
+    args = parser.parse_args()
+    if args.refresh_tags:
+        TAG_SNAPSHOT.write_text(json.dumps(tag_snapshot(), indent=2) + "\n")
+    generate(args.check)
 
 if __name__ == "__main__":
     main()

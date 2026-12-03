@@ -109,9 +109,14 @@ def _with_context(item):
     return item
 
 
-ENGINEERED_ITERATIONS = tuple(sorted(
-    [_with_context(dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"]))
-     for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
-    + [_with_context(dict(item, source_id=item["slug"])) for item in DEPLOYED_ITERATIONS]
-    + list(TAG_ITERATIONS) + list(EDITION_ITERATIONS),
-    key=lambda item: (item["committed_at"], item["kind"], item["title"])))
+def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
+    """Build the one canonical catalog used by both the Studio and Markdown."""
+    return list(sorted(
+        [_with_context(dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"]))
+         for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
+        + [_with_context(dict(item, source_id=item["slug"])) for item in DEPLOYED_ITERATIONS]
+        + list(tags) + list(editions),
+        key=lambda item: (item["committed_at"], item["kind"], item["title"])))
+
+
+ENGINEERED_ITERATIONS = tuple(build_iterations())

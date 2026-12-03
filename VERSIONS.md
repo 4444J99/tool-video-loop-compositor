@@ -26,6 +26,42 @@ The opt-in audio engine, replayed with sound from the selected public video clip
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/spatial-audio/)
 
+## 2026-10-02 — Accidents Fracture
+
+**edition** · `accidents`
+
+This structural-recomposition edition introduced a fracture map rather than a simple three-panel slice. Its authored grid can break, slip, and repeat material across panels.
+
+## 2026-10-02 — Ballerina Danse Recomposition
+
+**edition** · `ballerina`
+
+This structural-recomposition edition uses one visual source as material and another as its panel-reconfiguration score. Its authored composition applies cubist slicing across the three panels.
+
+## 2026-10-02 — Glitche Signal Damage
+
+**edition** · `glitche`
+
+This signal-damage edition introduced compression artifacts, feedback color, and temporal misfires as visual material. Its configuration is video-ready and retains the shared three-panel engine.
+
+## 2026-10-02 — Noonlight Recomposition
+
+**edition** · `noonlight`
+
+This structural-recomposition edition uses serial portrait light as its arrangement model. It applies the shared three-panel recomposition rule without a separate whole-image score.
+
+## 2026-10-02 — SIMVLTANEA Inaugural Pass
+
+**edition** · `simvltanea-inaugural`
+
+This edition introduced a configurable field of three to six independent loops. It preserves loop identity while switching between paired portrait and landscape layouts.
+
+## 2026-10-02 — SIMVLTANEA Seamed Slice Field
+
+**edition** · `simvltanea-slice`
+
+This edition added deterministic cropped slices for fields of two to six panels. Feathered seams join adjacent slices while preventing any source from revealing its full frame.
+
 ## 2026-10-03 — archive/2026-10-13/work/verify/installed-wheel
 
 **Git tag** · `archive/2026-10-13/work/verify/installed-wheel`
@@ -233,51 +269,3 @@ Compose becomes its own environment alongside the generative Studio. It is prese
 The preserved modular instrument after the two engineering histories were integrated. Its replay uses only the current admitted public clip library.
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/modular-integrated/)
-
-## 2026-11-28 — SIMVL Live Photos
-
-**edition** · `simvl-live`
-
-The complete simvl-live Photos.app album, restricted to Live Photo motion assets. Use a run-time limit for a bounded preview without changing the full-album configuration. Compared with the preceding catalog entry, this adds a simultaneous field edition in `configured` status to the production registry.
-
-## 2026-11-28 — SIMVLTANEA Inaugural Pass
-
-**edition** · `simvltanea-inaugural`
-
-Inaugural configurable multi-stream visual field across 3, 4, 5, and 6 loop instances with continuous orientation transitions. Compared with the preceding catalog entry, this adds a simultaneous field edition in `video-ready` status to the production registry.
-
-## 2026-11-28 — SIMVLTANEA Seamed Slice Field
-
-**edition** · `simvltanea-slice`
-
-Minimum-2 slice field: each source never reveals its full frame — every panel shows a deterministic random crop of a larger video; opposing videos' connecting sides blur/merge/morph via seam. Compared with the preceding catalog entry, this adds a simultaneous field edition in `video-ready` status to the production registry.
-
-## 2026-11-28 — Accidents Fracture
-
-**edition** · `accidents`
-
-Accidents Fracture is a more complicated structural-recomposition edition: rupture, aftermath, and repetition need a fracture map rather than a simple triptych slice. Compared with the preceding catalog entry, this adds a structural recomposition edition in `visual-album` status to the production registry.
-
-## 2026-11-28 — Ballerina Danse Recomposition
-
-**edition** · `ballerina`
-
-Ballerina Danse Recomposition uses ballerina danse as raw material and ballerina whole as the panel-reconfiguration score for the cubist/structural composition. Compared with the preceding catalog entry, this adds a structural recomposition edition in `visual-album` status to the production registry.
-
-## 2026-11-28 — Noonlight Recomposition
-
-**edition** · `noonlight`
-
-Noonlight Recomposition follows the same structural-recomposition rule, but its model is serial portrait light rather than a separate whole-image album. Compared with the preceding catalog entry, this adds a structural recomposition edition in `visual-album` status to the production registry.
-
-## 2026-11-28 — Porn Signal Damage
-
-**edition** · `porn`
-
-A distortion/compression edition concept from the named album; keep explicit review before public export. Compared with the preceding catalog entry, this adds a signal damage edition in `visual-album` status to the production registry.
-
-## 2026-11-28 — Glitche Signal Damage
-
-**edition** · `glitche`
-
-Glitche Signal Damage is the runnable video-heavy branch for compression, loop artifacts, feedback color, and temporal misfires; it shares an aesthetic family with Porn Signal Damage. Compared with the preceding catalog entry, this adds a signal damage edition in `video-ready` status to the production registry.

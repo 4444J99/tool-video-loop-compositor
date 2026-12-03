@@ -56,6 +56,12 @@
         "work_title": "SIMVL Live Photos",
         "family": "simultaneous_field",
         "panel_arrangement_role": "Use the existing project panel arrangement for Live Photo motion sources selected from simvl-live; the configured intake covers the eligible album and preview runs may bound selection."
+      },
+      "public_catalog": {
+        "public": false,
+        "committed_at": "2026-10-02T15:00:19Z",
+        "revision": "f6f24d188c3b5a786c68dd50ab4e299669e4972b",
+        "description": "This configured edition selects Live Photo motion assets and supports bounded previews. Its source configuration remains private, so it is not eligible for the public catalog."
       }
     },
     {
@@ -102,6 +108,12 @@
           "height": 1920,
           "fps": 24
         }
+      },
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-10-02T05:30:20Z",
+        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "description": "This edition introduced a configurable field of three to six independent loops. It preserves loop identity while switching between paired portrait and landscape layouts."
       }
     },
     {
@@ -160,6 +172,12 @@
           "mode": "feather",
           "sigma": 0.008
         }
+      },
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-10-02T05:30:20Z",
+        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "description": "This edition added deterministic cropped slices for fields of two to six panels. Feathered seams join adjacent slices while preventing any source from revealing its full frame."
       }
     },
     {
@@ -387,7 +405,13 @@
       },
       "prompts": [
         "Treat accidents as a canon of ruptures: clips cross panels like delayed consequences."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-10-02T05:30:20Z",
+        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "description": "This structural-recomposition edition introduced a fracture map rather than a simple three-panel slice. Its authored grid can break, slip, and repeat material across panels."
+      }
     },
     {
       "name": "ballerina",
@@ -645,7 +669,13 @@
       },
       "prompts": [
         "Treat ballerina danse as raw material and ballerina whole as the arrangement model: a cubist reconstruction of figure fragments across panels."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-10-02T05:30:20Z",
+        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "description": "This structural-recomposition edition uses one visual source as material and another as its panel-reconfiguration score. Its authored composition applies cubist slicing across the three panels."
+      }
     },
     {
       "name": "noonlight",
@@ -777,7 +807,13 @@
       },
       "prompts": [
         "Treat noonlight as a slow visual breath: fewer clips, more patience, less percussive motion."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-10-02T05:30:20Z",
+        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "description": "This structural-recomposition edition uses serial portrait light as its arrangement model. It applies the shared three-panel recomposition rule without a separate whole-image score."
+      }
     },
     {
       "name": "porn",
@@ -991,7 +1027,13 @@
       },
       "prompts": [
         "Treat porn as signal damage and mediated looking: let compression and reverse motion become the material."
-      ]
+      ],
+      "public_catalog": {
+        "public": false,
+        "committed_at": "2026-10-02T05:30:20Z",
+        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "description": "This edition is withheld from public export pending explicit content and privacy review."
+      }
     },
     {
       "name": "glitche",
@@ -1216,7 +1258,13 @@
       },
       "prompts": [
         "Treat glitche as the engine revealing itself: compression, loop seams, and temporal misfires stay visible."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-10-02T05:30:20Z",
+        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "description": "This signal-damage edition introduced compression artifacts, feedback color, and temporal misfires as visual material. Its configuration is video-ready and retains the shared three-panel engine."
+      }
     }
   ]
 }

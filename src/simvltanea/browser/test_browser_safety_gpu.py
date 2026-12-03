@@ -207,6 +207,66 @@ class GpuSafetyBrowserTests(unittest.TestCase):
         self.assertLessEqual(abs(alpha - 128), 2, result)                          # half opacity kept
         self.assertEqual(result['right'][3], 0, result)                             # transparent stays transparent
 
+    def test_a_read_that_arrives_later_is_measured_with_the_scene_shown_when_it_began(self):
+        page = self.open()
+        result = page.evaluate(r"""async () => {
+          // A canvas panel on the left and a playing video on the right.
+          const host = document.createElement('div'), layer = document.createElement('div');
+          Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+          const left = document.createElement('div'), right = document.createElement('div');
+          left.className = right.className = 'loop';
+          Object.assign(left.style, {position: 'absolute', left: '0', top: '0', width: '50%', height: '100%'});
+          Object.assign(right.style, {position: 'absolute', left: '50%', top: '0', width: '50%', height: '100%'});
+          const panel = document.createElement('canvas'); panel.width = 32; panel.height = 32;
+          Object.assign(panel.style, {width: '100%', height: '100%'});
+          const feed = document.createElement('canvas'); feed.width = 32; feed.height = 32;
+          feed.getContext('2d').fillStyle = '#808080'; feed.getContext('2d').fillRect(0, 0, 32, 32);
+          const video = document.createElement('video'); video.muted = true; video.srcObject = feed.captureStream(30);
+          Object.assign(video.style, {width: '100%', height: '100%'});
+          left.append(panel); right.append(video); layer.append(left, right); host.append(layer); document.body.append(host);
+          await video.play();
+          await new Promise(resolve => { const wait = () => video.readyState >= 2 ? resolve() : setTimeout(wait, 20); wait(); });
+          const paint = colour => { const c = panel.getContext('2d'); c.fillStyle = colour; c.fillRect(0, 0, 32, 32); };
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer], videoSource: 'gl'});
+          let finished = false; guard.gpu.ready = () => finished;
+          // What the limiter is given, per measurement.
+          const seen = [], observe = guard.limiter.observe.bind(guard.limiter);
+          guard.limiter.observe = (t, rgba, w, h) => { seen.push({t, rgba: Uint8ClampedArray.from(rgba), w}); return observe(t, rgba, w, h); };
+          paint('#ffffff');
+          guard.sample(1000);                       // the read begins while the panel is white
+          const begun = Boolean(guard.pending);
+          paint('#000000');                         // the panel turns black before the read arrives
+          finished = true;
+          guard.sample(1016);                       // arrived: measured (a newer sample may follow on the same frame)
+          const {width, height} = guard.canvas, first = seen[0], pixels = first.rgba;
+          const at = (x, y) => Array.from(pixels.slice((y * width + x) * 4, (y * width + x) * 4 + 3));
+          const result = {begun, at: first.t, panel: at(Math.floor(width / 4), Math.floor(height / 2)),
+            video: at(Math.floor(3 * width / 4), Math.floor(height / 2))};
+          guard.stop(); host.remove();
+          return result;
+        }""")
+        self.assertTrue(result['begun'], result)
+        self.assertEqual(result['at'], 1016, result)  # the read begun at 1000 is the first measurement
+        # The panel as it was when the videos were uploaded (white), not as it is when the read arrived (black).
+        self.assertTrue(all(value >= 250 for value in result['panel']), result)
+        self.assertTrue(all(100 <= value <= 156 for value in result['video']), result)  # the grey video
+
+    def test_a_tile_keeps_the_source_its_video_played_when_it_was_uploaded(self):
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div'), layer = document.createElement('div');
+          const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer], videoSource: 'gl'});
+          const video = document.createElement('video'); video.src = 'data:video/mp4;base64,AAAA';
+          const part = {media: video, natural: [8, 8], w: 2, h: 2};
+          // Uploaded while it played source A; it plays B by the time the read arrives.
+          guard.keepTiles([{part, tile: undefined, time: 0, source: 'A'}], [new Uint8ClampedArray(16)], 0);
+          const tile = guard.tiles.get(video);
+          guard.stop();
+          return {source: tile.source, now: video.currentSrc || video.src};
+        }""")
+        self.assertEqual(result['source'], 'A', result)
+        self.assertNotEqual(result['now'], 'A', result)
+
     def test_a_lost_webgl_context_falls_back_to_presented_frames_and_keeps_measuring(self):
         page = self.open()
         result = page.evaluate(r"""async () => {

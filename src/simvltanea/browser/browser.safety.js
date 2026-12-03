@@ -617,11 +617,27 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
             if (media.tagName === 'VIDEO' && media.readyState < 2) continue;
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
-            parts.push({media, style, boxStyle, alpha, clip, rect, natural});
+            parts.push({media, style, boxStyle, filter: style.filter, zIndex: Number(boxStyle.zIndex) || 0, alpha, clip, rect, natural});
           }
         }
       }
       return {bounds, sx, sy, parts};
+    }
+    /* Keep a collected scene as it is now, for the GPU path to measure when its read arrives: every canvas
+     * and image on show is drawn now into a small still of its own (cropped as object-fit: cover shows it),
+     * so the picture measured is the one shown when the videos were uploaded, never newer canvases beside
+     * older video pixels. Every place, clip, opacity, filter and stacking order is already a value. */
+    freeze(scene) {
+      for (const part of scene.parts) {
+        if (part.media.tagName === 'VIDEO') continue;
+        const {media, natural, rect} = part;
+        const w = Math.max(1, Math.round(rect.width * scene.sx)), h = Math.max(1, Math.round(rect.height * scene.sy));
+        const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
+        const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
+        part.still = {canvas, w, h};
+      }
+      return scene;
     }
     // Draw a collected scene; videos come from frames, or from the small pictures the paths keep.
     compose({bounds, sx, sy, parts}, now) {
@@ -635,12 +651,14 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       if (this.source === 'elements') this.readTiles(parts, sx, sy, now);
       if (this.unreadable) throw new Error('A video frame cannot be read');
       // CSS z-index, then document order, is the order in which overlapping decks are painted.
-      parts.sort((a, b) => (Number(a.boxStyle.zIndex) || 0) - (Number(b.boxStyle.zIndex) || 0) ||
+      parts.sort((a, b) => a.zIndex - b.zIndex ||
         (a.media.compareDocumentPosition(b.media) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
       for (const part of parts) {
-        const {media, style, alpha, clip, rect} = part;
+        const {media, filter, alpha, clip, rect} = part;
         let source = media, natural = part.natural, crop = null;
-        if (media.tagName === 'VIDEO' && this.videoFrames) {
+        if (part.still) {
+          source = part.still.canvas; crop = [0, 0, part.still.w, part.still.h];
+        } else if (media.tagName === 'VIDEO' && this.videoFrames) {
           source = this.frames.get(media)?.frame;
           if (!source) continue;
           natural = [source.displayWidth, source.displayHeight];
@@ -659,7 +677,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         context.rect((clip.left - bounds.left) * sx, (clip.top - bounds.top) * sy, clip.width * sx, clip.height * sy);
         context.clip();
         context.globalAlpha = Math.min(1, alpha);
-        context.filter = style.filter && style.filter !== 'none' ? style.filter : 'none';
+        context.filter = filter && filter !== 'none' ? filter : 'none';
         context.drawImage(source, ...crop,
           (rect.left - bounds.left) * sx, (rect.top - bounds.top) * sy, rect.width * sx, rect.height * sy);
         context.restore();
@@ -734,7 +752,8 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         // A new source of the same size, held at the same time (a held span's paused video), is a new picture.
         const fresh = tile && tile.w === part.w && tile.h === part.h && tile.time === part.media.currentTime
           && tile.natural === part.natural[0] + 'x' + part.natural[1] && tile.source === videoSource(part.media);
-        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity, time: part.media.currentTime});
+        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity, time: part.media.currentTime,
+          source: videoSource(part.media)});
       }
       wanted.sort((a, b) => a.age - b.age);
       return wanted;
@@ -765,12 +784,13 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
     }
     // Keep the small pictures the GPU returned, each as of the media time it was uploaded at.
     keepTiles(wanted, pictures, now) {
-      wanted.forEach(({part, tile, time}, index) => {
+      wanted.forEach(({part, tile, time, source}, index) => {
         const {media, natural, w, h} = part;
         tile = this.tileFor(media, this.tiles.get(media) || tile, w, h);
         tile.tileContext.putImageData(new ImageData(pictures[index], w, h), 0, 0);
         tile.time = time ?? media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
-        tile.source = videoSource(media);
+        // What the video played when it was uploaded, not now: a source changed meanwhile is a new picture.
+        tile.source = source === undefined ? videoSource(media) : source;
         this.tilesUploaded++;
       });
     }
@@ -809,7 +829,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
             this.leaveGpu(); this.lastSample = -Infinity; return;
           }
           if (!begun) { this.leaveGpu(); this.lastSample = -Infinity; return; }
-          this.pending = {begun, wanted, at: now};
+          this.pending = {begun, wanted, at: now, scene: this.freeze(scene)};
           return;
         }
         this.measure(now, scene);
@@ -820,14 +840,13 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
     /* A GPU read begun at a sample: once the GPU has finished (or GPU_WAIT_MS has passed, when the
      * reader waits for it), its small pictures are kept and the picture is composed and measured. */
     settle(now) {
-      const {begun, wanted, at} = this.pending;
+      const {begun, wanted, at, scene} = this.pending;
       if (!this.gpu.ready(begun) && now - at < GPU_WAIT_MS) return;
       this.pending = null;
       const pictures = this.gpu.finish(begun);
       if (!pictures) { this.leaveGpu(); this.lastSample = -Infinity; return; }
       this.keepTiles(wanted, pictures, at);
-      const scene = this.collect();
-      if (!scene) return;
+      // The scene as it was when the read began, so its videos and everything else are of the same moment.
       this.measure(now, scene);
     }
     // Compose (or draw) the picture, read the measuring canvas and feed the limiter.

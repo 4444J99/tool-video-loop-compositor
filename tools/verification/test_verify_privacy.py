@@ -18,6 +18,7 @@ PLANTED = {
     "API token or key": "key " + "sk" + "-" + "a1B2c3D4e5F6g7H8i9J0",
 }
 TOKENS = ("ghp" + "_" + "A" * 36, "github_pat" + "_" + "B" * 30, "AKIA" + "C" * 16, "op" + "://Vault/item/field",
+          "-----BEGIN " + "PRIVATE KEY-----", "  -----BEGIN RSA " + "PRIVATE KEY-----", "-----BEGIN OPENSSH " + "PRIVATE KEY-----",
           "xoxb" + "-" + "1234567890-abc")
 
 
@@ -48,6 +49,22 @@ class PrivacyGateTests(unittest.TestCase):
         for token in TOKENS:
             with self.subTest(token=token[:6]):
                 self.assertEqual(run_check({"docs/a.md": f"x {token}\n"}), ["docs/a.md:1: API token or key"])
+
+    def test_compact_phone_numbers_and_every_street_case_fail(self):
+        for text, kind in (("+1415" + "5550134", "phone number"), 
+                           ("221 baker" + " street", "street address"), ("221 BAKER" + " STREET", "street address")):
+            with self.subTest(text=text[:5]):
+                self.assertEqual(run_check({"docs/a.md": text + "\n"}), [f"docs/a.md:1: {kind}"])
+
+    def test_long_text_without_an_at_sign_scans_in_linear_time(self):
+        import time
+        started = time.perf_counter()
+        self.assertEqual(privacy.scan_text("A" * 200000, []), [])
+        self.assertLess(time.perf_counter() - started, 2.0)
+
+    def test_oversize_text_is_still_scanned(self):
+        text = "x" * (9 * 1024 * 1024) + "\n" + PLANTED["email address"] + "\n"
+        self.assertEqual(run_check({"docs/big.md": text}), ["docs/big.md:2: email address"])
 
     def test_failures_never_repeat_the_matched_text(self):
         output = "\n".join(run_check({"docs/a.md": "\n".join(PLANTED.values())}))

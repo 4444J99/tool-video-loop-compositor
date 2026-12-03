@@ -23,23 +23,32 @@ from pathlib import Path
 
 SCANNED_ROOTS = ("archive/", "docs/", "editions/", "examples/")
 DENYLIST = "config/privacy-denylist.txt"
-MAX_BYTES = 8 * 1024 * 1024
 
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+# The look-behind starts a candidate only at the start of a run of local-part characters, so a long run
+# without an "@" is scanned in linear time.
+EMAIL = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # Allow-list: only what is plainly public. GitHub's noreply addresses, the SSH remote user, the
 # reserved example domains and the project's own noreply attribution address.
 PUBLIC_EMAIL = re.compile(
     r"^(?:[^@]+@users\.noreply\.github\.com|git@github\.com|noreply@github\.com|noreply@anthropic\.com"
     r"|[^@]+@(?:[A-Za-z0-9-]+\.)*(?:example\.(?:com|org|net)|example|invalid|localhost|test))$",
     re.IGNORECASE)
-PHONE = re.compile(r"(?<![\w.])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w])")
-STREET = re.compile(
-    r"\b\d{1,5}\s+(?:[A-Z][a-z]+\.?\s+){1,3}"
-    r"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way|Place|Pl)\b")
+PHONE = re.compile(
+    r"(?<![\w.])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w])"
+    r"|(?<![\w.+])\+\d{10,15}(?![\w])")
+_SUFFIXES = ("Street", "St", "Avenue", "Ave", "Road", "Rd", "Boulevard", "Blvd", "Lane", "Ln", "Drive", "Dr",
+             "Court", "Ct", "Way", "Place", "Pl")
+# Title Case takes every suffix. Lower and upper case take only the suffixes that are rarely ordinary words
+# ("0 0 ... this lane", "1/50 either way" are prose), so ``221 baker street`` and ``221 BAKER STREET`` fail.
+_UNAMBIGUOUS = ("Street", "Avenue", "Boulevard")
+STREET = re.compile(r"\b\d{1,5}\s+(?:" + "|".join(
+    rf"(?:{word}\.?\s+){{1,3}}(?:{'|'.join(map(transform, suffixes))})"
+    for word, transform, suffixes in ((r"[A-Z][a-z]+", str, _SUFFIXES), (r"[a-z]+", str.lower, _UNAMBIGUOUS),
+                                      (r"[A-Z]+", str.upper, _UNAMBIGUOUS))) + r")\b")
 TOKEN = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
-    r"|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)|op://[^\s\"'<>)]+")
+    r"|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|op://[^\s\"'<>)]+")
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -57,10 +66,8 @@ def load_denylist(root: Path) -> list[str]:
 
 
 def read_text(path: Path) -> str | None:
-    """The file's text, or ``None`` for a binary or oversize file (media, archives)."""
+    """The file's text, or ``None`` for a binary file (media, archives). Text is scanned at any size."""
     try:
-        if path.stat().st_size > MAX_BYTES:
-            return None
         data = path.read_bytes()
     except OSError:
         return None

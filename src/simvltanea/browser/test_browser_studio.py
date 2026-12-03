@@ -260,7 +260,7 @@ class StageStudioTests(unittest.TestCase):
         output = self.temp / 'nested' / 'studio'
         stage_studio(output)
         self.assertEqual(sorted(path.name for path in output.iterdir()), sorted(STUDIO_FILES))
-        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
+        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
                                            'lab_compiler.js', 'lab_layouts.js', 'check.html', 'check.js',

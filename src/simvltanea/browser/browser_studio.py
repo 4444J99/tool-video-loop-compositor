@@ -9,7 +9,7 @@ compiles them in the browser. The families and the counts each offers come from
 ``layouts.json``, the ``simvltanea.layout-bundle/2`` that ``layout_bundle_v2()``
 builds. Files never leave the device. ``stage_studio(output)`` writes the flat, relative-URL site::
 
-    index.html  shell.js  watch.html  iterations.html
+    index.html  shell.js  watch.html  iterations.html  process.html
     engineered-iterations.json  iterations.json
     support.js  runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
     workspace.html  lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
@@ -53,7 +53,7 @@ STUDIO_TITLE = SHARE_TITLE
 # The help overlay names the build. It comes from the one version source (pyproject.toml, through the
 # installed metadata), read when the page is staged, so the page and `independent-loop-compositor --version` agree.
 STUDIO_VERSION = get_version()
-STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
+STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES)
 
@@ -602,7 +602,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 
 
 from simvltanea.browser.browser_shell import (
-    ENGINEERED_ITERATIONS_JSON, ITERATIONS_HTML, ITERATIONS_JSON, SHELL_HTML, SHELL_JS,
+    ENGINEERED_ITERATIONS_JSON, ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
 )
 
 
@@ -618,6 +618,7 @@ def studio_files() -> dict[str, bytes]:
         'watch.html': INDEX_HTML.encode(),
         'shell.js': SHELL_JS.encode(),
         'iterations.html': ITERATIONS_HTML.encode(),
+        'process.html': PROCESS_HTML.encode(),
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in

@@ -1,6 +1,7 @@
 # SIMVLTANEA documentation
 
 - [Quick start](authoring/QUICK_START.md): your own clips playing in the Studio in ten minutes on a Mac or Windows PC, then play modes and saved sessions
+- [Process](PROCESS.md): a curated chronology of the lineage, decisions, handoffs, evidence, Studio, library demo, and launch
 - [Launch readiness](LAUNCH.md): every thing the owner asked for, its proof, and what only the owner can do
 - [Architecture and audio](architecture/AUDIO_ARCHITECTURE.md), [canon](architecture/CANON.md), and [slice field](architecture/SEAMED_SLICE_FIELD.md)
 - [Play modes](architecture/PLAY_MODES.md): how the loops play, as a saved configuration with four independent dials (order, path, relation and timing)

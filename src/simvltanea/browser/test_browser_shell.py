@@ -6,7 +6,7 @@ from simvltanea import subprocess_retry as retry
 import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
-from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, SHELL_HTML, SHELL_JS
+from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS
 from .browser_studio import studio_files
 
 
@@ -26,10 +26,10 @@ function makeShell(defaultView='watch') {
  const events={}, nodes={}, messages=[], mounted=[];
  function element(){return {hidden:false,dataset:{},setAttribute(k,v){this[k]=v},
   removeAttribute(k){delete this[k]},append(){},addEventListener(){}};}
- const links=['watch','compose','iterations'].map(name=>
+ const links=['watch','compose','iterations','process'].map(name=>
   Object.assign(element(),{dataset:{view:name}}));
  nodes.views={append(frame){mounted.push(frame)}};
- nodes.iterations=element();nodes.builds={append(){}};
+ nodes.iterations=element();nodes.process=element();nodes.builds={append(){}};
  const document={hidden:false,title:'',body:{dataset:{defaultView}},
   getElementById:id=>nodes[id],querySelectorAll:()=>links,
   addEventListener:(n,f)=>events[n]=f,createElement:tag=>{
@@ -101,6 +101,27 @@ const compose=s.value("frames.get('compose')");
 s.go('#iterations');assert.deepEqual(s.messages,[compose]);
 assert.equal(s.value('frames.size'),1);
 """)
+
+    def test_process_is_a_direct_route_and_navigation_view(self):
+        self.run_node(r"""
+const s=makeShell('process');
+assert.equal(s.value('frames.size'),0);assert.equal(s.nodes.process.hidden,false);
+assert.equal(s.links[3]['aria-current'],'page');assert.equal(s.document.title,'SIMVLTANEA · Process');
+s.go('#watch');assert.equal(s.value('frames.size'),1);assert.equal(s.nodes.process.hidden,true);
+s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value('frames.size'),1);
+""")
+
+    def test_process_page_is_curated_linked_and_visible_without_javascript(self):
+        page = PageElements(PROCESS_HTML)
+        process = next(attrs for tag, attrs in page.elements
+                       if tag == 'section' and attrs.get('id') == 'process')
+        self.assertNotIn('hidden', process)
+        self.assertEqual(PROCESS_HTML.count('<li><time datetime='), 8)
+        for identifier in ('THRD-001', 'THRD-002', 'THRD-007', 'HNDF-001',
+                           'HNDF-002', 'RCPT-001'):
+            self.assertIn(identifier, PROCESS_HTML)
+        self.assertNotIn('issue/71', PROCESS_HTML)
+        self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
 
     def test_catalog_links_exist_before_javascript_runs(self):
         expected_urls = {item['url'] for item in ENGINEERED_ITERATIONS}

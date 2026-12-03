@@ -730,6 +730,29 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(state['clamps'], 0, result)
         self.assertEqual(result['filter'], '', result)
 
+    def test_presented_frame_forces_sample_before_interval_expires(self):
+        """A frame callback cannot be aliased away by a positive sampling interval."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div');
+          const guard = new SimvltaneaSafety.StageGuard(host, {intervalMs: 30});
+          const media = document.createElement('video');
+          let callback;
+          media.requestVideoFrameCallback = next => { callback = next; return 1; };
+          media.cancelVideoFrameCallback = () => {};
+          const record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false};
+          guard.frames.set(media, record); guard.running = true;
+          const samples = [];
+          guard.sample = (now, force) => samples.push({now, force});
+          guard.watch(media, record);
+          guard.tick(0);
+          callback(1);
+          guard.tick(1);
+          guard.stop();
+          return samples;
+        }""")
+        self.assertEqual(result, [{'now': 0, 'force': False}, {'now': 1, 'force': True}])
+
     def test_without_video_frames_each_sample_reads_at_most_the_budget(self):
         result = self.flashing_videos({'videoFrames': False})
         state = result['state']

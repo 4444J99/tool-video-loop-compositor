@@ -575,6 +575,30 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(shown, live)
         self.assertEqual(len(settled['selection']), 4)
 
+    def test_persistent_completion_failures_do_not_publish_duplicates_or_retry_forever(self):
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=11&rv=2')
+        self.add(page, videos)
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        again = self.renamed('dropped-persistent-handoff', videos)
+        self.add(fresh, again[:2])
+        fresh.evaluate("""() => { const live = compositionRuntime;
+          live.replace = () => Promise.reject(new Error('handoff refused'));
+        }""")
+        fresh.on('pageerror', lambda error: None)
+        self.add(fresh, again[2:])
+        fresh.wait_for_function('() => !SimvltaneaStudio.snapshot().busy', timeout=15000)
+        snapshot = fresh.evaluate('() => SimvltaneaStudio.snapshot()')
+        self.assertEqual(len(snapshot['selection']), 4)
+        self.assertEqual(len(set(snapshot['selection'])), 4, snapshot)
+        # One exact attempt and one resident-aware repair are bounded; no
+        # further launch is left spinning after both handoff batches fail.
+        launches = fresh.evaluate('() => compositionRuntime.revision')
+        fresh.wait_for_timeout(250)
+        self.assertEqual(fresh.evaluate('() => compositionRuntime.revision'), launches)
+
     def test_dropped_videos_reopen_with_the_framing_they_were_saved_with(self):
         """The framing of a field of dropped videos follows its seed, so the saved seed reopens the same framing,
         whatever framing played before the drop and however many other videos are dropped beside it."""

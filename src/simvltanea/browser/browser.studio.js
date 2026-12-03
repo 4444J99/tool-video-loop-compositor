@@ -2378,7 +2378,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // How long the first composition waits for every panel clip before starting with those that arrived.
   const EARLY_START_MS = 2500;
   const EARLY = Symbol('early');
-  async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false, exact = false} = {}) {
+  async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false, exact = false,
+    duplicateRepair = false} = {}) {
     // A playback-only relaunch (resume, an evolve replacement) that lands while an
     // earlier launch still owns the retry budget inherits it; edits clear it.
     if (repair) loopRepair = repair; else repair = loopRepair;
@@ -2505,8 +2506,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       /* An exact placement moves clips between panels; when a handoff fails or is deferred, the panel keeps its
        * outgoing clip while that clip also arrives in its new panel. Never publish a clip twice: settle the same
        * selection again as residents allow, which keeps one panel per clip and fills the others. */
-      if (exact && new Set(actualItems.map(item => item.sha256)).size !== actualItems.length) {
-        return launch({atLoopBoundary, shareMix, repair});
+      if (new Set(actualItems.map(item => item.sha256)).size !== actualItems.length) {
+        // An exact move gets one resident-aware fallback. Validate that
+        // fallback too: persistent handoff failures must neither publish its
+        // duplicate residents nor recursively relaunch forever.
+        if (exact && !duplicateRepair)
+          return launch({atLoopBoundary, shareMix, repair, duplicateRepair: true});
+        settledCohort = null;
+        return false;
       }
       const changed = actualItems.some((item, index) => item !== admission[index]);
       const acceptedSelection = residentSelection(requested, actualItems, sourcePool);

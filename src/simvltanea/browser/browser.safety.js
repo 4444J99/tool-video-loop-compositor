@@ -462,6 +462,9 @@
         record.handle = null;
         if (!this.running || this.frames.get(media) !== record) return;
         record.presented = true;
+        // Do not let the sampling interval hide a newly presented frame. The
+        // next animation update takes every pending video frame as one cohort.
+        this.framesPending = true;
         record.handle = media.requestVideoFrameCallback(presented);
       };
       record.handle = media.requestVideoFrameCallback(presented);

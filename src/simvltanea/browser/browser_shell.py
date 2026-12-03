@@ -5,7 +5,7 @@ import json
 
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
-from .browser_share_meta import share_meta
+from .browser_share_meta import feed_links, share_meta
 
 
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
@@ -80,7 +80,7 @@ def _shell_html(default_view: str) -> str:
         'connect-src \'self\'; script-src \'self\'; style-src \'unsafe-inline\'; '
         'frame-src \'self\'; img-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'none\'">'
         f'<meta name="theme-color" content="{THEME_COLOR}">{OFFLINE_HEAD_TAGS}'
-        + ('' if direct else share_meta('')) +
+        + feed_links() + ('' if direct else share_meta('')) +
         f'<title>{title}</title><style>{STYLE}</style>'
         '<script src="shell.js" defer></script></head>'
         f'<body data-default-view="{default_view}"><header><strong class="brand">SIMVLTANEA</strong>'

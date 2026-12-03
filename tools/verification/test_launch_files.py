@@ -174,11 +174,12 @@ class StagedLaunchFilesTests(unittest.TestCase):
     def files(self) -> list[str]:
         return sorted(path.relative_to(self.site).as_posix() for path in self.site.rglob('*') if path.is_file())
 
-    def test_the_four_launch_files_are_staged_beside_the_studio(self):
+    def test_the_launch_files_are_staged_beside_the_studio(self):
         top = {path.name for path in self.site.iterdir() if path.is_file()}
         # build.json (the source commit, read by check.html) is the one other top-level file.
         self.assertEqual(top, {*STUDIO_FILES, *lf.LAUNCH_FILES, 'build.json'})
-        self.assertEqual(set(lf.LAUNCH_FILES), {'_headers', '404.html', 'robots.txt', SHARE_PREVIEW_FILE})
+        self.assertEqual(set(lf.LAUNCH_FILES), {'_headers', '404.html', 'robots.txt', SHARE_PREVIEW_FILE,
+                                                  'feed.xml', 'sitemap.xml'})
 
     def test_staging_twice_gives_the_same_bytes(self):
         again = self.temp / 'again'
@@ -186,7 +187,7 @@ class StagedLaunchFilesTests(unittest.TestCase):
         self.assertEqual(tree(again), tree(self.site))
 
     def test_robots_allows_every_crawler(self):
-        self.assertEqual((self.site / 'robots.txt').read_text(), 'User-agent: *\nAllow: /\n')
+        self.assertEqual((self.site / 'robots.txt').read_text(), 'User-agent: *\nAllow: /\n\nSitemap: ' + PUBLIC_SITE_URL + 'sitemap.xml\n')
 
     def test_not_found_page_links_back_to_the_studio_in_its_own_style(self):
         html = (self.site / '404.html').read_text(encoding='utf-8')

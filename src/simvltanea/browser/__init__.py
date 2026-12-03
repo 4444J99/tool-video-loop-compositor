@@ -14,7 +14,7 @@ from .browser_studio import (
     stage_studio,
 )
 from .browser_share_meta import (PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, SHARE_TITLE,
-                                 WELCOME_LINE, share_meta)
+                                 WELCOME_LINE, feed_links, share_meta)
 from .silent_browser import silent_launch
 from .browser_executable import browser_executable
 from .layout_bundle import (
@@ -31,6 +31,7 @@ __all__ = [
     'SHARE_PREVIEW_SIZE',
     'SHARE_TITLE',
     'WELCOME_LINE',
+    'feed_links',
     'share_meta',
     'browser_runtime',
     'browser_studio',

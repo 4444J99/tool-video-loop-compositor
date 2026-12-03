@@ -56,7 +56,9 @@ tree stops the build.
 | --- | --- |
 | `_headers` | Cloudflare Pages response headers, described below. |
 | `404.html` | The page Pages serves, with status 404, for any path that does not exist. It uses the Studio's colours, carries its own Content-Security-Policy and links back to the Studio at `/`. |
-| `robots.txt` | Allows every crawler. Link-preview fetchers read the pages and `share-preview.png`. |
+| `robots.txt` | Allows every crawler and names the sitemap. Link-preview fetchers read the pages and `share-preview.png`. |
+| `feed.xml` | An Atom 1.0 feed, newest first, with one entry per version in the Iterations catalog and one per dated section of `docs/PROCESS.md` (stable id from the slug, title, date, the text already on the site, absolute link). It is generated from that data, never from a second list, so a new version or process entry appears on the next build. Every page's `<head>` links it. |
+| `sitemap.xml` | Every public page of the build (a page that says `noindex`, and `404.html`, are left out). `python3 -m tools.verification.verify_public_site` fails when a sitemap URL maps to no built file. The generator is `tools/publishing/site_feeds.py`. |
 | `share-preview.png` | The 1200 x 630 image a shared link shows. |
 
 `_headers` sends to every path `X-Content-Type-Options: nosniff`,

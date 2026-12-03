@@ -207,8 +207,10 @@ const fs = require('node:fs'), assert = require('node:assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 const extract = (start, end) => { const at = source.indexOf(start); assert.ok(at >= 0, start);
   const until = source.indexOf(end, at); assert.ok(until > at, end); return source.slice(at, until); };
-const assets = extract('  const assetFor = item =>', '\n\n  function useLibrary');
+const assets = extract('  const assetFor = item =>', '\n  const builtOnDemand') + '\n' + extract('  const builtOnDemand', ';\n') + ';';
 const trim = extract('  function trimBoomerangs(local)', '\n  async function readLocalBoomerang');
+const load = extract('  function loadClip(item', '\n  }\n') + '\n  }';
+const repair = extract('  function scheduleLoopModeRepair(', '\n  function guardAll');
 ''' + body + "\nconsole.log('complete');"
         result = retry.run(['node', '-e', script, str(STUDIO)], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -239,6 +241,57 @@ const ownBoomerang = {clip: own, asset: assetFor(ownForward)};
 assert.equal(playsOtherAsset(ownBoomerang), false);
 library.failedAssets.add('boomerang-c1');
 assert.equal(playsOtherAsset(ownBoomerang), true, 'a failed variant returns the panel to its clip');
+`); run(assert);''')
+
+    def test_spares_of_your_own_clips_are_fetched_forward_and_never_built_as_boomerangs(self):
+        # loadClip's guard (#266): a spare of your own clip is read and checked while forward loops play, so the
+        # next shuffle is ready; a boomerang of it is built only for a panel.
+        self.run_js(r'''
+const run = Function('assert', `
+let loopMode = 'forward';
+const made = new Map(), fetched = [];
+const library = {failedAssets: new Set(), inflight: new Map(), broken: new Set(), failures: new Map()};
+const localBoomerangAsset = clip => made.get(clip.id) || made.set(clip.id, {id: 'boomerang-' + clip.id, local: true}).get(clip.id);
+const fetchQueue = {run: (name, task, priority) => { fetched.push([name, priority]); return task(); }, promote() {}};
+const fetchAsset = async (item, asset) => asset.id;
+const remember = () => {}, clipFailure = error => error;
+${assets}
+${load}
+const spare = () => ({name: 'c1', index: 0, clip: {id: 'c1', local: true}, sha256: null});
+return (async () => {
+  assert.equal(await loadClip(spare(), 'spare'), 'c1');
+  assert.deepEqual(fetched, [['c1', 'spare']]);
+  loopMode = 'boomerang';
+  assert.equal(await loadClip(spare(), 'spare'), false);
+  assert.deepEqual(fetched, [['c1', 'spare']], 'no boomerang is built for a spare');
+  assert.equal(await loadClip(spare(), 'panel'), 'boomerang-c1');
+  assert.deepEqual(fetched, [['c1', 'spare'], ['c1', 'panel']]);
+})();
+`); run(assert).then(() => console.log('complete'), error => { console.error(error); process.exit(1); });''')
+
+    def test_a_deferred_handoff_of_your_own_forward_clip_is_tried_again(self):
+        # scheduleLoopModeRepair (#266): a panel of your own clip that stayed forward when boomerang was chosen
+        # (its incoming decoder was not ready) is retried, like a published clip's panel.
+        self.run_js(r'''
+const run = Function('assert', `
+let loopMode = 'boomerang', repairTimer = null, hold = false, paused = false;
+const made = new Map(), timers = [], launches = [], records = [];
+const library = {failedAssets: new Set()};
+const localBoomerangAsset = clip => made.get(clip.id) || made.set(clip.id, {id: 'boomerang-' + clip.id, local: true}).get(clip.id);
+const document = {hidden: false}, deferredHeld = new Set([0]);
+const setTimeout = fn => { timers.push(fn); return timers.length; }, clearTimeout = () => {};
+const repairDelayMs = () => 10, runtime = () => ({record: (...args) => records.push(args)});
+const launch = options => launches.push(options);
+${assets}
+const resident = {clip: {id: 'c1', local: true}, asset: null};
+let selection = {loops: [0, 1], retained: new Map([[0, resident]])};
+${repair}
+scheduleLoopModeRepair(3, [{}, {}], new Set(['loop-1']));
+timers.shift()();
+assert.deepEqual(launches, [{shareMix: true, repair: {attempts: 2}}]);
+assert.equal(selection.retained.has(0), false, 'the forward resident is let go so the panel can hand off');
+assert.equal(deferredHeld.has(0), false);
+assert.deepEqual(records[0][2], {slots: [0], remaining: 2});
 `); run(assert);''')
 
     def test_evicting_a_boomerang_lets_go_of_every_copy_of_it(self):

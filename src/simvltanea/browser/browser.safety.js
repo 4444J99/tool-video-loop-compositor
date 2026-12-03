@@ -383,7 +383,7 @@
   const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
 
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 30, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});

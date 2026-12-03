@@ -453,15 +453,16 @@ function fakePage(S, colourAt, {count = 4} = {}) {
   globalThis.document = {createElement: () => {
     const canvas = {width: 0, height: 0, pixels: made++ === 0 ? new Uint8ClampedArray(W * H * 4) : null, colour: [0, 0, 0]};
     canvas.getContext = () => new Context(canvas); return canvas; }};
+  globalThis.getComputedStyle = () => ({opacity: '1', display: 'block', visibility: 'visible', filter: 'none', zIndex: 'auto'});
   globalThis.Node = {DOCUMENT_POSITION_FOLLOWING: 4};
-  globalThis.getComputedStyle = () => ({opacity: '1', display: 'block', visibility: 'visible', filter: 'none'});
   const rect = (x, y, w, h) => ({left: x, top: y, width: w, height: h});
   const videos = [], boxes = [];
   for (let k = 0; k < count; k++) {
     const r = rect((k % 2) * 360, Math.floor(k / 2) * 270, 360, 270);
     const video = {tagName: 'VIDEO', videoWidth: 64, videoHeight: 48, readyState: 2, paused: false, currentTime: 0,
-      currentSrc: 'clip.mp4', getBoundingClientRect: () => r, colour: () => colourAt(video, k),
-      compareDocumentPosition: other => k < videos.indexOf(other) ? Node.DOCUMENT_POSITION_FOLLOWING : 0};
+      currentSrc: 'clip.mp4', getBoundingClientRect: () => r, colour: () => colourAt(video, k), order: k,
+      // Document order, as the guard sorts the media it draws (4: the other follows this one).
+      compareDocumentPosition: other => (other.order > k ? 4 : 2)};
     videos.push(video);
     boxes.push({getBoundingClientRect: () => r, querySelectorAll: () => [video]});
   }
@@ -474,6 +475,22 @@ function fakePage(S, colourAt, {count = 4} = {}) {
 
 class StageGuardElementPathTests(unittest.TestCase):
     """The element path (no VideoFrame) measured deterministically: frames at exactly 60 Hz."""
+
+    def test_default_element_path_samples_every_rendering_update(self):
+        # The Studio does not pass intervalMs. Sampling its element fallback every 30 ms aliases a 60 fps
+        # black/white source to one phase, so a 30 Hz flash is never seen or limited.
+        out = node_json(FAKE_PAGE + r'''
+globalThis.reads = 0;
+const page = fakePage(S, video => video.colourNow, {count: 1});
+const [video] = page.videos, guard = page.guard({});
+for (let frame = 0; frame < 180; frame++) {
+  video.colourNow = frame % 2 ? [255, 255, 255] : [0, 0, 0];
+  video.currentTime = frame / 60;
+  guard.tick(frame * 1000 / 60);
+}
+process.stdout.write(JSON.stringify(guard.state()));''')
+        self.assertEqual(out['samples'], 180, out)
+        self.assertGreaterEqual(out['clamps'], 1, out)
 
     def test_four_videos_flashing_in_step_at_15_hz_are_limited(self):
         # #280: two reads a sample of four videos read each one every fourth frame, a 15 Hz flash's own period,
@@ -493,7 +510,8 @@ function run(options) {
   const {clamps, peakTransitions, samples, videoSource} = guard.state();
   return {clamps, peakTransitions, samples, videoSource, most, budget: Number.isFinite(guard.videoBudget) ? guard.videoBudget : null};
 }
-process.stdout.write(JSON.stringify({standard: run({}), budgeted: run({videoBudget: 2})}));''')
+// Sampled every 30 ms (every other frame), as the element path was when two reads a sample aliased.
+process.stdout.write(JSON.stringify({standard: run({intervalMs: 30}), budgeted: run({intervalMs: 30, videoBudget: 2})}));''')
         standard, budgeted = out['standard'], out['budgeted']
         self.assertEqual((standard['videoSource'], standard['samples'], standard['budget']), ('elements', 90, None))
         self.assertEqual(standard['most'], 4, 'every moving video is read once a sample')
@@ -740,7 +758,7 @@ class SafetyBrowserTests(unittest.TestCase):
           const guard = new SimvltaneaSafety.StageGuard(host, {layers: [layer], ...guardOptions});
           // Video reads made by each sample of the guard (and only by it).
           const perSample = [], sample = guard.sample.bind(guard);
-          guard.sample = now => { const before = reads; sample(now); perSample.push(reads - before); };
+          guard.sample = (...args) => { const before = reads; sample(...args); perSample.push(reads - before); };
           let greyedAt = null;
           const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
           guard.start();
@@ -768,8 +786,8 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertEqual(result['reads'], 0, result)
         self.assertGreater(result['frameDraws'], 0, result)
         self.assertEqual(result['held'], 4, result)       # one frame held per video on show
-        # Presented frames are taken once each (at most 60 fps here, for 2.5 s and 4 videos).
-        self.assertLessEqual(result['taken'], 4 * (2500 // (1000 / 60) + 2), result)
+        # A frame is taken at most once per three quarters of the 30 ms interval, per video (2.5 s, 4 videos).
+        self.assertLessEqual(result['taken'], 4 * (2500 // 22.5 + 2), result)
         # Every frame taken is closed once replaced or once the guard stops.
         self.assertEqual(result['closes'], result['taken'], result)
         self.assertEqual(result['left'], 0, result)

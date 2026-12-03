@@ -164,7 +164,8 @@ const onFrame = () => {
 let stopped = false;
 const queued = [];
 const sandbox = {
-  console, performance, MessageChannel, localStorage: {setItem() {}}, addEventListener() {},
+  console, performance, MessageChannel, URLSearchParams, location: {search: ''}, localStorage: {setItem() {}},
+  addEventListener() {},
   // One frame runs every callback queued before it, as in a browser.
   requestAnimationFrame: fn => {
     if (!queued.length) setTimeout(() => {

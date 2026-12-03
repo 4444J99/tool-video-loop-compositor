@@ -221,7 +221,7 @@ Function('self', 'caches', 'fetch', 'crypto', source)(self, caches, fetch, crypt
 })().catch(error => { console.error(error); process.exit(1); });
 """
         completed = retry.run(['node', '-e', script, str(self.site / WORKER_FILE), str(self.site)],
-                              capture_output=True, text=True, timeout=120)
+                                   capture_output=True, text=True, timeout=120)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(completed.stdout.strip(), 'ok')
 

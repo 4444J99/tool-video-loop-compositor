@@ -188,8 +188,49 @@
     return body;
   }
 
+  /* Time the page spends hidden, from visibilitychange transitions rather than samples: a phone can suspend
+   * the page's timers, so a background interval may begin and end between two samples. An interval still
+   * open when the run ends counts up to that moment. */
+  function visibilityClock(visible, now) {
+    let hiddenMs = 0, hiddenAt = visible ? null : now;
+    return {
+      change(isVisible, at) {
+        if (isVisible) { if (hiddenAt !== null) hiddenMs += at - hiddenAt; hiddenAt = null; }
+        else if (hiddenAt === null) hiddenAt = at;
+      },
+      total(at) { return hiddenMs + (hiddenAt === null ? 0 : at - hiddenAt); },
+    };
+  }
+
+  /* A panel counts as advancing on a new presented frame when frame callbacks exist; only without them
+   * does a moving currentTime count, so a frozen picture over a running clock is a stall. */
+  function advanced(frameCallbacks, newFrames, timeMoved) {
+    return frameCallbacks ? newFrames > 0 : Boolean(timeMoved);
+  }
+
+  /* The error items for failures the Studio reported (Session.report), given the errors already noted. A
+   * report from a panel whose clip already failed with a native media error is left out: that error names
+   * the clip and the cause. Returns [key, words, entry] triples in report order. */
+  function reportedErrors(reports, errors) {
+    return reports.filter(({panel}) => !(panel && errors.some(error => error.kind === 'media' && error.panel === panel)))
+      .map(({message, panel}) => [`reported:${panel}:${message}`,
+        `${panel ? `Panel ${panel}: the` : 'The'} Studio reported: ${message}.`, {kind: 'runtime', panel, clip: '', code: 0}]);
+  }
+
+  /* The orientation the Studio actually laid out. It follows the Studio's own stage, not the outer page:
+   * the page shapes its frame to the page's own orientation (browser_check.py), but a frame the page did
+   * not shape that way could keep one layout however the phone is turned. */
+  function layoutOrientation(view) {
+    const runtime = view.compositionRuntime;
+    if (runtime && (runtime.orientation === 'portrait' || runtime.orientation === 'landscape')) return runtime.orientation;
+    const stage = view.document && view.document.querySelector('#stage');
+    const box = stage && stage.getBoundingClientRect();
+    const width = box && box.width ? box.width : view.innerWidth, height = box && box.height ? box.height : view.innerHeight;
+    return width >= height ? 'landscape' : 'portrait';
+  }
+
   const api = {SCHEMA, RUN_SECONDS, PANELS, ITEMS, STUDIO_URL, MIN_RMS_MICRO, STALL_LIMIT_MS,
-    canonical, sha256Hex, describeDevice, judge, receipt};
+    canonical, sha256Hex, describeDevice, judge, receipt, visibilityClock, advanced, reportedErrors, layoutOrientation};
   root.SimvltaneaDeviceCheck = api;
   if (typeof document === 'undefined' || !document.querySelector('#device-check')) return;
 
@@ -221,10 +262,6 @@
     }, SAMPLE_MS);
   });
 
-  function orientationNow() {
-    return root.innerWidth >= root.innerHeight ? 'landscape' : 'portrait';
-  }
-
   function begin(view) {
     state.phase = 'running';
     const runtime = view.compositionRuntime;
@@ -235,8 +272,23 @@
       'requestVideoFrameCallback' in view.HTMLVideoElement.prototype;
     const counted = new WeakMap();      // media element -> presented frames
     const errors = [], resets = [], seenErrors = new Set();
-    let soundStarted = false, soundSince = null, orientation = orientationNow(), orientationChanges = 0;
-    let hiddenMs = 0, lastSample = started, timeBack = false, lastCompositionTime = null;
+    let soundStarted = false, soundSince = null, orientation = layoutOrientation(view), orientationChanges = 0;
+    let timeBack = false, lastCompositionTime = null;
+    const hidden = visibilityClock(document.visibilityState === 'visible', started);
+    const visibilityChanged = () => hidden.change(document.visibilityState === 'visible', performance.now());
+    document.addEventListener('visibilitychange', visibilityChanged);
+    // Failures the Studio reports (Session.report) arrive here with the panel's node, when it has one. They
+    // are noted at the next sample, after any native media error of the same moment, and a report from a
+    // panel whose clip already failed natively is not repeated: the native error says more.
+    const reported = [];
+    const priorOnError = runtime.options && runtime.options.onError;
+    if (runtime.options) runtime.options.onError = (error, node = null) => {
+      reported.push({message: String(error && error.message || error), panel: node && node.ordinal || 0});
+      if (priorOnError) return priorOnError(error, node);
+    };
+    const noteReported = () => {
+      for (const [key, words, entry] of reportedErrors(reported.splice(0), errors)) noteError(key, words, entry);
+    };
     // The minute is measured from the moment every panel plays on with sound. Routing a panel into Web Audio
     // can briefly hold its picture (WebKit does, one panel after another); that start-up is recorded as
     // settle_ms, and a panel that never resumes starts the minute anyway after SOUND_WAIT_MS.
@@ -288,6 +340,10 @@
 
     const finish = () => {
       clearInterval(sampler);
+      const hiddenMs = hidden.total(performance.now());  // an interval still open at the end counts too
+      noteReported();
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      if (runtime.options) runtime.options.onError = priorOnError;
       view.document.removeEventListener('error', mediaError, true);
       for (const slot of slots) {
         if (slot.analyser && slot.tapped) { try { slot.tapped.disconnect(slot.analyser); } catch (error) { /* gone */ } }
@@ -315,9 +371,7 @@
     const sample = () => {
       const now = performance.now();
       const elapsed = now - started;
-      if (document.visibilityState !== 'visible') hiddenMs += now - lastSample;
-      lastSample = now;
-      const turned = orientationNow();
+      const turned = layoutOrientation(view);
       const current = nodes();
       if (turned !== orientation) {
         orientation = turned; orientationChanges++;
@@ -351,7 +405,7 @@
         if (media === slot.media) {
           const delta = count - slot.count;
           slot.frames += Math.max(0, delta);
-          progressed = delta > 0 || media.currentTime !== slot.time;
+          progressed = advanced(frameCallbacks, delta, media.currentTime !== slot.time);
         } else {
           progressed = slot.media !== null || media.currentTime > 0;
         }
@@ -382,6 +436,7 @@
           slot.rms = Math.max(slot.rms, Math.sqrt(sum / slot.buffer.length));
         }
       }
+      noteReported();
       if (measuring === null) {
         if (!(soundStarted && slots.every(slot => slot.resumed)) && elapsed < SOUND_WAIT_MS) {
           setStatus('Starting sound…');

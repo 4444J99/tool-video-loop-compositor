@@ -706,6 +706,9 @@ function applySlice(node) {
       }
       for (const id of retiring) {
         const node = this.nodes.get(id);
+        // As drain does when it removes a node: a reused slot must not keep a resting dim or a held gain.
+        node.resting = false; node.targetGain = null;
+        node.box.style.opacity = '1'; node.box.style.transition = '';
         for (const deck of node.decks) this.unload(deck);
         node.item = null; node.active = null; node.media = null; node.audio = null;
         node.box.style.display = 'none'; node.phase = 'IDLE'; this.nodes.delete(id);

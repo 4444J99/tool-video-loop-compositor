@@ -196,7 +196,9 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
     if (el.tagName === 'IFRAME') return {key: describe(el), frame: true, opacity: Math.round(opacity(el) * 100) / 100};
     const style = getComputedStyle(el), rect = el.getBoundingClientRect();
     const outlineWidth = parseFloat(style.outlineWidth) || 0;
-    const ring = (style.outlineStyle !== 'none' && outlineWidth >= 2) || (style.boxShadow && style.boxShadow !== 'none');
+    // A permanent decorative shadow is not evidence of a focus indicator. Shadow-only rings would
+    // require before/after computed-style comparison, which this single focused sample cannot prove.
+    const ring = style.outlineStyle !== 'none' && outlineWidth >= 2;
     let ringRatio = null;
     if (style.outlineStyle !== 'none' && outlineWidth >= 2 && el.parentElement) {
       const ground = grounds(Number(style.outlineOffset.replace('px', '')) >= 0 ? el.parentElement : el);

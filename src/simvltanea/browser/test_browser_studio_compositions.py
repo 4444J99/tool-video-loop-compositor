@@ -428,6 +428,17 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(page.text_content('#cmp-status'),
                          'This composition cannot be opened: it was made by a newer Studio (simvltanea.composition/6).')
         self.assertEqual(self.field(page), before)
+        # The twelve built-in loops are indices 0..11: a built-in file naming loop 12 is refused here,
+        # before navigating, rather than reopening as the seed's unrelated roll.
+        beyond = harness.ROOT / 'builtin-beyond.simvltanea.json'
+        beyond.write_text(json.dumps({'format': 'simvltanea.composition/1', 'seed': 1, 'builtin': True,
+                                      'mix': 's3.0.1.12'}), encoding='utf-8')
+        address = page.url
+        page.evaluate("() => { document.querySelector('#cmp-status').textContent = ''; }")
+        page.set_input_files('#cmp-file', str(beyond))
+        page.wait_for_function("() => document.querySelector('#cmp-status').textContent !== ''")
+        self.assertEqual(page.text_content('#cmp-status'), 'The composition names a loop that is not in this library.')
+        self.assertEqual((page.url, self.field(page)), (address, before))
         page.click('#cmp-save')
         self.assertEqual(page.text_content('#cmp-status'), 'Give the composition a name first.')
         page.keyboard.press('Escape')
@@ -527,7 +538,8 @@ class CompositionBrowserTests(unittest.TestCase):
         expected = self.panel_fingerprints(page, self.fingerprints(videos))
         self.open_dialog(page)
         link = page.input_value('#cmp-link')
-        fresh = self.open('?' + urlsplit(link).query)
+        # Clocked, one ratio per panel: the panels left keep their own clocks, not their new places' (#267).
+        fresh = self.open('?' + urlsplit(link).query + '&clock=sync&ratios=1,2,3,4')
         # Three of the four, and a fifth video named like the missing one: the missing panel is left out.
         missing = next(path for path in videos if self.fingerprints([path])[Path(path).name] == expected[1])
         kept = [path for path in videos if path != missing]
@@ -545,6 +557,10 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(opened['ownComposition'], {'pending': False, 'clips': 4, 'found': 3, 'missing': 1, 'read': 4})
         self.assertNotIn(by_name[impostor.name], self.panel_fingerprints(fresh, by_name))
         self.assertIn('1 of 4 clips are missing from the videos you added', self.snapshot(fresh)['toast'])
+        clocking = self.snapshot(fresh)['clocking']
+        self.assertEqual(clocking['record']['ratios'], ['1', '3', '4'])
+        self.assertEqual([clock['rate'] for clock in clocking['clocks']], ['1', '3', '4'])
+        self.assertEqual(parse_qs(urlsplit(fresh.url).query)['ratios'], ['1,3,4'])
 
 
     def test_a_composition_reopens_from_its_videos_dropped_in_separate_batches(self):
@@ -577,6 +593,53 @@ class CompositionBrowserTests(unittest.TestCase):
         self.add(fresh, [self.loops[6]])
         self.assertEqual(self.settled(fresh)['ownComposition']['read'], 4)
 
+    def test_a_mute_made_before_the_rest_of_a_composition_arrives_is_kept(self):
+        """Muting a panel of a half-opened composition, then dropping the rest of its videos: the visitor's mute
+        stays with its clip, and the clips that arrive take the composition's own mutes."""
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=11&rv=2')
+        self.add(page, videos)
+        self.settled(page)
+        page.keyboard.press('2')
+        page.keyboard.press('x')
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().mutedPanels.length === 1')
+        self.settled(page)
+        expected = self.panel_fingerprints(page, self.fingerprints(videos))
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        again = self.renamed('dropped-mute-edit', videos)
+        by_name = self.fingerprints(again)
+        self.add(fresh, again[:2])
+        partial = self.settled(fresh)
+        self.assertEqual(self.panel_fingerprints(fresh, by_name), expected[2:])
+        self.assertEqual(partial['mutedPanels'], [])
+        # The visitor mutes the half-opened field's first panel (the composition's third clip).
+        fresh.keyboard.press('1')
+        fresh.keyboard.press('x')
+        fresh.wait_for_function('() => SimvltaneaStudio.snapshot().mutedPanels.length === 1')
+        self.add(fresh, again[2:])
+        opened = self.settled(fresh)
+        self.assertEqual(opened['ownComposition'], {'pending': False, 'clips': 4, 'found': 4, 'missing': 0, 'read': 4})
+        self.assertEqual(self.panel_fingerprints(fresh, by_name), expected)
+        # Panel 2 is the composition's own mute; panel 3 holds the clip the visitor muted.
+        self.assertEqual(opened['mutedPanels'], [1, 2])
+
+    def test_a_retired_duplicate_slot_is_reused_without_its_resting_dim_or_held_gain(self):
+        videos = self.loops[:2]
+        page = self.open('?gen=1&seed=11&rv=2')
+        self.add(page, videos)
+        self.settled(page)
+        result = page.evaluate("""() => { const live = compositionRuntime, [a, b] = [...live.nodes.values()];
+          // b rests, dimmed and silent, then is found to show a's clip and is retired as a duplicate.
+          b.resting = true; b.targetGain = 0; b.box.style.opacity = '.35'; b.box.style.transition = 'opacity 400ms linear';
+          b.item = a.item;
+          const retired = live.retireDuplicateNodes([b.id]), slot = live.slots.get(b.id);
+          return {retired, kept: live.nodes.has(b.id), resting: slot.resting, targetGain: slot.targetGain,
+                  opacity: slot.box.style.opacity, transition: slot.box.style.transition}; }""")
+        self.assertEqual(result, {'retired': True, 'kept': False, 'resting': False, 'targetGain': None,
+                                  'opacity': '1', 'transition': ''})
+
     def test_a_failed_handoff_while_a_composition_is_completed_never_leaves_a_clip_twice(self):
         """Completing a composition moves clips already playing to their saved panels; if one panel's handoff
         fails it keeps its outgoing clip, and the field is settled again with one panel per clip."""
@@ -590,6 +653,8 @@ class CompositionBrowserTests(unittest.TestCase):
         again = self.renamed('dropped-handoff', videos)
         by_name = self.fingerprints(again)
         self.add(fresh, again[:2])
+        # The partial field settles first, so the failure below meets the completion and not the opening.
+        self.settled(fresh)
         partial = self.panel_fingerprints(fresh, by_name)
         self.assertEqual(partial, expected[2:])
         # The next handoff in panel 2 (whose clip moves to panel 4) fails once.

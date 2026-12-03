@@ -43,19 +43,46 @@ def build_parser() -> argparse.ArgumentParser:
 
 def check_file(path: Path) -> dict:
     """The normalised record of one file, or :class:`CompositionFileError` with the Studio's message."""
-    from simvltanea.authoring import CompositionFileError, read_composition_bytes
+    from simvltanea.authoring import COMPOSITION_FILE_MAX_UNITS, CompositionFileError, read_composition_bytes
     try:
-        data = path.read_bytes()
+        # Read at most the ceiling and one byte: an oversized file is refused without being read whole.
+        with path.open('rb') as source:
+            data = source.read(COMPOSITION_FILE_MAX_UNITS + 1)
     except OSError:
         raise CompositionFileError("it is not text") from None
     return read_composition_bytes(data)
 
 
-def _print(text: str, stream) -> None:
+def _json_escape(text: str, encoding: str) -> str:
+    """A JSON line with each character the stream cannot encode written as JSON's own ``\\uXXXX`` escape (a
+    character beyond the BMP as its surrogate pair). Outside strings a JSON line is ASCII, so only string
+    contents change, and they read back the same; every character the stream can encode is left as it is."""
+    out = []
+    for char in text:
+        try:
+            char.encode(encoding)
+        except UnicodeEncodeError:
+            code = ord(char)
+            if code > 0xFFFF:
+                code -= 0x10000
+                out.append("\\u%04x\\u%04x" % (0xD800 + (code >> 10), 0xDC00 + (code & 0x3FF)))
+            else:
+                out.append("\\u%04x" % code)
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _print(text: str, stream, *, json_output: bool = False) -> None:
     """One line, with any character the stream cannot encode (a lone surrogate, or non-ASCII on a legacy
-    Windows console) written as a backslash escape instead of failing."""
+    Windows console) written as an escape instead of failing: a JSON escape in a JSON line, so the line stays
+    JSON, else a backslash escape. A line the stream can encode is written exactly as it is."""
     encoding = getattr(stream, "encoding", None) or "utf-8"
-    print(text.encode(encoding, "backslashreplace").decode(encoding), file=stream, flush=True)
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        text = _json_escape(text, encoding) if json_output else text.encode(encoding, "backslashreplace").decode(encoding)
+    print(text, file=stream, flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
             refused += 1
             _print(f"{path}: {error}", sys.stderr)
             continue
-        _print(json_stringify(record) if args.json else f"ok {path}", sys.stdout)
+        _print(json_stringify(record) if args.json else f"ok {path}", sys.stdout, json_output=args.json)
     return 1 if refused else 0
 
 

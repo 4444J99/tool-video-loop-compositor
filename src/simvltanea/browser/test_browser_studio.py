@@ -1588,6 +1588,23 @@ class StudioBrowserTests(unittest.TestCase):
                 page.click('#welcome-close')
                 self.assertFalse(self.snapshot(page)['welcome'])
 
+    def test_keyboard_help_opens_above_the_welcome_card_on_a_phone(self):
+        # `?` leaves the first-visit card up (WELCOME_KEEPS): the help overlay must cover it, not sit behind it.
+        page = self.open(width=390, height=844)
+        self.assertTrue(self.snapshot(page)['welcome'])
+        page.keyboard.press('?')
+        self.assertTrue(page.is_visible('#about'))
+        self.assertTrue(self.snapshot(page)['welcome'])
+        found = page.evaluate("""() => {
+          const a = document.querySelector('#about').getBoundingClientRect();
+          const w = document.querySelector('#welcome').getBoundingClientRect();
+          const left = Math.max(a.left, w.left), right = Math.min(a.right, w.right);
+          const top = Math.max(a.top, w.top), bottom = Math.min(a.bottom, w.bottom);
+          if (!(right > left && bottom > top)) return {overlap: false};
+          const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+          return {overlap: true, inside: Boolean(hit && hit.closest('#about'))}; }""")
+        self.assertEqual(found, {'overlap': True, 'inside': True})
+
     def test_phone_bar_keeps_one_row_for_every_panel_count_and_the_first_screen_fits_a_wrapped_bar(self):
         # The bar's width must not depend on how many digits the panel count has: at 360 px a two-digit
         # count used to push the bar past its wrap point, so the first screen fitted only by luck (#259).

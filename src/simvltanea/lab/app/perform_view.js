@@ -85,7 +85,10 @@ export function initPerform({ store, player, start = null, presetSelect = null }
         return true;
       }
       case 'panel.swap': flash(k); return player.swapPanel(k);
-      case 'mode.prev': case 'mode.next': setMode(nextMode(MODES, state.mode, id === 'mode.next' ? 1 : -1)); return true;
+      case 'mode.prev': case 'mode.next': {
+        const selected = presetSelect && MODES.includes(presetSelect.value) ? presetSelect.value : state.mode;
+        setMode(nextMode(MODES, selected, id === 'mode.next' ? 1 : -1)); return true;
+      }
       case 'clock.slower': case 'clock.faster': {
         const r = stepRatio(player.ratio(k), id === 'clock.faster' ? 1 : -1);
         player.setRatio(k, r); flash(k); announce(`Panel ${k + 1} clock ${ratioLabel(r)}`);
@@ -120,9 +123,10 @@ export function initPerform({ store, player, start = null, presetSelect = null }
 
   // ---- MIDI ----
   function onMidi(data) {
-    if (!state.active) return null;
     const msg = parseMidi(data);
     if (!msg) return null;
+    // Keep CC edge state current while inactive; otherwise a release between performances is lost.
+    if (!state.active) { map.resolve(msg); return null; }
     if (state.learn.phase === 'control') { learn({ type: 'midi', msg }); return 'learned'; }
     if (state.learn.phase !== 'off') return null;
     const hit = map.resolve(msg);
@@ -161,10 +165,20 @@ export function initPerform({ store, player, start = null, presetSelect = null }
       else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});  // left while it was asked for
     }, () => { /* no gesture yet: a click retries */ });
   }
+  // Sound asked for when performance mode opened without a gesture (?perform=1) may still be waiting: a
+  // trusted key or click in performance mode retries it until the context is running. `started` is not
+  // enough: a resume() the browser rejected leaves a started player on a suspended context.
+  const retrySound = () => {
+    const audio = player.audio;
+    if (start && !(audio && audio.started && audio.ctx && audio.ctx.state === 'running')) {
+      Promise.resolve(start()).catch(() => {});
+    }
+  };
   function enter() {
     if (state.active) return;
     if (player.reveal) player.closeReveal(true);
     state.active = true; state.learn = LEARN_OFF;
+    state.mode = presetSelect && MODES.includes(presetSelect.value) ? presetSelect.value : state.mode;
     body.classList.add('performing');
     goFullscreen();
     if (start) Promise.resolve(start()).catch(() => {});
@@ -198,6 +212,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
       return;
     }
     e.preventDefault(); e.stopImmediatePropagation();
+    if (e.isTrusted) retrySound();
     if (learn({ type: 'key', name })) return;
     const id = actionForKey(name);
     if (!id || (e.repeat && !REPEATABLE.has(id))) return;
@@ -210,7 +225,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
     window.addEventListener(type, (e) => {
       if (!state.active) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      if (type === 'click') goFullscreen();
+      if (type === 'click') { goFullscreen(); if (e.isTrusted) retrySound(); }
     }, true);
   }
 
@@ -219,7 +234,7 @@ export function initPerform({ store, player, start = null, presetSelect = null }
   return {
     enter, exit, run,
     midi: (bytes) => onMidi(Uint8Array.from(bytes)),
-    key: (name) => { if (!state.active) return false; if (learn({ type: 'key', name })) return true; const id = actionForKey(name); return id ? run(id) : false; },
+    key: (name) => { if (!state.active) return false; retrySound(); if (learn({ type: 'key', name })) return true; const id = actionForKey(name); return id ? run(id) : false; },
     state: () => ({
       active: state.active, chosen: state.chosen, mode: state.mode, learn: state.learn.phase, fullscreen: state.fullscreen,
       learnAction: state.learn.action, blackout: player.blackout, frozen: player.paused, midi: state.midi,

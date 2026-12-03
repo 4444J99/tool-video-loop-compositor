@@ -98,7 +98,8 @@ class BuildStudioSiteTests(unittest.TestCase):
                  for path in self.output.rglob('*') if path.is_file()}
         self.assertEqual({name for name in files if '/' not in name}, {*STUDIO_FILES, *LAUNCH_FILES, 'build.json'})
         self.assertEqual({name for name in files if name.startswith('library/')},
-                         {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
+                         {'library/manifest.json', 'library/flash-traces.json'}   # these clips cannot be traced: empty index
+                         | {'library/' + clip['file'] for clip in self.clips})
         self.assertTrue(all('/' not in name or name.startswith(('library/', 'iterations/')) for name in files))
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())

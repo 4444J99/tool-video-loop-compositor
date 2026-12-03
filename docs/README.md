@@ -33,6 +33,7 @@
 - [Configurable layout](governance/LAYOUT.md)
 - [Structure](governance/STRUCTURE.md), [naming](governance/NAMING.md), [branches](governance/BRANCHES.md), and [status](governance/STATUS.md)
 - [Documentation links](../tools/verification/verify_doc_links.py): `python3 -m tools.verification.verify_doc_links` checks every relative link and anchor, and that this index links every guide
+- [Privacy gate](../tools/verification/verify_privacy.py): `python3 -m tools.verification.verify_privacy` fails on email addresses, phone numbers, street addresses, tokens and keys, and any entry of the owner's [deny list](../config/privacy-denylist.txt), in `archive/`, `docs/`, `editions/`, `examples/` and the generated site; it also runs in the test suite
 - [Test child processes](governance/TEST_CHILD_PROCESSES.md): why tests run render, ffmpeg and node children through a retry helper
 - [Provenance](provenance/PROVENANCE.md) and [recovery](provenance/RECOVERY.md)
 - [Plans](plans/INDEX.md)

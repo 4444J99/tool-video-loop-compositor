@@ -1,0 +1,4 @@
+# Owner-maintained deny list for tools/verification/verify_privacy.py.
+# One entry per line; blank lines and lines starting with '#' are ignored.
+# Matching is case-insensitive and literal (not a regular expression).
+# Add a name, handle, address or any string that must never appear in published files.

@@ -48,7 +48,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Record a composition: export what plays as one video with sound](#export-video) | Proven by tests; a check remains that only the owner can make |
 | [Viewer safety: flash limits and a calm mode](#viewer-safety) | Proven by tests |
 | [End-to-end tests against the built Studio](#studio-end-to-end) | Proven by tests |
-| [Live check: one command proves the deployed Studio works, end to end](#live-studio-check) | Proven by tests |
+| [Live check: one command drives the deployed Studio from load to every play mode](#live-studio-check) | Proven by tests |
 | [Install the Studio to a home screen and play offline, never a stale build](#offline-install) | Proven by tests; a check remains that only the owner can make |
 | [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start) | Proven by tests; a check remains that only the owner can make |
 | [Light, colour-correct, browser-playable proxies](#proxies) | Proven by tests |
@@ -515,10 +515,10 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 
 <a id="live-studio-check"></a>
 
-### Live check: one command proves the deployed Studio works, end to end
+### Live check: one command drives the deployed Studio from load to every play mode
 
 - **Asked in:** [#211](https://github.com/4444J99/tool-video-loop-compositor/issues/211)
-- **Ask:** A command that drives the live public Studio in headless Chromium: loads, fetches the manifest, starts panels, confirms video frames advance and audio graphs are connected, switches each play mode, opens one preset composition by link, and reports any console error or failed request; exits non-zero on failure.
+- **Ask:** A command that drives the live public Studio in headless Chromium: loads, fetches the manifest, starts panels, confirms video frames advance and audio graphs are connected, switches each play mode, opens one preset composition by link, and reports any console error or failed request; exits non-zero on failure. The public library carries no captured_at, motion, luma or hue, so the modes ordered on those axes (chronological, reverse_chronological, oldest_meets_newest, newest_meets_oldest, round_clips, calm_to_intense, dark_to_light, rainbow) refuse there: the check accepts only that refusal, requires the Studio's random fallback to play, and reports those modes as refused, not as played.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**

@@ -178,6 +178,20 @@ class Visit:
                     f'timed out waiting for page condition (last error: {last!r}): {js[:90]!r}')
             time.sleep(0.25)
 
+    def settled(self) -> dict:
+        """Wait until the requested roll itself is on screen, then return the snapshot.
+
+        On a slow connection the Studio first plays a smaller provisional selection of
+        the clips that have arrived (``snapshot().provisional``) and brings in the
+        requested roll once the rest load; a selection still being launched reports
+        ``pendingSelection``. Neither is the composition the address asked for, so no
+        panel count is read from it.
+        """
+        self.wait_for('() => { const s = SimvltaneaStudio.snapshot(); '
+                      'return !s.provisional && !s.pendingSelection && s.panels > 0 && '
+                      'compositionRuntime.nodes.size === s.panels; }')
+        return self.snapshot()
+
     def wait_for_library(self) -> None:
         """The manifest has been fetched and the public library is playing."""
         self.wait_for(
@@ -232,8 +246,9 @@ class Visit:
     def audio(self, count: int, timeout_ms: int = SETTLE_MS) -> dict:
         """Every panel's graph is bound and carries a signal; the master input does too.
 
-        A panel whose clip the manifest marks ``has_audio: false``, or that is muted,
-        must still be bound but is not expected to carry a signal.
+        A panel whose clip the manifest marks ``has_audio: false`` must still be bound
+        but is not expected to carry a signal. Every other panel must be unmuted and
+        carry one.
         """
         deadline = time.monotonic() + timeout_ms / 1000.0
         while True:
@@ -259,10 +274,15 @@ def audio_failures(probe: dict | None, count: int) -> list[str]:
     panels = probe['panels']
     if len(panels) != count:
         failures.append(f'{len(panels)} panels, expected {count}')
-    sounding = [panel for panel in panels if panel['hasAudio'] is not False and not panel['muted']]
+    sounding = [panel for panel in panels if panel['hasAudio'] is not False]
     for panel in panels:
         if not panel['bound']:
             failures.append(f"panel {panel['id']} has no audio binding")
+    for panel in sounding:
+        # Every panel opens unmuted; only a visitor's own per-panel mute sets it, and the
+        # check never mutes one, so a muted panel with sound is a broken starting point.
+        if panel['muted']:
+            failures.append(f"panel {panel['id']} is muted")
     for panel in sounding:
         if panel['audioBytes'] <= 0:
             failures.append(f"panel {panel['id']} decoded no audio")
@@ -298,7 +318,7 @@ def check_load(visit: Visit) -> None:
 def open_starting_point(visit: Visit, root: str) -> None:
     """Open one preset composition by its canonical link: four panels, playing, with sound."""
     visit.open(root + WATCH + '?' + STARTING_POINT_SEARCH + '#watch')
-    snapshot = visit.snapshot()
+    snapshot = visit.settled()
     if snapshot.get('panels') != PANELS:
         raise LiveStudioError(f'starting point did not open {PANELS} panels (panels={snapshot.get("panels")!r})')
     if not snapshot.get('selection') or len(snapshot['selection']) != PANELS:
@@ -320,7 +340,7 @@ def switch_modes(visit: Visit, root: str, modes: list[str]) -> dict[str, str]:
     refused: dict[str, str] = {}
     for mode in modes:
         visit.open(root + WATCH + f'?mode={mode}&loop=forward&evolve=0')
-        snapshot = visit.snapshot()
+        snapshot = visit.settled()
         refusal = snapshot.get('modeRefusal')
         if snapshot.get('mode') != mode:
             raise LiveStudioError(f'play mode {mode} not active (mode={snapshot.get("mode")!r}, '
@@ -329,12 +349,9 @@ def switch_modes(visit: Visit, root: str, modes: list[str]) -> dict[str, str]:
             if not refusal_is_absent_axis(refusal):
                 raise LiveStudioError(f'play mode {mode} refused and fell back to a random roll: {refusal}')
             refused[mode] = refusal
-        runtime = visit.runtime()
+        runtime = visit.playing(snapshot['panels'])
         if not runtime['running']:
             raise LiveStudioError(f'play mode {mode} is not running')
-        if not runtime['panels']:
-            raise LiveStudioError(f'play mode {mode} opened no panels')
-        visit.playing(len(runtime['panels']))
         visit.advancing()
     if len(visit.problems) != before_errors:
         raise LiveStudioError(f'errors appeared while switching play modes: {visit.problems[before_errors:]}')

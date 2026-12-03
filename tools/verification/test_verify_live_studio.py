@@ -15,6 +15,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from functools import partial
 from pathlib import Path
 
@@ -174,8 +175,36 @@ class VerdictTests(unittest.TestCase):
 
     def test_a_clip_without_sound_must_be_bound_but_need_not_sound(self):
         self.assertEqual(live.audio_failures(self.probe(hasAudio=False, peak=0.0, audioBytes=0), 1), [])
-        self.assertEqual(live.audio_failures(self.probe(muted=True, peak=0.0), 1), [])
+        self.assertEqual(live.audio_failures(self.probe(hasAudio=False, muted=True, peak=0.0, audioBytes=0), 1), [])
         self.assertTrue(live.audio_failures(self.probe(hasAudio=False, bound=False), 1))
+
+    def test_a_muted_panel_with_sound_fails(self):
+        """Every panel opens unmuted, so a muted, silent starting point is not healthy."""
+        failures = live.audio_failures(self.probe(muted=True, peak=0.0, audioBytes=0), 1)
+        self.assertIn('panel p0 is muted', failures)
+        self.assertIn('panel p0 is muted', live.audio_failures(self.probe(muted=True), 1))
+
+    def test_settled_waits_out_a_provisional_selection(self):
+        """No panel count is read while the Studio plays a provisional selection."""
+        class Page:
+            def __init__(self):
+                self.waits = [False, False, True]  # provisional, then pendingSelection, then the full roll
+                self.calls = []
+
+            def evaluate(self, js):
+                self.calls.append(js)
+                if js == 'SimvltaneaStudio.snapshot()':
+                    return {'panels': 4, 'provisional': False, 'pendingSelection': False}
+                self.assertion = js
+                return self.waits.pop(0)
+
+        visit = live.Visit.__new__(live.Visit)
+        visit.page = Page()
+        with mock.patch.object(live.time, 'sleep'):
+            self.assertEqual(visit.settled()['panels'], 4)
+        self.assertIn('!s.provisional', visit.page.assertion)
+        self.assertIn('!s.pendingSelection', visit.page.assertion)
+        self.assertEqual(len(visit.page.calls), 4)
 
     def test_the_site_path_is_kept(self):
         self.assertEqual(live.site_root('https://host/staging'), 'https://host/staging/')

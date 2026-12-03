@@ -569,12 +569,17 @@ GROUPS: tuple[Group, ...] = (
         ),
         Ask(
             key="live-studio-check",
-            title="Live check: one command proves the deployed Studio works, end to end",
+            title="Live check: one command drives the deployed Studio from load to every play mode",
             sources=("#211",),
             asked="A command that drives the live public Studio in headless Chromium: loads, fetches the "
                   "manifest, starts panels, confirms video frames advance and audio graphs are connected, "
                   "switches each play mode, opens one preset composition by link, and reports any console "
-                  "error or failed request; exits non-zero on failure.",
+                  "error or failed request; exits non-zero on failure. The public library carries no "
+                  "captured_at, motion, luma or hue, so the modes ordered on those axes (chronological, "
+                  "reverse_chronological, oldest_meets_newest, newest_meets_oldest, round_clips, "
+                  "calm_to_intense, dark_to_light, rainbow) refuse there: the check accepts only that "
+                  "refusal, requires the Studio's random fallback to play, and reports those modes as "
+                  "refused, not as played.",
             status="proven",
             proofs=(
                 "tools/verification/test_verify_live_studio.py::"

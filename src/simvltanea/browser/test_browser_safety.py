@@ -594,7 +594,7 @@ class SafetyBrowserTests(unittest.TestCase):
           const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
           guard.start();
           await new Promise(resolve => setTimeout(resolve, 2500));
-          flashing = false; guard.stop(); clearInterval(watch); beating = false; beat.remove();
+          flashing = false; guard.stop(); clearInterval(watch);
           CanvasRenderingContext2D.prototype.drawImage = draw;
           const state = guard.state(); host.remove();
           return {greyedAt, began, reads, state, budget: guard.videoBudget};
@@ -1010,7 +1010,7 @@ class TraceBrowserTests(unittest.TestCase):
       // Long enough for 2.5 s of the clip to play, however slowly this machine plays it (at most 15 s).
       while (played < 2.5 && performance.now() - began < 15000) await new Promise(resolve => setTimeout(resolve, 50));
       const cut = guard.cutSeconds(0);
-      guard.stop(); clearInterval(watch);
+      guard.stop(); clearInterval(watch); beating = false; beat.remove();
       CanvasRenderingContext2D.prototype.drawImage = draw;
       const state = guard.state(); host.remove(); URL.revokeObjectURL(video.src);
       played = Math.round(played * 1000) / 1000;

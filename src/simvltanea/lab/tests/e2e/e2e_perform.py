@@ -257,6 +257,40 @@ GESTURE_AUDIO = """(() => {
 })();"""
 
 
+# An AudioContext whose first resume() is rejected (the browser could not acquire the audio device), leaving it
+# suspended; a later resume() on a user gesture succeeds, as the Web Audio resume algorithm allows.
+REJECTED_AUDIO = """(() => {
+  const Native = window.AudioContext;
+  window.__resumes = 0;
+  window.AudioContext = class extends Native {
+    constructor(...args) { super(...args); super.suspend(); }
+    resume() {
+      window.__resumes += 1;
+      if (!navigator.userActivation.isActive) return Promise.reject(new DOMException('no device', 'InvalidStateError'));
+      return super.resume();
+    }
+  };
+})();"""
+
+
+def test_a_rejected_first_resume_is_retried_on_the_next_key(make_lab):
+    # CodeRabbit review of 2b52d7b on #310: the rejected resume still marks the player started, so the retry
+    # must follow the context's state, not `started`.
+    lab = make_lab()
+    lab.page.add_init_script(REJECTED_AUDIO)
+    lab.open(query="&perform=1")
+    assert state(lab)["active"]
+    lab.page.wait_for_function("__lab.audioStarted()", timeout=5000)
+    assert lab.js("__lab.player.audio.ctx.state") == "suspended"
+    lab.page.keyboard.press("2")
+    lab.page.wait_for_function("__lab.player.audio.ctx.state === 'running'", timeout=5000)
+    resumes = lab.js("window.__resumes")
+    lab.page.keyboard.press("3")
+    lab.settle(200)
+    assert lab.js("window.__resumes") == resumes, "a running context is not started again"
+    assert lab.errors == []
+
+
 def test_a_performance_opened_by_link_starts_its_sound_on_the_first_key(make_lab):
     for gesture in ("key", "clicks"):
         lab = make_lab()

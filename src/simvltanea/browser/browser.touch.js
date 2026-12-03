@@ -55,7 +55,9 @@
       down(id, x, y, t) {
         contacts.add(id);
         if (cancelled) return;
-        if (press) { stop(); cancelled = true; return; }  // reject until every finger lifts
+        // A second finger, including one that lands after the first finger's hold already fired, starts a
+        // multitouch interaction: no gesture until every finger lifts.
+        if (press || contacts.size > 1) { stop(); cancelled = true; return; }
         press = {id, x, y, t, far: false, timer: null};
         const mine = press;
         press.timer = setTimer(() => {

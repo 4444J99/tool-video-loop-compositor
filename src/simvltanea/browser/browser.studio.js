@@ -4135,14 +4135,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   function deckEnergy(node, deck) {
     const asset = deck.item.asset;
+    if (!node.energyMeter) node.energyMeter = mixApi().createEnergyMeter();
     if (asset && Array.isArray(asset.rms_envelope) && asset.rms_envelope.length) {
-      if (node.energyAsset !== asset) {
-        node.energyAsset = asset;
-        node.energyMaximum = Math.max(0.00001, ...asset.rms_envelope);
-      }
-      const index = Math.min(asset.rms_envelope.length - 1,
-        Math.floor(deck.media.currentTime * asset.envelope_hz));
-      return asset.rms_envelope[Math.max(0, index)] / node.energyMaximum;
+      return node.energyMeter.envelope(asset, deck.media.currentTime);
     }
     const audio = node.audio;
     if (audio && audio.analyser && sound.unlocked) {
@@ -4150,8 +4145,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       let power = 0;
       for (const value of audio.samples) power += value * value;
       const rms = Math.sqrt(power / audio.samples.length);
-      node.energyMaximum = Math.max(0.01, rms, (node.energyMaximum || .1) * .995);
-      return rms / node.energyMaximum;
+      return node.energyMeter.analyser(rms);
     }
     return .4;
   }
@@ -5574,13 +5568,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   // It goes once the press is over, not as it begins: hiding it changes the first-screen layout (a short
   // screen shows the welcome card's key list again), and a button pressed on that card must still be under
   // the finger when it is released, or its click never comes.
+  // It goes when every press that began outside it has ended: another finger lifting first must not move a
+  // button still under the finger pressing it.
+  const pressing = new Set();
+  const away = release => {
+    if (!pressing.delete(release.pointerId) || pressing.size) return;
+    root.removeEventListener('pointerup', away, true); root.removeEventListener('pointercancel', away, true);
+    setTimeout(() => { if (!ui.safety.hidden) { ui.safety.hidden = true; renderFirstScreen(); } }, 0);
+  };
   window.addEventListener('pointerdown', event => {
     if (!ui.safety || ui.safety.hidden || ui.safety.contains(event.target)) return;
-    const away = () => {
-      root.removeEventListener('pointerup', away, true); root.removeEventListener('pointercancel', away, true);
-      setTimeout(() => { if (!ui.safety.hidden) { ui.safety.hidden = true; renderFirstScreen(); } }, 0);
-    };
-    root.addEventListener('pointerup', away, true); root.addEventListener('pointercancel', away, true);
+    if (!pressing.size) {
+      root.addEventListener('pointerup', away, true); root.addEventListener('pointercancel', away, true);
+    }
+    pressing.add(event.pointerId);
   }, true);
   // With no choice made here, calm mode follows the system setting as it changes.
   reducedQuery?.addEventListener?.('change', event => { if (calmChoice() === null) setCalm(event.matches, false); });

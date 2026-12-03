@@ -127,6 +127,33 @@ remembered in this browser. A press anywhere else puts it away for this visit
 only, so it never covers a panel. The same switch is in the **?** panel, and **C**
 turns calm mode on or off at any time.
 
+### Flash traces
+
+Library clips are measured from precomputed flash traces, not by reading their
+videos back. Reading a playing `<video>` into a canvas starved playback on macOS
+WebKit, whether through a 2D canvas, `VideoFrame` or WebGL. A trace holds every
+frame of one clip at 30 frames a second, area-averaged to a picture 16 pixels on
+its long side. `tools/media/flash_traces.py` makes it with FFmpeg. Each trace is
+keyed by the SHA-256 of the clip's bytes and listed, versioned, in
+`library/flash-traces.json` beside the manifest. The pinned manifest itself is
+unchanged.
+
+`build_studio_site` writes the traces when it stages a site. With
+`--flash-traces auto` (the default), it builds without them if FFmpeg is missing
+or a clip cannot be traced. `required` refuses the build instead, and the macOS
+WebKit proof uses `required`. `off` skips them.
+`python3 -m tools.media.flash_traces <library folder>` traces a copy of a
+library folder.
+
+On the page, a clip's trace is fetched once the clip has passed its own digest
+check. It is used only if its own digest matches the index. For each video on
+show, the guard draws the trace frame at that video's current playback time where
+the video sits: its cover crop, panel clip, opacity and CSS filter. It then
+measures the composed picture with the same meter and limiter, so thresholds and
+behaviour are unchanged. A clip without a trace, such as your own clips, is read
+live where reading is safe. On WebKit it is left unread, and every cut is
+softened while it is on show, as when a picture cannot be measured.
+
 ## In exported videos
 
 A shared file is held to the same limit as the screen. The export

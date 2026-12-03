@@ -48,10 +48,14 @@
    * run 46797667568, and with one, run 46799931202). Where the browser has requestVideoFrameCallback and
    * WebCodecs VideoFrame, the guard never reads the element: when a video presents a new frame, it takes
    * that frame as a VideoFrame (no pixels are copied) and measures from the latest one, closing the one
-   * before. Every presented frame is taken, and the composed picture is measured once per rendering update,
-   * after all the videos presenting in it have been taken (StageGuard.tick). A video seen before it has
-   * presented a frame to the guard, or a paused one whose time has moved, is taken once on the spot.
-   * If VideoFrame refuses a video that has a frame to show, the guard reads elements from then on.
+   * before. A presented frame only marks its video; the frame is taken when the next sample is drawn, so
+   * each sample measures the frame the video shows at that moment, as an element read would, and a video
+   * is taken at most once a sample however fast it plays. (Taking frames as they are presented, at most one
+   * per fixed gap, locks onto one phase of a video whose frame rate is a multiple of the gap: a 50 fps video
+   * on a 100 Hz display gave only every other frame, and a picture alternating every frame never flashed.)
+   * A video seen before it has presented a frame to the guard, or a paused one whose time has moved, is
+   * taken on the spot. If VideoFrame refuses a video that has a frame to show, at any time, the guard drops
+   * the frame it held for it and reads elements from then on, so a refused video is never measured frozen.
    * Elsewhere the older path holds: each sample reads at most VIDEO_BUDGET elements back, stalest first,
    * and draws the others from the small picture read for them last; a paused video whose time has not
    * moved is never read again. */
@@ -434,9 +438,10 @@
       }
       return true;
     }
-    /* The frame path: every video on show is watched for presented frames; one that has none yet, or is
-     * paused at a time other than its frame's, is taken now. Videos no longer on show are let go. False
-     * when a video on show (it has a current frame) has no frame to draw: VideoFrame refused it. */
+    /* The frame path: every video on show is watched for presented frames; one that has presented a frame
+     * since it was last taken, has none yet, or is paused at a time other than its frame's, is taken now.
+     * Videos no longer on show are let go. False when a video on show (it has a current frame) has no frame
+     * to draw: VideoFrame refused it. */
     takeFrames(parts, now) {
       const shown = new Set();
       let complete = true;
@@ -444,8 +449,8 @@
         if (media.tagName !== 'VIDEO') continue;
         shown.add(media);
         let record = this.frames.get(media);
-        if (!record) { record = {frame: null, time: NaN, at: -Infinity, handle: null}; this.frames.set(media, record); }
-        if (!record.frame || (media.paused && record.time !== media.currentTime)) this.take(media, record, now);
+        if (!record) { record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false}; this.frames.set(media, record); }
+        if (!record.frame || record.presented || (media.paused && record.time !== media.currentTime)) this.take(media, record, now);
         if (!record.frame) complete = false;
         if (record.handle === null && this.running) this.watch(media, record);
       }
@@ -453,21 +458,26 @@
       return complete || this.unreadable;
     }
     watch(media, record) {
-      const presented = now => {
+      const presented = () => {
         record.handle = null;
         if (!this.running || this.frames.get(media) !== record) return;
-        // Only taken here: the next tick measures it, once the other videos presenting in this update are in.
-        if (this.take(media, record, now)) this.framesPending = true;
+        record.presented = true;
+        // Do not let the sampling interval hide a newly presented frame. The
+        // next animation update takes every pending video frame as one cohort.
+        this.framesPending = true;
         record.handle = media.requestVideoFrameCallback(presented);
       };
       record.handle = media.requestVideoFrameCallback(presented);
     }
-    // Take the frame a video shows as a VideoFrame, closing the one taken before.
+    /* Take the frame a video shows as a VideoFrame, closing the one taken before. A refusal drops the frame
+     * held, so the video is not measured from an older picture than the one it shows. */
     take(media, record, now) {
       let frame;
+      record.presented = false;
       try { frame = new root.VideoFrame(media); } catch (error) {
-        // A frame from another origin cannot be measured; one not ready yet is taken later.
+        // A frame from another origin cannot be measured at all.
         if (error && error.name === 'SecurityError') this.unreadable = true;
+        record.frame?.close(); record.frame = null;
         return false;
       }
       record.frame?.close(); record.frame = frame; record.time = media.currentTime; record.at = now;

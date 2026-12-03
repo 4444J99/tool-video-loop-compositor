@@ -83,6 +83,32 @@ class PlayModeRollTests(unittest.TestCase):
         self.assertGreater(played, len(cases) // 2)
 
 
+    def test_a_library_with_no_field_a_mode_plays_keeps_the_ordinary_roll_and_says_why(self):
+        """One clip that can play: no mode field fits, so the ordinary roll plays it, with a refusal (not nothing)."""
+        families = {'authored': list(range(2, 13)), 'strips': list(range(1, 13))}
+        one = dict(self.manifest, clips=self.manifest['clips'][:1])
+        out = studio_tests.node(r'''const S = require(process.argv[1]);
+          let input = ''; process.stdin.on('data', chunk => { input += chunk; }).on('end', () => {
+            const {manifest, families, full} = JSON.parse(input);
+            const clips = S.libraryClips(manifest), layoutsFor = () => null;
+            const wide = S.libraryClips(full), broken = wide.map((_, index) => index).slice(1);
+            const shape = (rolled, from) => rolled && {family: rolled.family, panels: rolled.panels, style: rolled.style,
+              refusal: rolled.modeRefusal || null, ids: rolled.loops.map(index => from[index].id)};
+            process.stdout.write(JSON.stringify({
+              mode: shape(S.rollLibraryMode('magnetic', 9, families, clips, layoutsFor, [], 2), clips),
+              plain: shape(S.rollLibrary(9, families, clips, [], 2), clips),
+              cached: shape(S.rollLibraryMode('drift', 9, families, wide, layoutsFor, broken, 2), wide),
+              cachedPlain: shape(S.rollLibrary(9, families, wide, broken, 2), wide),
+              none: S.rollLibraryMode('magnetic', 9, families, [], layoutsFor, [], 2)}));
+          });''', dict(manifest=one, families=families, full=self.manifest))
+        for rolled, plain in ((out['mode'], out['plain']), (out['cached'], out['cachedPlain'])):
+            self.assertEqual((rolled['family'], rolled['panels'], rolled['style'], rolled['ids']),
+                             (plain['family'], plain['panels'], plain['style'], plain['ids']))
+            self.assertEqual((rolled['family'], rolled['panels']), ('strips', 1))
+            self.assertEqual(rolled['refusal'], 'it plays a field of 2 or more panels, and 1 clip can play here')
+        self.assertIsNone(out['none'])
+
+
 class StudioPlayModeTests(unittest.TestCase):
     """The staged Studio with a public library, under ?mode."""
 

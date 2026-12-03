@@ -784,8 +784,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       const contrast = this.limiter.observe(now, pixels, this.canvas.width, this.canvas.height);
       if (contrast !== this.applied) {
         this.applied = contrast;
-        if (contrast >= 1) this.target.style.removeProperty('filter');
-        else this.target.style.setProperty('filter', `contrast(${contrast.toFixed(3)})`);
+        // DIAGNOSTIC: limiter output not applied to the page (measure only)
         this.onChange?.(this.state());
       }
     }

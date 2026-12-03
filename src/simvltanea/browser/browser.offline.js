@@ -34,12 +34,16 @@ function serial(task) {
 async function precache() {
   const cache = await caches.open(BUILD.cache);
   await Promise.all(Object.entries(BUILD.files).map(async ([name, digest]) => {
-    const response = await fetch(new Request(urlFor(name), {cache: 'reload', redirect: 'error'}));
+    const response = await fetch(new Request(urlFor(name), {cache: 'reload', redirect: 'follow'}));
+    const finalUrl = new URL(response.url);
+    if (finalUrl.origin !== BASE.origin) throw new Error(`${name}: redirected off site`);
     if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
     const bytes = await response.arrayBuffer();
     if (hex(await crypto.subtle.digest('SHA-256', bytes)) !== digest) throw new Error(`${name}: not this build`);
     const headers = {'content-type': response.headers.get('content-type') || 'application/octet-stream'};
     await cache.put(urlFor(name), new Response(bytes, {headers}));
+    const finalName = siteName(finalUrl);
+    if (finalName && finalName !== name) await cache.put(urlFor(finalName), new Response(bytes, {headers}));
   }));
 }
 
@@ -153,4 +157,5 @@ self.addEventListener('fetch', event => {
   if (Object.hasOwn(BUILD.files, name)) event.respondWith(studioFile(request, name));
   else if (name === LIBRARY_MANIFEST) event.respondWith(libraryManifest(request));
   else if (CLIP_PATH.test(name)) event.respondWith(clip(request, name));
+  else if (!request.headers.has('range')) event.respondWith(studioFile(request, name));
 });

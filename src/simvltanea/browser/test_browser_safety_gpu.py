@@ -42,16 +42,25 @@ process.stdout.write(JSON.stringify(cases.map(([input, expected]) => [S.videoSou
             self.assertEqual(got, expected)
 
 
+def _patched(script: str, edits) -> str:
+    """The shared flashing-videos script, also reporting the GPU path's uploads; each anchor must be found."""
+    for old, new in edits:
+        if script.count(old) != 1:
+            raise AssertionError(f'the flashing-videos script no longer has {old!r} once')
+        script = script.replace(old, new)
+    return script
+
+
 class GpuSafetyBrowserTests(unittest.TestCase):
     """The staged Studio in headless Chrome, through the same harness as test_browser_studio."""
 
     setUpClass = harness.StudioBrowserTests.__dict__['setUpClass']
     tearDownClass = harness.StudioBrowserTests.__dict__['tearDownClass']
     open = harness.StudioBrowserTests.open
-    FLASHING_VIDEOS = safety.SafetyBrowserTests.FLASHING_VIDEOS.replace(
-        'const state = guard.state(); host.remove();',
-        'const state = guard.state(), uploaded = guard.tilesUploaded, released = guard.gpu === null; host.remove();').replace(
-        'budget: guard.videoBudget};', 'budget: guard.videoBudget, uploaded, released};')
+    FLASHING_VIDEOS = _patched(safety.SafetyBrowserTests.FLASHING_VIDEOS, (
+        ('const state = guard.state(); host.remove();',
+         'const state = guard.state(), uploaded = guard.tilesUploaded, released = guard.gpu === null; host.remove();'),
+        ('return {greyedAt,', 'return {uploaded, released, greyedAt,')))
 
     def flashing_videos(self, page, options):
         return page.evaluate('async () => { const OPTIONS = %s; %s }' % (json.dumps(options), self.FLASHING_VIDEOS))

@@ -100,6 +100,41 @@ const r = S.compositionFromSearch('?seed=3&mute=4.1&mix=a0.1.2.3.4');
 process.stdout.write(JSON.stringify([r.muted_panels, S.compositionSearch(r)]));''')
         self.assertEqual(sorted_out, [[1, 4], 'seed=3&mix=a0.1.2.3.4&mute=1.4'])
 
+    def test_a_mix_family_initial_is_lowercase_for_every_record(self):
+        """An uppercase initial is not a mix, with or without own clips, in the page and in Python alike."""
+        own = '.'.join(['a' * 64, 'b' * 64])
+        out = run_node(r'''
+const own = data;
+const read = q => { const r = S.compositionFromSearch(q); return [r.mix, r.own_clips]; };
+const file = mix => JSON.stringify({format: 'simvltanea.composition/1', seed: 1, mix});
+process.stdout.write(JSON.stringify({
+  links: [read('?seed=17&rv=2&mix=s0.1&own=' + own), read('?seed=17&rv=2&mix=S0.1&own=' + own),
+          read('?seed=5&mix=S3.7.1'), read('?seed=5&mix=A3.7.1')],
+  files: ['s3.7.1', 'S3.7.1', 'A3.7.1'].map(mix => { try { return S.parseCompositionFile(file(mix)).mix; }
+    catch (error) { return 'refused'; } })}));''', own)
+        self.assertEqual(out['links'][0], ['s0.1', ['a' * 64, 'b' * 64]])
+        self.assertEqual(out['links'][1:], [[None, None], [None, None], [None, None]])
+        self.assertEqual(out['files'], ['s3.7.1', 'refused', 'refused'])
+        from simvltanea.authoring import composition_file as reader
+        self.assertIsNotNone(reader.normalize_composition({'format': 'simvltanea.composition/1', 'seed': 1, 'mix': 's3.7.1'}))
+        for mix in ('S3.7.1', 'A3.7.1'):
+            with self.assertRaises(Exception):
+                reader.normalize_composition({'format': 'simvltanea.composition/1', 'seed': 1, 'mix': mix})
+
+    def test_own_clip_framing_is_the_framing_the_library_roll_draws_for_the_seed(self):
+        """A folder composition saved by any earlier Studio reopens with its framing: seedStyle is rollLibrary's."""
+        out = run_node(r'''
+const clips = Array.from({length: 9}, (_, index) => ({id: `clip-${index}`, look: null, mood: [], orientation: 'landscape'}));
+const families = {strips: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], authored: [2, 3, 4, 5, 6, 7]};
+const seeds = Array.from({length: 60}, (_, index) => index * 7919 + 17);
+process.stdout.write(JSON.stringify(seeds.map(seed => {
+  const rolled = S.rollLibrary(seed, families, clips, [], 2);
+  return [rolled ? rolled.style : null, S.seedStyle(seed)];
+})));''')
+        self.assertTrue(all(rolled is not None for rolled, _ in out))
+        for rolled, seeded in out:
+            self.assertEqual(rolled, seeded)
+
     def test_file_is_canonical_and_round_trips_byte_for_byte(self):
         record = {'format': FORMAT, 'name': 'Night window', 'seed': 4242, 'roll': 2, 'mix': 's5.3.11',
                   'builtin': True, 'seconds': 90, 'loop': 'forward', 'evolve': False, 'filters': True,
@@ -393,6 +428,17 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(page.text_content('#cmp-status'),
                          'This composition cannot be opened: it was made by a newer Studio (simvltanea.composition/6).')
         self.assertEqual(self.field(page), before)
+        # The twelve built-in loops are indices 0..11: a built-in file naming loop 12 is refused here,
+        # before navigating, rather than reopening as the seed's unrelated roll.
+        beyond = harness.ROOT / 'builtin-beyond.simvltanea.json'
+        beyond.write_text(json.dumps({'format': 'simvltanea.composition/1', 'seed': 1, 'builtin': True,
+                                      'mix': 's3.0.1.12'}), encoding='utf-8')
+        address = page.url
+        page.evaluate("() => { document.querySelector('#cmp-status').textContent = ''; }")
+        page.set_input_files('#cmp-file', str(beyond))
+        page.wait_for_function("() => document.querySelector('#cmp-status').textContent !== ''")
+        self.assertEqual(page.text_content('#cmp-status'), 'The composition names a loop that is not in this library.')
+        self.assertEqual((page.url, self.field(page)), (address, before))
         page.click('#cmp-save')
         self.assertEqual(page.text_content('#cmp-status'), 'Give the composition a name first.')
         page.keyboard.press('Escape')
@@ -492,7 +538,8 @@ class CompositionBrowserTests(unittest.TestCase):
         expected = self.panel_fingerprints(page, self.fingerprints(videos))
         self.open_dialog(page)
         link = page.input_value('#cmp-link')
-        fresh = self.open('?' + urlsplit(link).query)
+        # Clocked, one ratio per panel: the panels left keep their own clocks, not their new places' (#267).
+        fresh = self.open('?' + urlsplit(link).query + '&clock=sync&ratios=1,2,3,4')
         # Three of the four, and a fifth video named like the missing one: the missing panel is left out.
         missing = next(path for path in videos if self.fingerprints([path])[Path(path).name] == expected[1])
         kept = [path for path in videos if path != missing]
@@ -510,6 +557,134 @@ class CompositionBrowserTests(unittest.TestCase):
         self.assertEqual(opened['ownComposition'], {'pending': False, 'clips': 4, 'found': 3, 'missing': 1, 'read': 4})
         self.assertNotIn(by_name[impostor.name], self.panel_fingerprints(fresh, by_name))
         self.assertIn('1 of 4 clips are missing from the videos you added', self.snapshot(fresh)['toast'])
+        clocking = self.snapshot(fresh)['clocking']
+        self.assertEqual(clocking['record']['ratios'], ['1', '3', '4'])
+        self.assertEqual([clock['rate'] for clock in clocking['clocks']], ['1', '3', '4'])
+        self.assertEqual(parse_qs(urlsplit(fresh.url).query)['ratios'], ['1,3,4'])
+
+
+    def test_a_composition_reopens_from_its_videos_dropped_in_separate_batches(self):
+        """The first batch holds only some of its clips; the composition is kept until the rest arrive."""
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=11&rv=2')
+        self.add(page, videos)
+        self.settled(page)
+        page.keyboard.press('2')
+        page.keyboard.press('x')
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().mutedPanels.length === 1')
+        made = self.settled(page)
+        expected = self.panel_fingerprints(page, self.fingerprints(videos))
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        again = self.renamed('dropped-batches', videos)
+        by_name = self.fingerprints(again)
+        self.add(fresh, again[:2])
+        partial = self.settled(fresh)
+        self.assertEqual(partial['ownComposition'], {'pending': False, 'clips': 4, 'found': 2, 'missing': 2, 'read': 2})
+        self.add(fresh, again[2:])
+        opened = self.settled(fresh)
+        self.assertEqual(opened['ownComposition'], {'pending': False, 'clips': 4, 'found': 4, 'missing': 0, 'read': 4})
+        self.assertEqual(self.panel_fingerprints(fresh, by_name), expected)
+        self.assertEqual((opened['family'], opened['seed'], opened['style'], opened['mutedPanels']),
+                         (made['family'], made['seed'], made['style'], made['mutedPanels']))
+        self.assertIn('opened with its 4 clips', opened['toast'])
+        # Once it is whole, another video dropped plays as dropped videos always do.
+        self.add(fresh, [self.loops[6]])
+        self.assertEqual(self.settled(fresh)['ownComposition']['read'], 4)
+
+    def test_a_failed_handoff_while_a_composition_is_completed_never_leaves_a_clip_twice(self):
+        """Completing a composition moves clips already playing to their saved panels; if one panel's handoff
+        fails it keeps its outgoing clip, and the field is settled again with one panel per clip."""
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=11&rv=2')
+        self.add(page, videos)
+        expected = self.panel_fingerprints(page, self.fingerprints(videos))
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        again = self.renamed('dropped-handoff', videos)
+        by_name = self.fingerprints(again)
+        self.add(fresh, again[:2])
+        partial = self.panel_fingerprints(fresh, by_name)
+        self.assertEqual(partial, expected[2:])
+        # The next handoff in panel 2 (whose clip moves to panel 4) fails once.
+        fresh.evaluate("""() => { const live = compositionRuntime, native = live.replace;
+          let failed = false;
+          live.replace = function (node, ...rest) {
+            if (!failed && node.id === 'loop-2') { failed = true; return Promise.reject(new Error('handoff refused')); }
+            return native.call(this, node, ...rest);
+          }; }""")
+        fresh.on('pageerror', lambda error: None)
+        self.add(fresh, again[2:])
+        fresh.wait_for_function('() => compositionRuntime.nodes.size === 4 && !SimvltaneaStudio.snapshot().busy')
+        settled = self.settled(fresh)
+        shown = self.panel_fingerprints(fresh, by_name)
+        live = fresh.evaluate("() => [...compositionRuntime.nodes.values()].map(node => node.item && node.item.sha256)")
+        self.assertEqual(len(set(live)), 4, live)
+        self.assertEqual(sorted(live), sorted(expected))
+        self.assertEqual(shown, live)
+        self.assertEqual(len(settled['selection']), 4)
+
+    def test_persistent_completion_failures_do_not_publish_duplicates_or_retry_forever(self):
+        videos = self.loops[:4]
+        page = self.open('?gen=1&seed=11&rv=2')
+        self.add(page, videos)
+        self.open_dialog(page)
+        link = page.input_value('#cmp-link')
+        fresh = self.open('?' + urlsplit(link).query)
+        again = self.renamed('dropped-persistent-handoff', videos)
+        self.add(fresh, again[:2])
+        self.settled(fresh)
+        fresh.evaluate("""() => { const live = compositionRuntime, native = live.replace;
+          live.replace = function (node, ...rest) {
+            // Report occupied-panel handoffs as complete without changing the
+            // resident. This deterministically produces [A, B, A, B] when the
+            // two missing saved clips are admitted in their own new panels.
+            if (node.item) return Promise.resolve(true);
+            return native.call(this, node, ...rest);
+          };
+        }""")
+        fresh.on('pageerror', lambda error: None)
+        self.add(fresh, again[2:])
+        snapshot = self.settled(fresh)
+        fresh.wait_for_function('() => compositionRuntime.nodes.size === 2 && '
+                                'SimvltaneaStudio.snapshot().selection.length === 2', timeout=15000)
+        live = fresh.evaluate("() => [...compositionRuntime.nodes.values()].map(node => node.item.sha256)")
+        self.assertEqual(len(live), 2, live)
+        self.assertEqual(len(set(live)), 2, live)
+        self.assertEqual(len(snapshot['selection']), 2, snapshot)
+        self.assertEqual(self.panel_fingerprints(fresh, self.fingerprints(again)), live)
+        # The exact attempt, resident-aware repair and duplicate-panel cleanup
+        # are bounded; no further launch is left spinning after they settle.
+        if snapshot['evolving']:
+            fresh.keyboard.press('h')
+        launches = fresh.evaluate('() => compositionRuntime.revision')
+        fresh.wait_for_timeout(250)
+        self.assertEqual(fresh.evaluate('() => compositionRuntime.revision'), launches)
+
+    def test_dropped_videos_reopen_with_the_framing_they_were_saved_with(self):
+        """The framing of a field of dropped videos follows its seed, so the saved seed reopens the same framing,
+        whatever framing played before the drop and however many other videos are dropped beside it."""
+        videos = self.loops[:3]
+        for shuffle in (False, True):
+            with self.subTest(shuffle=shuffle):
+                page = self.open('?seed=31&rv=2')
+                self.add(page, videos)
+                made = self.settled(page)
+                if shuffle:
+                    page.keyboard.press('r')
+                    page.wait_for_function('seed => SimvltaneaStudio.snapshot().seed !== seed', arg=made['seed'])
+                    made = self.settled(page)
+                expected = self.panel_fingerprints(page, self.fingerprints(videos))
+                self.open_dialog(page)
+                link = page.input_value('#cmp-link')
+                fresh = self.open('?' + urlsplit(link).query)
+                dropped = self.renamed(f'dropped-framing-{shuffle}', videos) + [self.loops[7], self.loops[8]]
+                self.add(fresh, dropped)
+                opened = self.settled(fresh)
+                self.assertEqual(self.panel_fingerprints(fresh, self.fingerprints(dropped)), expected)
+                self.assertEqual((opened['seed'], opened['style']), (made['seed'], made['style']))
 
 
 if __name__ == '__main__':

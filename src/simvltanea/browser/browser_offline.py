@@ -145,9 +145,15 @@ def cache_name(digests: dict[str, str]) -> str:
     return CACHE_PREFIX + hashlib.sha256(listing.encode()).hexdigest()[:16]
 
 
+def build_cache_name(digests: dict[str, str]) -> str:
+    return cache_name({**digests, '\0worker': hashlib.sha256(WORKER_SOURCE.read_bytes()).hexdigest()})
+
+
 def worker_build(files: dict[str, bytes]) -> dict:
     digests = precache_digests(files)
-    return {'cache': cache_name(digests), 'prefix': CACHE_PREFIX, 'files': digests,
+    # The worker is not precached, but its implementation must still distinguish
+    # an installing cache from the active worker's cache.
+    return {'cache': build_cache_name(digests), 'prefix': CACHE_PREFIX, 'files': digests,
             'clipCache': CLIP_CACHE, 'libraryCache': LIBRARY_CACHE,
             'maxClips': CLIP_CACHE_MAX_CLIPS, 'maxBytes': CLIP_CACHE_MAX_BYTES}
 
@@ -206,9 +212,9 @@ def check_offline_site(site: Path) -> list[str]:
     for name in OFFLINE_FILES:
         if name != WORKER_FILE and name not in files:
             errors.append(f'{WORKER_FILE} does not precache {name}')
-    if not errors and build.get('cache') != cache_name(actual):
+    if not errors and build.get('cache') != build_cache_name(actual):
         errors.append(f'{WORKER_FILE} cache name {build.get("cache")!r} does not match the build content '
-                      f'({cache_name(actual)})')
+                      f'({build_cache_name(actual)})')
     expected = {'prefix': CACHE_PREFIX, 'clipCache': CLIP_CACHE, 'libraryCache': LIBRARY_CACHE,
                 'maxClips': CLIP_CACHE_MAX_CLIPS, 'maxBytes': CLIP_CACHE_MAX_BYTES}
     for key, value in expected.items():

@@ -178,7 +178,9 @@ def _utf16_order(text: str) -> bytes:
 def _own_keys(record: dict) -> list[str]:
     """``Object.keys`` order: array-index keys ascending by value, then the others as they were written."""
     def index(key: str) -> bool:
-        return bool(_ARRAY_INDEX.fullmatch(key)) and int(key) < 2 ** 32 - 1
+        # A JavaScript array index has at most ten decimal digits.  Test that
+        # before int(): Python deliberately refuses unbounded decimal strings.
+        return len(key) <= 10 and bool(_ARRAY_INDEX.fullmatch(key)) and int(key) < 2 ** 32 - 1
     indices = sorted((key for key in record if index(key)), key=int)
     return indices + [key for key in record if not index(key)]
 

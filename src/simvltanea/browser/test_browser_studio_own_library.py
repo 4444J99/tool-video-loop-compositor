@@ -24,6 +24,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import unittest
@@ -446,7 +447,7 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         shown = self.playing(page, snap['panels'])['sha']
         by_sha = {hashlib.sha256(path.read_bytes()).hexdigest(): path for path in self.videos}
         self.assertTrue(set(shown) <= set(by_sha))
-        family = self.snapshot(page)['family']
+        family, style = self.snapshot(page)['family'], self.snapshot(page)['style']
 
         # Saved under a name; the link and the file carry fingerprints only.
         self.compositions(page)
@@ -498,11 +499,14 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         self.assertTrue(page.is_disabled('#cmp-copy'))
         page.keyboard.press('Escape')
         again = self.choose_folder(page)
-        # Every clip was found by the fingerprint remembered when it played: none was read to find it.
+        # Every clip was found by the fingerprint remembered when it played, and confirmed by reading only it (a
+        # remembered fingerprint is a hint, never a match: #267): no other clip was read to find it.
         self.assertEqual(again['ownComposition'], {'pending': False, 'clips': len(shown), 'found': len(shown),
-                                                   'missing': 0, 'read': 0})
+                                                   'missing': 0, 'read': len(shown)})
         self.assertIn('“Evening study” opened with its', again['toast'])
-        self.assertEqual((again['seed'], again['family']), (record['seed'], family))
+        # The same roll as when it was saved: the folder is in place before the framing is drawn again (#267), so a
+        # Studio that was playing built-in loops draws it as a library roll, as the saving Studio did.
+        self.assertEqual((again['seed'], again['family'], again['style']), (record['seed'], family, style))
         self.assertEqual(self.playing(page, len(shown))['sha'], shown)
         self.assertNotIn('own=', page.evaluate('location.search'))
 
@@ -513,7 +517,10 @@ class LocalLibraryBrowserTests(unittest.TestCase):
         shutil.copytree(FOLDER / 'Clips', partial)
         gone = by_sha[shown[1]].relative_to(FOLDER / 'Clips')
         (partial / gone).unlink()
-        page.goto(link)
+        # Clocked, one ratio per panel: the panels left keep their own clocks (#267), not the clocks of the places
+        # they move to.
+        ratios = [str(k + 1) for k in range(len(shown))]
+        page.goto(f"{link}&clock=sync&ratios={','.join(ratios)}")
         self.wait_pending(page)
         page.set_input_files('#lib-folder-input', str(partial))
         page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
@@ -525,8 +532,60 @@ class LocalLibraryBrowserTests(unittest.TestCase):
                       'takes its place.', missing['toast'])
         kept = [sha for sha in shown if sha != shown[1]]
         self.assertEqual(self.playing(page, len(kept))['sha'], kept)
+        kept_ratios = [ratio for at, ratio in enumerate(ratios) if at != 1]
+        clocking = missing['clocking']
+        self.assertEqual(clocking['record']['ratios'], kept_ratios)
+        self.assertEqual([clock['rate'] for clock in clocking['clocks']], kept_ratios)
+        self.assertEqual(parse_qs(urlparse(page.url).query)['ratios'], [','.join(kept_ratios)])
+        # The partial composition can be saved and shared again, with the clocks it plays.
+        self.compositions(page)
+        shared = page.input_value('#cmp-link')
+        self.assertEqual(parse_qs(urlparse(shared).query)['ratios'], [','.join(kept_ratios)])
+        page.keyboard.press('Escape')
         self.assertEqual(self.allowed(page), [])
 
+        # Another folder whose video at the same place has the same size and modification time but other bytes
+        # shares that clip's id: its remembered fingerprint is not taken for it, so it is missing, not played.
+        impostor = FOLDER / 'Impostor'
+        if impostor.exists():
+            shutil.rmtree(impostor)
+        shutil.copytree(FOLDER / 'Clips', impostor)
+        original = by_sha[shown[0]]
+        twin = impostor / original.relative_to(FOLDER / 'Clips')
+        data = bytearray(original.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        twin.write_bytes(bytes(data))
+        stat = original.stat()
+        os.utime(twin, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        self.assertEqual(twin.stat().st_size, stat.st_size)
+        page.goto(link)
+        self.wait_pending(page)
+        page.set_input_files('#lib-folder-input', str(impostor))
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'local' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=90000)
+        fooled = self.snapshot(page)
+        self.assertEqual({key: fooled['ownComposition'][key] for key in ('found', 'missing')},
+                         {'found': len(shown) - 1, 'missing': 1})
+        self.assertEqual(self.playing(page, len(shown) - 1)['sha'], shown[1:])
+
+    def test_videos_dropped_after_a_folder_are_named_by_their_own_fingerprints(self):
+        """The dropped videos play instead of the folder, so the composition names them, not the folder's clips."""
+        page = self.open('?seconds=30&evolve=0')
+        self.choose_folder(page)
+        drops = [self.fixtures['loop-10.mp4'], self.fixtures['loop-11.mp4']]
+        page.set_input_files('#files', [str(path) for path in drops])
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source === 'own' && !SimvltaneaStudio.snapshot().busy",
+                               timeout=60000)
+        snap = self.settled(page)
+        self.assertIsNotNone(snap['local'])
+        self.compositions(page)
+        self.assertEqual(page.text_content('#cmp-status'), '')
+        self.assertEqual(page.eval_on_selector_all('#cmp-save, #cmp-copy, #cmp-download', 'items => items.map(i => i.disabled)'),
+                         [False, False, False])
+        digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in drops}
+        own = parse_qs(urlparse(page.input_value('#cmp-link')).query)['own'][0].split('.')
+        self.assertEqual(own, [digests[name] for name in snap['selection']])
+        self.assertEqual(page.errors, [])
     def test_a_remembered_folder_reopens_a_composition_of_own_clips_by_itself(self):
         picker = ('window.showDirectoryPicker = async () => (await navigator.storage.getDirectory())'
                   ".getDirectoryHandle('Clips');")

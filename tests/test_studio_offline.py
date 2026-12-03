@@ -49,8 +49,28 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def serve(directory: Path):
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(NoCacheHandler, directory=str(directory)))
+class PagesHandler(NoCacheHandler):
+    """Cloudflare Pages' HTML handling: /name.html redirects (308) to /name, /index.html to /, and /name serves
+    name.html."""
+    redirected = 0
+
+    def send_head(self):
+        path = self.path.split('?', 1)[0]
+        if path.endswith('.html'):
+            type(self).redirected += 1
+            target = path[:-len('index.html')] if path.endswith('/index.html') else path[:-len('.html')]
+            self.send_response(308)
+            self.send_header('Location', target or '/')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return None
+        if path != '/' and not path.endswith('/') and '.' not in path.rsplit('/', 1)[-1]:
+            self.path = path + '.html'
+        return super().send_head()
+
+
+def serve(directory: Path, handler=NoCacheHandler):
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(handler, directory=str(directory)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, thread, f'http://127.0.0.1:{server.server_port}'
@@ -90,8 +110,8 @@ class StudioOfflineTests(unittest.TestCase):
         cls.pw.stop()
         cls.temp.cleanup()
 
-    def start(self, directory: Path) -> str:
-        server, thread, origin = serve(directory)
+    def start(self, directory: Path, handler=NoCacheHandler) -> str:
+        server, thread, origin = serve(directory, handler)
 
         def stop():
             server.shutdown()
@@ -101,7 +121,7 @@ class StudioOfflineTests(unittest.TestCase):
         return origin
 
     def context(self):
-        context = self.browser.new_context(viewport={'width': 1280, 'height': 720})
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, accept_downloads=True)
         self.addCleanup(context.close)
         page = context.new_page()
         problems = []
@@ -210,6 +230,71 @@ class StudioOfflineTests(unittest.TestCase):
         self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().source'), 'library')
         names = page.evaluate('[...compositionRuntime.nodes.values()].map(n => n.item.name)')
         self.assertTrue(set(names) <= set(kept), (names, kept))
+
+        # ?mix names clips by their place in the published library, offline too (#272): a link made online
+        # plays the same clips offline, and the address written offline names them the same way online.
+        # (The Studio numbers a library's clips in the order of their ids.)
+        published = sorted(clip['id'] for clip in json.loads((site / 'library' / 'manifest.json').read_text())['clips'])
+        # (Spares already in the page may have played offline and been kept since: ask the device again.)
+        kept_now = page.evaluate(KEPT_CLIPS)
+        wanted = sorted(kept_now, key=published.index, reverse=True)[:2]
+        mix = 's' + '.'.join(str(published.index(name)) for name in wanted)
+        self.assertNotEqual(mix, 's0.1', 'the kept clips are not the first two published')
+        page.goto(f'{origin}/watch.html?seed=5&evolve=0&mix={mix}')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().source'), 'library')
+        shown = page.evaluate('(({panels, selection}) => ({panels, selection}))(SimvltaneaStudio.snapshot())')
+        # The panels may be placed in another order; they are the two clips the link names.
+        self.assertEqual((shown['panels'], sorted(shown['selection'])), (2, sorted(wanted)), page.url)
+        self.assertEqual(page.evaluate("new URLSearchParams(location.search).get('mix')"), mix)
+
+        # A composition file saved with those published clip indices reopens offline without being rejected
+        # against the smaller cached subset (#334).
+        page.wait_for_function('() => !SimvltaneaStudio.snapshot().busy', timeout=SETTLE_MS)
+        page.keyboard.press('s')
+        page.wait_for_function("() => document.querySelector('#compositions').open")
+        with page.expect_download() as download_info:
+            page.click('#cmp-download')
+        saved_file = self.root / 'offline.simvltanea.json'
+        saved_file.write_bytes(Path(download_info.value.path()).read_bytes())
+        saved_record = json.loads(saved_file.read_text(encoding='utf-8'))
+        self.assertEqual(saved_record['mix'], mix)
+        page.goto(f'{origin}/watch.html?seed=1&evolve=0')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.keyboard.press('s')
+        page.wait_for_function("() => document.querySelector('#compositions').open")
+        with page.expect_navigation():
+            page.set_input_files('#cmp-file', str(saved_file))
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        reopened = page.evaluate('(({panels, selection}) => ({panels, selection}))(SimvltaneaStudio.snapshot())')
+        self.assertEqual((reopened['panels'], sorted(reopened['selection'])), (2, sorted(wanted)), page.url)
+        self.assertEqual(problems, [])
+
+    def test_pages_style_html_redirects_still_install_the_worker(self):
+        """Cloudflare Pages answers /watch.html with a redirect to /watch: the worker follows a same-site
+        redirect, still checks every file's digest, and installs, and serves /watch offline (#272, #334)."""
+        site = self.root / 'pages'
+        stage_studio(site)
+        build = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))
+        origin = self.start(site, PagesHandler)
+        context, page, problems = self.context()
+
+        page.goto(origin + '/watch')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertTrue(page.evaluate(WORKER_ACTIVE))
+        self.assertEqual(self.studio_caches(page), [build['cache']])
+        cached = page.evaluate(f'''async () => (await (await caches.open({json.dumps(build['cache'])})).keys())
+          .map(request => new URL(request.url).pathname.slice(1)).sort()''')
+        self.assertTrue(set(build['files']) <= set(cached), (build['files'], cached))
+        self.assertIn('watch', cached)
+        self.assertGreater(PagesHandler.redirected, 0, 'the server redirected .html requests')
+
+        context.set_offline(True)
+        page.reload()
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
         self.assertEqual(problems, [])
 
 

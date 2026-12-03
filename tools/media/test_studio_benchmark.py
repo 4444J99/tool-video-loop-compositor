@@ -26,6 +26,7 @@ import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from simvltanea import subprocess_retry as retry
 from tools.media import studio_benchmark as sb
 from tools.paths import WORK_DIR
 
@@ -110,6 +111,195 @@ def report_with(first=800.0, change=240.0, shuffle=5000.0, heap=6.0, calibration
             'parameters': {'library_size': 5000, 'folder_size': 500, 'panels': 5, 'seed': 11, 'changes': 3,
                            'shuffles': 1, 'evolve_seconds': 600, 'parallel': True},
             'kinds': {'library': kind, 'folder': copy.deepcopy(kind)}}
+
+
+# Runs the page script's ``bench.evolve`` in Node against a stand-in runtime, clock and Studio. A replacement is
+# selected at composition time ``select_at``; its clip then takes ``fetch_frames`` real animation frames to arrive
+# (the Studio's ``pendingSelection`` holds meanwhile, with no node busy) and ``decode_frames`` more to decode
+# (``node.busy``) before the panel shows it. Fetching and decoding count only real frames, as in a browser.
+EVOLVE_HARNESS = r'''
+const vm = require('vm');
+const {pageScript, seconds, selectAt, fetchFrames, decodeFrames, noAccessor, fadeTicks = 0, otherBusy = null}
+  = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFrames: 0, pendingTicks: 0,
+  fadeLeft: 0, fadeTicksRun: 0, fadeFrames: 0, selection: false, otherTicks: 0, otherFrames: 0};
+// Busy work with no selection pending, between composition times otherBusy.from and otherBusy.to: a node busy on its
+// own ('node'), the Studio's snapshot reporting busy ('studio'), or a library fetch in flight ('library').
+const otherOn = () => otherBusy !== null && clock.simTime >= otherBusy.from && clock.simTime < otherBusy.to;
+const node = {item: {name: 'first'}, busy: false};
+const clock = {simTime: 0, running: true, frameId: 7, requestFrame: () => 7, cancelFrame: () => {}};
+const other = {node: false, studio: false, library: false};
+const runtime = {clock, fade: null, nodes: new Map([[1, node]]), report() {}, error: null, running: true};
+clock.boundTick = () => {
+  clock.simTime += 0.1;
+  if (otherBusy !== null) {
+    const on = otherOn();
+    if (on) world.otherTicks += 1;
+    for (const kind of Object.keys(other)) other[kind] = on && otherBusy.kind === kind;
+    if (otherBusy.kind === 'node') node.busy = on;
+  }
+  if (world.phase === 'idle' && world.selectedAt === null && clock.simTime >= selectAt) {
+    world.phase = 'fetch'; world.left = fetchFrames; world.selectedAt = clock.simTime; world.selection = true;
+  } else if (world.phase === 'fetch') world.pendingTicks += 1;
+  // After the clip goes live, its crossfade runs for fadeTicks steps of the Studio's own clock.
+  // As in Session.replacePrepared, the node stays busy until its crossfade ends.
+  // launch() clears pendingSelection in its finish(), after the crossfade and promotion.
+  if (world.fadeLeft > 0) {
+    world.fadeTicksRun += 1;
+    if (--world.fadeLeft === 0) { runtime.fade = null; node.busy = false; world.selection = false; }
+  }
+  clock.frameId = clock.requestFrame(clock.boundTick);
+};
+const onFrame = () => {
+  if (otherOn()) world.otherFrames += 1;
+  if (world.phase === 'fetch') {
+    world.pendingFrames += 1;
+    if (--world.left <= 0) { world.phase = 'decode'; world.left = decodeFrames; node.busy = true; }
+  } else if (world.phase === 'decode' && --world.left <= 0) {
+    world.phase = 'idle'; node.item = {name: 'second'}; world.liveAt = clock.simTime;
+    if (fadeTicks) { world.fadeLeft = fadeTicks; runtime.fade = {}; } else { node.busy = false; world.selection = false; }
+  }
+  if (world.fadeLeft > 0 && world.phase === 'idle' && world.liveAt !== null) world.fadeFrames += 1;
+};
+let stopped = false;
+const queued = [];
+const sandbox = {
+  console, performance, MessageChannel, localStorage: {setItem() {}}, addEventListener() {},
+  // One frame runs every callback queued before it, as in a browser.
+  requestAnimationFrame: fn => {
+    if (!queued.length) setTimeout(() => {
+      if (stopped) return;
+      const due = queued.splice(0);
+      onFrame();
+      for (const callback of due) callback(performance.now());
+    }, 0);
+    queued.push(fn);
+    return queued.length;
+  },
+  compositionRuntime: runtime,
+  // As in browser.studio.js: pendingSelection holds from the selection until the replacement has finished.
+  SimvltaneaStudio: {selectionPending: () => world.selection,
+    snapshot: () => ({selection: [], panels: 1, busy: other.studio, library: {inflight: other.library ? ['clip'] : []}})},
+};
+if (noAccessor) delete sandbox.SimvltaneaStudio.selectionPending;
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(pageScript, sandbox);
+sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
+  stopped = true;
+  process.stdout.write(JSON.stringify({result, selectedAt: world.selectedAt, liveAt: world.liveAt,
+    pendingFrames: world.pendingFrames, pendingTicks: world.pendingTicks, fadeTicksRun: world.fadeTicksRun,
+    fadeFrames: world.fadeFrames, otherTicks: world.otherTicks, otherFrames: world.otherFrames}));
+  process.exit(0);
+}, error => { stopped = true; process.stdout.write(JSON.stringify({rejected: String(error && error.message || error)})); process.exit(0); });
+'''
+
+
+def evolve_in_node(page_script: str, *, seconds=60.0, select_at=5.0, fetch_frames=40, decode_frames=5,
+                   no_accessor=False, fade_ticks=0, other_busy=None) -> dict:
+    payload = {'pageScript': page_script, 'seconds': seconds, 'selectAt': select_at, 'fetchFrames': fetch_frames,
+               'decodeFrames': decode_frames, 'noAccessor': no_accessor, 'fadeTicks': fade_ticks,
+               'otherBusy': other_busy}
+    completed = retry.run(['node', '-e', EVOLVE_HARNESS], input=json.dumps(payload), capture_output=True,
+                          text=True, timeout=120, check=False)
+    if completed.returncode:
+        raise AssertionError(f'node failed: {completed.stderr}')
+    return json.loads(completed.stdout)
+
+
+class EvolvePacingTests(unittest.TestCase):
+    """Issue 303: while a replacement fetches or decodes, composition time follows real frames."""
+
+    def test_a_replacement_still_fetching_holds_the_clock_to_real_frames(self):
+        out = evolve_in_node(sb.PAGE_SCRIPT)
+        self.assertEqual(out['result']['changes'], 1, out)
+        self.assertIsNone(out['result']['error'])
+        # While the clip was fetching, the clock waited a real frame every REPLACE_TICKS (3) steps: no run ahead.
+        self.assertLessEqual(out['pendingTicks'], 3 * out['pendingFrames'], out)
+        # Selection to live: three steps per real frame, for the fetch and the decode alike.
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * (40 + 5) + 3) * 0.1, out)
+        self.assertGreaterEqual(out['result']['composition_seconds'], 60.0)
+
+    def test_idle_time_is_still_accelerated(self):
+        out = evolve_in_node(sb.PAGE_SCRIPT)
+        result = out['result']
+        self.assertGreater(result['accelerated_ticks'], 400, result)
+        self.assertLess(result['real_ticks'], 100, result)
+        self.assertEqual(result['accelerated_ticks'] + result['real_ticks'] >= 600, True, result)
+
+    def test_a_long_fetch_completes_instead_of_running_the_clock_out(self):
+        # A fetch of 300 real frames (about 5 s at 60 Hz, a slow-4G clip) inside two minutes of composition time.
+        out = evolve_in_node(sb.PAGE_SCRIPT, seconds=120.0, select_at=5.0, fetch_frames=300)
+        self.assertEqual(out['result']['changes'], 1, out)
+        self.assertLessEqual(out['liveAt'] - out['selectedAt'], (3 * (300 + 5) + 3) * 0.1, out)
+
+    def test_ignoring_the_pending_selection_reproduces_issue_303(self):
+        # The same script reading only node.busy and the fade, as before the fix: the clock runs through the whole
+        # minute while the fetch waits for real frames, and no clip changes.
+        before = (sb.PAGE_SCRIPT
+                  .replace('const replacing = selectionPending();', 'const replacing = false;')
+                  .replace('while (selectionPending() || ', 'while ('))
+        self.assertNotEqual(before, sb.PAGE_SCRIPT)
+        out = evolve_in_node(before, fetch_frames=300)
+        self.assertEqual(out['result']['changes'], 0, out)
+        self.assertIsNone(out['liveAt'])
+
+    def test_a_crossfade_is_paced_with_the_rest_of_its_replacement(self):
+        # A 30 s crossfade (300 steps) after the clip is live, with its node busy and the selection still pending
+        # as in the runtime, waits one real frame per 3 steps: faster than real time by the same factor as the
+        # fetch, which is what keeps a ten-minute evolve under StudioBudgetTests' wall bound.
+        out = evolve_in_node(sb.PAGE_SCRIPT, fade_ticks=300)
+        self.assertEqual(out['result']['changes'], 1, out)
+        self.assertEqual(out['fadeTicksRun'], 300, out)
+        self.assertLessEqual(out['fadeFrames'], 300 // 3 + 2, out)
+        self.assertGreaterEqual(out['fadeFrames'], 300 // 3 - 2, out)
+
+    def test_busy_work_with_no_selection_pending_waits_one_frame_per_busy_ticks_steps(self):
+        # 30 s (300 steps) of busy work with no replacement selected: a node busy on its own, the Studio reporting
+        # busy, or a library prefetch in flight (the loading() signal kept from #304). Each waits one real frame
+        # per BUSY_TICKS (16) steps, not one per REPLACE_TICKS (3) and not none.
+        for kind in ('node', 'studio', 'library'):
+            with self.subTest(kind=kind):
+                out = evolve_in_node(sb.PAGE_SCRIPT, select_at=1000.0, other_busy={'kind': kind, 'from': 10.0, 'to': 40.0})
+                self.assertEqual(out['result']['changes'], 0, out)
+                self.assertIsNone(out['selectedAt'], out)
+                self.assertGreaterEqual(out['otherTicks'], 299, out)
+                self.assertLessEqual(out['otherTicks'], 301, out)
+                self.assertGreaterEqual(out['otherFrames'], 300 // 16 - 2, out)
+                self.assertLessEqual(out['otherFrames'], 300 // 16 + 2, out)
+
+    def test_dropping_the_loading_signal_stops_pacing_a_library_fetch(self):
+        # Without loading() in the busy check, a library prefetch with nothing else busy is idle time: the clock
+        # races through it. The test above therefore depends on the loading() signal, not on chance.
+        before = sb.PAGE_SCRIPT.replace(' || loading();', ';')
+        self.assertNotEqual(before, sb.PAGE_SCRIPT)
+        out = evolve_in_node(before, select_at=1000.0, other_busy={'kind': 'library', 'from': 10.0, 'to': 40.0})
+        self.assertGreaterEqual(out['otherTicks'], 299, out)
+        self.assertLessEqual(out['otherFrames'], 2, out)
+
+    def test_a_studio_without_the_accessor_fails_instead_of_pacing_like_issue_303(self):
+        out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)
+        self.assertIn('selectionPending', out.get('rejected', ''), out)
+
+    def test_the_real_studio_exposes_a_live_selection_pending_accessor(self):
+        # The benchmark throws without this accessor (test above); this keeps the Studio publishing it on
+        # SimvltaneaStudio, reading the variable launch() sets before a library fetch, without starting a browser.
+        studio = (Path(sb.__file__).parents[2] / 'src/simvltanea/browser/browser.studio.js').read_text()
+        published = studio[studio.index('root.SimvltaneaStudio = Object.assign({}, api, {'):]
+        published = published[:published.index('snapshot: () => ({')]
+        self.assertIn('selectionPending: () => pendingSelection,', published)
+        self.assertIn('pendingSelection = true;', studio)
+
+    def test_both_tick_kinds_are_reported(self):
+        raw = {'clips': 10, 'panels': 1, 'first_frame_ms': 1, 'change_ms': [2], 'shuffle_ms': [3],
+               'heap_start_mib': 4, 'heap_after_evolve_mib': 5, 'page_errors': [],
+               'evolve': {'composition_seconds': 600.05, 'changes': 2, 'wall_ms': 6, 'error': None,
+                          'failures': 0, 'accelerated_ticks': 5900, 'real_ticks': 101,
+                          'replacement_ticks': 90}}
+        evolved = sb.summarize(raw, 1)['evolve']
+        self.assertEqual(evolved['accelerated_ticks'], 5900)
+        self.assertEqual(evolved['real_ticks'], 101)
+        self.assertEqual(evolved['replacement_ticks'], 90)
 
 
 class BudgetArithmeticTests(unittest.TestCase):
@@ -252,6 +442,138 @@ class PhoneProfileTests(unittest.TestCase):
         self.assertEqual(budget['schema'], desktop['schema'])
 
 
+# A stand-in for the Studio the page script drives: a runtime whose clock ticks only when asked (as the Studio's
+# does), nodes that change clip every 3 s of composition time with a 2 s crossfade, and a snapshot.
+FAKE_STUDIO = r'''
+(() => {
+  const nodes = new Map([1, 2, 3].map(k => [k, {item: {name: `clip-${k}`}, busy: false, decks: [],
+    media: {readyState: 4, videoWidth: 64}}]));
+  const r = window.compositionRuntime = {error: null, running: true, nodes, fade: null, reports: 0,
+    report(error) { this.reports += 1; }};
+  const clock = r.clock = {simTime: 0, running: true, frameId: null, ticks: 0,
+    requestFrame: fn => requestAnimationFrame(fn), cancelFrame: id => cancelAnimationFrame(id)};
+  let next = 3, generation = 0;
+  clock.boundTick = () => {
+    clock.ticks += 1; clock.simTime += .1;
+    if (r.fade && clock.simTime >= r.fade.end) {
+      r.fade = null;
+      // A replacement that fails as its crossfade ends: Session.report, never r.error or a page error.
+      if (window.failAtFadeEnd) r.report(new Error('the incoming clip could not be decoded'), null);
+    }
+    if (!r.fade && clock.simTime >= next) {
+      generation += 1; next += 3;
+      [...nodes.values()][generation % 3].item = {name: `clip-new-${generation}`};
+      r.fade = {end: clock.simTime + 2};
+    }
+    clock.frameId = clock.requestFrame(clock.boundTick);
+  };
+  // Still until the benchmark evolves it, so its composition time starts at 0.
+  window.fakeSnapshot = {selection: ['clip-1', 'clip-2'], panels: 2};
+  window.fakeSelectionPending = false;
+  window.SimvltaneaStudio = {
+    // Counted, so a test can wait for the page script to have looked at the Studio.
+    snapshot: () => { window.snapshotReads = (window.snapshotReads || 0) + 1; return window.fakeSnapshot; },
+    selectionPending: () => Boolean(window.fakeSelectionPending),
+  };
+})();
+'''
+
+
+class PageScriptTests(unittest.TestCase):
+    """The page script on a stand-in Studio: what it waits for and what it counts (#269, #273)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        cls.pw = sync_playwright().start()
+        cls.browser = sb._launch(cls.pw, sb.browser_executable())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def page(self, query='?mix=s0.1.2'):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.route('http://bench.test/**', lambda route: route.fulfill(body='<!doctype html><title>bench</title>',
+                                                                      content_type='text/html'))
+        page.add_init_script(FAKE_STUDIO)
+        page.add_init_script(sb.PAGE_SCRIPT)
+        page.goto('http://bench.test/watch.html' + query)
+        return page
+
+    def test_the_first_frame_waits_for_every_requested_panel(self):
+        page = self.page()
+        # A provisional composition of two of the three panels asked for, on screen: not the first frame.
+        reads = page.evaluate("() => { compositionRuntime.nodes.delete(3); return window.snapshotReads || 0; }")
+        # watchFirst has looked at the provisional composition at least twice since then (once may have begun before).
+        page.wait_for_function(f'(window.snapshotReads || 0) >= {reads + 2}', timeout=5000)
+        self.assertEqual(page.evaluate('StudioBenchmark.requested'), 3)
+        self.assertIsNone(page.evaluate('StudioBenchmark.first'))
+        page.evaluate("""() => { compositionRuntime.nodes.set(3, {item: {name: 'clip-3'}, busy: false, decks: [],
+          media: {readyState: 4, videoWidth: 64}}); window.fakeSnapshot = {selection: ['clip-1', 'clip-2', 'clip-3'], panels: 3}; }""")
+        page.wait_for_function('StudioBenchmark.first !== null', timeout=5000)
+
+    def test_evolving_settles_a_crossfade_begun_at_its_end_and_counts_its_failure(self):
+        page = self.page()
+        # 10 s of composition time: the replacement at 9 s is still crossfading (to 11 s) when the interval ends,
+        # and fails as it ends. The clock is restored so it can finish, and its failure is counted.
+        result = page.evaluate("""async () => { window.failAtFadeEnd = true;
+          const result = await StudioBenchmark.evolve(10, 20000);
+          return {...result, fade: compositionRuntime.fade, reports: compositionRuntime.reports,
+            restored: compositionRuntime.clock.requestFrame.toString().includes('requestAnimationFrame')}; }""")
+        self.assertIsNone(result['fade'])
+        self.assertTrue(result['restored'])
+        self.assertGreaterEqual(result['composition_seconds'], 10)
+        self.assertLess(result['composition_seconds'], 10.2)
+        self.assertGreater(result['changes'], 0)
+        # Replacements at 3 s and 6 s ended inside the interval, the one at 9 s after it: all three failed.
+        self.assertEqual(result['failures'], 3, result)
+        self.assertEqual(result['reports'], 3)
+        self.assertEqual(result['error'], '; '.join(['the incoming clip could not be decoded'] * 3))
+        # The clock runs on after evolving, on real animation frames.
+        ticks = page.evaluate('compositionRuntime.clock.ticks')
+        page.wait_for_function(f'compositionRuntime.clock.ticks > {ticks + 3}', timeout=5000)
+
+    def test_evolving_settles_a_fetching_replacement_and_counts_its_failure(self):
+        page = self.page()
+        # A replacement still fetching when the accelerated interval ends (selectionPending() holds while r.fade is
+        # null and no node is busy): the post-interval settle loop waits until the fetch settles and counts its failure.
+        result = page.evaluate("""async () => {
+          const r = compositionRuntime, clock = r.clock, baseTick = clock.boundTick;
+          let started = false, settled = false, sawClearFadeAndIdle = false;
+          clock.boundTick = () => {
+            baseTick();
+            if (!started && clock.simTime >= 1.5) {
+              started = true;
+              window.fakeSelectionPending = true;
+              // Clear and fail after real animation frames on the restored clock, before FAKE_STUDIO's first fade at 3 s.
+              let wait = 6;
+              (function step() {
+                if (--wait > 0) { requestAnimationFrame(step); return; }
+                sawClearFadeAndIdle = r.fade === null && ![...r.nodes.values()].some(n => n.busy);
+                window.fakeSelectionPending = false;
+                settled = true;
+                r.report(new Error('the replacement clip could not be fetched'), null);
+              })();
+            }
+          };
+          const result = await StudioBenchmark.evolve(2, 20000);
+          return {...result, settled, sawClearFadeAndIdle, pending: SimvltaneaStudio.selectionPending(),
+            reports: r.reports};
+        }""")
+        self.assertTrue(result['settled'])
+        self.assertTrue(result['sawClearFadeAndIdle'])
+        self.assertFalse(result['pending'])
+        self.assertGreaterEqual(result['composition_seconds'], 2)
+        self.assertLess(result['composition_seconds'], 2.2)
+        self.assertEqual(result['failures'], 1, result)
+        self.assertEqual(result['reports'], 1)
+        self.assertEqual(result['error'], 'the replacement clip could not be fetched')
+
+
 class StudioBudgetTests(unittest.TestCase):
     """The real Studio on 5,000 public clips and a 500-clip folder, held to the recorded budget."""
 
@@ -278,6 +600,11 @@ class StudioBudgetTests(unittest.TestCase):
             # Ten minutes of composition time is evolved without waiting ten minutes, and the field changes.
             self.assertLess(kind['evolve']['wall_ms'], params['evolve_seconds'] * 1000 / 4)
             self.assertGreater(kind['evolve']['clips_changed'], 0)
+            # This value comes from polling the real Studio during real replacements. Unlike a source-text
+            # assertion, it fails if the accessor is absent, disconnected from launch(), or never becomes true.
+            self.assertGreater(kind['evolve']['replacement_ticks'], 0)
+            self.assertLess(kind['evolve']['replacement_ticks'],
+                            kind['evolve']['accelerated_ticks'] + kind['evolve']['real_ticks'])
             self.assertTrue(all(kind['units'][key] > 0 for key in sb.REPORTED_TIMES))
 
     def test_the_fixture_is_deterministic(self):

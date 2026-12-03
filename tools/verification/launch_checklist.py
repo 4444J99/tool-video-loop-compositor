@@ -570,6 +570,33 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/BROWSER_STUDIO.md",),
         ),
         Ask(
+            key="live-studio-check",
+            title="Live check: one command drives the deployed Studio from load to every play mode",
+            sources=("#211",),
+            asked="A command that drives the live public Studio in headless Chromium: loads, fetches the "
+                  "manifest, starts panels, confirms video frames advance and audio graphs are connected, "
+                  "switches each play mode, opens one preset composition by link, and reports any console "
+                  "error or failed request; exits non-zero on failure. The public library carries no "
+                  "captured_at, motion, luma or hue, so the modes ordered on those axes (chronological, "
+                  "reverse_chronological, oldest_meets_newest, newest_meets_oldest, round_clips, "
+                  "calm_to_intense, dark_to_light, rainbow) refuse there: the check accepts only that "
+                  "refusal, requires the Studio's random fallback to play, and reports those modes as "
+                  "refused, not as played.",
+            status="proven",
+            proofs=(
+                "tools/verification/test_verify_live_studio.py::"
+                "LiveStudioCheckTests::test_live_studio_check_passes_against_staged_site",
+                "tools/verification/test_verify_live_studio.py::"
+                "LiveStudioCheckTests::test_a_panel_that_stops_presenting_frames_fails_while_its_clock_moves",
+                "tools/verification/test_verify_live_studio.py::"
+                "LiveStudioCheckTests::test_a_panel_graph_that_carries_no_signal_fails",
+                "tools/verification/test_verify_live_studio.py::"
+                "LiveStudioCheckTests::test_live_studio_check_fails_on_a_site_that_is_not_a_studio",
+            ),
+            commands=("python3 -m tools.verification.verify_live_studio",),
+            guides=("docs/authoring/BROWSER_STUDIO.md",),
+        ),
+        Ask(
             key="offline-install",
             title="Install the Studio to a home screen and play offline, never a stale build",
             sources=("#244",),
@@ -728,7 +755,6 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
 )
 
 IN_FLIGHT: tuple[tuple[str, str], ...] = (
-    ("#211", "Live check: one command proves the deployed Studio works, end to end"),
     ("#212", "When things go wrong: missing clips, slow networks and unsupported video handled plainly"),
     ("#226", "Export: write MP4 (H.264 + AAC) so exported compositions open in QuickTime, Photos and on iPhone"),
     ("#227", "Public site: security and cache headers, a 404 page, robots.txt and link previews"),

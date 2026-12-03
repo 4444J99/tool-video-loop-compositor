@@ -12,8 +12,10 @@ from __future__ import annotations
 import contextlib
 import io
 import shutil
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from simvltanea.browser import silent_launch
@@ -116,8 +118,9 @@ class AuditFindsFaultsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from playwright.sync_api import sync_playwright
+        executable = browser_executable()
         cls.pw = sync_playwright().start()
-        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=executable, headless=True,
                                     args=['--no-sandbox', '--disable-dev-shm-usage'])
 
     @classmethod
@@ -189,6 +192,14 @@ class AuditFindsFaultsTests(unittest.TestCase):
         violations = self.found(page_with('<button id="plain">Plain</button>', style='#plain:focus-visible{outline:none}'),
                                 'focus_order')
         self.assertFound(violations, '#plain shows no focus ring')
+
+    def test_a_decorative_shadow_is_not_a_focus_ring(self):
+        # Codex review of #237: the Studio's dialogs carry a permanent drop shadow; without an outline that
+        # shadow is no focus indicator.
+        violations = self.found(page_with('<button id="shadowed">Shadowed</button>',
+                                          style='#shadowed{box-shadow:0 8px 24px rgba(0,0,0,.6)}'
+                                                '#shadowed:focus-visible{outline:none}'), 'focus_order')
+        self.assertFound(violations, '#shadowed shows no focus ring')
 
     def test_focus_against_the_layout(self):
         violations = self.found(page_with(
@@ -280,8 +291,9 @@ class AuditFindsStudioFaultsTests(unittest.TestCase):
         audit.audit_studio(root=cls.root, parts=())  # stages the Studio and the 404 page, audits nothing
         cls.server = audit.served(cls.root / 'site')
         cls.origin = cls.server.__enter__()
+        executable = browser_executable()
         cls.pw = sync_playwright().start()
-        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=executable, headless=True,
                                     args=['--no-sandbox', '--disable-dev-shm-usage'])
 
     @classmethod
@@ -309,6 +321,23 @@ class AuditFindsStudioFaultsTests(unittest.TestCase):
         violations = self.run_part("document.querySelector('#cycles').setAttribute('aria-live', 'polite');", 'cycles')
         self.assertFound(violations, 'cycle display 1280x720', '#cycles redraws many times a second inside a live region')
 
+    def test_a_cycle_display_that_is_an_implicit_live_region(self):
+        violations = self.run_part("document.querySelector('#cycles').setAttribute('role', 'status');", 'cycles')
+        self.assertFound(violations, 'cycle display 1280x720', '#cycles redraws many times a second inside a live region')
+
+    def test_a_cycle_display_inside_an_output_element(self):
+        violations = self.run_part("const c = document.querySelector('#cycles'), o = document.createElement('output'); "
+                                   "c.before(o); o.append(c);", 'cycles')
+        self.assertFound(violations, 'cycle display 390x844', '#cycles redraws many times a second inside a live region')
+
+    def test_a_trouble_panel_whose_shortcuts_still_open_a_dialog(self):
+        violations = self.run_part(
+            "document.addEventListener('keydown', event => { if (event.key === 'g' && "
+            "!document.querySelector('#trouble').hidden) document.querySelector('#clocking-settings').showModal(); }, true);",
+            'trouble')
+        self.assertFound(violations, 'trouble 1280x720',
+                         'shortcut keys behind the trouble panel opened #clocking-settings')
+
     def test_a_trouble_panel_that_leaves_the_controls_reachable(self):
         violations = self.run_part(
             "new MutationObserver(changes => changes.forEach(change => change.target.removeAttribute('inert')))"
@@ -324,6 +353,27 @@ class AuditFindsStudioFaultsTests(unittest.TestCase):
         violations = self.run_part("if (location.pathname.endsWith('404.html')) "
                                    "document.body.style.setProperty('color', '#222', 'important');", 'pages')
         self.assertFound(violations, '404.html 390x844', 'text contrast')
+
+
+
+class BrowserBeforePlaywrightTests(unittest.TestCase):
+    """Codex review of #237: with only Playwright's bundled Chromium installed, browser_executable() opens its own
+    sync_playwright() to find it, which Playwright refuses once another is running. The suites resolve first."""
+
+    def test_each_suite_resolves_the_browser_before_starting_playwright(self):
+        module, real = sys.modules[__name__], browser_executable
+
+        def bundled_only() -> str:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright():  # what the resolver does when no browser is pinned or on PATH
+                pass
+            return real()
+
+        with mock.patch.object(module, 'browser_executable', bundled_only):
+            for suite in (AuditFindsFaultsTests, AuditFindsStudioFaultsTests):
+                with self.subTest(suite=suite.__name__):
+                    suite.setUpClass()
+                    suite.tearDownClass()
 
 
 if __name__ == '__main__':

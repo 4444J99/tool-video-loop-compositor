@@ -16,6 +16,7 @@ from .browser_studio import (
 from .browser_share_meta import (PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, SHARE_TITLE,
                                  WELCOME_LINE, share_meta)
 from .silent_browser import silent_launch
+from .browser_executable import browser_executable
 from .layout_bundle import (
     authored_layout_bundle,
     authored_layouts,
@@ -24,6 +25,7 @@ from .layout_bundle import (
 
 __all__ = [
     'silent_launch',
+    'browser_executable',
     'PUBLIC_SITE_URL',
     'SHARE_PREVIEW_FILE',
     'SHARE_PREVIEW_SIZE',

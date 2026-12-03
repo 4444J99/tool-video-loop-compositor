@@ -48,13 +48,21 @@
    * run 46797667568, and with one, run 46799931202). Where the browser has requestVideoFrameCallback and
    * WebCodecs VideoFrame, the guard never reads the element: when a video presents a new frame, it takes
    * that frame as a VideoFrame (no pixels are copied) and measures from the latest one, closing the one
-   * before. Every presented frame is taken, and the composed picture is measured once per rendering update,
-   * after all the videos presenting in it have been taken (StageGuard.tick). A video seen before it has
-   * presented a frame to the guard, or a paused one whose time has moved, is taken once on the spot.
-   * If VideoFrame refuses a video that has a frame to show, the guard reads elements from then on.
-   * Elsewhere the older path holds: each sample reads at most VIDEO_BUDGET elements back, stalest first,
-   * and draws the others from the small picture read for them last; a paused video whose time has not
-   * moved is never read again.
+   * before. A presented frame only marks its video; the frame is taken when the next sample is drawn, so
+   * each sample measures the frame the video shows at that moment, as an element read would, and a video
+   * is taken at most once a sample however fast it plays. (Taking frames as they are presented, at most one
+   * per fixed gap, locks onto one phase of a video whose frame rate is a multiple of the gap: a 50 fps video
+   * on a 100 Hz display gave only every other frame, and a picture alternating every frame never flashed.)
+   * A video seen before it has presented a frame to the guard, or a paused one whose time has moved, is
+   * taken on the spot. If VideoFrame refuses a video that has a frame to show, at any time, the guard drops
+   * the frame it held for it and reads elements from then on, so a refused video is never measured frozen.
+   * Elsewhere the older path holds: each sample reads back every video whose picture may have changed (its
+   * time, size or source moved) and draws the others from the small picture read for them last; a paused
+   * video whose time has not moved is never read again. Reading only some of the moving videos a sample
+   * (a budget of reads, #280) is not safe: each video is then seen at a fraction of the sample rate, and a
+   * flash at that rate (15 Hz for four videos and two reads at 60 Hz) is seen in the same phase every time,
+   * so the guard measures a still picture while the screen flashes. A finite `videoBudget` stays available
+   * for measurements of the cost of reads, never as the default.
    * Taking a VideoFrame from a <video> costs the same copy on macOS WebKit (run 46811485000), so a WebKit
    * browser (navigator.vendor 'Apple Computer, Inc.') with WebGL 2 takes a third path: each sample uploads
    * every video on show whose time has moved into a WebGL texture (texImage2D, a copy that stays on the
@@ -63,7 +71,7 @@
    * page does not wait for: the sample is measured once the GPU has finished (GPU_WAIT_MS at most). No
    * <video> is drawn into a 2D canvas and no VideoFrame is taken. If WebGL is lost, the guard falls back to
    * the paths above. */
-  const VIDEO_BUDGET = 2;
+  const VIDEO_BUDGET = Infinity;
   // The longest the GPU path lets a begun read run before it waits for the GPU to finish it.
   const GPU_WAIT_MS = 100;
   const APPLE_VENDOR = 'Apple Computer, Inc.';
@@ -196,6 +204,45 @@
     }
   }
 
+  /* Per cell, a set of states (u', v' and red ratio) held as its extremes in RED_DIRECTIONS directions: for each
+   * direction, the state that reaches farthest along it. The farthest state from any point is an extreme of the
+   * set's convex hull, and the extreme in the direction nearest to it reaches at least cos(pi / RED_DIRECTIONS)
+   * (99.5% at 32) of its distance, so a red transition is missed only when its states are within half a percent
+   * of RED_DISTANCE; every transition counted is between two states that were really seen. */
+  const RED_DIRECTIONS = 32;
+  const RED_AXES = Array.from({length: RED_DIRECTIONS}, (_, k) =>
+    [Math.cos(2 * Math.PI * k / RED_DIRECTIONS), Math.sin(2 * Math.PI * k / RED_DIRECTIONS)]);
+  class RedExtremes {
+    constructor(cells) {
+      this.reach = new Float64Array(cells * RED_DIRECTIONS);
+      this.states = new Float64Array(cells * RED_DIRECTIONS * 3);
+      this.used = new Uint8Array(cells);
+    }
+    clear(i) { this.used[i] = 0; }
+    add(i, u, v, level) {
+      const base = i * RED_DIRECTIONS, fresh = !this.used[i];
+      this.used[i] = 1;
+      for (let k = 0; k < RED_DIRECTIONS; k++) {
+        const reach = u * RED_AXES[k][0] + v * RED_AXES[k][1];
+        if (fresh || reach > this.reach[base + k]) {
+          this.reach[base + k] = reach;
+          const at = (base + k) * 3;
+          this.states[at] = u; this.states[at + 1] = v; this.states[at + 2] = level;
+        }
+      }
+    }
+    // Whether a kept state of cell i whose red ratio passes `accept` lies more than `distance` from (u, v).
+    farther(i, u, v, distance, accept) {
+      if (!this.used[i]) return false;
+      const limit = distance * distance;
+      for (let k = 0; k < RED_DIRECTIONS; k++) {
+        const at = (i * RED_DIRECTIONS + k) * 3, du = this.states[at] - u, dv = this.states[at + 1] - v;
+        if (du * du + dv * dv > limit && accept(this.states[at + 2])) return true;
+      }
+      return false;
+    }
+  }
+
   class FlashMeter {
     constructor({cols = COLS, rows = ROWS, regionCols = REGION_COLS, regionRows = REGION_ROWS} = {}) {
       Object.assign(this, {cols, rows, regionCols: Math.min(regionCols, cols), regionRows: Math.min(regionRows, rows)});
@@ -203,10 +250,9 @@
       this.reference = null; this.initialLow = null; this.initialHigh = null; this.direction = new Int8Array(cells);
       this.luminanceTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
       this.redTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
-      // Red: for each cell, the reddest and the least red state (linear r, g, b, ordered by R / (R + G + B))
-      // seen since its last red transition, and the direction of that transition (1 towards red, -1 away).
-      this.redHigh = null; this.redLow = null; this.redDirection = new Int8Array(cells);
-      this.redHighLevel = new Float64Array(cells); this.redLowLevel = new Float64Array(cells);
+      // Red: for each cell, the states seen since its last red transition, kept as their extremes in (u', v')
+      // (see pushRed), and the direction of that transition (1 towards red, -1 away).
+      this.redAll = null; this.redSaturated = null; this.redDirection = new Int8Array(cells);
       this.time = -Infinity;
     }
     get regions() { return this.luminanceTrack.regions; }
@@ -247,7 +293,7 @@
       }
       let made = track.step(t);
       if (colour) {
-        if (!this.redHigh) this.startRed(colour);
+        if (!this.redAll) this.startRed(colour);
         else { this.pushRed(t, colour); made += this.redTrack.step(t); }
       }
       this.expire(t);
@@ -255,32 +301,36 @@
     }
     startRed(colour) {
       const cells = this.cols * this.rows;
-      this.redHigh = new Float64Array(cells * 3); this.redLow = new Float64Array(cells * 3);
+      this.redAll = new RedExtremes(cells); this.redSaturated = new RedExtremes(cells);
       for (let i = 0; i < cells; i++) this.resetRed(i, colour.red[i], colour.green[i], colour.blue[i]);
     }
-    // Both extremes of cell i become this one state (at the start, and on each red transition).
+    // The states since the last red transition of cell i become this one state (at the start, and on each turn).
     resetRed(i, r, g, b) {
-      const at = i * 3, level = redRatio(r, g, b);
-      this.redHigh[at] = this.redLow[at] = r; this.redHigh[at + 1] = this.redLow[at + 1] = g;
-      this.redHigh[at + 2] = this.redLow[at + 2] = b; this.redHighLevel[i] = this.redLowLevel[i] = level;
+      this.redAll.clear(i); this.redSaturated.clear(i);
+      this.noteRed(i, r, g, b, redRatio(r, g, b));
     }
-    /* Red cell transitions, measured like luminance ones from the last extreme: a cell turns away from red
-     * when the current state and the reddest state since its last transition are a red transition (one
-     * saturated red, more than 0.2 apart in u'v') and the current state is less red; it turns towards red
-     * when the current state and the least red state since then are one and the current state is redder.
-     * Turns alternate. Keeping both extremes means no earlier state, such as a pink close to red, can hide
-     * a later flash between red and something else. */
+    noteRed(i, r, g, b, level) {
+      const [u, v] = chromaticity(r, g, b) || WHITE;
+      this.redAll.add(i, u, v, level);
+      if (level >= RED_RATIO) this.redSaturated.add(i, u, v, level);
+    }
+    /* Red cell transitions, measured like luminance ones from the last extreme, by chromaticity distance: a cell
+     * turns away from red when some saturated red state since its last transition is more than RED_DISTANCE
+     * from the current state in (u', v') and redder than it; it turns towards red when the current state is
+     * saturated red and more than RED_DISTANCE from some less red state since then. Turns alternate. The states
+     * since a turn are kept as their extremes in RED_DIRECTIONS directions of the (u', v') plane (the saturated
+     * ones apart), and the farthest of them from the current state is the one tested: no earlier state, however
+     * red or close to red (a pink, an orange), can hide a later flash between red and something else. */
     pushRed(t, colour) {
-      const high = this.redHigh, low = this.redLow, dir = this.redDirection, track = this.redTrack;
+      const dir = this.redDirection, track = this.redTrack, all = this.redAll, saturated = this.redSaturated;
       for (let i = 0; i < this.cols * this.rows; i++) {
-        const r = colour.red[i], g = colour.green[i], b = colour.blue[i], level = redRatio(r, g, b), now = [r, g, b];
-        const at = i * 3;
+        const r = colour.red[i], g = colour.green[i], b = colour.blue[i], level = redRatio(r, g, b);
+        const [u, v] = chromaticity(r, g, b) || WHITE;
         let sign = 0;
-        if (dir[i] !== -1 && level < this.redHighLevel[i] && redTransition([high[at], high[at + 1], high[at + 2]], now)) sign = -1;
-        else if (dir[i] !== 1 && level > this.redLowLevel[i] && redTransition([low[at], low[at + 1], low[at + 2]], now)) sign = 1;
+        if (dir[i] !== -1 && saturated.farther(i, u, v, RED_DISTANCE, stored => stored > level)) sign = -1;
+        else if (dir[i] !== 1 && level >= RED_RATIO && all.farther(i, u, v, RED_DISTANCE, stored => stored < level)) sign = 1;
         if (sign) { dir[i] = sign; this.resetRed(i, r, g, b); track.cellEvent(i, sign, t); continue; }
-        if (level > this.redHighLevel[i]) { high[at] = r; high[at + 1] = g; high[at + 2] = b; this.redHighLevel[i] = level; }
-        if (level < this.redLowLevel[i]) { low[at] = r; low[at + 1] = g; low[at + 2] = b; this.redLowLevel[i] = level; }
+        this.noteRed(i, r, g, b, level);
       }
     }
     expire(t) { this.luminanceTrack.expire(t); this.redTrack.expire(t); }
@@ -481,16 +531,19 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
   /* Browser side: sample what the layers show into a small canvas each animation frame, feed the
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
-   * `videoFrames: false` keeps to the budgeted element reads even where VideoFrame exists (for tests);
+   * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests);
    * `videoSource` ('auto', 'gl', 'frames' or 'elements') asks for a path, as videoSourceFor() decides. */
+  // What a <video> plays: its resolved URL, or its stream or object.
+  const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
+
   class StageGuard {
     constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true, videoSource = 'auto'} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
       this.intervalMs = intervalMs; this.lastSample = -Infinity; this.samples = 0;
-      this.videoBudget = Math.max(1, Math.floor(videoBudget) || VIDEO_BUDGET);
-      // One small picture per <video> on the budgeted path: the frame as last read, its media time, when read.
+      this.videoBudget = videoBudget === Infinity ? Infinity : Math.max(1, Math.floor(videoBudget) || 1);
+      // One small picture per <video> on the element path: the frame as last read, its media time, source, when read.
       this.tiles = new WeakMap();
       // The frame path: per <video>, the latest VideoFrame taken, its media time, when, and its callback.
       const Video = root.HTMLVideoElement;
@@ -613,9 +666,10 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       }
       return true;
     }
-    /* The frame path: every video on show is watched for presented frames; one that has none yet, or is
-     * paused at a time other than its frame's, is taken now. Videos no longer on show are let go. False
-     * when a video on show (it has a current frame) has no frame to draw: VideoFrame refused it. */
+    /* The frame path: every video on show is watched for presented frames; one that has presented a frame
+     * since it was last taken, has none yet, or is paused at a time other than its frame's, is taken now.
+     * Videos no longer on show are let go. False when a video on show (it has a current frame) has no frame
+     * to draw: VideoFrame refused it. */
     takeFrames(parts, now) {
       const shown = new Set();
       let complete = true;
@@ -623,8 +677,8 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         if (media.tagName !== 'VIDEO') continue;
         shown.add(media);
         let record = this.frames.get(media);
-        if (!record) { record = {frame: null, time: NaN, at: -Infinity, handle: null}; this.frames.set(media, record); }
-        if (!record.frame || (media.paused && record.time !== media.currentTime)) this.take(media, record, now);
+        if (!record) { record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false}; this.frames.set(media, record); }
+        if (!record.frame || record.presented || (media.paused && record.time !== media.currentTime)) this.take(media, record, now);
         if (!record.frame) complete = false;
         if (record.handle === null && this.running) this.watch(media, record);
       }
@@ -632,21 +686,26 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       return complete || this.unreadable;
     }
     watch(media, record) {
-      const presented = now => {
+      const presented = () => {
         record.handle = null;
         if (!this.running || this.frames.get(media) !== record) return;
-        // Only taken here: the next tick measures it, once the other videos presenting in this update are in.
-        if (this.take(media, record, now)) this.framesPending = true;
+        record.presented = true;
+        // Do not let the sampling interval hide a newly presented frame. The
+        // next animation update takes every pending video frame as one cohort.
+        this.framesPending = true;
         record.handle = media.requestVideoFrameCallback(presented);
       };
       record.handle = media.requestVideoFrameCallback(presented);
     }
-    // Take the frame a video shows as a VideoFrame, closing the one taken before.
+    /* Take the frame a video shows as a VideoFrame, closing the one taken before. A refusal drops the frame
+     * held, so the video is not measured from an older picture than the one it shows. */
     take(media, record, now) {
       let frame;
+      record.presented = false;
       try { frame = new root.VideoFrame(media); } catch (error) {
-        // A frame from another origin cannot be measured; one not ready yet is taken later.
+        // A frame from another origin cannot be measured at all.
         if (error && error.name === 'SecurityError') this.unreadable = true;
+        record.frame?.close(); record.frame = null;
         return false;
       }
       record.frame?.close(); record.frame = frame; record.time = media.currentTime; record.at = now;
@@ -660,8 +719,8 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       if (record.handle !== null) media.cancelVideoFrameCallback?.(record.handle);
       record.frame?.close(); this.frames.delete(media);
     }
-    /* The budgeted path: which videos are read back now (never read, resized, or showing a different time),
-     * stalest first, at most videoBudget of them. */
+    /* The element path: which videos are read back now (never read, resized, or showing a different time or
+     * source), stalest first, at most videoBudget of them (every one, by default). */
     readTiles(parts, sx, sy, now) {
       for (const {part, tile} of this.staleTiles(parts, sx, sy).slice(0, this.videoBudget)) this.readTile(part, tile, now);
     }
@@ -672,8 +731,9 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         if (part.media.tagName !== 'VIDEO') continue;
         part.w = Math.max(1, Math.round(part.rect.width * sx)); part.h = Math.max(1, Math.round(part.rect.height * sy));
         const tile = this.tiles.get(part.media);
+        // A new source of the same size, held at the same time (a held span's paused video), is a new picture.
         const fresh = tile && tile.w === part.w && tile.h === part.h && tile.time === part.media.currentTime
-          && tile.natural === part.natural[0] + 'x' + part.natural[1];
+          && tile.natural === part.natural[0] + 'x' + part.natural[1] && tile.source === videoSource(part.media);
         if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity, time: part.media.currentTime});
       }
       wanted.sort((a, b) => a.age - b.age);
@@ -710,12 +770,13 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         tile = this.tileFor(media, this.tiles.get(media) || tile, w, h);
         tile.tileContext.putImageData(new ImageData(pictures[index], w, h), 0, 0);
         tile.time = time ?? media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
+        tile.source = videoSource(media);
         this.tilesUploaded++;
       });
     }
     // A video's small picture, made or resized to w x h.
     tileFor(media, tile, w, h) {
-      if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: ''}; this.tiles.set(media, tile); }
+      if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: '', source: null}; this.tiles.set(media, tile); }
       if (tile.canvas.width !== w) tile.canvas.width = w;
       if (tile.canvas.height !== h) tile.canvas.height = h;
       tile.w = w; tile.h = h;
@@ -728,7 +789,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
       tile = this.tileFor(media, tile, w, h);
       tile.tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
-      tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
+      tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1]; tile.source = videoSource(media);
     }
     sample(now, force = false) {
       // A read that has arrived is measured, and the next one may begin on the same frame.

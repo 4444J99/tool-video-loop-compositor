@@ -135,6 +135,35 @@ class DocLinkTests(unittest.TestCase):
         self.assertEqual(self.check(files),
                          ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"])
 
+    def test_an_image_or_a_commented_out_link_links_nothing(self):
+        # Claude review of 9b671ec on #310: neither renders a hyperlink to the guide.
+        unlinked = ["docs/README.md:1: authoring/GUIDE.md (guide not linked from the index)"]
+        for form, line in (("image", "- ![Guide](authoring/GUIDE.md)"),
+                           ("reference image", "- ![Guide]\n\n[guide]: authoring/GUIDE.md"),
+                           ("comment", "<!-- - [Guide](authoring/GUIDE.md#first-steps) -->"),
+                           ("multi-line comment", "<!--\n- [Guide](authoring/GUIDE.md#first-steps)\n-->"),
+                           ("commented reference", "- [Guide]\n<!--\n[guide]: authoring/GUIDE.md\n-->")):
+            with self.subTest(form=form):
+                files = dict(HEALTHY)
+                files["docs/README.md"] = files["docs/README.md"].replace(
+                    "- [Guide](authoring/GUIDE.md#first-steps)", line)
+                self.assertEqual(self.check(files), unlinked)
+
+    def test_an_image_inside_a_link_still_links_its_destination(self):
+        files = dict(HEALTHY)
+        files["docs/README.md"] = files["docs/README.md"].replace(
+            "- [Guide](authoring/GUIDE.md#first-steps)", "- [![Guide](../README.md)](authoring/GUIDE.md)")
+        self.assertEqual(self.check(files), [])
+        self.assertEqual(links.rendered_targets("[![Guide](a.png)](authoring/GUIDE.md)"), {"authoring/GUIDE.md"})
+
+    def test_backslashes_in_a_destination_do_not_backtrack(self):
+        # Claude review of 9b671ec on #310: a backslash could match two branches, doubling the work per pair.
+        import time
+        started = time.perf_counter()
+        self.assertIsNone(links.INLINE_LINK.search("[a](" + "\\x" * 24 + " y z)"))
+        self.assertEqual(links.rendered_targets("[a](C:\\Temp\\x.md)"), {"C:\\Temp\\x.md"})
+        self.assertLess(time.perf_counter() - started, 1.0)
+
     def test_repository_links_resolve_and_output_is_stable(self):
         def run() -> tuple[int, str]:
             out = io.StringIO()

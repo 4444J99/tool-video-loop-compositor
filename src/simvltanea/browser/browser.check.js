@@ -218,7 +218,8 @@
   }
 
   /* The orientation the Studio actually laid out. It follows the Studio's own stage, not the outer page:
-   * a small portrait phone can hold a landscape frame, so turning the phone need not change the layout. */
+   * the page shapes its frame to the page's own orientation (browser_check.py), but a frame the page did
+   * not shape that way could keep one layout however the phone is turned. */
   function layoutOrientation(view) {
     const runtime = view.compositionRuntime;
     if (runtime && (runtime.orientation === 'portrait' || runtime.orientation === 'landscape')) return runtime.orientation;

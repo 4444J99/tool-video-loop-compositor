@@ -26,7 +26,7 @@ SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 # an ATX heading or an underline of its own.
 PARAGRAPH_BREAKER = re.compile(r"^\s*$|^ {0,3}([-+*]|\d+[.)])(\s|$)|^ {0,3}[>|#]|^ {0,3}(=+|-+)[ \t]*$")
 INLINE_CODE = re.compile(r"(`+)(.+?)\1")
-INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|(?:\\.|[^()\s]|\([^()]*\))+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)", re.DOTALL)
+INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(<[^>]*>|(?:\\.|[^()\s\\]|\([^()]*\))+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)", re.DOTALL)
 REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 HTML_TARGET = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 HTML_ANCHOR = re.compile(r"<a\b[^>]*?\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
@@ -124,6 +124,7 @@ def scan(text: str) -> tuple[list[tuple[int, str]], set[str]]:
     return [(number, target) for number, _, target in found], anchors
 
 
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 HTML_HREF = re.compile(r"<a\b[^>]*?\bhref\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 LABELLED_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)")
 # A reference link: full [text][label], collapsed [label][] or shortcut [label] (GFM). Inline links and
@@ -139,7 +140,8 @@ def label_key(label: str) -> str:
 def rendered_targets(text: str) -> set[str]:
     """Return the destination of every hyperlink the page renders: inline links, HTML anchors, and each reference
     definition that a full, collapsed or shortcut reference link actually uses. An unused definition
-    renders nothing, so its destination is not counted, even when an inline link elsewhere shares it."""
+    renders nothing, so its destination is not counted, even when an inline link elsewhere shares it. Images and
+    HTML comments render no hyperlink, so their destinations are not counted either."""
     lines: list[str] = []
     fence: str | None = None
     for line in text.splitlines():
@@ -155,6 +157,8 @@ def rendered_targets(text: str) -> set[str]:
             lines.append("")
             continue
         lines.append(INLINE_CODE.sub(lambda match: " " * len(match.group(0)), line))
+    # A commented-out link renders nothing. Blank comments out, keeping their line breaks.
+    lines = HTML_COMMENT.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), "\n".join(lines)).split("\n")
     definitions: dict[str, str] = {}
     prose: list[str] = []
     for line in lines:
@@ -168,6 +172,8 @@ def rendered_targets(text: str) -> set[str]:
     body = "\n".join(prose)
     targets: set[str] = set()
     for match in INLINE_LINK.finditer(body):
+        if match.group(0).startswith("!"):
+            continue  # an image embeds its destination; it links nothing
         target = match.group(1)
         if target.startswith("<") and target.endswith(">"):
             target = target[1:-1]
@@ -176,6 +182,8 @@ def rendered_targets(text: str) -> set[str]:
     # An HTML anchor renders a hyperlink too (an <img> does not link anything).
     targets.update(match.group(1) for match in HTML_HREF.finditer(body))
     for match in REFERENCE_LINK.finditer(body):
+        if match.group(0).startswith("!"):
+            continue  # a reference image links nothing either
         label = match.group(2) if match.group(2) else match.group(1)
         if label_key(label) in definitions:
             targets.add(definitions[label_key(label)])

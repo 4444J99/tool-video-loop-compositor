@@ -289,6 +289,35 @@ class StagedPageTests(unittest.TestCase):
         self.assertNotRegex(script + CHECK_HTML, r'https?://|XMLHttpRequest|sendBeacon|WebSocket|EventSource')
 
 
+@needs_node
+class FrameShapeTests(unittest.TestCase):
+    """The Studio's frame takes the page's orientation, so turning any phone turns the Studio's layout."""
+
+    def test_frame_follows_the_page_orientation_on_small_phones(self):
+        program = r'''
+const {chromium} = require('playwright');
+(async () => {
+  const browser = await chromium.launch(), html = process.argv[1], shapes = [];
+  for (const [width, height] of [[375, 548], [548, 375], [320, 568], [568, 320], [390, 844], [844, 390], [1280, 800]]) {
+    const page = await browser.newPage({viewport: {width, height}});
+    await page.setContent(html);
+    shapes.push(await page.$eval('#check-frame', frame => [frame.clientWidth, frame.clientHeight]));
+    await page.close();
+  }
+  await browser.close();
+  process.stdout.write(JSON.stringify(shapes));
+})().catch(error => { console.error(error); process.exit(1); });'''
+        done = retry.run(['node', '-e', program, CHECK_HTML], capture_output=True, text=True, timeout=120,
+                         cwd=REPO_ROOT)
+        if done.returncode != 0:
+            self.skipTest(f'Playwright Chromium is not available: {done.stderr.strip()[-200:]}')
+        shapes = json.loads(done.stdout)
+        portrait = [shapes[0], shapes[2], shapes[4]]
+        landscape = [shapes[1], shapes[3], shapes[5], shapes[6]]
+        self.assertTrue(all(height > width for width, height in portrait), shapes)
+        self.assertTrue(all(width > height for width, height in landscape), shapes)
+
+
 @needs_ffmpeg
 @needs_node
 class HeadlessDeviceCheckTests(unittest.TestCase):

@@ -4260,10 +4260,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function currentClocks() {
     // Seeded phases and drift are drawn from the composition's seed: the roll's seed, which the address carries.
     if (!clocking || !selection) return null;
-    // Any other change of population (a new roll, a family) that the clocking cannot play leaves every panel
-    // at rate 1 rather than stopping the ticks that call this.
+    // Any other change of population (a new roll, a family) that the clocking cannot play turns the clocking
+    // off, says why, and takes it out of the address, so every panel is back at rate 1, the ticks that call
+    // this keep running, and a shared link still reproduces what is on screen.
     try { return clockingApi().resolveClocks(clocking, selection.loops.length, selection.seed); }
-    catch (error) { return null; }
+    catch (error) { clockingUnplayable(error); return null; }
+  }
+  function clockingUnplayable(error) {
+    const reason = String(error && error.message || error);
+    clocking = null; clockEpoch = null; clockToken++;
+    writeClockingUrl(); renderClockingSettings();
+    toast(`Clocking off for ${plural(selection.loops.length, 'panel')}: ${reason}.`);
   }
   const rationalNumber = value => { const [num, den = '1'] = String(value).split('/'); return Number(num) / Number(den); };
   const clockSeconds = () => (clockEpoch === null ? 0 : Math.max(0, live.clock.simTime - clockEpoch));

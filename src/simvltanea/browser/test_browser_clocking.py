@@ -499,6 +499,28 @@ class StudioClockingBrowserTests(unittest.TestCase):
         self.assertEqual(snapshot['panels'], 2)
         self.assertEqual([media['rate'] for media in self.clocked(page)['media']], [2, 2])
 
+    def test_a_family_change_the_clocking_cannot_play_turns_it_off_and_says_why(self):
+        # Claude review of 9b671ec on #310: the clocking must not switch itself off in silence and leave the
+        # address carrying it, or the link would not reproduce what is on screen. The link's clocking was
+        # checked for its one strip; Authored mosaics start at two panels, and the second plays at rate 16.
+        page = self.harness.open(self, query='?seed=99&mix=s0&evolve=0&clock=sync&cr=2&ratios=1%2C8')
+        self.harness.playing(self, page, 1)
+        self.assertEqual([media['rate'] for media in self.clocked(page)['media']], [2])
+        self.assertEqual(self.harness.snapshot(self, page)['family'], 'strips')
+        page.evaluate("() => document.querySelector('#families button[data-family=\"authored\"]').click()")
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().family === 'authored'", timeout=10000)
+        self.assertEqual(self.harness.snapshot(self, page)['panels'], 2)
+        page.wait_for_function('() => /^Clocking off for 2 panels: panel 2 would play at rate 16/.test(document.querySelector("#toast").textContent)',
+                               timeout=10000)
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().clocking.record === null', timeout=5000)
+        search = page.evaluate('location.search')
+        self.assertNotIn('clock=', search)
+        self.assertNotIn('ratios=', search)
+        page.wait_for_function('() => [...compositionRuntime.nodes.values()].every(n => !n.active || n.active.media.playbackRate === 1)',
+                               timeout=10000)
+        record = page.evaluate('() => SimvltaneaStudio.normalizeComposition(SimvltaneaStudio.compositionFromSearch(location.search))')
+        self.assertIsNone(record.get('clocking'))
+
     def test_a_voice_made_when_sound_comes_on_later_follows_its_panels_clock(self):
         page = self.harness.open(self, query='?gen=1&seed=5&evolve=0&clock=sync&cr=2')
         self.harness.playing(self, page, None)

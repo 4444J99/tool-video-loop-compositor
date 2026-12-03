@@ -28,6 +28,7 @@ from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL
 FEED_FILE = 'feed.xml'
 SITEMAP_FILE = 'sitemap.xml'
 FEED_TITLE = 'SIMVLTANEA: versions and process'
+FEED_AUTHOR = 'SIMVLTANEA'  # the project, not a person: Atom 1.0 requires an author (RFC 4287 section 4.1.1)
 FEED_SUBTITLE = 'New versions of SIMVLTANEA and new entries in the account of how it was made.'
 TAG_AUTHORITY = 'loop-compositor-studio.pages.dev'
 ATOM_NS = 'http://www.w3.org/2005/Atom'
@@ -105,7 +106,7 @@ def atom_feed(entries: list[dict]) -> bytes:
         raise SiteFeedError('the feed would have no entries')
     lines = ['<?xml version="1.0" encoding="utf-8"?>', f'<feed xmlns="{ATOM_NS}">',
              f'<id>tag:{TAG_AUTHORITY},2026:feed</id>', f'<title>{escape(FEED_TITLE)}</title>',
-             f'<subtitle>{escape(FEED_SUBTITLE)}</subtitle>',
+             f'<subtitle>{escape(FEED_SUBTITLE)}</subtitle>', f'<author><name>{escape(FEED_AUTHOR)}</name></author>',
              f'<updated>{entries[0]["updated"]}</updated>',
              f'<link rel="self" type="application/atom+xml" href="{PUBLIC_SITE_URL + FEED_FILE}"/>',
              f'<link rel="alternate" type="text/html" href="{PUBLIC_SITE_URL}"/>']

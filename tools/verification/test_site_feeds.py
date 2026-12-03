@@ -43,6 +43,9 @@ class FeedTests(unittest.TestCase):
         feed, _ = self.write()
         root = ElementTree.fromstring(feed)
         self.assertEqual(root.tag, ATOM + 'feed')
+        # RFC 4287 4.1.1: a feed-level author unless every entry carries one.
+        self.assertEqual(root.findtext(f'{ATOM}author/{ATOM}name'), sf.FEED_AUTHOR)
+        self.assertTrue(root.findtext(ATOM + 'id') and root.findtext(ATOM + 'title') and root.findtext(ATOM + 'updated'))
         entries = root.findall(ATOM + 'entry')
         self.assertEqual(len(entries), len(ENGINEERED_ITERATIONS) + 2)
         ids = [entry.findtext(ATOM + 'id') for entry in entries]

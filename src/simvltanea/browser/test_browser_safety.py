@@ -996,7 +996,9 @@ class SafetyBrowserTests(unittest.TestCase):
         page.evaluate("""() => { const Native = VideoFrame; let made = 0;
           window.VideoFrame = class extends Native {
             constructor(source, ...rest) {
-              if (source instanceof HTMLVideoElement && ++made > 12) throw new DOMException('refused', 'NotSupportedError');
+              // Only the fixture's own videos (fed by a stream) count: the Studio page's guard takes frames too.
+              if (source instanceof HTMLVideoElement && source.srcObject && ++made > 12)
+                throw new DOMException('refused', 'NotSupportedError');
               super(source, ...rest); } }; }""")
         result = page.evaluate('async () => { const OPTIONS = {}; %s }' % self.FLASHING_VIDEOS)
         state = result['state']

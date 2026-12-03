@@ -330,6 +330,28 @@ class AuditFindsStudioFaultsTests(unittest.TestCase):
                                    "c.before(o); o.append(c);", 'cycles')
         self.assertFound(violations, 'cycle display 390x844', '#cycles redraws many times a second inside a live region')
 
+    def test_a_cycle_display_behind_an_aria_live_off_boundary_is_not_live(self):
+        """The nearest explicit aria-live decides: "off" inside a polite region turns announcements off."""
+        violations = self.run_part(
+            "const c = document.querySelector('#cycles'), outer = document.createElement('div'), "
+            "inner = document.createElement('div'); outer.setAttribute('aria-live', 'polite'); "
+            "inner.setAttribute('aria-live', 'off'); c.before(outer); outer.append(inner); inner.append(c);", 'cycles')
+        self.assertFalse([violation for violation in violations if 'inside a live region' in violation], violations)
+
+    def test_a_cycle_display_inside_a_status_region_with_an_off_boundary_is_not_live(self):
+        violations = self.run_part(
+            "const c = document.querySelector('#cycles'), outer = document.createElement('div'), "
+            "inner = document.createElement('div'); outer.setAttribute('role', 'status'); "
+            "inner.setAttribute('aria-live', 'off'); c.before(outer); outer.append(inner); inner.append(c);", 'cycles')
+        self.assertFalse([violation for violation in violations if 'inside a live region' in violation], violations)
+
+    def test_a_cycle_display_inside_a_polite_region_with_no_off_boundary_is_live(self):
+        violations = self.run_part(
+            "const c = document.querySelector('#cycles'), outer = document.createElement('div'), "
+            "inner = document.createElement('div'); outer.setAttribute('aria-live', 'polite'); "
+            "c.before(outer); outer.append(inner); inner.append(c);", 'cycles')
+        self.assertFound(violations, 'cycle display 1280x720', '#cycles redraws many times a second inside a live region')
+
     def test_a_trouble_panel_whose_shortcuts_still_open_a_dialog(self):
         violations = self.run_part(
             "document.addEventListener('keydown', event => { if (event.key === 'g' && "

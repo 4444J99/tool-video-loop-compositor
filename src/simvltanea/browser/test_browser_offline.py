@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zlib
@@ -166,6 +168,62 @@ class OfflineFilesTests(unittest.TestCase):
         self.assertIn("'simvltanea:clip-played'", studio)
         self.assertNotIn('manifest.json\').then', source)
 
+
+    def test_worker_serves_a_redirected_page_offline_under_its_final_address(self):
+        """A host that redirects watch.html to /watch: the worker keeps both, so reloading /watch offline works."""
+        if shutil.which('node') is None:
+            self.skipTest('node is not installed')
+        script = r"""
+const fs = require('fs'), assert = require('assert'), crypto = require('crypto');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const BASE = 'https://studio.example/app/';
+const site = process.argv[2];
+const stores = new Map(), listeners = {};
+const key = request => (typeof request === 'string' ? request : request.url);
+const openCache = name => {
+  if (!stores.has(name)) stores.set(name, new Map());
+  const store = stores.get(name);
+  return {put: async (request, response) => { store.set(key(request), response); },
+    match: async request => store.get(key(request)), keys: async () => [...store.keys()].map(url => ({url})),
+    delete: async request => store.delete(key(request))};
+};
+const caches = {open: async name => openCache(name), keys: async () => [...stores.keys()],
+  delete: async name => stores.delete(name),
+  match: async (request, options) => (stores.get(options.cacheName) || new Map()).get(key(request))};
+let online = true;
+const fetch = async request => {
+  if (!online) throw new TypeError('offline');
+  const url = new URL(key(request));
+  const name = url.pathname.slice('/app/'.length) || 'index.html';
+  // This host serves watch.html from /watch.
+  const served = name === 'watch.html' ? 'watch' : name;
+  const bytes = fs.readFileSync(require('path').join(site, name === 'watch' ? 'watch.html' : name));
+  const response = new Response(bytes, {headers: {'content-type': 'text/html'}});
+  Object.defineProperty(response, 'url', {value: BASE + served});
+  return response;
+};
+const self = {location: {href: BASE + 'sw.js'}, skipWaiting: () => {},
+  addEventListener: (type, fn) => { listeners[type] = fn; }};
+Function('self', 'caches', 'fetch', 'crypto', source)(self, caches, fetch, crypto.webcrypto);
+(async () => {
+  let installed;
+  listeners.install({waitUntil: promise => { installed = promise; }});
+  await installed;
+  online = false;
+  for (const path of ['watch', 'watch.html']) {
+    let answer;
+    listeners.fetch({request: {method: 'GET', url: BASE + path, headers: new Map()}, respondWith: promise => { answer = promise; }});
+    assert.ok(answer, path + ' is answered by the worker');
+    const body = Buffer.from(await (await answer).arrayBuffer());
+    assert.ok(body.equals(fs.readFileSync(require('path').join(site, 'watch.html'))), path + ' is the cached page');
+  }
+  console.log('ok');
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+        completed = subprocess.run(['node', '-e', script, str(self.site / WORKER_FILE), str(self.site)],
+                                   capture_output=True, text=True, timeout=120)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip(), 'ok')
 
 def png_chunks_offset(data: bytes) -> int:
     """Byte offset of the first IDAT chunk's payload."""

@@ -39,13 +39,17 @@ def mean(pixels: bytes) -> float:
 
 
 class FormatTests(unittest.TestCase):
-    def test_sizes_keep_the_aspect_with_a_long_side_of_sixteen(self):
-        self.assertEqual(ft.trace_size(1920, 1080), (16, 9))
-        self.assertEqual(ft.trace_size(1080, 1920), (9, 16))
-        self.assertEqual(ft.trace_size(64, 48), (16, 12))
-        self.assertEqual(ft.trace_size(4000, 10), (16, 1))
+    def test_sizes_keep_the_aspect_with_the_meters_long_side(self):
+        self.assertEqual(ft.trace_size(1920, 1080), (72, 40))
+        self.assertEqual(ft.trace_size(1080, 1920), (40, 72))
+        self.assertEqual(ft.trace_size(64, 48), (72, 54))
+        self.assertEqual(ft.trace_size(4000, 10), (72, 1))
         with self.assertRaises(ft.TraceError):
             ft.trace_size(0, 10)
+
+    def test_the_trace_rate_follows_the_source_cadence(self):
+        self.assertEqual([ft.trace_rate(r) for r in (None, 0, 24, 29.97, 30, 59.94, 60, 120, 240)],
+                         [30, 30, 30, 30, 30, 60, 60, 120, 120])
 
     def test_pack_and_parse_round_trip_and_refuse_damage(self):
         pixels = bytes(range(256)) * 9  # 2304 bytes: 4 frames of 16 x 12 x 3
@@ -54,6 +58,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(len(data), 16 + len(pixels))
         parsed = ft.parse_trace(data)
         self.assertEqual((parsed['width'], parsed['height'], parsed['fps'], parsed['frames']), (16, 12, 30, 4))
+
         self.assertEqual(ft.frame_pixels(parsed, 3), pixels[3 * 576:])
         for damaged in (data[:-1], data + b'\0', b'XVFT' + data[4:], data[:4] + b'\2' + data[5:], data[:10]):
             with self.assertRaises(ft.TraceError):
@@ -85,7 +90,7 @@ class GenerationTests(unittest.TestCase):
     def test_a_flashing_clip_traces_to_whole_white_and_black_frames_on_its_grid(self):
         clip = make_clip(self.folder / 'flash.mp4', FLASHING)
         trace = ft.parse_trace(ft.generate_trace(clip, 64, 48))
-        self.assertEqual((trace['width'], trace['height'], trace['fps']), (16, 12, 30))
+        self.assertEqual((trace['width'], trace['height'], trace['fps']), (72, 54, 30))
         self.assertEqual(trace['frames'], 60)
         levels = [mean(ft.frame_pixels(trace, index)) for index in range(trace['frames'])]
         for index, level in enumerate(levels):
@@ -98,9 +103,32 @@ class GenerationTests(unittest.TestCase):
     def test_a_steady_clip_traces_to_one_grey_and_portrait_keeps_its_aspect(self):
         clip = make_clip(self.folder / 'steady.mp4', STEADY, size='48x64')
         trace = ft.parse_trace(ft.generate_trace(clip, 48, 64))
-        self.assertEqual((trace['width'], trace['height']), (12, 16))
+        self.assertEqual((trace['width'], trace['height']), (54, 72))
         levels = {round(mean(ft.frame_pixels(trace, index))) for index in range(trace['frames'])}
         self.assertTrue(all(abs(level - 128) <= 3 for level in levels), levels)
+
+    def test_a_sixty_fps_flashing_clip_keeps_every_frame(self):
+        # White for 2 frames, black for 2 (15 Hz at 60 fps): a 30 fps trace would alias it away.
+        source = "nullsrc=s=64x48:r=60:d=1,geq=lum='if(lt(mod(N\\,4)\\,2)\\,255\\,0)':cb=128:cr=128"
+        clip = self.folder / 'fast.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', source, '-r', '60', '-c:v', 'libx264',
+                   '-pix_fmt', 'yuv420p', str(clip)], check=True, timeout=120)
+        trace = ft.parse_trace(ft.generate_trace(clip, 64, 48))
+        self.assertEqual((trace['fps'], trace['frames']), (60, 60))
+        levels = [mean(ft.frame_pixels(trace, index)) for index in range(trace['frames'])]
+        for index, level in enumerate(levels):
+            self.assertLess(abs(level - (255 if index % 4 < 2 else 0)), 20, (index, level))
+
+    def test_fine_detail_survives_the_reduction(self):
+        # One-pixel-wide vertical stripes flicker as a pattern: the trace keeps them as a contrasting picture.
+        source = "nullsrc=s=72x54:r=30:d=1,geq=lum='if(mod(X\\,2)\\,255\\,0)':cb=128:cr=128"
+        clip = self.folder / 'fine.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', source, '-c:v', 'libx264', '-crf', '10',
+                   '-pix_fmt', 'yuv420p', str(clip)], check=True, timeout=120)
+        trace = ft.parse_trace(ft.generate_trace(clip, 72, 54))
+        self.assertEqual((trace['width'], trace['height']), (72, 54))
+        row = ft.frame_pixels(trace, 0)[:72 * 3:3]
+        self.assertGreater(max(row) - min(row), 100)
 
     def test_a_clip_ffmpeg_cannot_read_is_refused(self):
         broken = self.folder / 'broken.mp4'

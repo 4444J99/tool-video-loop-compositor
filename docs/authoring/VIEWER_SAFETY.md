@@ -134,8 +134,10 @@ turns calm mode on or off at any time.
 Library clips are measured from precomputed flash traces, not by reading their
 videos back. Reading a playing `<video>` into a canvas starved playback on macOS
 WebKit, whether through a 2D canvas, `VideoFrame` or WebGL. A trace holds every
-frame of one clip at 30 frames a second, area-averaged to a picture 16 pixels on
-its long side. `tools/media/flash_traces.py` makes it with FFmpeg. Each trace is
+frame of one clip at the clip's own cadence (its source rate rounded up, at
+least 30 and at most 120 frames a second, so a 60 fps clip keeps every frame),
+area-averaged to a picture 72 pixels on its long side, the size the flash meter
+itself measures. `tools/media/flash_traces.py` makes it with FFmpeg. Each trace is
 keyed by the SHA-256 of the clip's bytes and listed, versioned, in
 `library/flash-traces.json` beside the manifest. The pinned manifest itself is
 unchanged.

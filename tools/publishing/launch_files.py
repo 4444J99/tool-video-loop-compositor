@@ -333,7 +333,8 @@ def write_launch_files(site: Path, clips: list[dict]) -> None:
     site = Path(site)
     if site.is_symlink() or not site.is_dir():
         raise LaunchFilesError('site must be a staged directory')
-    present = [name for name in LAUNCH_FILES if (site / name).exists() or (site / name).is_symlink()]
+    pages = public_pages()
+    present = [name for name in (*LAUNCH_FILES, *pages) if (site / name).exists() or (site / name).is_symlink()]
     if present:
         raise LaunchFilesError(f'site already holds {", ".join(present)}')
     preview = share_preview_png(clips)
@@ -342,7 +343,7 @@ def write_launch_files(site: Path, clips: list[dict]) -> None:
     (site / SHARE_PREVIEW_FILE).write_bytes(preview)
     (site / NOT_FOUND_FILE).write_bytes(not_found_html())
     (site / ROBOTS_FILE).write_bytes(robots_txt())
-    for name, body in public_pages().items():
+    for name, body in pages.items():
         destination = site / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(body)

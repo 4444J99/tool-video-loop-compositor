@@ -15,7 +15,7 @@ STYLE = """
 body{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 18px;
 padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid #34363c;background:#191b20}
-.brand{letter-spacing:.12em;font-size:12px}nav{display:flex;gap:4px}
+.brand{letter-spacing:.12em;font-size:12px}nav{display:flex;flex-wrap:wrap;gap:4px}
 nav a{padding:10px 14px;border-radius:6px;text-decoration:none;color:#b9bcc5}
 nav a[aria-current]{background:#343a40;color:#d6f7dc}
 a:focus-visible,summary:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}
@@ -37,7 +37,7 @@ summary{cursor:pointer;line-height:1.5;padding:6px 0}#deployment-history summary
 small{display:block;color:#a5a8b1;margin-top:4px}#catalog-about{max-width:800px;color:#a5a8b1;font-size:13px}
 #catalog-about p{margin:6px 0}.catalog-count{color:#d6f7dc}.noscript{padding:10px 18px;background:#191b20}
 [hidden]{display:none!important}#notice{font-size:11px;margin:0;padding:4px 18px;background:#191b20;pointer-events:none}
-@media(max-width:640px){header{padding:8px;gap:4px}.brand{font-size:10px;letter-spacing:.06em}
+@media(max-width:640px){header{flex-wrap:wrap;padding:8px;gap:4px}.brand{font-size:10px;letter-spacing:.06em}
 nav a{padding:12px 9px;font-size:12px}section{padding:22px 16px 36px}#versions{grid-template-columns:1fr}.iteration{padding:18px}}
 """
 

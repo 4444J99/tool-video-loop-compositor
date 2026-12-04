@@ -32,11 +32,17 @@ ul{padding-left:1.3em}li{margin:.6em 0;color:var(--dim)}footer{border-top:1px so
 """.strip()
 STYLE_HASH = __import__("base64").b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
 PUBLIC_ORIGIN = "https://loop-compositor-studio.pages.dev"
+REPO_BLOB_URL = "https://github.com/4444J99/tool-video-loop-compositor/blob/main"
 
 
 def _href(value: str) -> str:
     """Keep repository Markdown useful on GitHub while making same-site links local in the build."""
-    return value[len(PUBLIC_ORIGIN):] or "/" if value.startswith(PUBLIC_ORIGIN) else value
+    if value.startswith(PUBLIC_ORIGIN):
+        return value[len(PUBLIC_ORIGIN):] or "/"
+    if re.match(r"[a-z][a-z0-9+.-]*:|[#/]", value, re.IGNORECASE):
+        return value
+    # A repository-relative document is not published on the site, so point at its GitHub location.
+    return f"{REPO_BLOB_URL}/docs/{value}"
 
 
 def _inline(text: str) -> str:
@@ -82,7 +88,9 @@ def markdown_body(source: str) -> tuple[str, str]:
             if in_list:
                 out.append("</ul>")
                 in_list = False
-            out.append(f"<h2>{escape(line[3:].strip())}</h2>")
+            heading = line[3:].strip()
+            slug = re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
+            out.append(f'<h2 id="{escape(slug, quote=True)}">{escape(heading)}</h2>')
         elif line.startswith("- "):
             flush()
             if not in_list:

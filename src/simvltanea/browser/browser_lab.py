@@ -2,17 +2,19 @@
 from pathlib import Path
 import json
 
+from simvltanea.browser.browser_share_meta import feed_links
 from simvltanea.browser.layout_bundle import layout_bundle_v2
 
 LAB_FILES = ("workspace.html", "lab.html", "lab_compiler.js", "lab_layouts.js", "lab_model.js", "lab_engine.js", "lab_ui.js", "lab_audio.js")
 _HERE = Path(__file__).resolve().parent
 
-LAB_HTML = r'''<!doctype html>
+_LAB_TEMPLATE = r'''<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#191b1f">
+__FEED_LINKS__
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src blob:; img-src blob: data:; connect-src https://upload.wikimedia.org; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>SIMVLTANEA · Composition Workspace</title>
 <style>
@@ -60,6 +62,8 @@ LAB_HTML = r'''<!doctype html>
 <dialog id="public-media-dialog" class="modal public-media-dialog" aria-labelledby="public-media-title"><div class="modal-head"><h2 id="public-media-title">Public footage &amp; found sounds</h2><button id="close-public-media" aria-label="Close public media picker">×</button></div><p class="public-media-intro">Optional recordings from Wikimedia Commons. Choose a source to download it and add it at the playhead. Adding a source does not start playback. Your own files are never uploaded.</p><div id="public-media-list" class="public-media-list"></div><button id="cancel-public-download" type="button" hidden>Cancel download</button><p id="public-media-status" class="public-media-status" role="status" aria-live="polite"></p><p class="privacy">Downloads are reused from this browser when available. Reset clears this project's download cache. Video support depends on your browser.</p></dialog>
 
 </main></body></html>'''
+LAB_HTML = _LAB_TEMPLATE.replace('__FEED_LINKS__', feed_links())
+
 
 
 def lab_files() -> dict[str, bytes]:

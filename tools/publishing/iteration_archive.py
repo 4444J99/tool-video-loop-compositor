@@ -107,7 +107,7 @@ def _lab_files(directory: Path, clips: list[dict]) -> dict[str, bytes]:
 
 WRAPPER_CSS = """
 *{box-sizing:border-box}html,body{height:100%;margin:0;background:#111317;color:#eee;font:14px system-ui}
-body{display:flex;flex-direction:column}header{padding:10px 16px;background:#1c2025;border-bottom:1px solid #3b4047}
+body{display:flex;flex-direction:column}main{display:flex;flex-direction:column;flex:1;min-height:0}header{padding:10px 16px;background:#1c2025;border-bottom:1px solid #3b4047}
 .title{display:flex;gap:14px;align-items:center;flex-wrap:wrap}h1{font-size:16px;margin:0;flex:1}
 a{color:#c5eccf}a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}
 small{color:#b8bec8}button{background:#c5eccf;color:#15251b;border:0;border-radius:5px;padding:9px 12px;font:inherit;cursor:pointer}
@@ -212,14 +212,14 @@ def _wrapper(item: dict) -> bytes:
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<title>{title} · SIMVLTANEA iterations</title><link rel="stylesheet" href="../replay.css">'
         '<script src="../archive.js" defer></script></head>'
-        f'<body data-kind="{item["kind"]}" data-slug="{item["slug"]}"><header><div class="title">'
+        f'<body data-kind="{item["kind"]}" data-slug="{item["slug"]}"><main><header><div class="title">'
         f'<a href="../../iterations.html">← All iterations</a><h1>{title}</h1><small>{date}</small>{button}</div>'
         f'<details><summary>About this version</summary><p>{description}</p>'
         '<p>This preserved interface uses the current public clip library. It does not recreate an original historical arrangement or its private media.</p>'
         f'<p>{note}</p><p>Source revision: <code>{item["revision"]}</code>.</p></details></header>'
         '<p id="status" role="status">Loading the preserved interface…</p>'
         '<iframe id="original" src="original/index.html" title="Preserved original interface" allow="autoplay; fullscreen"></iframe>'
-        '</body></html>').encode()
+        '</main></body></html>').encode()
 
 def preserved_iteration_files(clips: list[dict]) -> dict[str, bytes]:
     result = {"iterations/replay.css": WRAPPER_CSS.encode(),

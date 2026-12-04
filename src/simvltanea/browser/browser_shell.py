@@ -5,7 +5,7 @@ import json
 
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
-from .browser_share_meta import share_meta
+from .browser_share_meta import feed_links, page_meta, share_meta
 
 
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
@@ -65,6 +65,11 @@ def _iteration_cards() -> str:
     return '\n'.join(cards)
 
 
+# The catalog's own description for link previews: what the page lists, in the words of its introduction.
+ITERATIONS_DESCRIPTION = (f'All {len(ENGINEERED_ITERATIONS)} engineered versions of SIMVLTANEA, from the earliest recovered '
+                          'browser engines to the composition workspace, each openable in its own tab.')
+
+
 def _shell_html(default_view: str) -> str:
     direct = default_view == 'iterations'
     title = 'SIMVLTANEA · Iterations' if direct else 'SIMVLTANEA'
@@ -80,7 +85,9 @@ def _shell_html(default_view: str) -> str:
         'connect-src \'self\'; script-src \'self\'; style-src \'unsafe-inline\'; '
         'frame-src \'self\'; img-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'none\'">'
         f'<meta name="theme-color" content="{THEME_COLOR}">{OFFLINE_HEAD_TAGS}'
-        + ('' if direct else share_meta('')) +
+        + feed_links() + (page_meta(
+            'iterations.html', title, ITERATIONS_DESCRIPTION, 'previews/iterations.png', 'SIMVLTANEA: Iterations.')
+            if direct else share_meta('')) +
         f'<title>{title}</title><style>{STYLE}</style>'
         '<script src="shell.js" defer></script></head>'
         f'<body data-default-view="{default_view}"><header><strong class="brand">SIMVLTANEA</strong>'
@@ -150,6 +157,8 @@ fetch('iterations.json').then(r=>{if(!r.ok)throw Error();return r.json();}).then
  for(const item of items){
   const row=document.createElement('li');const link=document.createElement('a');
   link.href=item.url;link.target='_blank';link.rel='noopener';link.textContent=item.title;
+  // Several builds share a title ("Recorded upload"); the build's own address word tells their links apart.
+  link.setAttribute('aria-label',item.title+' (build '+new URL(item.url).hostname.split('.')[0]+')');
   const detail=document.createElement('small');detail.textContent=item.date+' · '+(item.revision||'revision unrecorded');
   row.append(link,detail);list.append(row);
  }

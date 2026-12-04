@@ -369,6 +369,10 @@ class StageStudioTests(unittest.TestCase):
             lab_https_urls[name] = iteration_urls
         # Link previews need absolute URLs: the page's public address and its preview image (#227).
         preview = 'https://loop-compositor-studio.pages.dev/share-preview.png'
+        # The catalog names its own address and title card the same way (#373).
+        lab_https_urls['iterations.html'] = iteration_urls | {
+            'https://loop-compositor-studio.pages.dev/iterations.html',
+            'https://loop-compositor-studio.pages.dev/previews/iterations.png'}
         lab_https_urls['index.html'] = iteration_urls | {'https://loop-compositor-studio.pages.dev/', preview}
         lab_https_urls['watch.html'] = {'https://loop-compositor-studio.pages.dev/watch.html', preview}
         for path in output.iterdir():

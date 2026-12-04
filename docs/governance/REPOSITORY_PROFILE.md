@@ -88,7 +88,7 @@ complete identity for ignored/private or untracked contents.
 
 The reconstructed October 3 candidate ran 47 focused tests: 46 passed and the
 complete-checkout integration check was explicitly skipped. The reconstruction
-excluded archive/evidence payload and full Git history. Full repository CI and
+excluded the archive and evidence payloads and full Git history. Full repository CI and
 installed-wheel evidence must come from the assembled GitHub candidate and then
 the resulting `main`, not that limited local run. The complete-checkout unit test
 emits shadow diagnostics without making draft pin drift a new blocking policy.

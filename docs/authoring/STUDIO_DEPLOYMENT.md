@@ -20,6 +20,36 @@ the checkout's `HEAD`, or `CF_PAGES_COMMIT_SHA` or `GITHUB_SHA` where the build
 has no usable `.git`. The device check page (`check.html`) puts that commit in its
 receipt; see [WebKit verification](WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page).
 
+## Deterministic build and the site manifest
+
+The build is deterministic: files are staged in a fixed order, nothing in the
+output carries a build timestamp or an absolute path, and the only version stamp
+is the source commit recorded in `build.json`. Building the same commit twice
+into separate directories gives byte-identical sites, so a rebuild proves it
+changed nothing it did not mean to.
+
+Every build writes `manifest.json` at the site root: the commit plus, for every
+published file except the manifest itself, its path, byte size and SHA-256.
+Entries are sorted by path. It lists only files the site already publishes, and
+no personal data.
+
+Check any built or downloaded copy with:
+
+```bash
+python3 -m tools.verification.verify_site_manifest [DIR]
+```
+
+`DIR` defaults to `var/site/deploy`. The check recomputes every hash and fails
+on a missing file, an extra file the manifest does not list, or a changed byte.
+To verify a downloaded copy, unpack it and point the check at its root:
+
+```bash
+python3 -m tools.verification.verify_site_manifest ~/Downloads/site-copy
+```
+
+`verify_public_site` runs the same check as part of the public-site gate, so a
+deploy cannot ship a site whose files no longer match its manifest.
+
 The library is pinned to the immutable deployment
 `https://75cafe28.loop-compositor-studio.pages.dev/library/` and manifest SHA-256
 `030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401`:
@@ -36,6 +66,30 @@ must be absent or empty. To preserve a previous build, choose another directory:
 ```bash
 python3 -m tools.publishing.build_studio_site --output var/site/release-check
 ```
+
+After building, the read-only page check follows every internal link from the
+site root, including every entry in the Iterations/version catalog and the
+Process page. It requires a 200 response with the right content type, a title on
+each HTML page, and a real target for every fragment. Each historical replay is
+also loaded in silent headless Chromium; a console error or request to another
+host fails the check. The command prints the URL, status, and byte count for
+every response. It never deploys or uploads anything.
+
+For the gate and CI, build into `site/` and run the offline form, which starts a
+temporary loopback-only static server:
+
+```bash
+python3 -m tools.publishing.build_studio_site --output site
+python3 -m tools.verification.verify_live_site --pages
+```
+
+Immediately after a deploy, run the same checks against the production origin:
+
+```bash
+python3 -m tools.verification.verify_live_site --pages --live
+```
+
+Use `--site-dir PATH` when an offline build is somewhere other than `site/`.
 
 An intentional future library replacement requires a reviewed immutable source
 URL and its manifest digest. The `--library-url` and `--manifest-sha256` options
@@ -56,8 +110,70 @@ tree stops the build.
 | --- | --- |
 | `_headers` | Cloudflare Pages response headers, described below. |
 | `404.html` | The page Pages serves, with status 404, for any path that does not exist. It uses the Studio's colours, carries its own Content-Security-Policy and links back to the Studio at `/`. |
-| `robots.txt` | Allows every crawler. Link-preview fetchers read the pages and `share-preview.png`. |
+| `robots.txt` | Allows every crawler and names the sitemap. Link-preview fetchers read the pages and `share-preview.png`. |
+| `feed.xml` | An Atom 1.0 feed, newest first, with one entry per version in the Iterations catalog and one per dated section of `docs/PROCESS.md` (stable id from the slug, title, date, the text already on the site, absolute link). It is generated from that data, never from a second list, so a new version or process entry appears on the next build. Every page's `<head>` links it. |
+| `sitemap.xml` | Every public page of the build (a page that says `noindex`, and `404.html`, are left out). `python3 -m tools.verification.verify_public_site` fails when a sitemap URL maps to no built file. The generator is `tools/publishing/site_feeds.py`. |
 | `share-preview.png` | The 1200 x 630 image a shared link shows. |
+| `previews/<page>.png` | The title card of every other public page, described under [Preview tags](#preview-tags). |
+
+<a id="preview-tags"></a>
+
+## Preview tags
+
+The Studio pages (`index.html`, `watch.html`, `lab.html`, `workspace.html`,
+`check.html`) write their own link-preview tags and share `share-preview.png`.
+Every *other* public page of the build, the Iterations catalog, each version's
+replay page, and any page added later (the versions, process and about pages),
+gets its own, from `tools/publishing/page_previews.py`. The build finds those
+pages by walking the staged tree, never from a list, so a new page is covered
+without a change here. Pages kept byte for byte from the revision they preserve
+(anything under an `original/` folder), `404.html` and any page marked
+`noindex` are left alone.
+
+Each page's `<head>` carries:
+
+- `<meta name="description">`: the page's own, else its first paragraph of
+  prose, else the project's one-line description;
+- `<link rel="canonical">` and `og:url`, the page's absolute address on
+  `https://loop-compositor-studio.pages.dev/` (a folder page is its folder);
+- `og:type`, `og:site_name`, `og:title` (the page's `<title>`), `og:description`
+  and the matching `twitter:title` and `twitter:description`;
+- `og:image` and `twitter:image`, the absolute address of
+  `previews/<page>.png`, with `og:image:type`, `og:image:width`,
+  `og:image:height` and `og:image:alt`, and `twitter:card` set to
+  `summary_large_image`.
+
+The card is a plain 1200 x 630 PNG drawn at build time from the page's own
+heading: the project name, then the heading, in a built-in bitmap font on the
+Studio's background. It has no photograph, no clip and no text, time or location
+chunk, and the same page always gives the same bytes. A page that already
+carries a tag keeps it: the build adds only what is missing. The Iterations
+catalog writes its tags in its own source, because the offline worker names the
+cache by the content of that file.
+
+`python3 -m tools.verification.verify_public_site` reads a Pages build back the
+way a crawler does and fails a page with a missing tag, a relative URL, an
+`og:url` that differs from the canonical link, or an image that is not a plain
+1200 x 630 PNG. `python3 -m tools.verification.verify_studio_accessibility`
+also audits these pages: see [Accessibility](#accessibility-of-the-public-pages).
+
+<a id="accessibility-of-the-public-pages"></a>
+
+## Accessibility of the public pages
+
+The same command audits every public page outside the Studio in headless
+Chromium, found by walking the built `site/` directory (pass `--site DIR` to
+audit a build you already have; otherwise it builds one from a small fixture
+library). Each page is opened at 1280 x 720 and 390 x 844, in a light and a dark
+colour scheme, with every folded-away part open, and must pass: accessible names
+and states, one `h1` and a `main` landmark, headings that start at `h1` and never
+skip a level, every image with alt text (empty only for decoration), all text
+inside a landmark, links whose words say where they go (and two links with the
+same words go to the same place), Tab order that matches the document and its
+reverse, a visible focus ring, and 4.5:1 text contrast (3:1 for large text and
+icons). Under `prefers-reduced-motion: reduce` nothing may move: no running
+animation or transition, no autoplaying media, no smooth scrolling. Any violation
+fails the command. A site with no public page to audit fails too.
 
 `_headers` sends to every path `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer` and a `Permissions-Policy` that denies the

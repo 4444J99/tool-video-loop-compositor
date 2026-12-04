@@ -63,10 +63,13 @@ class _Refs(HTMLParser):
         self.inline_css: list[str] = []
         self.inline_js: list[str] = []
         self._text_into: list[str] | None = None
+        self.base: str | None = None  # the first <base href>, which every other relative reference resolves against
         self._deferred_media = False  # inside a <video>/<audio> that says preload="none"
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
+        if tag == "base" and self.base is None and a.get("href", "").strip():
+            self.base = a["href"].strip()
         svg_ref = a.get("href") or a.get("xlink:href")
         if tag in ("image", "use", "feimage") and svg_ref:  # inline SVG loads these like an <img>
             self.loads.append(svg_ref)
@@ -94,9 +97,9 @@ class _Refs(HTMLParser):
         elif tag == "object" and a.get("data"):
             self.loads.append(a["data"])
         for name in ("srcset", "imagesrcset"):
-            for candidate in a.get(name, "").split(","):
-                if candidate.strip():
-                    self.loads.append(candidate.strip().split()[0])
+            best = _largest_candidate(a.get(name, ""))
+            if best:
+                self.loads.append(best)
         if a.get("style"):
             self.inline_css.append(a["style"])
 
@@ -109,6 +112,27 @@ class _Refs(HTMLParser):
     def handle_data(self, data):
         if self._text_into is not None:
             self._text_into.append(data)
+
+
+def _largest_candidate(srcset: str) -> str | None:
+    """The one ``srcset`` candidate a browser downloads: the largest ``w`` or ``x`` descriptor (a bare URL is 1x).
+
+    The candidates are alternatives, so summing them would count downloads that never happen together.
+    """
+    best: tuple[float, str] | None = None
+    for candidate in srcset.split(","):
+        pieces = candidate.split()
+        if not pieces:
+            continue
+        weight = 1.0
+        if len(pieces) > 1:
+            try:
+                weight = float(pieces[1][:-1])
+            except ValueError:
+                weight = 1.0
+        if best is None or weight > best[0]:
+            best = (weight, pieces[0])
+    return best[1] if best else None
 
 
 def _is_own(host: str, own: tuple[str, ...]) -> bool:
@@ -137,6 +161,34 @@ def _local(ref: str, base: str, own: tuple[str, ...] = ()) -> str | None:
     joined = path.lstrip("/") if path.startswith("/") else posixpath.join(posixpath.dirname(base), path)
     resolved = posixpath.normpath(joined)
     return None if resolved.startswith("..") else resolved
+
+
+def _html_refs(urls: list[str], page: str, base: str | None, own: tuple[str, ...]) -> list[str]:
+    """Site paths an HTML page's references resolve to, honoring its ``<base href>``.
+
+    A relative reference joins the base URL first. A base on a foreign host sends relative references off the site,
+    so they load nothing of ours; an own-host or relative base moves the directory they resolve from.
+    """
+    if not base:
+        return [r for r in (_local(u, page, own) for u in urls) if r]
+    parts = urlsplit(base)
+    anchor = page
+    if parts.netloc and not _is_own((parts.hostname or "").lower(), own):
+        anchor = None
+    elif not parts.scheme.startswith("data") and not base.startswith(("#", "javascript:")):
+        path = unquote(parts.path)
+        local = _local(parts.path or "/", page, ()) if not parts.netloc else posixpath.normpath(path.lstrip("/") or ".")
+        if local is not None:
+            local = "" if local == "." else local
+            anchor = posixpath.join(local, "_") if path.endswith("/") or not posixpath.splitext(local)[1] else local
+    refs = []
+    for url in urls:
+        absolute = bool(re.match(r"^(?:[a-z][a-z0-9+.-]*:)?//", url.strip(), re.I)) or bool(urlsplit(url.strip()).scheme)
+        if absolute or anchor is not None:
+            resolved = _local(url, anchor or page, own)
+            if resolved:
+                refs.append(resolved)
+    return refs
 
 
 def _resolve(site: Path, rel: str) -> str | None:
@@ -204,9 +256,9 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
                 owner = rel
                 parser = _Refs()
                 parser.feed(text)
-                refs = [r for r in (_local(u, rel, own) for u in parser.loads) if r]
+                refs = _html_refs(parser.loads, rel, parser.base, own)
                 for css in parser.inline_css:
-                    refs += [r for r in (_local(u, rel, own) for u in _css_refs(css)) if r]
+                    refs += _html_refs(_css_refs(css), rel, parser.base, own)
                 for js in parser.inline_js:
                     refs += _js_refs(js, site, rel, own)
             elif suffix == ".svg":

@@ -237,6 +237,24 @@ class SiteBudgetTests(unittest.TestCase):
                            ("about.html", "page")):
             self.assertEqual(budget.kind_of(page, config["kinds"])["name"], kind, page)
 
+    def test_srcset_counts_only_the_largest_candidate(self):
+        site = build({"a.png": b"x" * 100, "b.png": b"x" * 900, "c.png": b"x" * 3000},
+                     PAGE + '<img src="a.png" srcset="a.png 1x, b.png 2x, c.png 3x" alt=""><img srcset="a.png 100w, c.png 300w, b.png 200w" alt="">')
+        files = budget.first_load(site, "index.html", ("example.test",))
+        self.assertIn("c.png", files)
+        self.assertNotIn("b.png", files)
+        self.assertEqual(files["a.png"], 100)  # still loaded as the plain src fallback
+
+    def test_base_href_moves_the_directory_references_resolve_from(self):
+        site = build({"assets/pic.png": b"x" * 700, "assets/app.css": "p{background:url(pic.png)}"},
+                     '<!doctype html><base href="assets/"><link rel="stylesheet" href="app.css"><img src="pic.png" alt="">')
+        files = budget.first_load(site, "index.html", ("example.test",))
+        self.assertEqual(sorted(files), ["assets/app.css", "assets/pic.png", "index.html"])
+        site = build({"assets/pic.png": b"x" * 700}, '<base href="https://example.test/assets/"><img src="pic.png" alt="">')
+        self.assertIn("assets/pic.png", budget.first_load(site, "index.html", ("example.test",)))
+        site = build({"pic.png": b"x" * 700}, '<base href="https://cdn.other.test/"><img src="pic.png" alt=""><img src="/pic.png" alt="">')
+        self.assertEqual(list(budget.first_load(site, "index.html", ("example.test",))), ["index.html"])
+
     def test_command_line_reports_a_table_and_the_status(self):
         config = Path(tempfile.mkdtemp()) / "c.json"
         config.write_text(json.dumps(CONFIG))

@@ -94,22 +94,23 @@ def _process_html(hidden: str) -> str:
 
 def _iteration_cards() -> str:
     labels = {'replay': 'Early engine', 'studio': 'Studio',
-              'lab': 'Modular Lab', 'deployment': 'Preserved website'}
+              'lab': 'Modular Lab', 'deployment': 'Preserved website',
+              'tag': 'Git tag', 'edition': 'Edition'}
     cards = []
     for item in ENGINEERED_ITERATIONS:
         title = escape(item['title'])
         stamp = date.fromisoformat(item['date'])
         display_date = f"{stamp.day} {stamp.strftime('%b %Y')}"
         revision = escape(item['revision'])
+        open_link = (f'<a class="iteration-open" href="{escape(item["url"], quote=True)}" '
+            f'target="_blank" rel="noopener" aria-label="Open {title} in a new tab">'
+            'Open version <span aria-hidden="true">↗</span></a>') if item.get('url') else ''
         cards.append(
             '<li class="iteration">'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'<h2>{title}</h2><p>{escape(item["description"])}</p>'
-            f'<a class="iteration-open" href="{escape(item["url"], quote=True)}" '
-            f'target="_blank" rel="noopener" aria-label="Open {title} in a new tab">'
-            'Open version <span aria-hidden="true">↗</span></a>'
+            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{open_link}'
             f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
             '</li>')
     return '\n'.join(cards)
@@ -118,8 +119,14 @@ def _iteration_cards() -> str:
 # The catalog's own description for link previews: what the page lists, in the words of its introduction.
 ITERATIONS_DESCRIPTION = (f'All {len(ENGINEERED_ITERATIONS)} engineered versions of SIMVLTANEA, from the earliest recovered '
                           'browser engines to the composition workspace, each openable in its own tab.')
+<<<<<<< HEAD
 PROCESS_DESCRIPTION = ('A selected chronology of decisions, handoffs, evidence and releases '
                        'explaining how SIMVLTANEA was made.')
+||||||| 7d3f623
+=======
+PROCESS_DESCRIPTION = ('How SIMVLTANEA was made: a curated timeline from the 2017 TripTicks lineage to the '
+                       'governed repository, with links to the records behind each step.')
+>>>>>>> origin/main
 
 
 def _shell_html(default_view: str) -> str:
@@ -145,16 +152,28 @@ def _shell_html(default_view: str) -> str:
         'connect-src \'self\'; script-src \'self\'; style-src \'unsafe-inline\'; '
         'frame-src \'self\'; img-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'none\'">'
         f'<meta name="theme-color" content="{THEME_COLOR}">{OFFLINE_HEAD_TAGS}'
+<<<<<<< HEAD
         + feed_links() + head_meta +
+||||||| 7d3f623
+        + feed_links() + (page_meta(
+            'iterations.html', title, ITERATIONS_DESCRIPTION, 'previews/iterations.png', 'SIMVLTANEA: Iterations.')
+            if direct else share_meta('')) +
+=======
+        + feed_links() + (page_meta(
+            'iterations.html', title, ITERATIONS_DESCRIPTION, 'previews/iterations.png', 'SIMVLTANEA: Iterations.')
+            if direct else page_meta(
+            'process.html', title, PROCESS_DESCRIPTION, 'previews/process.png', 'SIMVLTANEA: Process.')
+            if default_view == 'process' else share_meta('')) +
+>>>>>>> origin/main
         f'<title>{title}</title><style>{STYLE}</style>'
         '<script src="shell.js" defer></script></head>'
         f'<body data-default-view="{default_view}"><header><strong class="brand">SIMVLTANEA</strong>'
         f'<nav aria-label="Main navigation">{navigation}</nav></header><main id="views">'
         f'<section id="iterations" aria-labelledby="iterations-title"{hidden}>'
         '<p class="eyebrow">The project through its versions</p><h1 id="iterations-title">Iterations</h1>'
-        f'<p class="intro"><span class="catalog-count">{len(ENGINEERED_ITERATIONS)} engineered versions</span>, '
-        'from the earliest recovered browser engines to the composition workspace. '
-        'Open any version in its own tab and use its original controls.</p>'
+        f'<p class="intro"><span class="catalog-count">{len(ENGINEERED_ITERATIONS)} versions</span>, '
+        'including every engineered iteration, Git tag, production edition and preserved website. '
+        'Playable versions link to their replay or original deployment.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '
         'Their pages explain the source version and any media adaptation. '

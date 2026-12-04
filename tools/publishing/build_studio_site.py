@@ -108,7 +108,7 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
         if len(body) > PAGES_MAX_BYTES:
             raise LibrarySiteError('historical iteration exceeds the Pages 25 MiB file limit')
     for item in ENGINEERED_ITERATIONS:
-        if item['url'].startswith('iterations/') and item['url'] + 'index.html' not in historical:
+        if item.get('url', '').startswith('iterations/') and item['url'] + 'index.html' not in historical:
             raise LibrarySiteError('advertised historical iteration is missing: ' + item['slug'])
 
     # A sibling staging tree makes the final rename atomic on the output filesystem.

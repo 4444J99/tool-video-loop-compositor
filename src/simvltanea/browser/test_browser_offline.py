@@ -146,7 +146,7 @@ class OfflineFilesTests(unittest.TestCase):
         self.assertEqual(check_offline_site(self.site), [f'{WORKER_FILE} is missing'])
 
     def test_installable_pages_link_the_manifest_ios_tags_and_registration(self):
-        for page in ('index.html', 'iterations.html', 'watch.html'):
+        for page in ('index.html', 'iterations.html', 'process.html', 'watch.html'):
             html = (self.site / page).read_text(encoding='utf-8')
             self.assertIn(f'<link rel="manifest" href="{MANIFEST_FILE}">', html, page)
             self.assertIn(f'<link rel="apple-touch-icon" href="{APPLE_ICON}">', html, page)

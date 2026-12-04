@@ -29,8 +29,7 @@ import re
 import struct
 import zlib
 
-from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE, WELCOME_LINE
-from simvltanea.browser.browser_share_meta import meta_html, share_tags
+from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE, WELCOME_LINE, meta_html, share_tags
 from tools.publishing.site_feeds import page_url
 
 PREVIEW_DIR = 'previews'

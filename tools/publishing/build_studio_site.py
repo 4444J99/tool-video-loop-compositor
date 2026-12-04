@@ -38,6 +38,7 @@ LIBRARY_URL = 'https://75cafe28.loop-compositor-studio.pages.dev/library/'
 MANIFEST_SHA256 = '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401'
 PAGES_MAX_BYTES = 25 * 1024 * 1024
 BUILD_RECORD = 'build.json'
+MANIFEST_FILE = 'manifest.json'
 COMMIT = re.compile(r'^[0-9a-f]{40}$')
 
 
@@ -66,6 +67,27 @@ def build_record(commit: str) -> bytes:
     if not isinstance(commit, str) or not COMMIT.match(commit):
         raise LibrarySiteError('the build commit must be a full 40-character lowercase SHA-1')
     return (json.dumps({'commit': commit}, sort_keys=True) + '\n').encode()
+
+
+def site_manifest(release: Path, commit: str) -> bytes:
+    """The bytes of ``manifest.json``: path, byte size and sha256 of every published
+    file plus the commit the site was built from. The manifest lists every file of
+    the release tree except itself, with entries sorted by path and keys sorted, so
+    the same commit always publishes the same manifest. No timestamps, no absolute
+    paths and no personal data enter it."""
+    if not isinstance(commit, str) or not COMMIT.match(commit):
+        raise LibrarySiteError('the build commit must be a full 40-character lowercase SHA-1')
+    files: dict[str, dict[str, object]] = {}
+    for path in sorted(release.rglob('*')):
+        if path.is_symlink() or not path.is_file():
+            continue
+        name = path.relative_to(release).as_posix()
+        if name == MANIFEST_FILE:
+            continue
+        data = path.read_bytes()
+        files[name] = {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+    document = {'commit': commit, 'files': files}
+    return (json.dumps(document, sort_keys=True, indent=2) + '\n').encode()
 
 
 def assemble_release(output: Path, library: Path, commit: str) -> int:
@@ -109,6 +131,8 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
         (release / BUILD_RECORD).write_bytes(record)
         # _headers, 404.html, robots.txt and the link-preview still, derived from the staged pages.
         write_launch_files(release, clips)
+        # The manifest is written last so it covers every other published file, and never itself.
+        (release / MANIFEST_FILE).write_bytes(site_manifest(release, commit))
         if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
             raise LibrarySiteError('output must still be absent or an empty directory')
         release.replace(output)

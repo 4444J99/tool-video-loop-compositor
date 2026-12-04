@@ -20,6 +20,36 @@ the checkout's `HEAD`, or `CF_PAGES_COMMIT_SHA` or `GITHUB_SHA` where the build
 has no usable `.git`. The device check page (`check.html`) puts that commit in its
 receipt; see [WebKit verification](WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page).
 
+## Deterministic build and the site manifest
+
+The build is deterministic: files are staged in a fixed order, nothing in the
+output carries a build timestamp or an absolute path, and the only version stamp
+is the source commit recorded in `build.json`. Building the same commit twice
+into separate directories gives byte-identical sites, so a rebuild proves it
+changed nothing it did not mean to.
+
+Every build writes `manifest.json` at the site root: the commit plus, for every
+published file except the manifest itself, its path, byte size and SHA-256.
+Entries are sorted by path. It lists only files the site already publishes, and
+no personal data.
+
+Check any built or downloaded copy with:
+
+```bash
+python3 -m tools.verification.verify_site_manifest [DIR]
+```
+
+`DIR` defaults to `var/site/deploy`. The check recomputes every hash and fails
+on a missing file, an extra file the manifest does not list, or a changed byte.
+To verify a downloaded copy, unpack it and point the check at its root:
+
+```bash
+python3 -m tools.verification.verify_site_manifest ~/Downloads/site-copy
+```
+
+`verify_public_site` runs the same check as part of the public-site gate, so a
+deploy cannot ship a site whose files no longer match its manifest.
+
 The library is pinned to the immutable deployment
 `https://75cafe28.loop-compositor-studio.pages.dev/library/` and manifest SHA-256
 `030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401`:

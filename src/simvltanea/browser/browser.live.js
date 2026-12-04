@@ -693,6 +693,30 @@ function applySlice(node) {
       if (!this.draining) this.drain();
       return promise;
     }
+    /* Duplicate recovery sometimes has to vacate an occupied slot before its
+     * replacement can be admitted.  Keep this narrower than reconciliation:
+     * callers may retire only duplicate residents, while the drain is idle. */
+    retireDuplicateNodes(ids) {
+      if (this.disposed || this.draining || this.pending) return false;
+      const retiring = new Set(ids), kept = new Set();
+      for (const [id, node] of this.nodes) if (!retiring.has(id) && node.item) kept.add(node.item.sha256);
+      for (const id of retiring) {
+        const node = this.nodes.get(id);
+        if (!node?.item || !kept.has(node.item.sha256)) return false;
+      }
+      for (const id of retiring) {
+        const node = this.nodes.get(id);
+        // As drain does when it removes a node: a reused slot must not keep a resting dim or a held gain.
+        node.resting = false; node.targetGain = null;
+        node.box.style.opacity = '1'; node.box.style.transition = '';
+        for (const deck of node.decks) this.unload(deck);
+        node.item = null; node.active = null; node.media = null; node.audio = null;
+        node.box.style.display = 'none'; node.phase = 'IDLE'; this.nodes.delete(id);
+      }
+      this.ready = [...this.nodes.values()].every(node => Boolean(node.active));
+      this.applyLayout(); this.updateAudio(); this.status();
+      return true;
+    }
     async drain() {
       this.draining = true;
       try {

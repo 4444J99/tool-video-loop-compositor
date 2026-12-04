@@ -20,6 +20,7 @@ from .composition import (
     render_from_args,
 )
 from .composition_file import (
+    COMPOSITION_FILE_MAX_UNITS,
     COMPOSITION_FORMAT,
     CompositionFileError,
     composition_file as composition_file_text,
@@ -83,6 +84,7 @@ __all__ = [
     'composition',
     'composition_file',
     'composition_model',
+    'COMPOSITION_FILE_MAX_UNITS',
     'COMPOSITION_FORMAT',
     'CompositionFileError',
     'composition_file_text',

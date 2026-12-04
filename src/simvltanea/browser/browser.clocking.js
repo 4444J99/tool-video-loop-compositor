@@ -219,6 +219,36 @@
     return out;
   }
 
+  /* The nearest value to `value` with a denominator of at most DENOMINATOR, never farther from zero than it is
+   * (so a drift kept this way stays inside the bounds its rate was checked at). */
+  function towardZero(value) {
+    if (value[1] <= DENOMINATOR) return value;
+    let best = ZERO, gap = make(abs(value[0]), value[1]);
+    for (let den = 1n; den <= DENOMINATOR; den++) {
+      // BigInt division truncates towards zero.
+      const near = make(value[0] * den / value[1], den), off = make(abs(sub(value, near)[0]), sub(value, near)[1]);
+      if (cmp(off, gap) < 0) { best = near; gap = off; }
+    }
+    return best;
+  }
+  /* A clocking for some of a composition's panels, leaving the others out (an opened composition whose clips
+   * are not all here): `slots` are the kept panels' places (from 0) among the `panels` it was saved with, in
+   * their new order. Each kept panel keeps the clock it was saved with, written out panel by panel as a
+   * record normalizeClocking accepts (so the result can be saved, shared and opened again): seeded and even
+   * phases become their drawn values, and a seeded drift becomes its drawn value to the nearest 1/1000th
+   * denominator towards zero (a drawn drift's own denominator can be larger), without drift_max. Null stays
+   * null; a record whose panels all stay in place is returned as it is. */
+  function keepPanels(clocking, slots, panels, seed = null) {
+    if (!clocking) return null;
+    if (slots.length === panels && slots.every((slot, at) => slot === at)) return clocking;
+    if (!slots.length) throw new ClockingError('a clocking keeps at least one panel');
+    const clocks = resolveClocks(clocking, panels, seed), kept = slots.map(slot => clocks[slot]);
+    const record = {mode: clocking.mode, master_rate: clocking.master_rate, cycle_seconds: clocking.cycle_seconds,
+      ratios: kept.map(clock => clock.ratio), phases: kept.map(clock => clock.phase),
+      drift: kept.map(clock => text(towardZero(rational(clock.drift))))};
+    return normalizeClocking(record, slots.length);
+  }
+
   // play_clock.cycle_local: one cycle on a loop's own clock, the master cycle times the master rate.
   const cycleLocal = clocking => text(mul(rational(clocking.cycle_seconds), rational(clocking.master_rate)));
 
@@ -298,7 +328,7 @@
   }
 
   const api = {MODES, KEYS, V2_KEYS, DEFAULTS, LIMITS, RATE_LOW, RATE_HIGH, LIST_MAX, SEEDED, ClockingError, canonicalRational,
-    normalizeClocking, isSeeded, resolveClocks, cycleLocal, realignmentSeconds, cyclePositions, displayPositions,
+    normalizeClocking, isSeeded, resolveClocks, keepPanels, cycleLocal, realignmentSeconds, cyclePositions, displayPositions,
     clockingFromSearch, clockingSearchEntries, parseListText};
   root.SimvltaneaClocking = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

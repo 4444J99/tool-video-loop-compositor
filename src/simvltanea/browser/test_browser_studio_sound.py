@@ -326,6 +326,10 @@ class FourPanelSoundTests(unittest.TestCase):
         self.assertEqual(self.snapshot(page)['panelLevels'], [1, 0.5, 1, 1])
         self.assertEqual(page.get_attribute('#panel-volume', 'aria-label'), 'Panel 2 volume')
         self.assertEqual(page.input_value('#panel-volume'), '50')
+        page.focus('#panel-volume')
+        page.keyboard.press('4')
+        self.assertEqual(page.input_value('#panel-volume'), '100')
+        page.keyboard.press('2')
         self.assertEqual(page.evaluate('compositionRuntime.snapshot().loops.map(l => l.level)'), [1, 0.5, 1, 1])
         # At one instant, every panel's gain is its mix gain times its own level times its loudness match.
         page.wait_for_function('''levels => [...compositionRuntime.nodes.values()].every((n, i) =>

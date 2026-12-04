@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
 from simvltanea.authoring import (PRESETS, SESSION_SCHEMA, PlayError, composition, parse_session, reopen_session,
                                   schedule_play, session_from_schedule, session_to_json)
@@ -40,6 +44,72 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual((session["n"], session["layout_preset"]), (9, "strips"))
         reopened = reopen_session(session_to_json(session), POOL)
         self.assertEqual(canonical(reopened.state), canonical(result["state"]))
+
+    def test_a_saved_layout_file_path_reopens_without_a_cli_override(self):
+        preset = Path('fixtures/layouts/valid/strips-custom-preset.json').resolve()
+        result = schedule_play(POOL, 4, PRESETS['drift'], 10, 24, seed=5, layout_preset=preset)
+        session = session_from_schedule(result['schedule'], result['config'], mode='drift',
+                                        duration_seconds=10, layout_preset=str(preset))
+        reopened = reopen_session(session_to_json(session), POOL)
+        self.assertEqual(canonical(reopened.state), canonical(result['state']))
+
+    def test_a_saved_layout_basename_reopens_when_the_file_exists(self):
+        source = Path('fixtures/layouts/valid/strips-custom-preset.json').resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, 'my-preset.json')
+            shutil.copyfile(source, target)
+            previous = Path.cwd()
+            try:
+                os.chdir(folder)
+                result = schedule_play(POOL, 4, PRESETS['drift'], 10, 24, seed=5, layout_preset=target)
+                session = session_from_schedule(result['schedule'], result['config'], mode='drift',
+                                                duration_seconds=10, layout_preset=target.name)
+                reopened = reopen_session(session_to_json(session), POOL)
+            finally:
+                os.chdir(previous)
+        self.assertEqual(canonical(reopened.state), canonical(result['state']))
+
+    def test_a_built_in_preset_name_is_not_shadowed_by_a_same_named_file(self):
+        result = schedule_play(POOL, 4, PRESETS['drift'], 10, 24, seed=5, layout_preset='strips')
+        session = session_from_schedule(result['schedule'], result['config'], mode='drift',
+                                        duration_seconds=10, layout_preset='strips')
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'strips').write_text('not a preset', encoding='utf-8')
+            previous = Path.cwd()
+            try:
+                os.chdir(folder)
+                reopened = reopen_session(session_to_json(session), POOL)
+            finally:
+                os.chdir(previous)
+        self.assertEqual(canonical(reopened.state), canonical(result['state']))
+
+    def test_a_missing_saved_layout_file_path_reports_unreadable_file_not_unknown_preset(self):
+        _result, session = run("drift", n=4, duration=10, seed=5)
+        with tempfile.TemporaryDirectory() as folder:
+            previous = Path.cwd()
+            try:
+                os.chdir(folder)
+                for missing_path in ("missing/custom-preset.json", "missing\\custom-preset.json"):
+                    with self.subTest(layout_preset=missing_path):
+                        saved = copy.deepcopy(session)
+                        saved["layout_preset"] = missing_path
+                        with self.assertRaisesRegex(PlayError, "cannot read layout file"):
+                            reopen_session(session_to_json(saved), POOL)
+                unknown = copy.deepcopy(session)
+                unknown["layout_preset"] = "no-such-preset"
+                with self.assertRaisesRegex(PlayError, "unknown preset"):
+                    reopen_session(session_to_json(unknown), POOL)
+            finally:
+                os.chdir(previous)
+
+    def test_reopening_enforces_the_saved_render_segment_limit(self):
+        config = copy.deepcopy(PRESETS['random'])
+        config['limits'] = {'max_render_segments': 45, 'refuse_unrenderable': True}
+        result = schedule_play(POOL, 3, config, 30, 24, seed=0)
+        session = session_from_schedule(result['schedule'], result['config'], mode='random', duration_seconds=30)
+        library = [record for record in POOL if record['id'] != 'clip-029']
+        with self.assertRaisesRegex(PlayError, '46 render segments'):
+            reopen_session(session_to_json(session), library)
 
     def test_saving_a_reopened_session_gives_the_same_bytes(self):
         _result, session = run("chronological")

@@ -34,6 +34,13 @@ toast, which the announcements already cover. The first-visit column may lead th
 focus order at every size, as ``docs/authoring/BROWSER_STUDIO.md`` promises, though on a phone it sits below
 the page toolbar; every other region keeps to reading order.
 
+**Public pages (#373).** Every page of the built site outside the Studio (the Iterations catalog, each version's
+replay page, and any page added later: the site is walked, not listed) is then audited on its own, at both sizes in
+a light and a dark colour scheme: the checks above, plus ``StudioAccessibilityAudit.structure()`` (every image has
+alt text, headings start at h1 and never skip a level, one main landmark and every word inside a landmark, link
+names that say where they go) and, under ``prefers-reduced-motion: reduce``, nothing moving. Any violation fails.
+``--site DIR`` audits an already built site instead of building one.
+
 The report is JSON with sorted keys and no timings, ports or paths, so the same Studio gives the same bytes.
 
 Run:   python3 -m tools.verification.verify_studio_accessibility [--json]
@@ -57,11 +64,14 @@ from typing import Any, Callable, Iterator
 from simvltanea.browser import silent_launch, stage_studio
 from simvltanea.paths import WORK_DIR
 from tools.publishing.launch_files import NOT_FOUND_FILE, not_found_html
+from tools.publishing.page_previews import public_pages
 from tools.verification.studio_accessibility_audit import SCRIPT as AUDIT_SCRIPT
 from tools.verification.verify_library_playback import Unprepared, browser_executable
 
 ROOT = WORK_DIR / 'studio-accessibility'
 SCHEMA = 'simvltanea.studio-accessibility/1'
+PUBLIC_SCHEMA = 'simvltanea.public-pages-accessibility/1'
+SCHEMES = ('light', 'dark')
 QUERY = '?seed=5'
 DESKTOP = {'width': 1280, 'height': 720}
 PHONE = {'width': 390, 'height': 844}
@@ -112,6 +122,24 @@ def served(directory: Path) -> Iterator[str]:
         thread.join()
 
 
+# Whether #cycles sits in, or holds, a live region: an explicit aria-live other than "off", or a role or element
+# that is one implicitly (status, log and alert; <output> is a status). An explicit aria-live="off" wins.
+CYCLES_LIVE = """() => {
+  const implicit = node => ['status', 'log', 'alert'].includes((node.getAttribute('role') || '').trim().split(/\\s+/)[0])
+    || node.tagName === 'OUTPUT';
+  const live = node => node.hasAttribute('aria-live') ? node.getAttribute('aria-live').trim() !== 'off' : implicit(node);
+  const cycles = document.querySelector('#cycles');
+  // The nearest explicit aria-live decides what #cycles inherits: an "off" stops the search up the tree.
+  for (let node = cycles; node && node.nodeType === 1; node = node.parentElement) {
+    if (node.hasAttribute('aria-live')) { if (live(node)) return true; break; }
+    if (implicit(node)) return true;
+  }
+  return [...cycles.querySelectorAll('*')].some(live);
+}"""
+# Keys that open a dialog or an overlay when the Studio can play; behind the trouble panel they must do nothing.
+TROUBLE_KEYS = ('g', 's', 'o', 't', 'v', '?')
+
+
 class Audit:
     """One audit run: a browser, the served Studio, and the violations found so far."""
 
@@ -127,8 +155,8 @@ class Audit:
 
     # ---- pages -------------------------------------------------------------------------------------------
 
-    def new_page(self, viewport: dict) -> Any:
-        context = self.browser.new_context(viewport=viewport, reduced_motion='no-preference')
+    def new_page(self, viewport: dict, color_scheme: str = 'no-preference', reduced_motion: str = 'no-preference') -> Any:
+        context = self.browser.new_context(viewport=viewport, reduced_motion=reduced_motion, color_scheme=color_scheme)
         page = context.new_page()
         page.errors = []
         page.on('pageerror', lambda error: page.errors.append(str(error)))
@@ -417,8 +445,7 @@ class Audit:
                 self.fail(state, 'D did not show the cycle display')
                 self.close(page, state)
                 continue
-            if page.evaluate("() => { const c = document.querySelector('#cycles'); "
-                             "return Boolean(c.closest('[aria-live]') || c.querySelector('[aria-live]')); }"):
+            if page.evaluate(CYCLES_LIVE):
                 self.fail(state, '#cycles redraws many times a second inside a live region')
             self.wake(page)
             self.audit_state(page, state)
@@ -441,6 +468,14 @@ class Audit:
             focused = page.evaluate('StudioAccessibilityAudit.focused().key')
             if focused != '#trouble-retry':
                 self.fail(state, f'the trouble panel left focus on {focused}, not #trouble-retry')
+            # Every control behind the panel is set aside, so a shortcut key must not open anything over it.
+            for key in TROUBLE_KEYS:
+                page.keyboard.press(key)
+            page.wait_for_timeout(300)
+            opened = page.evaluate("() => [...document.querySelectorAll('dialog[open], #about:not([hidden])')]"
+                                   ".map(node => '#' + node.id)")
+            if opened:
+                self.fail(state, f"shortcut keys behind the trouble panel opened {', '.join(opened)}")
             self.audit_state(page, state, start='#trouble-retry')
             self.close(page, state)
 
@@ -456,6 +491,48 @@ class Audit:
                 page.wait_for_function('() => window.StudioAccessibilityAudit !== undefined', timeout=10000)
                 self.audit_state(page, state)
                 self.close(page, state)
+
+    # ---- public pages ------------------------------------------------------------------------------------
+
+    def structure(self, page: Any, state: str) -> int:
+        problems = page.evaluate('StudioAccessibilityAudit.structure()')
+        for problem in problems:
+            self.fail(state, problem)
+        return len(problems)
+
+    def motion(self, page: Any, state: str) -> None:
+        for problem in page.evaluate('StudioAccessibilityAudit.motion()'):
+            self.fail(state, problem)
+
+    def load_site_page(self, page: Any, name: str) -> None:
+        page.goto(f"{self.url.rsplit('/', 1)[0]}/{name}")
+        page.wait_for_load_state('load')
+        page.wait_for_function('() => window.StudioAccessibilityAudit !== undefined', timeout=10000)
+        try:
+            page.wait_for_load_state('networkidle', timeout=5000)
+        except Exception:  # noqa: BLE001 - a page that keeps a request open is audited as it stands
+            pass
+        # A page's folded-away parts (provenance, history) are part of it: audit them open.
+        page.evaluate("document.querySelectorAll('details').forEach(node => { node.open = true; })")
+
+    def public_pages(self, names: list[str]) -> None:
+        """Each named page of the built site on its own: both sizes, a light and a dark scheme, then reduced motion."""
+        for name in names:
+            for viewport in (DESKTOP, PHONE):
+                for scheme in SCHEMES:
+                    state = f"{name} {viewport['width']}x{viewport['height']} {scheme}"
+                    page = self.new_page(viewport, color_scheme=scheme)
+                    self.load_site_page(page, name)
+                    page.evaluate('StudioAccessibilityAudit.usePaths()')
+                    self.audit_state(page, state)
+                    self.states[state]['structure_problems'] = self.structure(page, state)
+                    self.close(page, state)
+            state = f'{name} reduced motion'
+            page = self.new_page(DESKTOP, reduced_motion='reduce')
+            self.load_site_page(page, name)
+            self.motion(page, state)
+            self.states[state] = {'checked': True}
+            self.close(page, state)
 
     def check_announced(self, page: Any, state: str, name: str, action: Callable[[], None]) -> bool:
         """Run ``action`` and report whether a polite live region was given new words within the timeout.
@@ -541,6 +618,66 @@ def audit_studio(executable: str | None = None, root: Path = ROOT, parts: tuple[
             browser.close()
 
 
+FIXTURE_CLIPS = 6
+
+
+def write_fixture_library(folder: Path) -> None:
+    """A small public library (placeholder bytes, no real video) from which the site build can be run offline."""
+    import hashlib
+    (folder / 'clips').mkdir(parents=True)
+    clips = []
+    for index in range(FIXTURE_CLIPS):
+        data = b'\x00\x00\x00\x18ftypisom' + f'public clip {index}'.encode()
+        clip_id = hashlib.sha256(data).hexdigest()[:12]
+        (folder / 'clips' / f'{clip_id}.mp4').write_bytes(data)
+        clips.append({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'width': 480, 'height': 270,
+                      'orientation': 'landscape', 'duration_seconds': 2, 'bytes': len(data),
+                      'tags': {'palette': [('blue', 'gold', 'red', 'green', 'teal', 'pink')[index]]}})
+    (folder / 'manifest.json').write_text(json.dumps({'schema': 'simvltanea.public-demo/1', 'clips': clips}))
+
+
+def build_public_site(root: Path) -> Path:
+    """Build the real site (``build_studio_site``) from the fixture library under ``root`` and return it."""
+    from tools.publishing.build_studio_site import LibrarySiteError, build_studio_site
+    if root.exists():
+        shutil.rmtree(root)
+    write_fixture_library(root / 'library')
+    try:
+        build_studio_site(root / 'site', library=root / 'library')
+    except (LibrarySiteError, OSError, ValueError) as error:
+        raise AuditSetupError(f'the site could not be built: {error}') from error
+    return root / 'site'
+
+
+def audit_public_site(site: Path | None = None, executable: str | None = None, root: Path = ROOT / 'public') -> dict:
+    """Audit every public page of a built site outside the Studio (built from the fixture library when none is given)."""
+    from playwright.sync_api import sync_playwright
+
+    site = Path(site) if site else build_public_site(root)
+    if not site.is_dir():
+        raise AuditSetupError(f'{site} is not a built site')
+    try:
+        executable = executable or browser_executable()
+    except Unprepared as error:
+        raise AuditSetupError(str(error)) from error
+    names = public_pages(site)
+    with served(site) as origin, sync_playwright() as playwright:
+        try:
+            browser = silent_launch(playwright.chromium, executable_path=executable,
+                                    headless=True, args=['--no-sandbox', '--disable-dev-shm-usage'])
+        except Exception as error:  # noqa: BLE001 - surfaced as a setup failure
+            raise AuditSetupError(f'Chromium could not start: {error}') from error
+        try:
+            runner = Audit(browser, f'{origin}/watch.html')
+            runner.public_pages(names)
+        finally:
+            browser.close()
+    if not names:
+        runner.fail('public pages', 'the site has no public page outside the Studio to audit')
+    return {'schema': PUBLIC_SCHEMA, 'pages': names, 'states': runner.states,
+            'violations': sorted(set(runner.violations)), 'passed': not runner.violations}
+
+
 def report_text(report: dict) -> str:
     return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
 
@@ -548,20 +685,26 @@ def report_text(report: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--json', action='store_true', help='print the whole report as JSON')
+    parser.add_argument('--site', type=Path, help='audit the public pages of this built site instead of building one')
+    parser.add_argument('--public-only', action='store_true', help='audit only the public pages outside the Studio')
     args = parser.parse_args(argv)
     try:
-        report = audit_studio()
+        report = None if args.public_only else audit_studio()
+        public = audit_public_site(args.site)
     except (AuditSetupError, RuntimeError, OSError) as error:
         print(f'studio accessibility: could not prepare the audit: {error}', file=sys.stderr)
         return 2
     if args.json:
-        sys.stdout.write(report_text(report))
+        sys.stdout.write(report_text({'public_pages': public} if report is None else dict(report, public_pages=public)))
     else:
-        for violation in report['violations']:
-            print(f'FAIL {violation}')
-        print(f"studio accessibility: {'passed' if report['passed'] else 'failed'} "
-              f"({len(report['states'])} states, {len(report['violations'])} violations)")
-    return 0 if report['passed'] else 1
+        for label, part in (('studio accessibility', report), ('public pages accessibility', public)):
+            if part is None:
+                continue
+            for violation in part['violations']:
+                print(f'FAIL {violation}')
+            print(f"{label}: {'passed' if part['passed'] else 'failed'} "
+                  f"({len(part['states'])} states, {len(part['violations'])} violations)")
+    return 0 if all(part['passed'] for part in (report, public) if part is not None) else 1
 
 
 if __name__ == '__main__':

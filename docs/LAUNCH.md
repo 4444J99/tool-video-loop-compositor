@@ -48,6 +48,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 | [Record a composition: export what plays as one video with sound](#export-video) | Proven by tests; a check remains that only the owner can make |
 | [Viewer safety: flash limits and a calm mode](#viewer-safety) | Proven by tests |
 | [End-to-end tests against the built Studio](#studio-end-to-end) | Proven by tests |
+| [Live check: one command drives the deployed Studio from load to every play mode](#live-studio-check) | Proven by tests |
 | [Install the Studio to a home screen and play offline, never a stale build](#offline-install) | Proven by tests; a check remains that only the owner can make |
 | [A new person playing their own clips in ten minutes on Mac or Windows](#quick-start) | Proven by tests; a check remains that only the owner can make |
 | [Light, colour-correct, browser-playable proxies](#proxies) | Proven by tests |
@@ -299,13 +300,16 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 ### Keyboard and screen-reader use, checked in the gate
 
 - **Asked in:** [#220](https://github.com/4444J99/tool-video-loop-compositor/issues/220), [#286](https://github.com/4444J99/tool-video-loop-compositor/issues/286)
-- **Ask:** Every Studio control has an accessible name and state, focus follows the layout and is visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps focus, checked automatically in headless Chromium, on every surface the site serves: the dialogs, the cycle display, the trouble panel, the device check page and the 404 page.
+- **Ask:** Every Studio control has an accessible name and state, focus follows the layout and is visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps focus, checked automatically in headless Chromium, on every surface the site serves: the dialogs, the cycle display, the trouble panel, the device check page and the 404 page. The Iterations catalog and every version's replay page (every public page outside the Studio, found by walking the built site) are audited the same way, in light and dark, with alt text, heading order, landmarks and reduced motion checked too, and each carries link-preview tags and a title card.
 - **Status:** Proven by tests
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `tools/verification/test_verify_studio_accessibility.py::StudioAuditTests`
   - `tools/verification/test_verify_studio_accessibility.py::AuditFindsFaultsTests`
   - `tools/verification/test_verify_studio_accessibility.py::AuditFindsStudioFaultsTests`
+  - `tools/verification/test_verify_studio_accessibility.py::PublicPageStructureTests`
+  - `tools/verification/test_verify_studio_accessibility.py::PublicSiteAuditTests`
+  - `tools/verification/test_page_previews.py`
 - **Run it:**
   - `python3 -m tools.verification.verify_studio_accessibility`
 
@@ -511,6 +515,22 @@ recorded on this page, so the page stays the same bytes for the same checklist.
 - **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
 - **Proof:**
   - `tests/test_studio_e2e.py::StudioEndToEndTests`
+
+<a id="live-studio-check"></a>
+
+### Live check: one command drives the deployed Studio from load to every play mode
+
+- **Asked in:** [#211](https://github.com/4444J99/tool-video-loop-compositor/issues/211)
+- **Ask:** A command that drives the live public Studio in headless Chromium: loads, fetches the manifest, starts panels, confirms video frames advance and audio graphs are connected, switches each play mode, opens one preset composition by link, and reports any console error or failed request; exits non-zero on failure. The public library carries no captured_at, motion, luma or hue, so the modes ordered on those axes (chronological, reverse_chronological, oldest_meets_newest, newest_meets_oldest, round_clips, calm_to_intense, dark_to_light, rainbow) refuse there: the check accepts only that refusal, requires the Studio's random fallback to play, and reports those modes as refused, not as played.
+- **Status:** Proven by tests
+- **Guide:** [docs/authoring/BROWSER_STUDIO.md](authoring/BROWSER_STUDIO.md)
+- **Proof:**
+  - `tools/verification/test_verify_live_studio.py::LiveStudioCheckTests::test_live_studio_check_passes_against_staged_site`
+  - `tools/verification/test_verify_live_studio.py::LiveStudioCheckTests::test_a_panel_that_stops_presenting_frames_fails_while_its_clock_moves`
+  - `tools/verification/test_verify_live_studio.py::LiveStudioCheckTests::test_a_panel_graph_that_carries_no_signal_fails`
+  - `tools/verification/test_verify_live_studio.py::LiveStudioCheckTests::test_live_studio_check_fails_on_a_site_that_is_not_a_studio`
+- **Run it:**
+  - `python3 -m tools.verification.verify_live_studio`
 
 <a id="offline-install"></a>
 
@@ -777,7 +797,6 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 These asks have their own open issues; each records its proof when it closes.
 
-- [#211](https://github.com/4444J99/tool-video-loop-compositor/issues/211): Live check: one command proves the deployed Studio works, end to end
 - [#212](https://github.com/4444J99/tool-video-loop-compositor/issues/212): When things go wrong: missing clips, slow networks and unsupported video handled plainly
 - [#226](https://github.com/4444J99/tool-video-loop-compositor/issues/226): Export: write MP4 (H.264 + AAC) so exported compositions open in QuickTime, Photos and on iPhone
 - [#227](https://github.com/4444J99/tool-video-loop-compositor/issues/227): Public site: security and cache headers, a 404 page, robots.txt and link previews

@@ -49,13 +49,21 @@
       "settings": {
         "title": "SIMVL Live Photos",
         "subtitle": "Live Photo motion from the simvl-live album.",
-        "web_media": {"proxy_limit": 72}
+        "web_media": {
+          "proxy_limit": 72
+        }
       },
       "family": "simultaneous_field",
       "composition": {
         "work_title": "SIMVL Live Photos",
         "family": "simultaneous_field",
         "panel_arrangement_role": "Use the existing project panel arrangement for Live Photo motion sources selected from simvl-live; the configured intake covers the eligible album and preview runs may bound selection."
+      },
+      "public_catalog": {
+        "public": false,
+        "committed_at": "2026-10-02T15:00:19Z",
+        "revision": "f6f24d188c3b5a786c68dd50ab4e299669e4972b",
+        "description": "This configured edition selects Live Photo motion assets and supports bounded previews. Its source configuration remains private, so it is not eligible for the public catalog."
       }
     },
     {
@@ -102,6 +110,12 @@
           "height": 1920,
           "fps": 24
         }
+      },
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-09-10T17:00:31Z",
+        "revision": "362d58855578546b8a97959156b6d197d0bed6de",
+        "description": "This edition introduced a configurable field of three to six independent loops. It preserves loop identity while switching between paired portrait and landscape layouts."
       }
     },
     {
@@ -110,12 +124,12 @@
       "status": "video-ready",
       "work_title": "SIMVLTANEA Seamed Slice Field",
       "family": "simultaneous_field",
-      "note": "Minimum-2 slice field: each source never reveals its full frame — every panel shows a deterministic random crop of a larger video; opposing videos' connecting sides blur/merge/morph via seam.",
+      "note": "Minimum-2 slice field: each source never reveals its full frame \u2014 every panel shows a deterministic random crop of a larger video; opposing videos' connecting sides blur/merge/morph via seam.",
       "composition": {
         "work_title": "SIMVLTANEA Seamed Slice Field",
         "family": "simultaneous_field",
         "arrangement_model_role": "Each N=2..6 panel crops a larger source via deterministic sha256-counter slice (width 1/2, height 2/3) per selection period; full-frame reveal is forbidden.",
-        "panel_arrangement_role": "Panels are arranged via authored N=2..6 pairs with a blur/feather/morph seam bridging connecting sides — every added slice repeats the same slice+seam rule.",
+        "panel_arrangement_role": "Panels are arranged via authored N=2..6 pairs with a blur/feather/morph seam bridging connecting sides \u2014 every added slice repeats the same slice+seam rule.",
         "language": [
           "seamed slice",
           "never full frame",
@@ -160,6 +174,12 @@
           "mode": "feather",
           "sigma": 0.008
         }
+      },
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-09-10T23:58:12Z",
+        "revision": "7577a9ce36052d7f0d966206a02d06eff216f68f",
+        "description": "This edition added deterministic cropped slices for fields of two to six panels. Feathered seams join adjacent slices while preventing any source from revealing its full frame."
       }
     },
     {
@@ -387,7 +407,13 @@
       },
       "prompts": [
         "Treat accidents as a canon of ruptures: clips cross panels like delayed consequences."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-09-10T15:59:51Z",
+        "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
+        "description": "This structural-recomposition edition introduced a fracture map rather than a simple three-panel slice. Its authored grid can break, slip, and repeat material across panels."
+      }
     },
     {
       "name": "ballerina",
@@ -645,7 +671,13 @@
       },
       "prompts": [
         "Treat ballerina danse as raw material and ballerina whole as the arrangement model: a cubist reconstruction of figure fragments across panels."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-09-10T15:59:51Z",
+        "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
+        "description": "This structural-recomposition edition uses one visual source as material and another as its panel-reconfiguration score. Its authored composition applies cubist slicing across the three panels."
+      }
     },
     {
       "name": "noonlight",
@@ -777,7 +809,13 @@
       },
       "prompts": [
         "Treat noonlight as a slow visual breath: fewer clips, more patience, less percussive motion."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-09-10T15:59:51Z",
+        "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
+        "description": "This structural-recomposition edition uses serial portrait light as its arrangement model. It applies the shared three-panel recomposition rule without a separate whole-image score."
+      }
     },
     {
       "name": "porn",
@@ -991,7 +1029,13 @@
       },
       "prompts": [
         "Treat porn as signal damage and mediated looking: let compression and reverse motion become the material."
-      ]
+      ],
+      "public_catalog": {
+        "public": false,
+        "committed_at": "2026-09-10T15:59:51Z",
+        "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
+        "description": "This edition is withheld from public export pending explicit content and privacy review. The catalog discloses no source configuration or private notes."
+      }
     },
     {
       "name": "glitche",
@@ -1216,7 +1260,13 @@
       },
       "prompts": [
         "Treat glitche as the engine revealing itself: compression, loop seams, and temporal misfires stay visible."
-      ]
+      ],
+      "public_catalog": {
+        "public": true,
+        "committed_at": "2026-09-10T15:59:51Z",
+        "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
+        "description": "This signal-damage edition introduced compression artifacts, feedback color, and temporal misfires as visual material. Its configuration is video-ready and retains the shared three-panel engine."
+      }
     }
   ]
 }

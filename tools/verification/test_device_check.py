@@ -8,11 +8,14 @@ import io
 import json
 import re
 import shutil
+import sys
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from simvltanea import subprocess_retry as retry
-from simvltanea.browser import STUDIO_FILES, stage_studio
+from simvltanea.browser import STUDIO_FILES, browser_executable, silent_launch, stage_studio
 from simvltanea.browser.browser_check import CHECK_CONTENT_SECURITY_POLICY, CHECK_FILES, CHECK_HTML
 from simvltanea.browser.browser_studio import INDEX_HTML, studio_files
 from tools.paths import PROOFS_DIR, REPO_ROOT
@@ -201,6 +204,68 @@ class JudgingTests(unittest.TestCase):
         self.assertEqual(cases[0]['user_agent'], IPHONE)
 
 
+@needs_node
+class MeasurementTests(unittest.TestCase):
+    """The page's measurements, each as the page takes it (Codex review of #261)."""
+
+    def test_a_hidden_interval_between_samples_is_counted(self):
+        # Hidden at 1000 ms and visible again at 1400 ms, with no sample in between.
+        self.assertEqual(node('const c = check.visibilityClock(true, 0); c.change(false, 1000); c.change(true, 1400);'
+                              'return c.total(60000);'), 400)
+
+    def test_a_page_still_hidden_at_the_end_counts_to_the_end(self):
+        self.assertEqual(node('const c = check.visibilityClock(true, 0); c.change(false, 59000); return c.total(60000);'),
+                         1000)
+        self.assertEqual(node('const c = check.visibilityClock(false, 0); return c.total(60000);'), 60000)
+        # A repeated hidden event does not restart the interval.
+        self.assertEqual(node('const c = check.visibilityClock(true, 0); c.change(false, 100); c.change(false, 500);'
+                              'c.change(true, 700); return c.total(1000);'), 600)
+        self.assertEqual(self.judged(hidden_ms=1000)[0], False)
+
+    def judged(self, **changes):
+        row = node(f'return check.judge({json.dumps(finished_run(**changes))}).find(r => r.item === "foreground");')
+        return row['passed'], row['words']
+
+    def test_with_frame_callbacks_only_a_presented_frame_is_progress(self):
+        self.assertEqual(node('return [check.advanced(true, 0, true), check.advanced(true, 1, false),'
+                              'check.advanced(false, 0, true), check.advanced(false, 0, false)];'),
+                         [False, True, True, False])
+
+    def test_a_reported_failure_is_an_error_naming_its_panel(self):
+        rows = node('return check.reportedErrors([{message: "play() was rejected", panel: 2},'
+                    '{message: "clock tick failed", panel: 0}], []);')
+        self.assertEqual(rows, [
+            ['reported:2:play() was rejected', 'Panel 2: the Studio reported: play() was rejected.',
+             {'kind': 'runtime', 'panel': 2, 'clip': '', 'code': 0}],
+            ['reported:0:clock tick failed', 'The Studio reported: clock tick failed.',
+             {'kind': 'runtime', 'panel': 0, 'clip': '', 'code': 0}]])
+
+    def test_a_report_from_a_panel_whose_clip_failed_natively_is_not_repeated(self):
+        media = {'kind': 'media', 'panel': 3, 'clip': 'abc', 'code': 3,
+                 'words': 'Panel 3 could not play clip abc: the browser could not decode it (media error 3).'}
+        rows = node(f'return check.reportedErrors([{{message: "Incoming clip could not be decoded", panel: 3}},'
+                    f'{{message: "x", panel: 1}}], [{json.dumps(media)}]);')
+        self.assertEqual([row[0] for row in rows], ['reported:1:x'])
+
+    def test_orientation_is_the_layout_the_studio_applied(self):
+        # A landscape frame inside a portrait page: the Studio's own layout decides.
+        self.assertEqual(node('return check.layoutOrientation({compositionRuntime: {orientation: "landscape"},'
+                              'innerWidth: 375, innerHeight: 548});'), 'landscape')
+        self.assertEqual(node('return check.layoutOrientation({compositionRuntime: {orientation: null},'
+                              'document: {querySelector: () => ({getBoundingClientRect: () => ({width: 343, height: 340})})},'
+                              'innerWidth: 375, innerHeight: 548});'), 'landscape')
+        self.assertEqual(node('return check.layoutOrientation({innerWidth: 375, innerHeight: 548});'), 'portrait')
+
+    def test_the_page_measures_with_these(self):
+        source = SCRIPT.read_text(encoding='utf-8')
+        begin = source[source.index('  function begin(view)'):]
+        for call in ('visibilityClock(', 'hidden.total(', 'advanced(frameCallbacks', 'reportedErrors(',
+                     'layoutOrientation(view)', "addEventListener('visibilitychange'"):
+            self.assertIn(call, begin)
+        # The wrapper hands the Studio's own handler the panel node Session.report passed.
+        self.assertIn('priorOnError(error, node)', begin)
+
+
 class StagedPageTests(unittest.TestCase):
     """The page is part of the staged Studio and reaches nothing beyond the site's own files."""
 
@@ -225,6 +290,134 @@ class StagedPageTests(unittest.TestCase):
         self.assertEqual(re.findall(r"fetch\(\s*'([^']*)'", script), ['build.json'])
         self.assertEqual(script.count('fetch('), 1)
         self.assertNotRegex(script + CHECK_HTML, r'https?://|XMLHttpRequest|sendBeacon|WebSocket|EventSource')
+
+
+def fake_playwright_module(playwright_instance):
+    """Stand in for `playwright.sync_api`, so the mocked probe tests run where the optional package is absent."""
+    api = types.ModuleType('playwright.sync_api')
+    api.sync_playwright = lambda: playwright_instance
+    package = types.ModuleType('playwright')
+    package.sync_api = api
+    return mock.patch.dict(sys.modules, {'playwright': package, 'playwright.sync_api': api})
+
+
+class FrameShapeTests(unittest.TestCase):
+    """The Studio's frame takes the page's orientation, so turning any phone turns the Studio's layout."""
+
+    VIEWPORTS = ((375, 548), (548, 375), (320, 568), (568, 320), (390, 844), (844, 390), (1280, 800))
+
+    @staticmethod
+    def probe() -> list[list[int]]:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as error:
+            raise unittest.SkipTest(f'Playwright is not available: {error}') from None
+        try:
+            executable = browser_executable()
+        except RuntimeError as error:
+            if 'Installed Chromium/Chrome is required' in str(error):
+                raise unittest.SkipTest(f'Playwright Chromium is not available: {error}') from None
+            raise AssertionError(f'Chromium frame probe failed: {error}') from None
+        shapes: list[list[int]] = []
+        try:
+            with sync_playwright() as playwright:
+                browser = silent_launch(playwright.chromium, headless=True, executable_path=executable,
+                                        args=['--no-sandbox', '--disable-dev-shm-usage'])
+                try:
+                    for width, height in FrameShapeTests.VIEWPORTS:
+                        context = browser.new_context(viewport={'width': width, 'height': height})
+                        try:
+                            page = context.new_page()
+                            page.set_content(CHECK_HTML)
+                            shapes.append(page.eval_on_selector(
+                                '#check-frame', 'frame => [frame.clientWidth, frame.clientHeight]'))
+                        finally:
+                            context.close()
+                finally:
+                    browser.close()
+        except Exception as error:
+            message = str(error)
+            unavailable = ("Executable doesn't exist", 'browserType.launch: Executable',
+                           'Please run the following command to download new browsers')
+            if any(marker in message for marker in unavailable):
+                raise unittest.SkipTest(f'Playwright Chromium is not available: {message[-200:]}') from None
+            raise AssertionError(f'Chromium frame probe failed: {message[-500:]}') from None
+        return shapes
+
+    def test_frame_follows_the_page_orientation_on_small_phones(self):
+        shapes = self.probe()
+        portrait = [shapes[0], shapes[2], shapes[4]]
+        landscape = [shapes[1], shapes[3], shapes[5], shapes[6]]
+        self.assertTrue(all(height > width for width, height in portrait), shapes)
+        self.assertTrue(all(width > height for width, height in landscape), shapes)
+
+    def test_a_page_measurement_failure_is_not_skipped(self):
+        class FakePage:
+            def set_content(self, _html: str) -> None:
+                pass
+
+            def eval_on_selector(self, _selector: str, _expr: str):
+                raise RuntimeError('Error: failed to find element matching selector "#check-frame"')
+
+        class FakeContext:
+            def new_page(self) -> FakePage:
+                return FakePage()
+
+            def close(self) -> None:
+                pass
+
+        class FakeBrowser:
+            def new_context(self, **_kwargs) -> FakeContext:
+                return FakeContext()
+
+            def close(self) -> None:
+                pass
+
+        class FakePlaywright:
+            chromium = object()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(sys.modules[__name__], 'browser_executable', return_value='/fake/chromium'), \
+                fake_playwright_module(FakePlaywright()), \
+                mock.patch.object(sys.modules[__name__], 'silent_launch', return_value=FakeBrowser()), \
+                self.assertRaisesRegex(AssertionError, 'frame probe failed'):
+            self.probe()
+
+        with mock.patch.object(
+                sys.modules[__name__], 'browser_executable',
+                side_effect=RuntimeError('PORTVS_BROWSER_EXECUTABLE does not exist')), \
+                fake_playwright_module(FakePlaywright()), \
+                self.assertRaisesRegex(AssertionError, 'frame probe failed'):
+            self.probe()
+
+    def test_a_confirmed_missing_chromium_installation_is_skipped(self):
+        class FakePlaywright:
+            chromium = object()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(
+                sys.modules[__name__], 'browser_executable',
+                side_effect=RuntimeError('Installed Chromium/Chrome is required; set PORTVS_BROWSER_EXECUTABLE')), \
+                fake_playwright_module(FakePlaywright()), \
+                self.assertRaises(unittest.SkipTest):
+            self.probe()
+
+        with mock.patch.object(sys.modules[__name__], 'browser_executable', return_value='/fake/chromium'), \
+                fake_playwright_module(FakePlaywright()), \
+                mock.patch.object(sys.modules[__name__], 'silent_launch',
+                                  side_effect=RuntimeError("browserType.launch: Executable doesn't exist")), \
+                self.assertRaises(unittest.SkipTest):
+            self.probe()
 
 
 @needs_ffmpeg

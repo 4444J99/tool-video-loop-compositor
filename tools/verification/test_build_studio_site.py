@@ -76,14 +76,20 @@ class BuildStudioSiteTests(unittest.TestCase):
         (self.library / 'manifest.json').write_bytes(self.manifest)
         self.pin = hashlib.sha256(self.manifest).hexdigest()
 
-    def run_build(self, pin=None):
+    def run_build(self, pin=None, output=None):
         env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
+        destination = output if output is not None else self.output
         return retry.run(
             [sys.executable, '-m', 'tools.publishing.build_studio_site',
              '--library-url', self.url, '--manifest-sha256', pin or self.pin,
-             '--output', str(self.output)], cwd=ROOT, env=env,
+             '--output', str(destination)], cwd=ROOT, env=env,
             capture_output=True, text=True, timeout=30,
         )
+
+    @staticmethod
+    def published_bytes(output: Path) -> dict[str, bytes]:
+        return {path.relative_to(output).as_posix(): path.read_bytes()
+                for path in output.rglob('*') if path.is_file()}
 
     def assert_refused(self, result, message):
         self.assertEqual(result.returncode, 2, result.stderr)
@@ -95,15 +101,18 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         files = {path.relative_to(self.output).as_posix()
                  for path in self.output.rglob('*') if path.is_file()}
-        self.assertEqual({name for name in files if '/' not in name}, {*STUDIO_FILES, *LAUNCH_FILES, 'build.json'})
+        self.assertEqual({name for name in files if '/' not in name},
+                         {*STUDIO_FILES, *LAUNCH_FILES, 'build.json', 'manifest.json'})
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
-        self.assertTrue(all('/' not in name or name.startswith(('library/', 'iterations/')) for name in files))
+        unexpected = {name for name in files
+                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'previews/'))}
+        self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
         self.assertEqual(len(catalog), len(ENGINEERED_ITERATIONS))
         for item in catalog:
-            if item['url'].startswith('iterations/'):
+            if item.get('url', '').startswith('iterations/'):
                 self.assertIn(item['url'] + 'index.html', files)
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)
@@ -116,6 +125,26 @@ class BuildStudioSiteTests(unittest.TestCase):
         head = retry.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True,
                          check=True, timeout=30).stdout.strip()
         self.assertEqual((self.output / 'build.json').read_bytes(), (json.dumps({'commit': head}) + '\n').encode())
+
+    def test_two_builds_of_the_same_commit_are_byte_identical(self):
+        first = self.root / 'site-one'
+        second = self.root / 'site-two'
+        for output in (first, second):
+            result = self.run_build(output=output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.published_bytes(first), self.published_bytes(second))
+
+    def test_built_site_manifest_matches_its_files(self):
+        from tools.verification.verify_site_manifest import verify_site_manifest
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(verify_site_manifest(self.output), [])
+        manifest = json.loads((self.output / 'manifest.json').read_text(encoding='utf-8'))
+        head = retry.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True,
+                         check=True, timeout=30).stdout.strip()
+        self.assertEqual(manifest['commit'], head)
+        self.assertEqual(set(manifest['files']),
+                         {name for name in self.published_bytes(self.output) if name != 'manifest.json'})
 
     def test_build_record_refuses_anything_but_a_full_commit(self):
         from tools.publishing.build_studio_site import build_record, LibrarySiteError

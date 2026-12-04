@@ -432,6 +432,23 @@ class StudioDeferredRecoveryTests(unittest.TestCase):
         self.settled(page)
         self.assertEqual(self.reattempts(page), [{'slots': [0], 'remaining': 1}])
 
+    def test_an_automatic_replacement_publishes_the_mix_it_plays(self):
+        """Codex on #192: saving or sharing after an evolve replacement records the loops now playing,
+        not the address's earlier mix."""
+        page = self.ready(site='settlement-variant', init_script=EVOLVE_HOOK)
+        before = page.evaluate("new URLSearchParams(location.search).get('mix')")
+        self.force_replace(page, 1)
+        page.wait_for_function("() => compositionRuntime.nodes.get('loop-2').item!==settlementBefore.residents[1].item")
+        self.settled(page)
+        playing = "[...compositionRuntime.nodes.values()].sort((a,b)=>a.ordinal-b.ordinal).map(n=>n.item.clip.id)"
+        mix = page.evaluate("new URLSearchParams(location.search).get('mix')")
+        self.assertNotEqual(mix, before)
+        now = page.evaluate(playing)
+        # The address's mix reopens exactly the loops playing after the replacement.
+        again = self.open(site='settlement-variant', query=f'?seed=99&mix={mix}&evolve=0&proof=1', has_touch=True)
+        self.playing(again, 4)
+        self.assertEqual(again.evaluate(playing), now)
+
     def test_unholding_while_the_toggles_launch_is_in_flight_keeps_the_remaining_attempts(self):
         """Issue 128, through the real trigger: the play control's unhold relaunch
         (playback-only, no retry budget of its own) lands while the toggle's own

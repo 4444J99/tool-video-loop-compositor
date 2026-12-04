@@ -203,12 +203,59 @@ def library_size(site: Path) -> int:
     return len(manifest['clips'])
 
 
+def asset_owners(manifest: dict) -> dict[str, str]:
+    """Map every original and variant asset basename to its logical clip id.
+
+    Raises Unprepared when a clip entry or one of its variants lacks a string ``id`` or ``file``, so a
+    malformed manifest is reported as not checked instead of ending the command with a traceback.
+    """
+    owners = {}
+    for index, clip in enumerate(manifest['clips']):
+        if not (isinstance(clip, dict) and isinstance(clip.get('id'), str) and isinstance(clip.get('file'), str)):
+            raise Unprepared(f'library/manifest.json clip {index} has no id or file')
+        owners[Path(clip['file']).stem] = clip['id']
+        variants = clip.get('variants') or {}
+        if not isinstance(variants, dict):
+            raise Unprepared(f'library/manifest.json clip {clip["id"]!r} has malformed variants')
+        for name, variant in variants.items():
+            if not (isinstance(variant, dict) and isinstance(variant.get('file'), str)):
+                raise Unprepared(f'library/manifest.json clip {clip["id"]!r} variant {name!r} has no file')
+            owners[Path(variant['file']).stem] = clip['id']
+    return owners
+
+
+def fetched_clips(requests: list[str], asset_owner: dict[str, str]) -> list[str]:
+    """The logical clip id of each library clip request, in request order.
+
+    The Studio fetches a clip's boomerang variant in boomerang mode, whose file is not the clip's own, so
+    every requested asset (original or variant) is attributed to the clip that owns it.
+    """
+    assets = [Path(url.rsplit('/', 1)[1]).stem for url in requests if '/library/clips/' in url]
+    return [asset_owner.get(asset, asset) for asset in assets]
+
+
+def fetch_failures(fetched: list[str], visible: list[str], prefetch: list[str], clips_in_library: int) -> list[str]:
+    """On demand: the visible clips are fetched first, and nothing beyond them and the prefetch, once each."""
+    failures = []
+    if sorted(fetched[:PANELS]) != sorted(visible):
+        failures.append('the first clips fetched were not the visible panels\' clips')
+    if not set(fetched) <= set(visible) | set(prefetch):
+        failures.append('a clip that no panel needed was fetched')
+    if len(set(fetched)) >= clips_in_library and clips_in_library > PANELS + len(prefetch):
+        failures.append('the whole library was fetched up front')
+    if len(fetched) != len(set(fetched)):
+        failures.append('a clip was fetched twice')
+    return failures
+
+
 def check_site(site: Path, executable: str | None = None, timeout_ms: int = TIMEOUT_MS) -> dict:
     """Play the site's library in four panels and listen to each; returns a report with ``passed``."""
     site = Path(site).resolve()
     if not (site / 'watch.html').is_file():
         raise Unprepared('the site has no watch.html (stage it with stage_library_site)')
     clips_in_library = library_size(site)
+    manifest = json.loads((site / 'library' / 'manifest.json').read_text(encoding='utf-8'))
+    asset_owner = asset_owners(manifest)
     from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(_Quiet, directory=str(site)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -280,17 +327,10 @@ def check_site(site: Path, executable: str | None = None, timeout_ms: int = TIME
                     page.wait_for_function('() => { const l = SimvltaneaStudio.snapshot().library; '
                                            'return l && !l.inflight.length; }', timeout=timeout_ms)
                     library = page.evaluate('SimvltaneaStudio.snapshot().library')
-                    fetched = [url.rsplit('/', 1)[1][:-4] for url in requests if '/library/clips/' in url]
+                    fetched = fetched_clips(requests, asset_owner)
                     report['requests'] = {'clips': len(fetched), 'distinct': len(set(fetched)),
                                           'first': fetched[:PANELS], 'prefetch': library['prefetch']}
-                    if sorted(fetched[:PANELS]) != sorted(visible):
-                        failures.append('the first clips fetched were not the visible panels\' clips')
-                    if not set(fetched) <= set(visible) | set(library['prefetch']):
-                        failures.append('a clip that no panel needed was fetched')
-                    if len(set(fetched)) >= clips_in_library and clips_in_library > PANELS + len(library['prefetch']):
-                        failures.append('the whole library was fetched up front')
-                    if len(fetched) != len(set(fetched)):
-                        failures.append('a clip was fetched twice')
+                    failures.extend(fetch_failures(fetched, visible, library['prefetch'], clips_in_library))
                     if errors:
                         failures.append(f'page errors: {errors[:3]}')
                 except PlaywrightTimeout:

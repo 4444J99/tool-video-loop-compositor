@@ -17,6 +17,32 @@ ROOT = PROOFS_DIR / 'library-playback-tests'
 
 @needs_ffmpeg
 class LibraryPlaybackCheckTests(unittest.TestCase):
+    def test_variant_requests_are_attributed_to_the_logical_clip(self):
+        manifest = {'clips': [{'id': 'logical', 'file': 'clips/original.mp4',
+                               'variants': {'boomerang': {'file': 'clips/reversed.mp4'}}}]}
+        self.assertEqual(check.asset_owners(manifest), {'original': 'logical', 'reversed': 'logical'})
+
+    def test_boomerang_variant_fetches_count_as_the_visible_clips(self):
+        manifest = {'clips': [{'id': f'clip-{i}', 'file': f'clips/clip-{i}.mp4',
+                               'variants': {'boomerang': {'file': f'clips/clip-{i}-boomerang.mp4'}}}
+                              for i in range(8)]}
+        owners = check.asset_owners(manifest)
+        visible, prefetch = ['clip-0', 'clip-1', 'clip-2', 'clip-3'], ['clip-4']
+        # Boomerang mode fetches each clip's variant file: its asset id is not the logical clip id.
+        requests = [f'http://127.0.0.1/library/clips/clip-{i}-boomerang.mp4' for i in (2, 0, 3, 1, 4)]
+        requests.insert(1, 'http://127.0.0.1/library/manifest.json')
+        fetched = check.fetched_clips(requests, owners)
+        self.assertEqual(fetched, ['clip-2', 'clip-0', 'clip-3', 'clip-1', 'clip-4'])
+        self.assertEqual(check.fetch_failures(fetched, visible, prefetch, 8), [])
+        # Read by file name alone, the same requests would look like unneeded clips fetched before the visible ones.
+        unmapped = check.fetched_clips(requests, {})
+        self.assertEqual(check.fetch_failures(unmapped, visible, prefetch, 8),
+                         ["the first clips fetched were not the visible panels' clips",
+                          'a clip that no panel needed was fetched'])
+        # A genuinely unneeded clip is still caught after mapping.
+        extra = check.fetched_clips(requests + ['http://127.0.0.1/library/clips/clip-7.mp4'], owners)
+        self.assertEqual(check.fetch_failures(extra, visible, prefetch, 8), ['a clip that no panel needed was fetched'])
+
     def test_four_fixture_panels_play_and_each_is_heard(self):
         site = check.build_fixture_site(ROOT / 'sound', count=check.FIXTURE_CLIPS)
         report = check.check_site(site)
@@ -56,6 +82,23 @@ class LibraryPlaybackCheckTests(unittest.TestCase):
         (site / 'library' / 'manifest.json').write_text(json.dumps({'schema': check.SCHEMA, 'clips': []}))
         with self.assertRaises(check.Unprepared):
             check.check_site(site)
+
+    def test_clip_entries_without_id_or_file_are_not_checked(self):
+        site = ROOT / 'malformed'
+        shutil.rmtree(site, ignore_errors=True)
+        (site / 'library').mkdir(parents=True)
+        (site / 'watch.html').write_text('<!doctype html>')
+        for clips in ([{}, {}, {}, {}],
+                      [{'id': f'c{i}', 'file': f'c{i}.mp4'} for i in range(3)] + [{'id': 'c3'}],
+                      [{'id': f'c{i}', 'file': f'c{i}.mp4', 'variants': {'boomerang': {}}} for i in range(4)],
+                      [{'id': f'c{i}', 'file': f'c{i}.mp4', 'variants': ['x']} for i in range(4)]):
+            (site / 'library' / 'manifest.json').write_text(json.dumps({'schema': check.SCHEMA, 'clips': clips}))
+            with self.assertRaises(check.Unprepared):
+                check.check_site(site)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(check.main(['--site', str(site)]), check.EXIT_UNPREPARED)
+            self.assertIn('not checked', err.getvalue())
 
     def test_fixture_clips_carry_no_capture_metadata(self):
         library = ROOT / 'metadata' / 'library'

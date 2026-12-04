@@ -1,9 +1,10 @@
 """Verify that public archive identifiers and paths resolve without reading record bodies.
 
-The citation surface is ``README.md``, every file below ``docs/``, and
+The citation surface is ``README.md``, every Markdown file below ``docs/``, and
 ``archive/PROJECT_MANIFEST.md``.  ``docs/PROCESS.md`` is therefore included
-automatically when it is added.  Records are discovered solely from filenames
-below ``archive/chatgpt``; their contents are never opened or printed.
+automatically when it is added, while binary documentation assets are ignored.
+Records are discovered solely from filenames below ``archive/chatgpt``; their
+contents are never opened or printed.
 
 Run ``python3 -m tools.verification.verify_archive_citations``.  Missing
 identifiers and paths make the command fail.  Uncited records are reported for
@@ -29,7 +30,7 @@ def citation_files(root: Path) -> list[Path]:
     candidates = [root / "README.md", root / "archive" / "PROJECT_MANIFEST.md"]
     docs = root / "docs"
     if docs.is_dir():
-        candidates.extend(path for path in docs.rglob("*") if path.is_file())
+        candidates.extend(path for path in docs.rglob("*.md") if path.is_file())
     return sorted((path for path in candidates if path.is_file()), key=lambda path: path.as_posix())
 
 

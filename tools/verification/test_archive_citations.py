@@ -42,6 +42,11 @@ class ArchiveCitationTests(unittest.TestCase):
         failures, _ = citations.check(root)
         self.assertEqual(failures, ["docs/PROCESS.md:3: RCPT-777 (no archive/chatgpt record)"])
 
+    def test_binary_documentation_assets_are_not_scanned(self):
+        root = self.tree("# Project\n")
+        (root / "docs" / "diagram.png").write_bytes(b"\x89PNG\r\n\x1a\nRCPT-777")
+        self.assertEqual(citations.check(root), ([], ["THRD-001"]))
+
 
 if __name__ == "__main__":
     unittest.main()

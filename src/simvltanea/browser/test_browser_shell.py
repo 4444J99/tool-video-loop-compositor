@@ -11,6 +11,9 @@ from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS
 from .browser_studio import studio_files
 
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+PROCESS_DOCUMENT = REPOSITORY_ROOT / 'docs' / 'PROCESS.md'
+
 
 class PageElements(HTMLParser):
     def __init__(self, markup):
@@ -68,7 +71,7 @@ class ProcessTimeline(HTMLParser):
 
 def markdown_process_entries():
     """Read the published Markdown chronology in the same logical shape as HTML."""
-    document = Path('docs/PROCESS.md').read_text()
+    document = PROCESS_DOCUMENT.read_text()
     sections = re.findall(r'^## (\d{4}-\d{2}-\d{2}) — (.+)\n\n(.+)$',
                           document, flags=re.MULTILINE)
     entries = []
@@ -76,9 +79,10 @@ def markdown_process_entries():
         links = []
         for label, target in re.findall(r'\[([^]]+)]\(([^)]+)\)', paragraph):
             if not target.startswith('http'):
-                target = str((Path('docs') / target).resolve().relative_to(Path.cwd()))
+                target = str((PROCESS_DOCUMENT.parent / target).resolve().relative_to(
+                    REPOSITORY_ROOT))
             links.append([target, label])
-        account = re.sub(r'\[([^]]+)]\([^)]+\)', r'\1', paragraph)
+        account = re.sub(r'\[([^]]+)]\([^)]+\)', r'\1', paragraph).replace('`', '')
         entries.append({'date': stamp, 'title': title, 'account': account, 'links': links})
     return entries
 
@@ -195,15 +199,10 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                 prefix = 'https://github.com/4444J99/tool-video-loop-compositor/blob/main/'
                 if link[0].startswith(prefix):
                     link[0] = link[0][len(prefix):]
-                    self.assertTrue(Path(link[0]).is_file(), link[0])
+                    self.assertTrue((REPOSITORY_ROOT / link[0]).is_file(), link[0])
 
         documented = markdown_process_entries()
-        self.assertEqual([(entry['date'], entry['title'],
-                           [target for target, _label in entry['links']])
-                          for entry in site_entries],
-                         [(entry['date'], entry['title'],
-                           [target for target, _label in entry['links']])
-                          for entry in documented])
+        self.assertEqual(site_entries, documented)
 
     def test_catalog_links_exist_before_javascript_runs(self):
         expected_urls = {item['url'] for item in ENGINEERED_ITERATIONS}

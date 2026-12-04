@@ -5,7 +5,7 @@ import json
 
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
-from .browser_share_meta import feed_links, share_meta
+from .browser_share_meta import feed_links, page_meta, share_meta
 
 
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
@@ -31,15 +31,73 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 padding:10px 12px;border:1px solid #46594b;border-radius:6px;background:#202c25;text-decoration:none;font-weight:600}
 .iteration-open:hover{background:#293b2f;border-color:#78987f}.source{font-size:11px;color:#a5a8b1;margin-top:12px}
 code{font:inherit;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+.timeline{list-style:none;margin:28px 0;padding:0;max-width:860px}.timeline li{position:relative;padding:0 0 28px 126px}
+.timeline li::before{content:"";position:absolute;left:102px;top:7px;bottom:-7px;border-left:1px solid #46594b}
+.timeline li:last-child::before{display:none}.timeline time{position:absolute;left:0;top:2px;width:88px;color:#b3e2be;font-size:12px}
+.timeline h2{margin:0 0 6px}.timeline p{margin:0}.timeline .links{margin-top:7px;font-size:13px}
 #deployment-history{border-top:1px solid #343840;padding:20px 0;margin-top:28px}
 summary{cursor:pointer;line-height:1.5;padding:6px 0}#deployment-history summary{font-size:18px}
 #builds{padding-left:22px}#builds li{padding:12px 0;border-bottom:1px solid #30333b}
 small{display:block;color:#a5a8b1;margin-top:4px}#catalog-about{max-width:800px;color:#a5a8b1;font-size:13px}
 #catalog-about p{margin:6px 0}.catalog-count{color:#d6f7dc}.noscript{padding:10px 18px;background:#191b20}
 [hidden]{display:none!important}#notice{font-size:11px;margin:0;padding:4px 18px;background:#191b20;pointer-events:none}
+<<<<<<< HEAD
 @media(max-width:640px){header{flex-wrap:wrap;padding:8px;gap:4px}.brand{font-size:10px;letter-spacing:.06em}
 nav a{padding:12px 9px;font-size:12px}section{padding:22px 16px 36px}#versions{grid-template-columns:1fr}.iteration{padding:18px}}
+||||||| 37cf55d
+@media(max-width:640px){header{padding:8px;gap:4px}.brand{font-size:10px;letter-spacing:.06em}
+nav a{padding:12px 9px;font-size:12px}section{padding:22px 16px 36px}#versions{grid-template-columns:1fr}.iteration{padding:18px}}
+=======
+@media(max-width:640px){header{padding:8px;gap:4px}.brand{display:none}
+nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}#versions{grid-template-columns:1fr}.iteration{padding:18px}
+.timeline li{padding-left:0}.timeline li::before{display:none}.timeline time{position:static;display:block;width:auto;margin-bottom:5px}}
+>>>>>>> origin/main
 """
+
+REPOSITORY = 'https://github.com/4444J99/tool-video-loop-compositor'
+
+
+def _process_html(hidden: str) -> str:
+    """Return the public, curated history; links deliberately point to reviewable records."""
+    entries = (
+        ('2017-08-17', 'TripTicks establishes the lineage',
+         'TripTicks, published by ETCETER4, is the verified historical three-panel instantiation. Its surviving encode establishes a lineage, not the full present system or its unavailable original media. The project manifest records what is verified and what remains missing; the surviving video is the public artifact.',
+         (('project manifest', 'archive/PROJECT_MANIFEST.md'), ('surviving video', 'https://www.youtube.com/watch?v=PHP7mOJT60I'))),
+        ('2026-09-05', 'The Portvs incubator becomes an N-loop engine',
+         'Work in the Portvs triptych-video-canon incubator separated the reusable composition engine from any one artwork. THRD-001 records the paired-layout invariant, THRD-002 and HNDF-002 bound the move from recovered sources to an executable Artifact 001, and Portvs PR #9 is the incubator milestone.',
+         (('THRD-001', 'archive/chatgpt/threads/THRD-001_pr9-verification-and-paired-layouts.md'), ('THRD-002', 'archive/chatgpt/threads/THRD-002_handoff-located-sources-to-composition-engine.md'), ('HNDF-002', 'archive/chatgpt/handoffs/HNDF-002_visual-form-canon-next-tranche-handoff.md'), ('Portvs PR #9', 'https://github.com/organvm/portvs/pull/9'))),
+        ('2026-09-06', 'Continuity is proved and handed off',
+         'The implementation moved from model tests to native-browser evidence. THRD-007 describes the independent orientation-continuity probe, RCPT-001 records its result, and HNDF-001 hands the verified N-loop work onward as a rendered system.',
+         (('THRD-007', 'archive/chatgpt/threads/THRD-007_independent-browser-continuity-proof-c3fbae7d.md'), ('RCPT-001', 'archive/chatgpt/receipts/RCPT-001_browser-continuity-receipt-2026-09-06.md'), ('HNDF-001', 'archive/chatgpt/handoffs/HNDF-001_autonomous-handoff-nloop-to-rendered-system.md'))),
+        ('2026-09-10', 'SIMVLTANEA becomes the canonical home',
+         'The closeout plan records extraction from Portvs into a governed repository, while identity migration keeps TripTicks as an historical instantiation and Portvs as incubator. The project manifest names the resulting lineage: TripTicks (2017), Portvs incubation, and SIMVLTANEA (2026).',
+         (('closeout plan', 'docs/plans/2026-09-10-closeout.md'), ('identity migration', 'docs/governance/IDENTITY_MIGRATION.md'), ('project manifest', 'archive/PROJECT_MANIFEST.md'))),
+        ('2026-11-06', 'The Browser Studio is published',
+         'The Studio made independent clocks and authored layouts directly playable in a client-only browser page, then publishing staged that page with a pinned public library rather than private source media. PR #51 is the Studio milestone, PR #87 is the staged-library publishing milestone, and the Browser Studio guide describes the result.',
+         (('PR #51', REPOSITORY + '/pull/51'), ('PR #87', REPOSITORY + '/pull/87'), ('Browser Studio guide', 'docs/authoring/BROWSER_STUDIO.md'))),
+        ('2026-11-07', 'The library demo becomes a living field',
+         'The public demo grew from a staged clip set into continuous playback with deliberate succession and recovery. PR #88 joined the Studio, library, and playback ecology while retaining reviewed, reproducible public media; the public demo guide and playback record preserve those boundaries.',
+         (('PR #88', REPOSITORY + '/pull/88'), ('public demo guide', 'docs/authoring/PUBLIC_DEMO.md'), ('playback record', 'docs/authoring/STUDIO_PLAYBACK.md'))),
+        ('2026-12-01', 'Launch work turns features into a public path',
+         'A first-minute welcome, an end-to-end browser journey, a launch ledger, and captures made from the running Studio turned the engineering system into a legible public release. These landed in PR #201, PR #199, PR #204, and PR #249. The launch record ties each ask to proof and separates automated evidence from checks only the owner can make.',
+         (('PR #201', REPOSITORY + '/pull/201'), ('PR #199', REPOSITORY + '/pull/199'), ('PR #204', REPOSITORY + '/pull/204'), ('PR #249', REPOSITORY + '/pull/249'), ('The launch record', 'docs/LAUNCH.md'))),
+        ('2026-12-02', 'The deployed Studio is checked end to end',
+         'Launch closed with a check of the same deployed Studio visitors receive, complementing the repository build, browser journey, accessibility, and public-media checks rather than treating an upload as proof of playback. PR #335 is the live-check milestone; the deployment guide and launch record give its operational context.',
+         (('PR #335', REPOSITORY + '/pull/335'), ('deployment guide', 'docs/authoring/STUDIO_DEPLOYMENT.md'), ('launch record', 'docs/LAUNCH.md'))),
+    )
+    rows = []
+    for stamp, title, account, links in entries:
+        public_links = ((label, url if url.startswith('http') else f'{REPOSITORY}/blob/main/{url}')
+                        for label, url in links)
+        linked = ' · '.join(f'<a href="{escape(url, quote=True)}">{escape(label)}</a>'
+                            for label, url in public_links)
+        rows.append(f'<li><time datetime="{stamp}">{stamp}</time><h2>{escape(title)}</h2>'
+                    f'<p>{escape(account)}</p><p class="links">{linked}</p></li>')
+    return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
+            '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
+            '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
+            'It links to the records that explain the work; archived conversations are summarized, not reproduced.</p>'
+            f'<ol class="timeline">{"".join(rows)}</ol></section>')
 
 
 def _iteration_cards() -> str:
@@ -65,15 +123,27 @@ def _iteration_cards() -> str:
     return '\n'.join(cards)
 
 
+# The catalog's own description for link previews: what the page lists, in the words of its introduction.
+ITERATIONS_DESCRIPTION = (f'All {len(ENGINEERED_ITERATIONS)} engineered versions of SIMVLTANEA, from the earliest recovered '
+                          'browser engines to the composition workspace, each openable in its own tab.')
+
+
 def _shell_html(default_view: str) -> str:
     direct = default_view == 'iterations'
-    title = 'SIMVLTANEA · Iterations' if direct else 'SIMVLTANEA'
+    title = ('SIMVLTANEA · Process' if default_view == 'process' else
+             'SIMVLTANEA · Iterations' if direct else 'SIMVLTANEA')
     hidden = '' if direct else ' hidden'
     navigation = ''.join(
         f'<a href="#{name}" data-view="{name}"' +
         (' aria-current="page"' if name == default_view else '') + f'>{label}</a>'
+<<<<<<< HEAD
         for name, label in (('about', 'About'), ('watch', 'Watch'), ('compose', 'Compose'), ('iterations', 'Iterations')))
     navigation = navigation.replace('href="#about" data-view="about"', 'href="/about/"')
+||||||| 37cf55d
+        for name, label in (('watch', 'Watch'), ('compose', 'Compose'), ('iterations', 'Iterations')))
+=======
+        for name, label in (('watch', 'Watch'), ('compose', 'Compose'), ('iterations', 'Iterations'), ('process', 'Process')))
+>>>>>>> origin/main
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -81,7 +151,9 @@ def _shell_html(default_view: str) -> str:
         'connect-src \'self\'; script-src \'self\'; style-src \'unsafe-inline\'; '
         'frame-src \'self\'; img-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'none\'">'
         f'<meta name="theme-color" content="{THEME_COLOR}">{OFFLINE_HEAD_TAGS}'
-        + feed_links() + ('' if direct else share_meta('')) +
+        + feed_links() + (page_meta(
+            'iterations.html', title, ITERATIONS_DESCRIPTION, 'previews/iterations.png', 'SIMVLTANEA: Iterations.')
+            if direct else share_meta('')) +
         f'<title>{title}</title><style>{STYLE}</style>'
         '<script src="shell.js" defer></script></head>'
         f'<body data-default-view="{default_view}"><header><strong class="brand">SIMVLTANEA</strong>'
@@ -103,11 +175,12 @@ def _shell_html(default_view: str) -> str:
         '<p>The complete recorded deployment history, newest first. Several builds refine the same '
         'version. A successful deployment alone does not certify playback.</p>'
         '<ol id="builds"><li>Loading the deployment history…</li></ol></details>'
-        '</section></main><p id="notice" role="status">Views keep their own sessions. '
+        '</section>' + _process_html('' if default_view == 'process' else ' hidden') +
+        '</main><p id="notice" role="status">Views keep their own sessions. '
         'Switching pauses the view you leave.</p><noscript><div class="noscript">'
         'Playback requires JavaScript. <a href="watch.html">Open Watch</a>, '
-        '<a href="workspace.html">open Compose</a> or '
-        '<a href="iterations.html">browse all iterations</a>.</div></noscript></body></html>')
+        '<a href="workspace.html">open Compose</a>, <a href="iterations.html">browse all iterations</a>, or '
+        '<a href="process.html">read the process</a>.</div></noscript></body></html>')
 
 
 SHELL_JS = """'use strict';
@@ -130,15 +203,15 @@ function mount(name){
 }
 function navigate(){
  const requested=location.hash.slice(1);
- const fallback=document.body?.dataset.defaultView==='iterations'?'iterations':'watch';
- const name=['watch','compose','iterations'].includes(requested)?requested:fallback;
+ const fallback=['iterations','process'].includes(document.body?.dataset.defaultView)?document.body.dataset.defaultView:'watch';
+ const name=['watch','compose','iterations','process'].includes(requested)?requested:fallback;
  if(active && active!==name)pause(active);
  active=name;
- if(name!=='iterations')mount(name);
+ if(name==='watch'||name==='compose')mount(name);
  frames.forEach((frame,key)=>{frame.hidden=key!==name;});
- document.getElementById('iterations').hidden=name!=='iterations';
+ document.getElementById('iterations').hidden=name!=='iterations';document.getElementById('process').hidden=name!=='process';
  document.querySelectorAll('[data-view]').forEach(link=>{if(link.dataset.view===name)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');});
- document.title='SIMVLTANEA · '+({watch:'Watch',compose:'Compose',iterations:'Iterations'}[name]);
+ document.title='SIMVLTANEA · '+({watch:'Watch',compose:'Compose',iterations:'Iterations',process:'Process'}[name]);
 }
 addEventListener('message', event => {
  if(event.origin!==location.origin || event.source!==frames.get('watch')?.contentWindow || event.data?.type!=='simvltanea:watch-url' || typeof event.data.search!=='string')return;
@@ -151,6 +224,8 @@ fetch('iterations.json').then(r=>{if(!r.ok)throw Error();return r.json();}).then
  for(const item of items){
   const row=document.createElement('li');const link=document.createElement('a');
   link.href=item.url;link.target='_blank';link.rel='noopener';link.textContent=item.title;
+  // Several builds share a title ("Recorded upload"); the build's own address word tells their links apart.
+  link.setAttribute('aria-label',item.title+' (build '+new URL(item.url).hostname.split('.')[0]+')');
   const detail=document.createElement('small');detail.textContent=item.date+' · '+(item.revision||'revision unrecorded');
   row.append(link,detail);list.append(row);
  }
@@ -162,3 +237,4 @@ ITERATIONS_JSON = '[{"url":"https://2056b2b0.loop-compositor-studio.pages.dev","
 
 SHELL_HTML = _shell_html("watch")
 ITERATIONS_HTML = _shell_html("iterations")
+PROCESS_HTML = _shell_html("process")

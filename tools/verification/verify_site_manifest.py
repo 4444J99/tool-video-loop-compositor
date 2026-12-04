@@ -44,9 +44,12 @@ def verify_site_manifest(site_dir: Path) -> list[str]:
 
     actual: dict[str, Path] = {}
     for path in sorted(site_dir.rglob('*')):
-        if path.is_symlink() or not path.is_file():
-            continue
         name = path.relative_to(site_dir).as_posix()
+        if path.is_symlink():
+            errors.append(f'{manifest_path}: the site contains symlink {name}, which a published site must not')
+            continue
+        if not path.is_file():
+            continue
         if name == MANIFEST_FILE:
             continue
         actual[name] = path

@@ -60,6 +60,15 @@ class SiteManifestTests(unittest.TestCase):
         errors = verify_site_manifest(self.site)
         self.assertTrue(any("does not list" in error for error in errors), errors)
 
+    def test_symlink_fails(self):
+        self.write('index.html', b'<html>ok</html>')
+        self.manifest()
+        outside = Path(self.temp.name) / 'outside.txt'
+        outside.write_bytes(b'external')
+        (self.site / 'extra.txt').symlink_to(outside)
+        errors = verify_site_manifest(self.site)
+        self.assertTrue(any('symlink extra.txt' in error for error in errors), errors)
+
     def test_missing_listed_file_fails(self):
         self.write('index.html', b'<html>ok</html>')
         self.write('gone.txt', b'bye')

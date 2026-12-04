@@ -34,16 +34,17 @@ from urllib.parse import unquote, urlsplit
 SCHEMA = "simvltanea.site-budget/1"
 CONFIG_NAME = "site-budget.json"
 HEADROOM = 0.25
-TEXT_SUFFIXES = {".html", ".css", ".js", ".json", ".webmanifest", ".xml", ".txt"}
+TEXT_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".webmanifest", ".xml", ".txt"}
 # Files a script can fetch or inject that a page loads before interaction. Clip media is deliberately absent.
-SCRIPT_LOADABLE = {".js", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
+SCRIPT_LOADABLE = {".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
                    ".woff", ".woff2", ".ttf", ".otf", ".webmanifest"}
 # The offline worker caches the whole site in the background after the page has loaded; it is counted itself but its
 # file list is not followed.
 BACKGROUND_SCRIPTS = {"sw.js"}
 LOADING_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest", "modulepreload", "preload", "mask-icon"}
 URL_RE = re.compile(r"""(?<![A-Za-z0-9_])https?://[^\s"'<>`)\\,;]+""", re.IGNORECASE)
-PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?//[A-Za-z0-9-]+\.[A-Za-z0-9.-]+""")
+PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?//([A-Za-z0-9-]+\.[A-Za-z0-9.-]+)""")
+IMPORT_BEFORE_RE = re.compile(r"""(?:\bfrom|\bimport|\bimport\s*\()\s*\(?\s*$""")
 CSS_REF_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""")
 JS_STRING_RE = re.compile(r"""(["'`])((?:(?!\1)[^\n\\]){1,200})\1""")
 
@@ -147,8 +148,9 @@ def _css_refs(text: str) -> list[str]:
 
 
 def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script: str | None = None) -> list[str]:
-    """Site files a script names. A string is tried against the script's own directory first (a module's relative
-    ``import`` resolves there), then the owning document ``base`` (where ``fetch`` and ``src`` resolve), then the root."""
+    """Site files a script names. A module ``import`` specifier resolves against the importing script first; every
+    other string (``fetch``, ``src`` assignments) resolves against the owning document ``base`` first, then the
+    script's directory, then the root."""
     found = []
     for match in JS_STRING_RE.finditer(text):
         value = match.group(2)
@@ -157,7 +159,9 @@ def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script
         suffix = posixpath.splitext(urlsplit(value).path)[1].lower()
         if suffix not in SCRIPT_LOADABLE:
             continue
-        for anchor in dict.fromkeys(a for a in (script, base, "index.html") if a):
+        is_import = bool(IMPORT_BEFORE_RE.search(text[max(0, match.start() - 40):match.start()]))
+        order = (script, base, "index.html") if is_import else (base, script, "index.html")
+        for anchor in dict.fromkeys(a for a in order if a):
             rel = _local(value, anchor, own)
             if rel and (site / rel).is_file():
                 found.append(rel)
@@ -184,7 +188,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
         files[rel] = (site / rel).stat().st_size
         suffix = posixpath.splitext(rel)[1].lower()
         refs: list[str] = []
-        if suffix in (".html", ".css", ".js"):
+        if suffix in (".html", ".css", ".js", ".mjs"):
             text = _read(site / rel)
             if suffix == ".html":
                 owner = rel
@@ -230,8 +234,10 @@ def external_references(site: Path, config: dict) -> list[tuple[str, int, str]]:
                 host = urlsplit(match.group(0)).hostname or ""
                 if not host_allowed(host, config):
                     found.append((name, number, host))
-            if PROTOCOL_RELATIVE_RE.search(line):
-                found.append((name, number, "protocol-relative URL"))
+            for match in PROTOCOL_RELATIVE_RE.finditer(line):
+                host = match.group(1).lower()
+                if not host_allowed(host, config):
+                    found.append((name, number, host))
     return found
 
 

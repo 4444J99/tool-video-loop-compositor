@@ -107,6 +107,32 @@ class SiteBudgetTests(unittest.TestCase):
         self.assertIn("assets/dependency.js", files)
         self.assertTrue(budget.check(site, CONFIG)[1])
 
+    def test_protocol_relative_urls_follow_the_host_allowlist(self):
+        own = build({"big.png": b"\0" * 100_000}, PAGE + '<img src="//example.test/big.png" alt="">')
+        failures = budget.check(own, CONFIG)[1]
+        self.assertTrue(any("exceeds" in f for f in failures))
+        self.assertFalse(any("reference to host" in f for f in failures))
+        sub = build({}, PAGE + '<img src="//75cafe28.example.test/x.png" alt="">')
+        self.assertEqual(budget.check(sub, CONFIG)[1], [])
+        allowed = build({}, PAGE + '<img src="//www.w3.org/x.png" alt="">')
+        self.assertEqual(budget.check(allowed, CONFIG)[1], [])
+        foreign = build({}, PAGE + '<img src="//evil.example.org/x.png" alt="">')
+        self.assertTrue(any("evil.example.org" in f for f in budget.check(foreign, CONFIG)[1]))
+
+    def test_mjs_modules_are_followed_and_scanned(self):
+        site = build({"main.mjs": "import './dependency.js'; fetch('https://analytics.example.org/t');",
+                      "dependency.js": "//" + "x" * 100_000}, PAGE + '<script type="module" src="main.mjs"></script>')
+        self.assertIn("dependency.js", budget.first_load(site, "index.html"))
+        failures = budget.check(site, CONFIG)[1]
+        self.assertTrue(any("exceeds" in f for f in failures))
+        self.assertTrue(any("analytics.example.org" in f for f in failures))
+
+    def test_fetch_strings_resolve_against_the_document_before_script_siblings(self):
+        site = build({"assets/app.js": "fetch('data.json');", "assets/data.json": "{}", "data.json": " " * 100_000},
+                     '<!doctype html><script src="assets/app.js"></script>')
+        self.assertIn("data.json", budget.first_load(site, "index.html"))
+        self.assertNotIn("assets/data.json", budget.first_load(site, "index.html"))
+
     def test_sources_inside_a_deferred_video_are_not_first_load(self):
         clip = {"big.mp4": b"\0" * 100_000}
         lazy = build(clip, PAGE + '<video preload="none"><source src="big.mp4"></video>')

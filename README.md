@@ -263,6 +263,9 @@ pytest
 
 # Verify worktree cleanliness
 python3 -m tools.verification.verify_local_lifecycle
+
+# Verify public archive identifiers and paths resolve
+python3 -m tools.verification.verify_archive_citations
 ```
 
 ### Cutting a release

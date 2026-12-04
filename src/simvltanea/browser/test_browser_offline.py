@@ -160,7 +160,7 @@ class OfflineFilesTests(unittest.TestCase):
 
     def test_worker_keeps_a_played_clip_trace_and_drops_it_with_the_clip(self):
         source = WORKER_SOURCE.read_text(encoding='utf-8')
-        for needle in ("const TRACE_INDEX = 'library/flash-traces.json';", 'async function keepTrace(sha)',
+        for needle in ("const TRACE_INDEX = 'library/flash-traces.json';", 'async function keepTrace(sha)', 'TRACE_BYTES_HEADER',
                        "event.respondWith(libraryManifest(request, TRACE_INDEX))", 'event.respondWith(trace(request, name))',
                        'await library.delete(urlFor(`library/flash-traces/${shas[index]}.v1.svft`))'):
             self.assertIn(needle, source)

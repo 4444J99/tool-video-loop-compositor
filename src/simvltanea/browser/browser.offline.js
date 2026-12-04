@@ -23,6 +23,7 @@ const LIBRARY_MANIFEST = 'library/manifest.json';
 const TRACE_INDEX = 'library/flash-traces.json';
 const TRACE_PATH = /^library\/flash-traces\/[0-9a-f]{64}\.v1\.svft$/;
 const CLIP_SHA_HEADER = 'x-simvltanea-clip-sha';
+const TRACE_BYTES_HEADER = 'x-simvltanea-trace-bytes';  // a clip's trace counts toward the same byte budget
 const SIZE_HEADER = 'x-simvltanea-bytes';
 
 const urlFor = name => new URL(name, BASE).href;
@@ -95,7 +96,7 @@ async function libraryManifest(request, name = LIBRARY_MANIFEST) {
 
 async function clipBytes(cache, key) {
   const response = await cache.match(key);
-  return response ? Number(response.headers.get(SIZE_HEADER)) || 0 : 0;
+  return response ? (Number(response.headers.get(SIZE_HEADER)) || 0) + (Number(response.headers.get(TRACE_BYTES_HEADER)) || 0) : 0;
 }
 
 async function clipSha(cache, key) {
@@ -110,13 +111,27 @@ async function trace(request, name) {
   return kept || fetch(request);
 }
 
+// Keeps the trace index and the clip's trace; returns the trace's bytes (0 when there is none).
 async function keepTrace(sha) {
   const library = await caches.open(BUILD.libraryCache);
   const index = await fetch(urlFor(TRACE_INDEX), {redirect: 'error'});
   if (index.ok) await library.put(urlFor(TRACE_INDEX), index);
   const name = `library/flash-traces/${sha}.v1.svft`;
   const response = await fetch(urlFor(name), {redirect: 'error'});
-  if (response.ok) await library.put(urlFor(name), response);
+  if (!response.ok) return 0;
+  const body = await response.blob();
+  if (!body.size || body.size > BUILD.maxBytes) return 0;
+  await library.put(urlFor(name), new Response(body, {headers: {'content-type': 'application/octet-stream'}}));
+  return body.size;
+}
+
+// Records a kept trace's bytes on its clip's entry, so eviction counts clip and trace together.
+async function noteTrace(cache, key, bytes) {
+  const kept = await cache.match(key);
+  if (!kept || !bytes) return;
+  const headers = new Headers(kept.headers);
+  headers.set(TRACE_BYTES_HEADER, String(bytes));
+  await cache.put(key, new Response(await kept.blob(), {headers}));
 }
 
 // Cache keys keep insertion order and a put moves its key to the end: the first key is the least recently used.
@@ -163,7 +178,7 @@ async function keepPlayedClip(name) {
   if (kept) {
     await cache.put(key, kept);
     const sha = await clipSha(cache, key);
-    if (sha) await keepTrace(sha).catch(() => {});
+    if (sha && !kept.headers.get(TRACE_BYTES_HEADER)) await noteTrace(cache, key, await keepTrace(sha).catch(() => 0));
     return;
   }
   const response = await fetch(key, {redirect: 'error'});
@@ -173,7 +188,7 @@ async function keepPlayedClip(name) {
   const sha = hex(await crypto.subtle.digest('SHA-256', await body.arrayBuffer()));
   await cache.put(key, new Response(body, {headers: {'content-type': 'video/mp4', [SIZE_HEADER]: String(body.size),
     [CLIP_SHA_HEADER]: sha}}));
-  await keepTrace(sha).catch(() => {});
+  await noteTrace(cache, key, await keepTrace(sha).catch(() => 0));
   await evict(cache);
 }
 

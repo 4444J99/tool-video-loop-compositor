@@ -55,8 +55,23 @@ def tag_snapshot() -> dict:
             "repository": "4444J99/tool-video-loop-compositor", "tags": records}
 
 
+def require_tag_descriptions(snapshot: dict) -> None:
+    """Reject unreviewed tags before any generated catalog file is written."""
+    missing = sorted(item["name"] for item in snapshot["tags"] if not item.get("description"))
+    if missing:
+        raise SystemExit(f"reviewed descriptions required for tags: {missing!r}")
+
+
+def refresh_tag_snapshot() -> None:
+    snapshot = tag_snapshot()
+    require_tag_descriptions(snapshot)
+    TAG_SNAPSHOT.write_text(json.dumps(snapshot, indent=2) + "\n")
+
+
 def source_records() -> tuple[list[dict], list[dict]]:
-    tags = json.loads(TAG_SNAPSHOT.read_text())["tags"]
+    snapshot = json.loads(TAG_SNAPSHOT.read_text())
+    require_tag_descriptions(snapshot)
+    tags = snapshot["tags"]
     editions = json.loads(REGISTRY.read_text())["editions"]
     tag_records = []
     for tag in tags:
@@ -144,7 +159,7 @@ def main() -> None:
     parser.add_argument("--refresh-tags", action="store_true")
     args = parser.parse_args()
     if args.refresh_tags:
-        TAG_SNAPSHOT.write_text(json.dumps(tag_snapshot(), indent=2) + "\n")
+        refresh_tag_snapshot()
     generate(args.check)
 
 if __name__ == "__main__":

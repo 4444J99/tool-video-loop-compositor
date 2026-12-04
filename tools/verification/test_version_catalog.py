@@ -1,13 +1,15 @@
 """Completeness checks for the generated Versions/Iterations catalog."""
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
 
 from simvltanea.browser import ENGINEERED_ITERATIONS
 from tools.paths import REPO_ROOT
-from tools.publishing.version_catalog import (generate, iteration_slugs, render_markdown,
-                                              verify_inputs)
+from tools.publishing.version_catalog import (generate, iteration_slugs, refresh_tag_snapshot,
+                                              render_markdown, verify_inputs)
 
 
 class VersionCatalogTest(unittest.TestCase):
@@ -32,6 +34,19 @@ class VersionCatalogTest(unittest.TestCase):
             problems = verify_inputs()
         self.assertEqual(len(problems), 1)
         self.assertIn("stale", problems[0])
+
+    def test_refresh_rejects_unreviewed_tags_before_writing(self):
+        candidate = {"schema": "simvltanea.git-tags/1", "repository": "example", "tags": [
+            {"name": "new-tag", "description": None},
+        ]}
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "version-tags.json"
+            snapshot.write_text("unchanged\n")
+            with mock.patch("tools.publishing.version_catalog.TAG_SNAPSHOT", snapshot), \
+                    mock.patch("tools.publishing.version_catalog.tag_snapshot", return_value=candidate):
+                with self.assertRaisesRegex(SystemExit, "new-tag"):
+                    refresh_tag_snapshot()
+            self.assertEqual(snapshot.read_text(), "unchanged\n")
 
     def test_withheld_editions_are_redacted_but_catalogued(self):
         registry = json.loads((REPO_ROOT / "editions/registry.json").read_text())["editions"]
@@ -61,10 +76,11 @@ class VersionCatalogTest(unittest.TestCase):
     def test_public_edition_provenance_matches_source_history(self):
         expected = {
             "simvltanea-inaugural": ("2026-09-10T17:00:31Z", "362d58855578546b8a97959156b6d197d0bed6de"),
-            "accidents": ("2026-09-10T17:00:31Z", "362d58855578546b8a97959156b6d197d0bed6de"),
-            "ballerina": ("2026-09-10T17:00:31Z", "362d58855578546b8a97959156b6d197d0bed6de"),
-            "noonlight": ("2026-09-10T17:00:31Z", "362d58855578546b8a97959156b6d197d0bed6de"),
-            "glitche": ("2026-09-10T17:00:31Z", "362d58855578546b8a97959156b6d197d0bed6de"),
+            "accidents": ("2026-09-10T15:59:51Z", "65510a93c3b9842b6a6b428964681d5a0aacead4"),
+            "ballerina": ("2026-09-10T15:59:51Z", "65510a93c3b9842b6a6b428964681d5a0aacead4"),
+            "noonlight": ("2026-09-10T15:59:51Z", "65510a93c3b9842b6a6b428964681d5a0aacead4"),
+            "glitche": ("2026-09-10T15:59:51Z", "65510a93c3b9842b6a6b428964681d5a0aacead4"),
+            "porn": ("2026-09-10T15:59:51Z", "65510a93c3b9842b6a6b428964681d5a0aacead4"),
             "simvltanea-slice": ("2026-09-10T23:58:12Z", "7577a9ce36052d7f0d966206a02d06eff216f68f"),
         }
         editions = {item["source_id"]: item for item in ENGINEERED_ITERATIONS
@@ -80,6 +96,12 @@ class VersionCatalogTest(unittest.TestCase):
                 self.assertIn("alias", tag["description"])
                 self.assertIn("no implementation change", tag["description"])
             by_revision[tag["revision"]] = tag
+
+    def test_tag_summaries_do_not_repeat_tag_metadata_or_commit_subjects(self):
+        snapshot = json.loads((REPO_ROOT / "config/version-tags.json").read_text())["tags"]
+        for tag in snapshot:
+            self.assertNotIn("preserves the repository state after the commit", tag["description"])
+            self.assertFalse(tag["description"].startswith(tag["message"]))
 
     def test_markdown_is_rendered_from_the_browser_catalog(self):
         expected = render_markdown(list(ENGINEERED_ITERATIONS))

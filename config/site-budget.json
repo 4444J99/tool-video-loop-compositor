@@ -48,16 +48,16 @@
       "match": [
         "iterations/studio-*/index.html"
       ],
-      "max_bytes": 2087936,
-      "reason": "Replays of the Studio iterations that read the library manifest."
+      "max_bytes": 2042880,
+      "reason": "Replays of the Studio iterations that read the library manifest, counting the framed original build."
     },
     {
       "name": "replay-modular",
       "match": [
         "iterations/modular-*/index.html"
       ],
-      "max_bytes": 1591296,
-      "reason": "Replays of the modular iterations, which carry their clip data."
+      "max_bytes": 2081792,
+      "reason": "Replays of the modular iterations: the wrapper counts the framed original build with its clip data."
     },
     {
       "name": "replay-plan",

@@ -88,6 +88,34 @@ class SiteBudgetTests(unittest.TestCase):
         lazy = build({"clip.mp4": b"\0" * 100_000}, PAGE + '<video src="clip.mp4" preload="none"></video>')
         self.assertEqual(budget.check(lazy, CONFIG)[1], [])
 
+    def test_absolute_url_on_the_own_host_counts_like_a_relative_one(self):
+        site = build({"big.png": b"\0" * 100_000}, PAGE + '<img src="https://example.test/big.png" alt="">')
+        failures = budget.check(site, CONFIG)[1]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("first load", failures[0])
+        self.assertTrue(budget.first_load(site, "index.html", ("example.test",))["big.png"])
+        self.assertNotIn("big.png", budget.first_load(site, "index.html", ("other.test",)))
+
+    def test_sources_inside_a_deferred_video_are_not_first_load(self):
+        clip = {"big.mp4": b"\0" * 100_000}
+        lazy = build(clip, PAGE + '<video preload="none"><source src="big.mp4"></video>')
+        self.assertEqual(budget.check(lazy, CONFIG)[1], [])
+        eager = build(clip, PAGE + '<video><source src="big.mp4"></video>')
+        self.assertTrue(budget.check(eager, CONFIG)[1])
+        after = build(clip, PAGE + '<video preload="none"></video><video><source src="big.mp4"></video>')
+        self.assertTrue(budget.check(after, CONFIG)[1])
+
+    def test_framed_page_scripts_resolve_against_the_framed_page(self):
+        site = build({"wrap/index.html": '<iframe src="original/index.html"></iframe>',
+                      "wrap/original/index.html": '<script src="ui.js"></script>',
+                      "wrap/original/ui.js": "fetch('layouts.json')",
+                      "wrap/original/layouts.json": "[" + "0," * 50_000 + "0]",
+                      "layouts.json": "[]"})
+        files = budget.first_load(site, "wrap/index.html")
+        self.assertIn("wrap/original/layouts.json", files)
+        self.assertNotIn("layouts.json", files)
+        self.assertEqual(files["wrap/original/layouts.json"], (site / "wrap/original/layouts.json").stat().st_size)
+
     def test_offline_worker_cache_list_is_not_followed(self):
         site = build({"sw.js": "const FILES=['big.png']", "big.png": b"\0" * 1_000_000},
                      PAGE + '<script src="sw.js"></script>')

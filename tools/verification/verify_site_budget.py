@@ -57,6 +57,7 @@ class _Refs(HTMLParser):
         self.inline_css: list[str] = []
         self.inline_js: list[str] = []
         self._text_into: list[str] | None = None
+        self._deferred_media = False  # inside a <video>/<audio> that says preload="none"
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
@@ -73,10 +74,11 @@ class _Refs(HTMLParser):
                 self.loads.append(a["href"])
         elif tag in ("img", "source", "iframe", "embed", "track", "input"):
             if tag != "input" or a.get("type", "").lower() == "image":
-                if a.get("src"):
+                if a.get("src") and not (tag in ("source", "track") and self._deferred_media):
                     self.loads.append(a["src"])
         elif tag in ("video", "audio"):
-            if a.get("src") and a.get("preload", "").lower() != "none":
+            self._deferred_media = a.get("preload", "").lower() == "none"
+            if a.get("src") and not self._deferred_media:
                 self.loads.append(a["src"])
             if a.get("poster"):
                 self.loads.append(a["poster"])
@@ -92,15 +94,24 @@ class _Refs(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ("script", "style"):
             self._text_into = None
+        elif tag in ("video", "audio"):
+            self._deferred_media = False
 
     def handle_data(self, data):
         if self._text_into is not None:
             self._text_into.append(data)
 
 
-def _local(ref: str, base: str) -> str | None:
-    """The site-relative path a reference resolves to, or ``None`` for data:, fragments and absolute URLs."""
+def _local(ref: str, base: str, own: tuple[str, ...] = ()) -> str | None:
+    """The site-relative path a reference resolves to, or ``None`` for data:, fragments and other hosts' URLs.
+
+    An absolute URL on one of the ``own`` hosts names a staged file just as a relative one does, so it resolves to
+    that file; otherwise changing ``href="x.png"`` to the absolute form would hide its weight.
+    """
     ref = ref.strip()
+    parts = urlsplit(ref)
+    if parts.scheme in ("http", "https", "") and parts.netloc and (parts.hostname or "").lower() in own:
+        return _local(parts.path, base) if parts.path else None
     if not ref or ref.startswith(("#", "data:", "blob:", "javascript:", "mailto:")) or re.match(r"^(?:[a-z][a-z0-9+.-]*:)?//", ref, re.I):
         return None
     if re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I):
@@ -129,7 +140,7 @@ def _css_refs(text: str) -> list[str]:
     return refs
 
 
-def _js_refs(text: str, site: Path, base: str) -> list[str]:
+def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = ()) -> list[str]:
     found = []
     for match in JS_STRING_RE.finditer(text):
         value = match.group(2)
@@ -139,7 +150,7 @@ def _js_refs(text: str, site: Path, base: str) -> list[str]:
         if suffix not in SCRIPT_LOADABLE:
             continue
         for anchor in (base, "index.html"):  # relative to the page, then to the site root
-            rel = _local(value, anchor)
+            rel = _local(value, anchor, own)
             if rel and (site / rel).is_file():
                 found.append(rel)
                 break
@@ -150,12 +161,16 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def first_load(site: Path, page: str) -> dict[str, int]:
-    """Map each file the page loads before interaction (the page included) to its size in bytes."""
+def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, int]:
+    """Map each file the page loads before interaction (the page included) to its size in bytes.
+
+    ``own`` lists the hosts whose absolute URLs name staged files. Strings in a script resolve against the document
+    that loads it (the page, or the framed page inside a replay wrapper), so each queued file carries its owner.
+    """
     files: dict[str, int] = {}
-    queue = [page]
+    queue = [(page, page)]
     while queue:
-        rel = queue.pop()
+        rel, owner = queue.pop()
         if rel in files:
             continue
         files[rel] = (site / rel).stat().st_size
@@ -164,23 +179,22 @@ def first_load(site: Path, page: str) -> dict[str, int]:
         if suffix in (".html", ".css", ".js"):
             text = _read(site / rel)
             if suffix == ".html":
+                owner = rel
                 parser = _Refs()
                 parser.feed(text)
-                refs = [r for r in map(lambda u: _local(u, rel), parser.loads) if r]
+                refs = [r for r in (_local(u, rel, own) for u in parser.loads) if r]
                 for css in parser.inline_css:
-                    refs += [r for r in (_local(u, rel) for u in _css_refs(css)) if r]
+                    refs += [r for r in (_local(u, rel, own) for u in _css_refs(css)) if r]
                 for js in parser.inline_js:
-                    refs += _js_refs(js, site, rel)
+                    refs += _js_refs(js, site, rel, own)
             elif suffix == ".css":
-                refs = [r for r in (_local(u, rel) for u in _css_refs(text)) if r]
-            else:
-                # A script's own relative strings resolve against the page that loads it, which is the root page
-                # `page` here; fall back to the script's own directory for replay pages that load a sibling file.
-                refs = [] if posixpath.basename(rel) in BACKGROUND_SCRIPTS else _js_refs(text, site, page)
+                refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
+            elif posixpath.basename(rel) not in BACKGROUND_SCRIPTS:
+                refs = _js_refs(text, site, owner, own)
         for ref in refs:
             resolved = _resolve(site, ref)
             if resolved and resolved not in files:
-                queue.append(resolved)
+                queue.append((resolved, owner))
     return files
 
 
@@ -234,7 +248,7 @@ def measure(site: Path, config: dict) -> list[dict]:
     rows = []
     for page in pages:
         kind = kind_of(page, config["kinds"])
-        files = first_load(site, page)
+        files = first_load(site, page, tuple(config["hosts"]["own"]))
         rows.append({"page": page, "kind": kind["name"], "bytes": sum(files.values()), "files": len(files),
                      "budget": kind["max_bytes"]})
     return sorted(rows, key=lambda row: -row["bytes"])

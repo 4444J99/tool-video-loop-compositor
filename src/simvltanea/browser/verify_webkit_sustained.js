@@ -28,7 +28,12 @@ const concurrentEpisodes = walls => {
   return count;
 };
 function collectInitializationSnapshot(runtime = globalThis.compositionRuntime) {
-  const nodes = runtime ? [...runtime.nodes.values()].map(node => ({
+  // A failed initial preparation leaves its slot in runtime.nodes after unload(),
+  // with no active deck and no media.  That slot is not an admitted attempt;
+  // the rejected deck itself is retained in proofRetired.  Conversely, active
+  // decks must remain in the snapshot even when their native error is null so
+  // a partially admitted initialization cannot look like an all-code-4 run.
+  const nodes = runtime ? [...runtime.nodes.values()].filter(node => Boolean(node.active)).map(node => ({
     id: node.id,
     phase: node.phase,
     nativeError: node.media?.error ? {code: node.media.error.code, message: node.media.error.message} : null,
@@ -98,7 +103,7 @@ function unavailableInfrastructure(result) {
     !(result.errors || []).length &&
     !(result.httpErrors || []).length && (result.requestFailures || []).every(error => error.url?.startsWith('blob:')) &&
     (result.consoleErrors || []).every(error => error.url?.startsWith('blob:')) &&
-    /waitForFunction: Timeout .* at ready/.test(result.failure || '');
+    /waitForFunction: Timeout [\s\S]* at ready/.test(result.failure || '');
 }
 
 function applyUnavailableInfrastructure(receipt, audio, {heldDiagnostic = false, seekDiagnostic = false} = {}) {

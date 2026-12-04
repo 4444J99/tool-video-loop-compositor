@@ -1360,12 +1360,23 @@ assert.equal(verdict.checks.noFailure, false);
 const allRejectedRuntime = {
   lastFailure: 'Incoming clip could not be decoded',
   ready: false,
-  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', media: {error: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}}]].map(x => x)),
-  proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
+  // Production unloads rejected incoming decks, leaving empty runtime slots;
+  // proofRetired is the evidence for the actual attempts.
+  nodes: new Map([
+    ['loop-1', {id: 'loop-1', phase: 'IDLE', active: null, media: null}],
+    ['loop-2', {id: 'loop-2', phase: 'IDLE', active: null, media: null}],
+  ]),
+  proofRetired: [
+    {id: 'loop-1', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}},
+    {id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}},
+  ],
 };
 result.initialization = collectInitializationSnapshot(allRejectedRuntime);
 assert.equal(result.initialization.nativeAttempts.length, 2);
 assert.equal(playbackAvailability(result).status, 'UNAVAILABLE');
+assert.equal(unavailableInfrastructure(result), true);
+// Playwright puts the timeout message and ready() frame on separate lines.
+result.failure = 'page.waitForFunction: Timeout 60000ms exceeded.\n    at ready (/tmp/verify_webkit_sustained.js:900:14)';
 assert.equal(unavailableInfrastructure(result), true);
 result.errors.push('an unrelated page error');
 assert.equal(unavailableInfrastructure(result), false);
@@ -1375,7 +1386,7 @@ result.errors.pop();
 const mixedAdmittedRuntime = {
   lastFailure: 'Incoming clip could not be decoded',
   ready: false,
-  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', media: {error: null}}]]),
+  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', active: {}, media: {error: null}}]]),
   proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
 };
 result.initialization = collectInitializationSnapshot(mixedAdmittedRuntime);
@@ -1388,7 +1399,7 @@ assert.equal(playbackAvailability(result).status, 'STALLED');
 const mixedErrorRuntime = {
   lastFailure: 'Incoming clip could not be decoded',
   ready: false,
-  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', media: {error: {code: 2, message: 'MEDIA_ERR_NETWORK'}}}]].map(x => x)),
+  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', active: {}, media: {error: {code: 2, message: 'MEDIA_ERR_NETWORK'}}}]].map(x => x)),
   proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
 };
 result.initialization = collectInitializationSnapshot(mixedErrorRuntime);

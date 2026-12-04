@@ -21,11 +21,21 @@
     {
       "name": "studio-front",
       "match": [
-        "index.html",
+        "index.html"
+      ],
+      "also_loads": [
+        "watch.html"
+      ],
+      "max_bytes": 2914304,
+      "reason": "The front page: its shell mounts Watch in an iframe as soon as it opens (the default view), so the first load is the shell, the Process timeline and the whole Watch page."
+    },
+    {
+      "name": "studio-check",
+      "match": [
         "check.html"
       ],
-      "max_bytes": 81920,
-      "reason": "The front page and the device check: small shells that load the Studio only when the visitor opens it. The front page now carries the Process timeline."
+      "max_bytes": 40960,
+      "reason": "The device check: a small shell that loads nothing of the Studio."
     },
     {
       "name": "replay-original-library",

@@ -175,6 +175,25 @@ class SiteBudgetTests(unittest.TestCase):
         self.assertNotIn("layouts.json", files)
         self.assertEqual(files["wrap/original/layouts.json"], (site / "wrap/original/layouts.json").stat().st_size)
 
+    def test_a_document_the_page_mounts_on_load_counts_through_also_loads(self):
+        site = build({"watch.html": '<script src="big.js"></script>', "big.js": "x" * 100_000},
+                     PAGE + "<script>const f=document.createElement('iframe');f.src='watch.html';</script>")
+        self.assertNotIn("watch.html", budget.first_load(site, "index.html"))
+        config = json.loads(json.dumps(CONFIG))
+        config["kinds"][0]["also_loads"] = ["watch.html"]
+        rows, failures = budget.check(site, config)
+        self.assertGreater(rows[0]["bytes"], 100_000)
+        self.assertTrue(any("index.html: first load" in f for f in failures))
+        config["kinds"][0]["also_loads"] = "watch.html"
+        path = Path(tempfile.mkdtemp()) / "c.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            budget.load_config(path)
+
+    def test_the_repository_front_page_budget_covers_watch(self):
+        config = budget.load_config(budget.config_path())
+        self.assertEqual(budget.kind_of("index.html", config["kinds"])["also_loads"], ["watch.html"])
+
     def test_offline_worker_cache_list_is_not_followed(self):
         site = build({"sw.js": "const FILES=['big.png']", "big.png": b"\0" * 1_000_000},
                      PAGE + '<script src="sw.js"></script>')

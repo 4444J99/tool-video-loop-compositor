@@ -287,7 +287,9 @@ after a button press) is listed under `hosts.allowed` with the reason.
 
 Budgets live in `config/site-budget.json`, one entry per kind of page, each with
 `match` globs (the first kind that matches a page wins, and the last is a catch-all),
-`max_bytes` and a `reason`. Do not raise a budget to make a build pass: shrink the
+`max_bytes` and a `reason`. A kind may also list `also_loads`: documents its pages mount
+on load through script (the front page frames `watch.html`), counted with everything
+they load. Do not raise a budget to make a build pass: shrink the
 asset (resize or recompress the image, drop the font, split the script) or, when the
 extra weight is the point, say why.
 

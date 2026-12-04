@@ -12,6 +12,8 @@ What counts as loaded before interaction:
   ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``;
 * from CSS: ``@import`` and ``url()``;
 * from an embedded SVG: its ``href``/``xlink:href``/``src`` references and CSS ``url()``;
+* from a page whose kind lists ``also_loads``: those documents with everything they load (the front page mounts
+  Watch in an iframe as soon as it opens, which the HTML scan cannot see);
 * from scripts: quoted strings that name a file of the site with a loadable extension (scripts, styles, data, images,
   fonts). Clip media (``.mp4``, ``.webm``, ``.mp3``) named only by a script is streamed after the visitor acts
   and is not counted; the offline worker (``sw.js``) is counted but its cache list is not followed; ``<a href>`` links are not loaded and are not counted.
@@ -257,6 +259,9 @@ def load_config(path: Path) -> dict:
     for kind in config["kinds"]:
         if not kind.get("reason") or not isinstance(kind.get("max_bytes"), int) or not kind.get("match"):
             raise ValueError(f"{path}: kind {kind.get('name')!r} needs match, an integer max_bytes and a reason")
+        also = kind.get("also_loads", [])
+        if not isinstance(also, list) or not all(isinstance(item, str) and item for item in also):
+            raise ValueError(f"{path}: kind {kind.get('name')!r}: also_loads must be a list of site paths")
     for host, reason in config["hosts"]["allowed"].items():
         if not reason:
             raise ValueError(f"{path}: allowed host {host} needs a reason")
@@ -268,7 +273,13 @@ def measure(site: Path, config: dict) -> list[dict]:
     rows = []
     for page in pages:
         kind = kind_of(page, config["kinds"])
-        files = first_load(site, page, tuple(config["hosts"]["own"]))
+        own = tuple(config["hosts"]["own"])
+        files = first_load(site, page, own)
+        # A page that mounts another document on load (the front page frames Watch) names it in its kind's
+        # ``also_loads``, because a script-built iframe is not visible to the HTML scan.
+        for mounted in kind.get("also_loads", []):
+            if (site / mounted).is_file():
+                files.update(first_load(site, mounted, own))
         rows.append({"page": page, "kind": kind["name"], "bytes": sum(files.values()), "files": len(files),
                      "budget": kind["max_bytes"]})
     return sorted(rows, key=lambda row: -row["bytes"])

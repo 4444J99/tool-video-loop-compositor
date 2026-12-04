@@ -1779,14 +1779,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * and never reads its <video> back (reading videos back starves playback on macOS WebKit). Each trace is
    * fetched once its clip has passed its own digest check, and is used only if its own digest matches the
    * index; a clip without one is read live, or on WebKit left unread with its cuts softened. */
-  const flashTraces = {index: null, loaded: new Map(), pending: new Map(), evicted: new Set(), bytes: 0, maxBytes: 64 * 1024 * 1024};
+  const flashTraces = {index: null, loaded: new Map(), pending: new Map(), evicted: new Set(), used: new Map(), bytes: 0, maxBytes: 64 * 1024 * 1024, activeMs: 5000};
   // Decoded traces are held up to a byte budget, least recently used first out; a trace a video on show
   // still draws from is wanted again by the next sample, so it is fetched back rather than lost for good.
+  // A trace drawn from within the last activeMs belongs to a video on show: it is never evicted, so a working
+  // set larger than the budget is held whole (bounded by what is on screen) instead of cycling fetch and evict.
   function keepTrace(sha256, trace) {
+    const now = performance.now();
     flashTraces.loaded.set(sha256, trace); flashTraces.evicted.delete(sha256); flashTraces.bytes += trace.pixels.length;
+    flashTraces.used.set(sha256, now);
     for (const [oldest, held] of flashTraces.loaded) {
-      if (flashTraces.bytes <= flashTraces.maxBytes || flashTraces.loaded.size <= 1 || oldest === sha256) break;
-      flashTraces.loaded.delete(oldest); flashTraces.evicted.add(oldest); flashTraces.bytes -= held.pixels.length;
+      if (flashTraces.bytes <= flashTraces.maxBytes) break;
+      if (oldest === sha256 || now - (flashTraces.used.get(oldest) ?? -Infinity) < flashTraces.activeMs) continue;
+      flashTraces.loaded.delete(oldest); flashTraces.used.delete(oldest); flashTraces.evicted.add(oldest);
+      flashTraces.bytes -= held.pixels.length;
     }
   }
   function traceIndex() {
@@ -1819,7 +1825,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const secureTraces = () => Boolean(root.isSecureContext && root.crypto && crypto.subtle);
   const traceFor = media => {
     const sha256 = media.dataset.sha256, held = flashTraces.loaded.get(sha256) || null;
-    if (held) { flashTraces.loaded.delete(sha256); flashTraces.loaded.set(sha256, held); }  // most recently used last
+    if (held) { flashTraces.loaded.delete(sha256); flashTraces.loaded.set(sha256, held); flashTraces.used.set(sha256, performance.now()); }  // most recently used last
     else if (flashTraces.evicted.has(sha256)) wantTrace(sha256);
     return held;
   };

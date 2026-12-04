@@ -177,8 +177,16 @@ async function keepPlayedClip(name) {
   const kept = await cache.match(key);
   if (kept) {
     await cache.put(key, kept);
-    const sha = await clipSha(cache, key);
-    if (sha && !kept.headers.get(TRACE_BYTES_HEADER)) await noteTrace(cache, key, await keepTrace(sha).catch(() => 0));
+    let sha = await clipSha(cache, key);
+    if (!sha) {  // cached by a worker that did not record the digest: compute it from the kept body
+      sha = hex(await crypto.subtle.digest('SHA-256', await kept.clone().arrayBuffer()));
+      const headers = new Headers(kept.headers);
+      headers.set(CLIP_SHA_HEADER, sha);
+      await cache.put(key, new Response(await kept.clone().blob(), {headers}));
+    }
+    const current = await cache.match(key);
+    if (!current.headers.get(TRACE_BYTES_HEADER)) await noteTrace(cache, key, await keepTrace(sha).catch(() => 0));
+    await evict(cache);
     return;
   }
   const response = await fetch(key, {redirect: 'error'});

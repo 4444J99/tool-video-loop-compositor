@@ -96,6 +96,17 @@ class SiteBudgetTests(unittest.TestCase):
         self.assertTrue(budget.first_load(site, "index.html", ("example.test",))["big.png"])
         self.assertNotIn("big.png", budget.first_load(site, "index.html", ("other.test",)))
 
+    def test_deployment_subdomain_urls_count_too(self):
+        site = build({"big.png": b"\0" * 100_000}, PAGE + '<img src="https://75cafe28.example.test/big.png" alt="">')
+        self.assertTrue(budget.check(site, CONFIG)[1])
+
+    def test_module_imports_resolve_against_the_importing_script(self):
+        site = build({"assets/main.js": "import './dependency.js';", "assets/dependency.js": "//" + "x" * 100_000},
+                     PAGE + '<script type="module" src="assets/main.js"></script>')
+        files = budget.first_load(site, "index.html")
+        self.assertIn("assets/dependency.js", files)
+        self.assertTrue(budget.check(site, CONFIG)[1])
+
     def test_sources_inside_a_deferred_video_are_not_first_load(self):
         clip = {"big.mp4": b"\0" * 100_000}
         lazy = build(clip, PAGE + '<video preload="none"><source src="big.mp4"></video>')

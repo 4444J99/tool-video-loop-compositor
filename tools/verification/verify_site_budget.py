@@ -102,6 +102,12 @@ class _Refs(HTMLParser):
             self._text_into.append(data)
 
 
+def _is_own(host: str, own: tuple[str, ...]) -> bool:
+    """The one own-host policy: the host itself or any of its deployment subdomains (also used by ``host_allowed``)."""
+    host = host.rstrip(".")
+    return any(host == name or host.endswith("." + name) for name in own)
+
+
 def _local(ref: str, base: str, own: tuple[str, ...] = ()) -> str | None:
     """The site-relative path a reference resolves to, or ``None`` for data:, fragments and other hosts' URLs.
 
@@ -110,7 +116,7 @@ def _local(ref: str, base: str, own: tuple[str, ...] = ()) -> str | None:
     """
     ref = ref.strip()
     parts = urlsplit(ref)
-    if parts.scheme in ("http", "https", "") and parts.netloc and (parts.hostname or "").lower() in own:
+    if parts.scheme in ("http", "https", "") and parts.netloc and _is_own((parts.hostname or "").lower(), own):
         return _local(parts.path, base) if parts.path else None
     if not ref or ref.startswith(("#", "data:", "blob:", "javascript:", "mailto:")) or re.match(r"^(?:[a-z][a-z0-9+.-]*:)?//", ref, re.I):
         return None
@@ -140,7 +146,9 @@ def _css_refs(text: str) -> list[str]:
     return refs
 
 
-def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = ()) -> list[str]:
+def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script: str | None = None) -> list[str]:
+    """Site files a script names. A string is tried against the script's own directory first (a module's relative
+    ``import`` resolves there), then the owning document ``base`` (where ``fetch`` and ``src`` resolve), then the root."""
     found = []
     for match in JS_STRING_RE.finditer(text):
         value = match.group(2)
@@ -149,7 +157,7 @@ def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = ()) -> lis
         suffix = posixpath.splitext(urlsplit(value).path)[1].lower()
         if suffix not in SCRIPT_LOADABLE:
             continue
-        for anchor in (base, "index.html"):  # relative to the page, then to the site root
+        for anchor in dict.fromkeys(a for a in (script, base, "index.html") if a):
             rel = _local(value, anchor, own)
             if rel and (site / rel).is_file():
                 found.append(rel)
@@ -190,7 +198,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
             elif suffix == ".css":
                 refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
             elif posixpath.basename(rel) not in BACKGROUND_SCRIPTS:
-                refs = _js_refs(text, site, owner, own)
+                refs = _js_refs(text, site, owner, own, rel)
         for ref in refs:
             resolved = _resolve(site, ref)
             if resolved and resolved not in files:
@@ -207,10 +215,7 @@ def kind_of(page: str, kinds: list[dict]) -> dict:
 
 def host_allowed(host: str, config: dict) -> bool:
     host = host.lower().rstrip(".")
-    for own in config["hosts"]["own"]:
-        if host == own or host.endswith("." + own):
-            return True
-    return host in config["hosts"]["allowed"]
+    return _is_own(host, tuple(config["hosts"]["own"])) or host in config["hosts"]["allowed"]
 
 
 def external_references(site: Path, config: dict) -> list[tuple[str, int, str]]:

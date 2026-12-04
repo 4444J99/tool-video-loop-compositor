@@ -33,6 +33,9 @@ def local_tags() -> set[str]:
     return {line for line in _git("tag", "--list").splitlines() if line}
 
 
+DESCRIPTION_PLACEHOLDER = "DESCRIPTION REQUIRED: replace with two to four reviewed sentences."
+
+
 def tag_snapshot() -> dict:
     """Build the tracked tag index from a complete local Git checkout."""
     records = []
@@ -57,14 +60,23 @@ def tag_snapshot() -> dict:
 
 def require_tag_descriptions(snapshot: dict) -> None:
     """Reject unreviewed tags before any generated catalog file is written."""
-    missing = sorted(item["name"] for item in snapshot["tags"] if not item.get("description"))
+    missing = sorted(item["name"] for item in snapshot["tags"]
+                     if not item.get("description") or item["description"] == DESCRIPTION_PLACEHOLDER)
     if missing:
         raise SystemExit(f"reviewed descriptions required for tags: {missing!r}")
 
 
 def refresh_tag_snapshot() -> None:
+    """Write the snapshot, giving new tags a placeholder that the checks reject.
+
+    Name, revision, date and subject are generated from Git; only the reviewed
+    description is typed by hand. Generation and ``--check`` refuse the
+    placeholder, so no catalog file is built until it is replaced.
+    """
     snapshot = tag_snapshot()
-    require_tag_descriptions(snapshot)
+    for item in snapshot["tags"]:
+        if not item.get("description"):
+            item["description"] = DESCRIPTION_PLACEHOLDER
     TAG_SNAPSHOT.write_text(json.dumps(snapshot, indent=2) + "\n")
 
 

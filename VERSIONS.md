@@ -158,7 +158,7 @@ The October browser renderer with recoverable playback and multi-panel viewport 
 
 **engineered iteration** · `studio-authored`
 
-The first browser Studio: choose independent loops, then play the authored portrait and landscape arrangements. It established distinct loop identities that survive orientation changes without restart.
+The first browser Studio: choose independent loops, then play the authored portrait and landscape arrangements. It moved the authored arrangements into a Studio where the visitor picks the loops before playback.
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/studio-authored/)
 

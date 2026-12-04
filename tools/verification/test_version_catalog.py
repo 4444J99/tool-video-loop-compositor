@@ -8,7 +8,7 @@ from unittest import mock
 
 from simvltanea.browser import ENGINEERED_ITERATIONS
 from tools.paths import REPO_ROOT
-from tools.publishing.version_catalog import (generate, iteration_slugs, refresh_tag_snapshot,
+from tools.publishing.version_catalog import (DESCRIPTION_PLACEHOLDER, require_tag_descriptions, generate, iteration_slugs, refresh_tag_snapshot,
                                               render_markdown, verify_inputs)
 
 
@@ -35,18 +35,21 @@ class VersionCatalogTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("stale", problems[0])
 
-    def test_refresh_rejects_unreviewed_tags_before_writing(self):
+    def test_refresh_records_new_tags_with_a_placeholder_the_checks_reject(self):
         candidate = {"schema": "simvltanea.git-tags/1", "repository": "example", "tags": [
-            {"name": "new-tag", "description": None},
+            {"name": "new-tag", "revision": "a" * 40, "committed_at": "2026-12-01T00:00:00Z",
+             "message": "subject", "description": None},
         ]}
         with tempfile.TemporaryDirectory() as directory:
             snapshot = Path(directory) / "version-tags.json"
-            snapshot.write_text("unchanged\n")
             with mock.patch("tools.publishing.version_catalog.TAG_SNAPSHOT", snapshot), \
                     mock.patch("tools.publishing.version_catalog.tag_snapshot", return_value=candidate):
+                refresh_tag_snapshot()
+                written = json.loads(snapshot.read_text())["tags"][0]
+                self.assertEqual(written["revision"], "a" * 40)
+                self.assertEqual(written["description"], DESCRIPTION_PLACEHOLDER)
                 with self.assertRaisesRegex(SystemExit, "new-tag"):
-                    refresh_tag_snapshot()
-            self.assertEqual(snapshot.read_text(), "unchanged\n")
+                    require_tag_descriptions(json.loads(snapshot.read_text()))
 
     def test_withheld_editions_are_redacted_but_catalogued(self):
         registry = json.loads((REPO_ROOT / "editions/registry.json").read_text())["editions"]

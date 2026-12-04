@@ -127,10 +127,14 @@ const world = {phase: 'idle', left: 0, selectedAt: null, liveAt: null, pendingFr
 // own ('node'), the Studio's snapshot reporting busy ('studio'), or a library fetch in flight ('library').
 const otherOn = () => otherBusy !== null && clock.simTime >= otherBusy.from && clock.simTime < otherBusy.to;
 const node = {item: {name: 'first'}, busy: false};
-const clock = {simTime: 0, running: true, frameId: 7, requestFrame: () => 7, cancelFrame: () => {}};
+const callbackCalls = {requestFrame: 0, cancelFrame: 0, report: 0};
+const clock = {simTime: 0, running: true, frameId: 7,
+  requestFrame: () => { callbackCalls.requestFrame += 1; return 7; },
+  cancelFrame: () => { callbackCalls.cancelFrame += 1; }};
 const originalRequestFrame = clock.requestFrame, originalCancelFrame = clock.cancelFrame;
 const other = {node: false, studio: false, library: false};
-const runtime = {clock, fade: null, nodes: new Map([[1, node]]), report() {}, error: null, running: true};
+const runtime = {clock, fade: null, nodes: new Map([[1, node]]),
+  report() { callbackCalls.report += 1; }, error: null, running: true};
 const originalReport = runtime.report;
 clock.boundTick = () => {
   clock.simTime += 0.1;
@@ -198,7 +202,8 @@ sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
   stopped = true;
   process.stdout.write(JSON.stringify({rejected: String(error && error.message || error),
     callbacksUnchanged: runtime.report === originalReport && clock.requestFrame === originalRequestFrame &&
-      clock.cancelFrame === originalCancelFrame}));
+      clock.cancelFrame === originalCancelFrame,
+    callbackCalls}));
   process.exit(0);
 });
 '''
@@ -290,6 +295,7 @@ class EvolvePacingTests(unittest.TestCase):
         out = evolve_in_node(sb.PAGE_SCRIPT, no_accessor=True)
         self.assertIn('selectionPending', out.get('rejected', ''), out)
         self.assertTrue(out['callbacksUnchanged'], out)
+        self.assertEqual(out['callbackCalls'], {'requestFrame': 0, 'cancelFrame': 0, 'report': 0}, out)
 
     def test_the_real_studio_exposes_a_live_selection_pending_accessor(self):
         # The benchmark throws without this accessor (test above); this keeps the Studio publishing it on

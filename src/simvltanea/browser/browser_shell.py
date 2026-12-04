@@ -72,7 +72,8 @@ def _shell_html(default_view: str) -> str:
     navigation = ''.join(
         f'<a href="#{name}" data-view="{name}"' +
         (' aria-current="page"' if name == default_view else '') + f'>{label}</a>'
-        for name, label in (('watch', 'Watch'), ('compose', 'Compose'), ('iterations', 'Iterations')))
+        for name, label in (('about', 'About'), ('watch', 'Watch'), ('compose', 'Compose'), ('iterations', 'Iterations')))
+    navigation = navigation.replace('href="#about" data-view="about"', 'href="/about/"')
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'

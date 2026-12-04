@@ -44,11 +44,13 @@ import zlib
 from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, WELCOME_LINE
 from tools.paths import LAYOUT, REPO_ROOT
 from tools.publishing.site_feeds import FEED_FILE, SITEMAP_FILE, robots_lines, write_feed_files
+from tools.publishing.about_page import public_pages
 
 HEADERS_FILE = '_headers'
 NOT_FOUND_FILE = '404.html'
 ROBOTS_FILE = 'robots.txt'
-LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE)
+LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE,
+                'process.html')
 # Cloudflare Pages reads at most 100 header rules; more is a build error, not a silent truncation.
 MAX_HEADER_RULES = 100
 # Cloudflare Pages rejects a _headers line longer than 2,000 characters.
@@ -340,6 +342,10 @@ def write_launch_files(site: Path, clips: list[dict]) -> None:
     (site / SHARE_PREVIEW_FILE).write_bytes(preview)
     (site / NOT_FOUND_FILE).write_bytes(not_found_html())
     (site / ROBOTS_FILE).write_bytes(robots_txt())
+    for name, body in public_pages().items():
+        destination = site / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(body)
     # The Atom feed and the sitemap read the staged pages and the version and process data; ``process_md`` is the
     # curated timeline (absent until it exists).
     write_feed_files(site, REPO_ROOT / LAYOUT.relative('docs') / 'PROCESS.md')

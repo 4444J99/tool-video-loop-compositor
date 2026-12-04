@@ -577,6 +577,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
 <p>Your videos never leave this device. Nothing is uploaded.
 <a id="about-check" href="check.html" target="_top">Check this device</a>: one minute of four panels, with a receipt.</p>
+<p><a href="about/" target="_top">About SIMVLTANEA</a>: what it does, its versions, process and guides.</p>
 <h2 id="touch-title">Touch</h2>
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>

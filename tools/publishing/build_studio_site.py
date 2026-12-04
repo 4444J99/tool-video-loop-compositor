@@ -29,6 +29,7 @@ from simvltanea import subprocess_retry as retry
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offline_site, stage_studio
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files
+from tools.publishing.page_previews import write_page_previews
 from tools.publishing.iteration_replays import historical_replay_files
 from tools.publishing.stage_library_site import (LibrarySiteError, check_library, manifest_assets,
                                                  stage_library_site, validate_manifest)
@@ -102,6 +103,9 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
+        # Link-preview tags and title cards for every public page outside the Studio, found by walking the tree;
+        # before the offline check, because the catalog page is precached by content.
+        write_page_previews(release)
         # The offline worker must name the cache this build's own files derive, or a visit could keep a stale build.
         problems = check_offline_site(release)
         if problems:

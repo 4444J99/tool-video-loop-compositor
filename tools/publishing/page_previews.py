@@ -298,7 +298,8 @@ def describe(page: PageHead) -> str:
 
 
 def card_title(page: PageHead) -> str:
-    return page.h1[0] if page.h1 else page.title
+    return next((heading for heading in page.h1 if page.title.endswith(heading)),
+                page.h1[0] if page.h1 else page.title)
 
 
 # ---- writing -------------------------------------------------------------------------------------------

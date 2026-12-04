@@ -24,8 +24,8 @@
         "index.html",
         "check.html"
       ],
-      "max_bytes": 58368,
-      "reason": "The front page and the device check: small shells that load the Studio only when the visitor opens it."
+      "max_bytes": 81920,
+      "reason": "The front page and the device check: small shells that load the Studio only when the visitor opens it. The front page now carries the Process timeline."
     },
     {
       "name": "replay-original-library",
@@ -72,8 +72,16 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 57344,
-      "reason": "The Iterations catalog: one page, one script, the catalog data."
+      "max_bytes": 82944,
+      "reason": "The Iterations catalog: one page, one script, the catalog data and the version cards for tags and editions."
+    },
+    {
+      "name": "about",
+      "match": [
+        "about/index.html"
+      ],
+      "max_bytes": 2027520,
+      "reason": "The About page: plain-language text plus three captured screenshots, which are the page's content. Measured 1.6 MB, budget has 25% headroom."
     },
     {
       "name": "page",
@@ -93,7 +101,9 @@
       "www.sitemaps.org": "The sitemap's XML namespace identifier; never fetched.",
       "creativecommons.org": "Licence links in the Lab's attribution text; a link the visitor may follow, not a load.",
       "commons.wikimedia.org": "Source and licence pages named in the Lab's attribution text; links, not loads.",
-      "upload.wikimedia.org": "The Lab's demo clips (lab_ui.js, and connect-src in the Lab's Content-Security-Policy), fetched only after the visitor presses a demo button."
+      "upload.wikimedia.org": "The Lab's demo clips (lab_ui.js, and connect-src in the Lab's Content-Security-Policy), fetched only after the visitor presses a demo button.",
+      "github.com": "Source, issue and commit links in the About, Process and Iterations text; navigation the visitor may follow, never a load.",
+      "www.youtube.com": "A link in the Process timeline to a published video; navigation, never embedded or loaded."
     }
   }
 }

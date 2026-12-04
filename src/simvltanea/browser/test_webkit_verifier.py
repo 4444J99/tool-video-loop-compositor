@@ -1326,7 +1326,7 @@ result.samples.slice(800, 830).forEach(row => {row.nodes[0].decoded = .5;});
     def test_unavailable_backend_is_distinct_from_a_stalled_player(self):
         program = FIXTURE + r'''
 const assert = require('node:assert/strict');
-const {playbackAvailability} = require(process.argv[1]);
+const {playbackAvailability, unavailableInfrastructure} = require(process.argv[1]);
 result.samples.forEach(row => row.nodes.forEach(node => {
   node.current = node.decoded = 0; node.callbacks = 0;
   node.nativeError = {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'};
@@ -1342,7 +1342,7 @@ assert.equal(stalled.status, 'STALLED');
 assert.equal(stalled.available, true);
 result.samples = [];
 result.completed = false;
-result.failure = 'page.waitForFunction: Timeout at ready';
+result.failure = 'page.waitForFunction: Timeout 60000ms exceeded at ready';
 const unknown = playbackAvailability(result);
 assert.equal(unknown.status, 'UNKNOWN');
 assert.equal(unknown.available, null);
@@ -1350,6 +1350,16 @@ assert.match(unknown.message, /not established/);
 const verdict = analyse(result);
 assert.equal(verdict.pass, false);
 assert.equal(verdict.checks.noFailure, false);
+result.initialization = {lastFailure: 'Incoming clip could not be decoded', nativeAttempts: [
+  {id: 'loop-1', nativeError: {code: 4}}, {id: 'loop-2', nativeError: {code: 4}}]};
+assert.equal(playbackAvailability(result).status, 'UNAVAILABLE');
+assert.equal(unavailableInfrastructure(result), true);
+result.errors.push('an unrelated page error');
+assert.equal(unavailableInfrastructure(result), false);
+result.errors.pop();
+result.initialization.nativeAttempts[1].nativeError = null;
+assert.equal(unavailableInfrastructure(result), false);
+assert.equal(playbackAvailability(result).status, 'STALLED');
 '''
         retry.run(['node', '-e', program, str(VERIFIER)], check=True,
                   capture_output=True, text=True, timeout=15)
@@ -1360,6 +1370,13 @@ assert.equal(verdict.checks.noFailure, false);
         probe = source.index("result.mediaCapability = await page.evaluate", navigation)
         ready = source.index("await ready(page)", navigation)
         self.assertLess(probe, ready)
+
+    def test_ready_failure_preserves_native_initialization_evidence(self):
+        source = VERIFIER.read_text()
+        catch = source.index("result.failure = String(error.stack || error);")
+        snapshot = source.index("result.initialization = await page.evaluate", catch)
+        analyse = source.index("result.summary = analyse(result", snapshot)
+        self.assertLess(snapshot, analyse)
 
     def test_rest_boundary_does_not_reset_a_continuous_frame_hold(self):
         summary = self.assert_refused('''

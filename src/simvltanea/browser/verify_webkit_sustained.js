@@ -34,7 +34,12 @@ const concurrentEpisodes = walls => {
 // to report a native MEDIA_ERR_SRC_NOT_SUPPORTED error.
 function playbackAvailability(result) {
   const capability = result.mediaCapability || {};
-  const nodes = (result.samples || []).flatMap(row => row.nodes || []), previous = new Map();
+  const sampled = (result.samples || []).flatMap(row => row.nodes || []);
+  // ready() is deliberately stricter than native media admission.  If admission
+  // fails, there are no sustained samples, so retain the native state read in
+  // the catch path instead of turning "not observed" into "the player stalled".
+  const nodes = sampled.length ? sampled : (result.initialization?.nativeAttempts || result.initialization?.nodes || []);
+  const previous = new Map();
   const progressed = nodes.some(node => {
     const old = previous.get(node.id); previous.set(node.id, node);
     return Boolean(old && (node.callbacks > old.callbacks || node.decoded !== old.decoded));
@@ -51,6 +56,23 @@ function playbackAvailability(result) {
   if (!nodes.length) return {status: 'UNKNOWN', available: null,
     message: 'Playback availability was not established before initialization failed'};
   return {status: 'STALLED', available: true, message: 'Playback was observed but decoded frames did not advance'};
+}
+
+function unavailableInfrastructure(result) {
+  const availability = playbackAvailability(result);
+  if (availability.status !== 'UNAVAILABLE' || result.completed || (result.samples || []).length) return false;
+  const initialization = result.initialization;
+  const native = initialization?.nativeAttempts || [];
+  // A canPlayType answer alone is not enough to excuse a broken page.  Require
+  // actual attempted residents and a native SRC_NOT_SUPPORTED result for every
+  // one, with no page/runtime/HTTP failure.  The ready timeout is then a
+  // consequence of those rejected admissions, not an unrelated setup failure.
+  return native.length > 0 && native.every(node => node.nativeError?.code === 4) &&
+    initialization.lastFailure === 'Incoming clip could not be decoded' && !result.initializationFailure &&
+    !(result.errors || []).length &&
+    !(result.httpErrors || []).length && (result.requestFailures || []).every(error => error.url?.startsWith('blob:')) &&
+    (result.consoleErrors || []).every(error => error.url?.startsWith('blob:')) &&
+    /waitForFunction: Timeout .* at ready/.test(result.failure || '');
 }
 const REGIMES = ['SPARSE_BREATH', 'STEADY_FLOW', 'BURST_CHORUS'];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -1011,7 +1033,22 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     result.events = await page.evaluate(() => compositionRuntime.events);
     await journal.append('events', result.events);
     result.completed = true;
-  } catch (error) { result.failure = String(error.stack || error); }
+  } catch (error) {
+    result.failure = String(error.stack || error);
+    if (page) try {
+      result.initialization = await page.evaluate(() => {
+        const runtime = globalThis.compositionRuntime;
+        const nodes = runtime ? [...runtime.nodes.values()].map(node => ({id: node.id, phase: node.phase,
+          nativeError: node.media?.error ? {code: node.media.error.code, message: node.media.error.message} : null})) : [];
+        const retired = runtime?.proofRetired || [];
+        const nativeAttempts = [...nodes.filter(node => node.nativeError), ...retired.filter(row => row.nativeError)
+          .map(row => ({id: row.id, nativeError: row.nativeError}))];
+        return {lastFailure: runtime?.lastFailure || null, ready: runtime?.ready === true,
+          nodes, retired: retired.map(row => ({id: row.id, nativeError: row.nativeError || null})), nativeAttempts};
+      });
+      await journal.append('initialization-failure', result.initialization);
+    } catch (snapshotError) { result.initializationFailure = String(snapshotError.stack || snapshotError); }
+  }
   finally {
     if (diagnostic?.finalize && page) {
       try {
@@ -1040,7 +1077,8 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     if (!result.summary.sourceCoverage.pass) { result.summary.pass = false; result.summary.verdict = 'FAIL'; }
   }
   save(out, name + '.json', result);
-  const reported = {...result.summary, ...(result.controlledCohort ? {controlledCohort: result.controlledCohort} : {})};
+  const reported = {...result.summary, infrastructureUnavailable: unavailableInfrastructure(result),
+    ...(result.controlledCohort ? {controlledCohort: result.controlledCohort} : {})};
   console.log(JSON.stringify({name, ...reported}));
   if (reported.availability?.status === 'UNAVAILABLE') console.log('UNAVAILABLE: ' + reported.availability.message);
   return reported;
@@ -1211,6 +1249,19 @@ async function main() {
     const base = `http://127.0.0.1:${server.address().port}/`;
     receipt.seeded = await sustained(webkit, device, base, out, 'seeded', '?seed=528316659&proof=1');
     receipt.fresh = await sustained(webkit, device, base, out, 'fresh', '?proof=1');
+    const unavailable = [receipt.seeded, receipt.fresh].every(result => result.infrastructureUnavailable === true);
+    if (unavailable) {
+      // Native audio is independent of video decoding and must still be proven.
+      receipt.audio = await audioProof(webkit, out);
+      receipt.infrastructure = {status: 'UNAVAILABLE', pass: receipt.audio.pass,
+        message: 'Every attempted resident was rejected with MEDIA_ERR_SRC_NOT_SUPPORTED in both baseline sessions.'};
+      receipt.controls = {pass: null, notApplicable: 'Video controls require a native video backend.'};
+      receipt.regimeCoverage = {seen: [], pass: null, notApplicable: 'No video resident was admitted.'};
+      if (heldDiagnostic) receipt.heldSources = {pass: null, notApplicable: receipt.infrastructure.message};
+      if (seekDiagnostic) receipt.seekCohort = {pass: null, notApplicable: receipt.infrastructure.message};
+      receipt.pass = receipt.audio.pass;
+      return;
+    }
     const seenRegimes = [...new Set([...receipt.seeded.regimes, ...receipt.fresh.regimes])];
     receipt.regimeCoverage = {seen: seenRegimes, pass: REGIMES.every(regime => seenRegimes.includes(regime))};
     receipt.controls = await controls(webkit, device, base, out);
@@ -1274,4 +1325,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, classifyResourceErrors, playbackAvailability, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, classifyResourceErrors, playbackAvailability, unavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};

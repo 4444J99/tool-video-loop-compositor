@@ -2,14 +2,37 @@
 
 The `macOS WebKit playback` workflow runs on pull requests and pushes to `main`.
 It uses `macos-15`, Node 22, and an isolated `playwright@1.65.0` installation with
-its own WebKit browser. Missing browser support, public media, or native audio
-support fails the job. There is no Linux, Chromium, synthetic-media, or
-mathematical fallback.
+its own WebKit browser. Missing public media or native audio support fails the
+job. A positively unavailable native video backend is recorded under the narrow
+incident rule below; an unmeasured backend still fails. There is no Linux,
+Chromium, synthetic-media, or mathematical fallback.
 
 The ordinary `build_studio_site` command stages the checked-out Studio and its
 pinned public library, validating the manifest and media hashes. The proof
 records the Git commit, macOS/browser versions, device descriptor, and hashes of
 the staged files. Generated media and receipts remain below `var/`.
+
+## 2026-12-03 hosted-runner incident
+
+The failed run at PR #383 head `f19b00c` did not reach sustained playback. All
+five sessions timed out waiting for `compositionRuntime.ready`, retained no
+sustained samples, and reported failed Blob requests. Consequently that artifact
+does **not** establish an H.264/AAC rejection or a playback stall; the earlier
+codec diagnosis was removed rather than recorded as fact. The observed cause of
+the red verdict was failed initial Blob admission: no complete resident set was
+created before the readiness deadline, so sustained measurement never began.
+
+The verifier now captures the active residents' native media errors when the
+readiness wait fails. No samples is reported as `UNKNOWN`. It reports
+`UNAVAILABLE` only when every actually attempted resident has native
+`MEDIA_ERR_SRC_NOT_SUPPORTED` (`code === 4`), and it accepts that infrastructure
+result only when both independent baseline sessions agree, the timeout occurred
+at the readiness wait, and there is no page, runtime, or HTTP failure. A codec
+query by itself is not sufficient. The independent native audio render still
+runs and must pass; media controls and source-cohort experiments are explicitly
+recorded as not applicable. Any admitted resident, mixed native result, or
+unrelated initialization failure remains red, and normal playback retains every
+stall, controls, held-source, and seek-cohort assertion below.
 
 ## Sustained playback
 

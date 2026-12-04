@@ -69,7 +69,9 @@ class PageDocument(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.links: list[str] = []
+        self.assets: list[str] = []
         self.fragments: set[str] = set()
+        self.view_routes: set[str] = set()
         self.title_parts: list[str] = []
         self.in_title = False
 
@@ -77,6 +79,12 @@ class PageDocument(HTMLParser):
         values = dict(attrs)
         if tag == 'a' and values.get('href'):
             self.links.append(values['href'] or '')
+            if values.get('data-view'):
+                self.view_routes.add(values['data-view'] or '')
+        if tag == 'script' and values.get('src'):
+            self.assets.append(values['src'] or '')
+        if tag == 'link' and values.get('href'):
+            self.assets.append(values['href'] or '')
         if values.get('id'):
             self.fragments.add(values['id'] or '')
         if tag == 'a' and values.get('name'):
@@ -414,7 +422,7 @@ def _expected_content_type(url: str) -> str | None:
             '.mp4': 'video/mp4', '.webm': 'video/webm'}.get(suffix)
 
 
-def _browser_replays(root: str, replay_urls: list[str]) -> list[str]:
+def _browser_replays(root: str, replay_urls: dict[str, bool]) -> list[str]:
     """Load each replay in Chromium and return console and cross-origin diagnostics."""
     if not replay_urls:
         return []
@@ -423,26 +431,39 @@ def _browser_replays(root: str, replay_urls: list[str]) -> list[str]:
         from simvltanea.browser import browser_executable, silent_launch
     except ImportError as error:
         raise LiveSiteError(f'--pages requires Playwright: {error}') from error
-    origin = urlparse(root).netloc
+    root_host = allowed_host(root)
+    catalog_host = allowed_host(LIVE_URL)
+    allowed = lambda netloc: not netloc or root_host(netloc) or catalog_host(netloc)
     problems: list[str] = []
-    with sync_playwright() as playwright:
+    try:
         executable = browser_executable()
+    except RuntimeError as error:
+        raise LiveSiteError(f'--pages requires Chromium: {error}') from error
+    with sync_playwright() as playwright:
         kwargs = {'headless': True}
         if executable:
             kwargs['executable_path'] = executable
         browser = silent_launch(playwright.chromium, **kwargs)
         try:
-            for url in replay_urls:
+            for url, requires_runtime in replay_urls.items():
                 context = browser.new_context()
                 page = context.new_page()
                 page.on('console', lambda message, u=url: message.type == 'error' and
                         problems.append(f'{u}: console error: {message.text}'))
                 page.on('pageerror', lambda error, u=url: problems.append(f'{u}: page error: {error}'))
-                page.on('request', lambda request, u=url: urlparse(request.url).netloc not in ('', origin) and
+                page.on('request', lambda request, u=url: not allowed(urlparse(request.url).netloc) and
                         problems.append(f'{u}: third-party request: {request.url}'))
                 try:
+                    page.route('**/favicon.ico', lambda route: route.fulfill(status=204, body=''))
                     page.goto(url, wait_until='domcontentloaded', timeout=60000)
-                    page.wait_for_timeout(1000)
+                    if requires_runtime:
+                        page.wait_for_function(
+                            'window.compositionRuntime?.ready || window.compositionRuntime?.error', timeout=60000)
+                        runtime_error = page.evaluate('window.compositionRuntime?.error || null')
+                        if runtime_error:
+                            problems.append(f'{url}: replay initialization failed: {runtime_error}')
+                    else:
+                        page.wait_for_timeout(1000)
                 except Exception as error:
                     problems.append(f'{url}: browser load failed: {error}')
                 finally:
@@ -453,9 +474,11 @@ def _browser_replays(root: str, replay_urls: list[str]) -> list[str]:
 
 
 def verify_pages(root: str) -> dict[str, Any]:
-    """Follow all same-origin navigation and drive every Iterations replay."""
+    """Follow local and catalog navigation and drive every Iterations replay."""
     root = root if root.endswith('/') else root + '/'
-    origin = urlparse(root).netloc
+    root_host = allowed_host(root)
+    catalog_host = allowed_host(LIVE_URL)
+    allowed = lambda netloc: root_host(netloc) or catalog_host(netloc)
     queue: list[tuple[str, str | None]] = [(root, None)]
     fetched: dict[str, tuple[int, str, bytes, PageDocument | None]] = {}
     problems: list[str] = []
@@ -465,7 +488,8 @@ def verify_pages(root: str) -> dict[str, Any]:
         url = urldefrag(raw_url)[0]
         if url in fetched:
             document = fetched[url][3]
-            if fragment and (document is None or fragment not in document.fragments):
+            if fragment and (document is None or
+                             fragment not in document.fragments | document.view_routes):
                 problems.append(f'{raw_url}: unresolved fragment #{fragment}')
             continue
         status, content_type, data = _page_fetch(url)
@@ -488,20 +512,27 @@ def verify_pages(root: str) -> dict[str, Any]:
                 problems.append(f'{url}: HTML is not UTF-8')
             if not document.title:
                 problems.append(f'{url}: missing <title>')
-            for reference in document.links:
+            for reference in [*document.links, *document.assets]:
                 if reference.startswith(('mailto:', 'javascript:', 'data:', 'blob:')):
                     continue
                 target, target_fragment = urldefrag(urljoin(url, reference))
-                if urlparse(target).scheme not in ('http', 'https') or urlparse(target).netloc != origin:
+                if urlparse(target).scheme not in ('http', 'https') or not allowed(urlparse(target).netloc):
                     continue
                 queue.append((target, target_fragment or None))
                 target_path = urlparse(target).path
-                if target_path.startswith('/iterations/') and target_path.rstrip('/') != '/iterations':
+                suffix = PurePosixPath(target_path).suffix.lower()
+                is_iteration = (target_path.startswith('/iterations/') and
+                                target_path.rstrip('/') != '/iterations')
+                is_deployment = urlparse(target).netloc != urlparse(root).netloc
+                if reference in document.links and (is_iteration or is_deployment) and suffix in ('', '.html', '.htm'):
                     replay_urls.add(target)
         fetched[url] = (status, content_type, data, document)
-        if fragment and (document is None or fragment not in document.fragments):
+        if fragment and (document is None or fragment not in document.fragments | document.view_routes):
             problems.append(f'{raw_url}: unresolved fragment #{fragment}')
-    runnable_replays = sorted(url for url in replay_urls if url in fetched and fetched[url][0] == 200)
+    runnable_replays = {
+        url: b'browser_runtime.js' in fetched[url][2]
+        for url in sorted(replay_urls) if url in fetched and fetched[url][0] == 200
+    }
     problems.extend(_browser_replays(root, runnable_replays))
     rows = [{'url': url, 'status': status, 'bytes': len(data)}
             for url, (status, _content_type, data, _document) in sorted(fetched.items())]
@@ -540,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.pages:
             if args.live:
-                result = verify_pages(LIVE_URL)
+                result = verify_pages(args.url)
             else:
                 with serve_site(args.site_dir) as root:
                     result = verify_pages(root)

@@ -12,6 +12,7 @@ import unittest
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from simvltanea import subprocess_retry as retry
 from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS
@@ -314,6 +315,52 @@ class PagesTests(unittest.TestCase):
         self.assertFalse(result['clean'])
         self.assertTrue(any('iterations/replay/: HTTP 404' in problem for problem in result['problems']))
 
+    def test_hash_view_routes_are_not_mistaken_for_missing_fragments(self):
+        (self.root / 'index.html').write_text(
+            '<!doctype html><title>Home</title><a href="#watch" data-view="watch">Watch</a>', encoding='utf-8')
+        result = live.verify_pages(self.base)
+        self.assertTrue(result['clean'], result['problems'])
+
+    def test_page_assets_are_fetched_but_are_not_replays(self):
+        (self.root / 'index.html').write_text(
+            '<!doctype html><title>Home</title><script src="iterations/replay/runtime.js"></script>'
+            '<link rel="stylesheet" href="iterations/replay/style.css">', encoding='utf-8')
+        replay = self.root / 'iterations' / 'replay'
+        (replay / 'runtime.js').write_text('window.loaded = true', encoding='utf-8')
+        (replay / 'style.css').write_text('body {}', encoding='utf-8')
+        result = live.verify_pages(self.base)
+        urls = {row['url'] for row in result['pages']}
+        self.assertIn(self.base + 'iterations/replay/runtime.js', urls)
+        self.assertIn(self.base + 'iterations/replay/style.css', urls)
+        self.assertEqual(result['replays'], [])
+        self.assertTrue(result['clean'], result['problems'])
+
+    def test_live_pages_uses_the_requested_url(self):
+        requested = 'https://12345678.loop-compositor-studio.pages.dev/'
+        clean = {'pages': [], 'problems': [], 'clean': True}
+        with mock.patch.object(live, 'verify_pages', return_value=clean) as verify:
+            self.assertEqual(live.main(['--pages', '--live', '--url', requested]), 0)
+        verify.assert_called_once_with(requested)
+
+    def test_catalog_deployments_are_fetched_and_driven(self):
+        pages = {
+            self.base: (200, 'text/html',
+                        f'<!doctype html><title>Home</title><a href="{OLD_DEPLOYMENT}">Old</a>'.encode()),
+            OLD_DEPLOYMENT: (200, 'text/html', b'<!doctype html><title>Old</title>'),
+        }
+        with (mock.patch.object(live, '_page_fetch', side_effect=lambda url: pages[url]),
+              mock.patch.object(live, '_browser_replays', return_value=[]) as browser):
+            result = live.verify_pages(self.base)
+        self.assertTrue(result['clean'], result['problems'])
+        self.assertIn(OLD_DEPLOYMENT, {row['url'] for row in result['pages']})
+        browser.assert_called_once_with(self.base, {OLD_DEPLOYMENT: False})
+
+    @unittest.skipUnless(importlib.util.find_spec('playwright'), 'Playwright prerequisite')
+    def test_missing_browser_is_reported_as_a_live_site_error(self):
+        with mock.patch('simvltanea.browser.browser_executable', side_effect=RuntimeError('not installed')):
+            with self.assertRaisesRegex(live.LiveSiteError, 'requires Chromium'):
+                live._browser_replays(self.base, {self.base + 'iterations/replay/': False})
+
     @unittest.skipUnless(importlib.util.find_spec('playwright') and HAS_BROWSER, 'Playwright Chromium prerequisite')
     def test_a_planted_third_party_replay_request_fails(self):
         (self.root / 'iterations' / 'replay' / 'index.html').write_text(
@@ -322,6 +369,17 @@ class PagesTests(unittest.TestCase):
         result = live.verify_pages(self.base)
         self.assertFalse(result['clean'])
         self.assertTrue(any('third-party request: https://example.com/tracker' in problem
+                            for problem in result['problems']), result['problems'])
+
+    @unittest.skipUnless(importlib.util.find_spec('playwright') and HAS_BROWSER, 'Playwright Chromium prerequisite')
+    def test_a_handled_replay_initialization_error_fails(self):
+        (self.root / 'iterations' / 'replay' / 'index.html').write_text(
+            "<!doctype html><title>Replay</title><script src='browser_runtime.js'></script>", encoding='utf-8')
+        (self.root / 'iterations' / 'replay' / 'browser_runtime.js').write_text(
+            "window.compositionRuntime={error:'bad media'}", encoding='utf-8')
+        result = live.verify_pages(self.base)
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('replay initialization failed: bad media' in problem
                             for problem in result['problems']), result['problems'])
 
 

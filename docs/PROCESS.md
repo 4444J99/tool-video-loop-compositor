@@ -20,7 +20,7 @@ The [closeout plan](plans/2026-09-10-closeout.md) records extraction from Portvs
 
 ## 2026-11-06 — The Browser Studio is published
 
-The Studio made independent clocks and authored layouts directly playable in a client-only browser page, then publishing staged that page with a pinned public library rather than private source media. [PR #50](https://github.com/4444J99/tool-video-loop-compositor/pull/50) is the Studio milestone, [PR #87](https://github.com/4444J99/tool-video-loop-compositor/pull/87) is the staged-library publishing milestone, and the [Browser Studio guide](authoring/BROWSER_STUDIO.md) describes the result.
+The Studio made independent clocks and authored layouts directly playable in a client-only browser page, then publishing staged that page with a pinned public library rather than private source media. [PR #51](https://github.com/4444J99/tool-video-loop-compositor/pull/51) is the Studio milestone, [PR #87](https://github.com/4444J99/tool-video-loop-compositor/pull/87) is the staged-library publishing milestone, and the [Browser Studio guide](authoring/BROWSER_STUDIO.md) describes the result.
 
 ## 2026-11-07 — The library demo becomes a living field
 

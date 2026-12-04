@@ -1,6 +1,8 @@
 """Persistent navigation and a directly reachable historical catalog."""
 import json
 from html.parser import HTMLParser
+from pathlib import Path
+import re
 import shutil
 from simvltanea import subprocess_retry as retry
 import unittest
@@ -18,6 +20,67 @@ class PageElements(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         self.elements.append((tag, dict(attrs)))
+
+
+class ProcessTimeline(HTMLParser):
+    """Collect the dated entries and links visitors can read in the timeline."""
+
+    def __init__(self):
+        super().__init__()
+        self.entries = []
+        self._entry = None
+        self._field = None
+        self._in_process = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'section' and attrs.get('id') == 'process':
+            self._in_process = True
+        elif tag == 'li' and self._in_process:
+            self._entry = {'date': '', 'title': '', 'account': '', 'links': []}
+        elif self._entry is not None and tag == 'time':
+            self._entry['date'] = attrs['datetime']
+        elif self._entry is not None and tag == 'h2':
+            self._field = 'title'
+        elif self._entry is not None and tag == 'p' and attrs.get('class') != 'links':
+            self._field = 'account'
+        elif self._entry is not None and tag == 'a':
+            self._entry['links'].append([attrs['href'], ''])
+            self._field = 'link'
+
+    def handle_data(self, data):
+        if self._entry is None or self._field is None:
+            return
+        if self._field == 'link':
+            self._entry['links'][-1][1] += data
+        else:
+            self._entry[self._field] += data
+
+    def handle_endtag(self, tag):
+        if tag in ('h2', 'p', 'a'):
+            self._field = None
+        elif tag == 'li' and self._entry is not None:
+            self.entries.append(self._entry)
+            self._entry = None
+        elif tag == 'section' and self._in_process:
+            self._in_process = False
+
+
+def markdown_process_entries():
+    """Read the published Markdown chronology in the same logical shape as HTML."""
+    document = Path('docs/PROCESS.md').read_text()
+    sections = re.findall(r'^## (\d{4}-\d{2}-\d{2}) — (.+)\n\n(.+)$',
+                          document, flags=re.MULTILINE)
+    entries = []
+    for stamp, title, paragraph in sections:
+        links = []
+        for label, target in re.findall(r'\[([^]]+)]\(([^)]+)\)', paragraph):
+            if not target.startswith('http'):
+                target = str((Path('docs') / target).resolve().relative_to(Path.cwd()))
+            links.append([target, label])
+        account = re.sub(r'\[([^]]+)]\([^)]+\)', r'\1', paragraph)
+        entries.append({'date': stamp, 'title': title, 'account': account, 'links': links})
+    return entries
 
 
 NODE_HARNESS = r"""
@@ -122,6 +185,25 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
             self.assertIn(identifier, PROCESS_HTML)
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
+
+    def test_process_page_matches_documented_timeline_and_local_links_exist(self):
+        timeline = ProcessTimeline()
+        timeline.feed(PROCESS_HTML)
+        site_entries = timeline.entries
+        for entry in site_entries:
+            for link in entry['links']:
+                prefix = 'https://github.com/4444J99/tool-video-loop-compositor/blob/main/'
+                if link[0].startswith(prefix):
+                    link[0] = link[0][len(prefix):]
+                    self.assertTrue(Path(link[0]).is_file(), link[0])
+
+        documented = markdown_process_entries()
+        self.assertEqual([(entry['date'], entry['title'],
+                           [target for target, _label in entry['links']])
+                          for entry in site_entries],
+                         [(entry['date'], entry['title'],
+                           [target for target, _label in entry['links']])
+                          for entry in documented])
 
     def test_catalog_links_exist_before_javascript_runs(self):
         expected_urls = {item['url'] for item in ENGINEERED_ITERATIONS}

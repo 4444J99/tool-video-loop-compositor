@@ -66,7 +66,7 @@ def _process_html(hidden: str) -> str:
          (('Closeout plan', 'docs/plans/2026-09-10-closeout.md'), ('Identity migration', 'docs/governance/IDENTITY_MIGRATION.md'), ('Project manifest', 'archive/PROJECT_MANIFEST.md'))),
         ('2026-11-06', 'The Browser Studio is published',
          'The Studio made the independent clocks and authored layouts directly playable in a client-only browser page, then the publishing work staged that page with a pinned public library rather than private source media.',
-         (('Studio PR #50', REPOSITORY + '/pull/50'), ('Publishing PR #87', REPOSITORY + '/pull/87'), ('Browser Studio guide', 'docs/authoring/BROWSER_STUDIO.md'))),
+         (('Studio PR #51', REPOSITORY + '/pull/51'), ('Publishing PR #87', REPOSITORY + '/pull/87'), ('Browser Studio guide', 'docs/authoring/BROWSER_STUDIO.md'))),
         ('2026-11-07', 'The library demo becomes a living field',
          'The public demo grew from a staged clip set into continuous playback with deliberate succession and recovery. PR #88 joined the Studio, its library, and its playback ecology while retaining the rule that public media is reviewed and reproducible.',
          (('PR #88', REPOSITORY + '/pull/88'), ('Public demo guide', 'docs/authoring/PUBLIC_DEMO.md'), ('Playback record', 'docs/authoring/STUDIO_PLAYBACK.md'))),

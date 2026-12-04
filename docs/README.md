@@ -1,6 +1,7 @@
 # SIMVLTANEA documentation
 
 - [Quick start](authoring/QUICK_START.md): your own clips playing in the Studio in ten minutes on a Mac or Windows PC, then play modes and saved sessions
+- [Process](PROCESS.md): a curated chronology of the lineage, decisions, handoffs, evidence, Studio, library demo, and launch
 - [Launch readiness](LAUNCH.md): every thing the owner asked for, its proof, and what only the owner can do
 - [Architecture and audio](architecture/AUDIO_ARCHITECTURE.md), [canon](architecture/CANON.md), and [slice field](architecture/SEAMED_SLICE_FIELD.md)
 - [Play modes](architecture/PLAY_MODES.md): how the loops play, as a saved configuration with four independent dials (order, path, relation and timing)
@@ -33,6 +34,8 @@
 - [Configurable layout](governance/LAYOUT.md)
 - [Structure](governance/STRUCTURE.md), [naming](governance/NAMING.md), [branches](governance/BRANCHES.md), and [status](governance/STATUS.md)
 - [Documentation links](../tools/verification/verify_doc_links.py): `python3 -m tools.verification.verify_doc_links` checks every relative link and anchor, and that this index links every guide
+- [Archive citations](../tools/verification/verify_archive_citations.py): `python3 -m tools.verification.verify_archive_citations` checks that every cited `THRD-`, `HNDF-`, and `RCPT-` identifier has a record and every cited `archive/...` path exists; uncited records are informational
+- [Privacy gate](../tools/verification/verify_privacy.py): `python3 -m tools.verification.verify_privacy` fails on email addresses, phone numbers, street addresses, tokens and keys, and any entry of the owner's [deny list](../config/privacy-denylist.txt), in `archive/`, `docs/`, `editions/`, `examples/` and the generated site; it also runs in the test suite
 - [Test child processes](governance/TEST_CHILD_PROCESSES.md): why tests run render, ffmpeg and node children through a retry helper
 - [Provenance](provenance/PROVENANCE.md) and [recovery](provenance/RECOVERY.md)
 - [Plans](plans/INDEX.md)

@@ -633,7 +633,7 @@ def write_fixture_library(folder: Path) -> None:
         clips.append({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'width': 480, 'height': 270,
                       'orientation': 'landscape', 'duration_seconds': 2, 'bytes': len(data),
                       'tags': {'palette': [('blue', 'gold', 'red', 'green', 'teal', 'pink')[index]]}})
-    (folder / 'manifest.json').write_text(json.dumps({'schema': 'simvltanea.public-demo/1', 'clips': clips}))
+    (folder / 'manifest.json').write_text(json.dumps({'schema': 'simvltanea.public-demo/1', 'clips': clips}), encoding='utf-8')
 
 
 def build_public_site(root: Path) -> Path:

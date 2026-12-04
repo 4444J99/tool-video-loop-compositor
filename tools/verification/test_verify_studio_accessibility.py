@@ -112,8 +112,8 @@ class StudioAuditTests(unittest.TestCase):
         self.assertIn('studio accessibility: passed (18 states, 0 violations)', out.getvalue())
 
 
-class AuditFindsFaultsTests(unittest.TestCase):
-    """One fault per page: the matching check must report it, and a clean page reports nothing."""
+class FaultFixture(unittest.TestCase):
+    """A browser, and small pages to audit one at a time (no tests of its own)."""
 
     @classmethod
     def setUpClass(cls):
@@ -143,6 +143,11 @@ class AuditFindsFaultsTests(unittest.TestCase):
 
     def assertFound(self, violations: list[str], fragment: str):
         self.assertTrue(any(fragment in violation for violation in violations), (fragment, violations))
+
+
+
+class AuditFindsFaultsTests(FaultFixture):
+    """One fault per page: the matching check must report it, and a clean page reports nothing."""
 
     def test_a_clean_page_has_no_findings(self):
         runner, page = self.load(ACCESSIBLE)
@@ -378,6 +383,143 @@ class AuditFindsStudioFaultsTests(unittest.TestCase):
 
 
 
+GOOD_PUBLIC_PAGE = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>About</title><style>'
+    'body{margin:0;background:#fff;color:#111;font:16px system-ui}a{color:#039}'
+    ':focus-visible{outline:2px solid #039;outline-offset:2px}'
+    '@media (prefers-color-scheme:dark){body{background:#000;color:#fff}a{color:#9cf}:focus-visible{outline-color:#9cf}}'
+    '</style></head><body><header><a href="/">SIMVLTANEA home</a></header><main><h1>About</h1>'
+    '<h2>Why</h2><p>Loops on their own clocks.</p><img src="x.png" alt="A still of four panels">'
+    '</main></body></html>')
+
+
+class PublicPageStructureTests(FaultFixture):
+    """#373: the structure checks fail a page with one planted fault each, and pass a sound page."""
+
+    def test_a_sound_page_has_no_structure_findings(self):
+        self.assertEqual(self.found(GOOD_PUBLIC_PAGE, 'structure'), [])
+
+    def test_a_missing_alt_fails(self):
+        self.assertFound(self.found(GOOD_PUBLIC_PAGE.replace(' alt="A still of four panels"', ''), 'structure'),
+                         'is an image with no alt attribute')
+
+    def test_an_empty_alt_is_decoration_and_passes(self):
+        self.assertEqual(self.found(GOOD_PUBLIC_PAGE.replace('alt="A still of four panels"', 'alt=""'), 'structure'), [])
+
+    def test_a_missing_h1_fails(self):
+        runner, page = self.load(GOOD_PUBLIC_PAGE.replace('<h1>About</h1>', ''))
+        runner.names(page, 'fixture')
+        self.assertFound(runner.violations, 'the page needs exactly one h1')
+        self.assertFound(self.found(GOOD_PUBLIC_PAGE.replace('<h1>About</h1>', ''), 'structure'),
+                         'is the first heading but is level 2, not 1')
+
+    def test_a_skipped_heading_level_fails(self):
+        self.assertFound(self.found(GOOD_PUBLIC_PAGE.replace('<h2>Why</h2>', '<h3>Why</h3>'), 'structure'),
+                         'is level 3 after level 1 (a level is skipped)')
+
+    def test_a_page_without_a_main_landmark_fails(self):
+        self.assertFound(self.found(GOOD_PUBLIC_PAGE.replace('<main>', '<div>').replace('</main>', '</div>'), 'structure'),
+                         'exactly one main landmark, not 0')
+
+    def test_text_outside_every_landmark_fails_and_a_live_region_is_exempt(self):
+        outside = GOOD_PUBLIC_PAGE.replace('</main>', '</main><p>Stray words</p>')
+        self.assertFound(self.found(outside, 'structure'), 'holds text outside every landmark')
+        status = GOOD_PUBLIC_PAGE.replace('</main>', '</main><p role="status">Saved</p>')
+        self.assertEqual(self.found(status, 'structure'), [])
+
+    def test_unhelpful_and_ambiguous_link_names_fail(self):
+        generic = GOOD_PUBLIC_PAGE.replace('</main>', '<a href="/more">click here</a></main>')
+        self.assertFound(self.found(generic, 'structure'), 'do not say where it goes')
+        twins = GOOD_PUBLIC_PAGE.replace('</main>', '<a href="/a">Details</a><a href="/b">Details</a></main>')
+        self.assertFound(self.found(twins, 'structure'), 'both named "Details" but go to different places')
+
+    def test_two_navigations_must_be_told_apart(self):
+        navs = GOOD_PUBLIC_PAGE.replace('</main>', '</main><nav><a href="/a">A page</a></nav><nav><a href="/b">B page</a></nav>')
+        self.assertFound(self.found(navs, 'structure'), 'not told apart by a unique name')
+
+    def test_motion_under_reduced_motion_fails(self):
+        moving = GOOD_PUBLIC_PAGE.replace('</style>', '@keyframes spin{to{transform:rotate(1turn)}}'
+                                          'h1{animation:spin 2s linear infinite}</style>')
+        context = self.browser.new_context(viewport={'width': 800, 'height': 600}, reduced_motion='reduce')
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.set_content(moving)
+        page.add_script_tag(content=audit.AUDIT_SCRIPT)
+        runner = audit.Audit(self.browser, 'about:blank')
+        runner.motion(page, 'fixture')
+        self.assertFound(runner.violations, 'runs spin under prefers-reduced-motion')
+        page.set_content(GOOD_PUBLIC_PAGE)
+        page.add_script_tag(content=audit.AUDIT_SCRIPT)
+        clean = audit.Audit(self.browser, 'about:blank')
+        clean.motion(page, 'fixture')
+        self.assertEqual(clean.violations, [])
+
+    def test_the_folded_away_parts_of_a_page_are_not_tab_stops_until_opened(self):
+        folded = GOOD_PUBLIC_PAGE.replace('</main>', '<details><summary>More</summary><a href="/x">Inside</a></details></main>')
+        runner, page = self.load(folded)
+        self.assertEqual(page.evaluate('StudioAccessibilityAudit.tabbable()'), ['a', 'summary'])
+        page.evaluate("document.querySelector('details').open = true")
+        self.assertEqual(page.evaluate('StudioAccessibilityAudit.tabbable()'), ['a', 'summary', 'a'])
+
+
+class PublicSiteAuditTests(unittest.TestCase):
+    """The whole walk: the pages of the built site, and a planted site, through ``audit_public_site``."""
+
+    def audit_pages(self, **pages: str) -> dict:
+        site = Path(tempfile.mkdtemp(prefix='public-audit-'))
+        self.addCleanup(shutil.rmtree, site, ignore_errors=True)
+        for name, text in pages.items():
+            (site / name.replace('_html', '.html')).write_text(text, encoding='utf-8')
+        return audit.audit_public_site(site)
+
+    def test_every_page_the_build_emits_outside_the_studio_passes(self):
+        root = Path(tempfile.mkdtemp(prefix='public-audit-build-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        report = audit.audit_public_site(root=root)
+        self.assertEqual(report['violations'], [])
+        self.assertTrue(report['passed'])
+        self.assertEqual(report['schema'], 'simvltanea.public-pages-accessibility/1')
+        self.assertIn('iterations.html', report['pages'])
+        self.assertEqual(len([name for name in report['pages'] if name.startswith('iterations/')]), 12)
+        for name in report['pages']:
+            for size in ('1280x720', '390x844'):
+                for scheme in ('light', 'dark'):
+                    self.assertIn(f'{name} {size} {scheme}', report['states'])
+            self.assertIn(f'{name} reduced motion', report['states'])
+
+    def test_a_sound_page_passes_in_both_schemes(self):
+        report = self.audit_pages(about_html=GOOD_PUBLIC_PAGE)
+        self.assertEqual(report['violations'], [])
+        self.assertEqual(sorted(report['states']), sorted(
+            [f'about.html {size} {scheme}' for size in ('1280x720', '390x844') for scheme in ('light', 'dark')]
+            + ['about.html reduced motion']))
+
+    def test_a_planted_missing_alt_and_missing_h1_each_fail(self):
+        report = self.audit_pages(about_html=GOOD_PUBLIC_PAGE.replace(' alt="A still of four panels"', ''),
+                                  process_html=GOOD_PUBLIC_PAGE.replace('<h1>About</h1>', '<h2>About</h2>'))
+        self.assertFalse(report['passed'])
+        text = '\n'.join(report['violations'])
+        self.assertIn('about.html 1280x720 light: ', text)
+        self.assertIn('is an image with no alt attribute', text)
+        self.assertIn('process.html 1280x720 dark: the page needs exactly one h1', text)
+
+    def test_a_page_that_fails_only_in_the_dark_scheme_fails(self):
+        dark_only = GOOD_PUBLIC_PAGE.replace('a{color:#9cf}', 'a{color:#012}')
+        report = self.audit_pages(about_html=dark_only)
+        self.assertFalse(report['passed'])
+        self.assertTrue(all(' dark: ' in violation for violation in report['violations']), report['violations'])
+        self.assertTrue(any('contrast' in violation for violation in report['violations']))
+
+    def test_a_site_with_no_public_page_fails_rather_than_passes_empty(self):
+        report = self.audit_pages(watch_html=GOOD_PUBLIC_PAGE)  # a Studio page: audited elsewhere
+        self.assertFalse(report['passed'])
+        self.assertIn('no public page', report['violations'][0])
+
+    def test_a_directory_that_is_not_a_site_is_a_setup_failure(self):
+        with self.assertRaises(audit.AuditSetupError):
+            audit.audit_public_site(Path('/nonexistent-site-for-audit'))
+
+
 class BrowserBeforePlaywrightTests(unittest.TestCase):
     """Codex review of #237: with only Playwright's bundled Chromium installed, browser_executable() opens its own
     sync_playwright() to find it, which Playwright refuses once another is running. The suites resolve first."""
@@ -392,7 +534,7 @@ class BrowserBeforePlaywrightTests(unittest.TestCase):
             return real()
 
         with mock.patch.object(module, 'browser_executable', bundled_only):
-            for suite in (AuditFindsFaultsTests, AuditFindsStudioFaultsTests):
+            for suite in (AuditFindsFaultsTests, AuditFindsStudioFaultsTests, PublicPageStructureTests):
                 with self.subTest(suite=suite.__name__):
                     suite.setUpClass()
                     suite.tearDownClass()

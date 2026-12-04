@@ -1,0 +1,243 @@
+"""#373: every public page outside the Studio carries link-preview tags and a title card, and the checks that
+read them back fail a page that lacks them.
+
+The site is built by the real Pages build path (``build_studio_site`` with a small local library); the tests
+then read it the way a link-preview crawler does, plant faults in copies of it, and check that each one is named.
+"""
+from __future__ import annotations
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
+from tools.publishing import page_previews as pp
+from tools.publishing.build_studio_site import build_studio_site
+from tools.publishing.site_feeds import page_url
+from tools.verification import verify_public_site
+from tools.verification.verify_studio_accessibility import write_fixture_library
+
+PAGE = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>About SIMVLTANEA</title></head>'
+        '<body><main><h1>About</h1><p>SIMVLTANEA is software for independently clocked simultaneous loops of '
+        'picture and sound.</p></main></body></html>')
+
+
+class BuiltSiteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = Path(tempfile.mkdtemp(prefix='page-previews-test-'))
+        write_fixture_library(cls.temp / 'library')
+        build_studio_site(cls.temp / 'site', library=cls.temp / 'library')
+        cls.site = cls.temp / 'site'
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.temp, ignore_errors=True)
+
+    def copy(self) -> Path:
+        target = Path(tempfile.mkdtemp(prefix='page-previews-copy-'))
+        self.addCleanup(shutil.rmtree, target, ignore_errors=True)
+        shutil.copytree(self.site, target / 'site')
+        return target / 'site'
+
+    def test_the_site_walk_finds_the_catalog_and_every_replay_but_no_studio_or_frozen_page(self):
+        pages = pp.public_pages(self.site)
+        self.assertIn('iterations.html', pages)
+        self.assertEqual(len([name for name in pages if name.startswith('iterations/')]), 12)
+        self.assertFalse(set(pages) & {*pp.STUDIO_PAGES, '404.html'})
+        self.assertFalse([name for name in pages if '/original/' in name])
+
+    def test_every_public_page_has_its_tags_and_card(self):
+        self.assertEqual(pp.preview_problems(self.site), [])
+        for name in pp.public_pages(self.site):
+            with self.subTest(page=name):
+                page = pp.read_page(self.site / name)
+                url = page_url(name)
+                self.assertEqual(page.canonical, [url])
+                self.assertEqual(page.meta['og:url'], [url])
+                self.assertEqual(page.meta['og:title'], [page.title])
+                self.assertTrue(page.meta['description'][0].strip())
+                self.assertEqual(page.meta['twitter:card'], ['summary_large_image'])
+                image = page.meta['og:image'][0]
+                self.assertTrue(image.startswith(PUBLIC_SITE_URL + pp.PREVIEW_DIR + '/'), image)
+                data = (self.site / image[len(PUBLIC_SITE_URL):]).read_bytes()
+                self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)
+
+    def test_the_catalog_keeps_the_tags_written_in_its_own_source(self):
+        page = pp.read_page(self.site / 'iterations.html')
+        for key in ('description', 'og:title', 'og:image', 'twitter:image'):
+            self.assertEqual(len(page.meta[key]), 1, key)  # the build added nothing twice
+        self.assertEqual(len(page.canonical), 1)
+
+    def test_a_replay_describes_itself_in_its_own_words(self):
+        page = pp.read_page(self.site / 'iterations/authored-loops/index.html')
+        self.assertTrue(page.meta['description'][0].startswith('The initial silent native-media renderer'))
+
+    def test_each_card_is_drawn_from_its_own_page_and_the_same_page_gives_the_same_bytes(self):
+        cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in pp.public_pages(self.site)}
+        self.assertEqual(len(set(cards.values())), len(cards))
+        again = pp.title_card_png(pp.card_title(pp.read_page(self.site / 'iterations.html')))
+        self.assertEqual(again, cards['iterations.html'])
+
+    def test_a_page_added_later_is_covered_by_the_walk(self):
+        site = self.copy()
+        (site / 'about.html').write_text(PAGE, encoding='utf-8')
+        self.assertTrue(any('about.html: missing og:image' in problem for problem in pp.preview_problems(site)))
+        # write_page_previews refuses to replace the cards already there; the new page is written on a fresh tree.
+        fresh = Path(tempfile.mkdtemp(prefix='page-previews-fresh-'))
+        self.addCleanup(shutil.rmtree, fresh, ignore_errors=True)
+        (fresh / 'about.html').write_text(PAGE, encoding='utf-8')
+        self.assertEqual(pp.write_page_previews(fresh), ['about.html'])
+        self.assertEqual(pp.preview_problems(fresh), [])
+        page = pp.read_page(fresh / 'about.html')
+        self.assertEqual(page.canonical, [PUBLIC_SITE_URL + 'about.html'])
+        self.assertEqual(page.meta['og:image'], [PUBLIC_SITE_URL + 'previews/about.png'])
+        self.assertTrue(page.meta['description'][0].startswith('SIMVLTANEA is software'))
+
+    def test_a_missing_og_image_fails(self):
+        site = self.copy()
+        path = site / 'iterations.html'
+        text = path.read_text(encoding='utf-8')
+        path.write_text(text.replace('property="og:image"', 'property="og:imag"'), encoding='utf-8')
+        self.assertTrue(any('iterations.html: missing og:image' in problem for problem in pp.preview_problems(site)))
+        errors: list[str] = []
+        verify_public_site.validate_page_previews(site, errors)
+        self.assertTrue(any('missing og:image' in error for error in errors), errors)
+
+    def test_a_missing_description_title_or_canonical_fails(self):
+        for needle, expected in (('<meta name="description"', 'missing description'),
+                                 ('<meta property="og:title"', 'missing og:title'),
+                                 ('<link rel="canonical"', 'exactly one canonical link')):
+            with self.subTest(removed=needle):
+                site = self.copy()
+                path = site / 'iterations.html'
+                path.write_text(path.read_text(encoding='utf-8').replace(needle, '<!--' + needle[1:]), encoding='utf-8')
+                self.assertTrue(any(expected in problem for problem in pp.preview_problems(site)), expected)
+
+    def test_a_relative_or_mismatched_url_fails(self):
+        site = self.copy()
+        path = site / 'iterations.html'
+        text = path.read_text(encoding='utf-8')
+        text = text.replace(f'content="{PUBLIC_SITE_URL}previews/iterations.png"', 'content="previews/iterations.png"')
+        text = text.replace(f'<link rel="canonical" href="{PUBLIC_SITE_URL}iterations.html">',
+                            '<link rel="canonical" href="/iterations.html">')
+        path.write_text(text, encoding='utf-8')
+        problems = pp.preview_problems(site)
+        self.assertTrue(any('og:image must be an absolute URL' in problem for problem in problems), problems)
+        self.assertTrue(any('exactly one canonical link' in problem for problem in problems), problems)
+
+    def test_an_image_that_is_missing_or_not_a_card_fails(self):
+        site = self.copy()
+        (site / 'previews/iterations.png').unlink()
+        (site / 'previews/iterations-spatial-audio.png').write_bytes(b'not a png')
+        problems = pp.preview_problems(site)
+        self.assertTrue(any('iterations.html: og:image' in problem and 'maps to no built file' in problem
+                            for problem in problems), problems)
+        self.assertTrue(any('spatial-audio/index.html' in problem and 'not a plain 1200x630 PNG' in problem
+                            for problem in problems), problems)
+
+    def test_an_image_with_a_text_chunk_fails(self):
+        site = self.copy()
+        card = site / 'previews/iterations.png'
+        data = card.read_bytes()
+        import struct, zlib
+        text = b'Comment\x00private'
+        chunk = struct.pack('>I', len(text)) + b'tEXt' + text + struct.pack('>I', zlib.crc32(b'tEXt' + text))
+        end = data.rindex(b'\x00\x00\x00\x00IEND')
+        card.write_bytes(data[:end] + chunk + data[end:])
+        self.assertTrue(any('iterations.html' in problem and 'not a plain' in problem
+                            for problem in pp.preview_problems(site)))
+
+    def test_the_command_checks_a_pages_build_and_leaves_other_sites_alone(self):
+        errors: list[str] = []
+        verify_public_site.validate_page_previews(self.site, errors)
+        self.assertEqual(errors, [])
+        bare = Path(tempfile.mkdtemp(prefix='page-previews-bare-'))
+        self.addCleanup(shutil.rmtree, bare, ignore_errors=True)
+        (bare / 'index.html').write_text(PAGE, encoding='utf-8')
+        verify_public_site.validate_page_previews(bare, errors)  # no sitemap: not a Pages build
+        self.assertEqual(errors, [])
+
+
+class TitleCardTests(unittest.TestCase):
+    def test_a_card_is_a_plain_png_of_the_advertised_size(self):
+        data = pp.title_card_png('Iterations')
+        self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)
+        self.assertLess(len(data), pp.MAX_PREVIEW_BYTES)
+
+    def test_a_long_title_wraps_and_an_endless_one_is_cut(self):
+        self.assertEqual(pp.png_size(pp.title_card_png('Modular Lab — continuous playback and prepared successors')), SHARE_PREVIEW_SIZE)
+        endless = pp.title_card_png('word ' * 400)
+        self.assertEqual(pp.png_size(endless), SHARE_PREVIEW_SIZE)
+        self.assertNotEqual(endless, pp.title_card_png('word'))
+
+    def test_the_font_draws_only_what_it_has(self):
+        self.assertEqual(pp.drawable('Modular Lab — v1.1 ✦'), 'MODULAR LAB - V1.1 ?')
+        self.assertTrue(all(char in pp.GLYPH_ROWS for char in pp.drawable('Any title: “quoted”, (and) more!')))
+
+    def test_different_titles_give_different_cards(self):
+        self.assertNotEqual(pp.title_card_png('Process'), pp.title_card_png('About'))
+
+    def test_a_wide_word_is_broken_rather_than_dropped(self):
+        self.assertEqual(pp.wrap('A' * 40, 17, 4), ['A' * 17, 'A' * 17, 'A' * 6])
+        self.assertIsNone(pp.wrap('A ' * 40, 17, 1))
+
+
+class WriteGuardsTests(unittest.TestCase):
+    def stage(self, **pages: str) -> Path:
+        site = Path(tempfile.mkdtemp(prefix='page-previews-stage-'))
+        self.addCleanup(shutil.rmtree, site, ignore_errors=True)
+        for name, text in pages.items():
+            path = site / name.replace('__', '/')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        return site
+
+    def test_noindex_404_studio_and_frozen_pages_are_left_alone(self):
+        noindex = PAGE.replace('<title>', '<meta name="robots" content="noindex"><title>')
+        site = self.stage()
+        for name, text in (('about.html', PAGE), ('hidden.html', noindex), ('404.html', PAGE), ('watch.html', PAGE),
+                           ('iterations/x/original/index.html', PAGE)):
+            path = site / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        self.assertEqual(pp.write_page_previews(site), ['about.html'])
+        for name in ('hidden.html', '404.html', 'watch.html', 'iterations/x/original/index.html'):
+            self.assertEqual((site / name).read_text(encoding='utf-8'), PAGE if 'hidden' not in name else noindex)
+
+    def test_a_page_without_a_title_is_refused(self):
+        site = self.stage()
+        (site / 'about.html').write_text('<html><head></head><body><main><h1>x</h1></main></body></html>')
+        with self.assertRaises(pp.PagePreviewError):
+            pp.write_page_previews(site)
+
+    def test_a_card_already_there_is_never_replaced(self):
+        site = self.stage()
+        (site / 'about.html').write_text(PAGE, encoding='utf-8')
+        (site / 'previews').mkdir()
+        (site / 'previews/about.png').write_bytes(b'mine')
+        with self.assertRaises(pp.PagePreviewError):
+            pp.write_page_previews(site)
+        self.assertEqual((site / 'previews/about.png').read_bytes(), b'mine')
+
+    def test_two_pages_cannot_share_a_card(self):
+        site = self.stage()
+        (site / 'a').mkdir()
+        (site / 'a.html').write_text(PAGE, encoding='utf-8')
+        (site / 'a/index.html').write_text(PAGE, encoding='utf-8')
+        with self.assertRaises(pp.PagePreviewError):
+            pp.write_page_previews(site)
+
+    def test_a_page_keeps_its_own_description(self):
+        own = PAGE.replace('</title>', '</title><meta name="description" content="My own words.">')
+        site = self.stage()
+        (site / 'about.html').write_text(own, encoding='utf-8')
+        pp.write_page_previews(site)
+        page = pp.read_page(site / 'about.html')
+        self.assertEqual(page.meta['description'], ['My own words.'])
+        self.assertEqual(page.meta['og:description'], ['My own words.'])
+
+
+if __name__ == '__main__':
+    unittest.main()

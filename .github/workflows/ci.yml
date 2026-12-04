@@ -47,6 +47,7 @@ jobs:
           python3 -m tools.verification.sync_layout
           python3 -m tools.verification.verify_repository_structure
           python3 -m tools.verification.verify_feature_boundaries
+          python3 -m tools.verification.verify_archive_citations
           python3 -m tools.verification.sync_plan_index
 
       - name: Set up Node.js for Markdown linting

@@ -22,7 +22,8 @@ count joins the supported 2–6 family.
 
 1. **Deliberately specified, not grid-generated.** Every rect was chosen individually —
    the set carries uneven columns, unequal heights and a two-tier hierarchy
-   (`archive/chatgpt/handoffs/HNDF-003_…:20`, `HNDF-001_…:111`). A generic grid generator
+   (`archive/chatgpt/handoffs/HNDF-003_visual-form-canon-paired-layout-addendum.md:20`,
+   `archive/chatgpt/handoffs/HNDF-001_autonomous-handoff-nloop-to-rendered-system.md:111`). A generic grid generator
    would not produce this arrangement.
 
 2. **The loop clocks already match the authored formula.** `build_artifact001` derives

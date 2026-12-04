@@ -12,10 +12,12 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 from urllib.parse import urlencode
 
 from simvltanea.browser import OFFLINE_WORKER_FILE, check_offline_site
 from tools.paths import REPO_ROOT, SITE_DIR
+from tools.verification.verify_site_manifest import verify_site_manifest
 
 
 SCRIPT_DIR = REPO_ROOT
@@ -3592,6 +3594,40 @@ def validate_offline_studio(site_dir: Path, errors: list[str]) -> None:
     errors.extend(f"{site_dir / OFFLINE_WORKER_FILE}: {problem}" for problem in check_offline_site(site_dir))
 
 
+def validate_feed_files(site_dir: Path, errors: list[str]) -> None:
+    """A site carrying a sitemap must map every URL in it to a built file, and carry a well-formed feed (#369)."""
+    from tools.publishing import site_feeds
+    sitemap = site_dir / site_feeds.SITEMAP_FILE
+    if not sitemap.exists():
+        return
+    try:
+        for path in site_feeds.sitemap_paths(sitemap.read_bytes()):
+            if not (site_dir / site_feeds.sitemap_file_for(path)).is_file():
+                errors.append(f"{sitemap}: url {path or '/'} maps to no built file")
+    except (ElementTree.ParseError, site_feeds.SiteFeedError) as error:
+        errors.append(f"{sitemap}: {error}")
+    feed = site_dir / site_feeds.FEED_FILE
+    if not feed.is_file():
+        errors.append(f"{feed}: the site has a sitemap but no feed")
+        return
+    try:
+        if not site_feeds.feed_ids(feed.read_bytes()):
+            errors.append(f"{feed}: the feed has no entries")
+    except ElementTree.ParseError as error:
+        errors.append(f"{feed}: not well-formed XML ({error})")
+
+
+def validate_page_previews(site_dir: Path, errors: list[str]) -> None:
+    """On a Pages build (the one that writes a sitemap), every public page outside the Studio must carry its
+    link-preview tags with absolute URLs and a real title card (#373)."""
+    from tools.publishing import page_previews, site_feeds
+    if not (site_dir / site_feeds.SITEMAP_FILE).exists():
+        return
+    errors.extend(f"{site_dir}: {problem}" for problem in page_previews.preview_problems(site_dir))
+    if not page_previews.public_pages(site_dir):
+        errors.append(f"{site_dir}: the site has no public page outside the Studio")
+
+
 def validate_size(site_dir: Path, max_site_mb: float, max_edition_mb: float, errors: list[str]) -> tuple[int, dict[str, int]]:
     site_bytes = tree_size(site_dir)
     if mb(site_bytes) > max_site_mb:
@@ -3693,7 +3729,13 @@ def main() -> int:
     validate_release_matrix(site_dir, receipts, errors)
     validate_release_matrix_doc(site_dir, receipts, errors)
     validate_public_manifest(site_dir, receipts, errors)
+    # Only Studio builds (tools.publishing.build_studio_site) write a root manifest.json;
+    # edition-pipeline sites under var/site have none, so verify it when present.
+    if (site_dir / "manifest.json").exists() or (site_dir / "manifest.json").is_symlink():
+        errors.extend(verify_site_manifest(site_dir))
     validate_offline_studio(site_dir, errors)
+    validate_feed_files(site_dir, errors)
+    validate_page_previews(site_dir, errors)
     site_bytes, edition_sizes = validate_size(site_dir, args.max_site_mb, args.max_edition_mb, errors)
 
     if errors:

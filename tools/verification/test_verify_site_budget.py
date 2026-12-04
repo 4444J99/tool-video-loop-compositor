@@ -194,6 +194,13 @@ class SiteBudgetTests(unittest.TestCase):
         config = budget.load_config(budget.config_path())
         self.assertEqual(budget.kind_of("index.html", config["kinds"])["also_loads"], ["watch.html"])
 
+    def test_inline_svg_image_references_count(self):
+        for markup in ('<svg><image href="big.png"/></svg>', '<svg><image xlink:href="big.png"/></svg>',
+                       '<svg><use href="big.png#a"/></svg>', '<svg><a href="big.png"><text>x</text></a></svg>'):
+            site = build({"big.png": b"\0" * 100_000}, PAGE + markup)
+            counted = "big.png" in budget.first_load(site, "index.html")
+            self.assertEqual(counted, "<a " not in markup, markup)
+
     def test_offline_worker_cache_list_is_not_followed(self):
         site = build({"sw.js": "const FILES=['big.png']", "big.png": b"\0" * 1_000_000},
                      PAGE + '<script src="sw.js"></script>')

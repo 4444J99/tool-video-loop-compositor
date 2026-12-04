@@ -11,6 +11,7 @@ What counts as loaded before interaction:
 * from HTML: ``script src``, ``link`` stylesheets, icons, manifest and preloads, ``img``/``source``/``srcset``/
   ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``;
 * from CSS: ``@import`` and ``url()``;
+* from inline SVG in a page: ``image``, ``use``, ``feImage`` and ``script`` ``href``/``xlink:href``;
 * from an embedded SVG: its ``href``/``xlink:href``/``src`` references and CSS ``url()``;
 * from a page whose kind lists ``also_loads``: those documents with everything they load (the front page mounts
   Watch in an iframe as soon as it opens, which the HTML scan cannot see);
@@ -66,9 +67,12 @@ class _Refs(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
+        svg_ref = a.get("href") or a.get("xlink:href")
+        if tag in ("image", "use", "feimage") and svg_ref:  # inline SVG loads these like an <img>
+            self.loads.append(svg_ref)
         if tag == "script":
-            if a.get("src"):
-                self.loads.append(a["src"])
+            if a.get("src") or svg_ref:
+                self.loads.append(a.get("src") or svg_ref)
             elif a.get("type", "").lower() in ("", "text/javascript", "module"):
                 self._text_into = self.inline_js
         elif tag == "style":

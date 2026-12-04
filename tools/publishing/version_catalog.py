@@ -36,6 +36,10 @@ def local_tags() -> set[str]:
 def tag_snapshot() -> dict:
     """Build the tracked tag index from a complete local Git checkout."""
     records = []
+    reviewed = {}
+    if TAG_SNAPSHOT.exists():
+        reviewed = {item["name"]: item.get("description") for item in
+                    json.loads(TAG_SNAPSHOT.read_text()).get("tags", [])}
     for name in sorted(local_tags()):
         revision = _git("rev-list", "-n", "1", name).strip()
         committed = _git("show", "-s", "--format=%cI", revision).strip()
@@ -45,6 +49,7 @@ def tag_snapshot() -> dict:
             "revision": revision,
             "committed_at": committed_at,
             "message": _git("show", "-s", "--format=%s", revision).strip(),
+            "description": reviewed.get(name),
         })
     return {"schema": "simvltanea.git-tags/1",
             "repository": "4444J99/tool-video-loop-compositor", "tags": records}
@@ -55,19 +60,17 @@ def source_records() -> tuple[list[dict], list[dict]]:
     editions = json.loads(REGISTRY.read_text())["editions"]
     tag_records = []
     for tag in tags:
-        message = tag["message"].rstrip(".")
         tag_records.append(dict(
             slug="tag-" + hashlib.sha256(tag["name"].encode()).hexdigest()[:12],
             title=tag["name"], date=tag["committed_at"][:10],
             committed_at=tag["committed_at"], kind="tag", revision=tag["revision"], source_id=tag["name"],
-            description=(f"This archival Git tag records the repository state named `{tag['name']}`. "
-                         f"Its tagged commit changed the preceding state by: {message}.")))
+            description=tag["description"]))
     edition_records = []
     for edition in editions:
         title = edition.get("work_title") or edition["name"]
         catalog = edition["public_catalog"]
         if not catalog["public"]:
-            continue
+            title = f"Withheld edition — {edition['slug']}"
         edition_records.append(dict(
             slug="edition-" + edition["slug"], title=title, date=catalog["committed_at"][:10],
             committed_at=catalog["committed_at"], kind="edition", revision=catalog["revision"],
@@ -83,7 +86,7 @@ def render_python(tags: list[dict], editions: list[dict]) -> str:
 
 def complete_catalog() -> list[dict]:
     # Import only after the generated module has been refreshed.
-    from simvltanea.browser.browser_iterations import ENGINEERED_ITERATIONS
+    from simvltanea.browser import ENGINEERED_ITERATIONS
     return list(ENGINEERED_ITERATIONS)
 
 
@@ -122,7 +125,7 @@ def generate(check: bool = False) -> None:
         GENERATED.write_text(python)
     elif GENERATED.read_text() != python:
         raise SystemExit("generated browser version data is stale")
-    from simvltanea.browser.browser_iterations import build_iterations
+    from simvltanea.browser import build_iterations
     records = build_iterations(tags, editions)
     markdown = render_markdown(records)
     if check:

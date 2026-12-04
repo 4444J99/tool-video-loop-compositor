@@ -6,11 +6,11 @@ ARCHIVED_ITERATIONS = (
     dict(slug="studio-authored", title="Authored-loop Studio", date="2026-11-06",
          committed_at="2026-11-06T00:20:23Z", kind="studio",
          revision="c7c226348727ee60629f7fc34bf2b1073f1f6e98",
-         description="The first browser Studio: choose independent loops, then play the authored portrait and landscape arrangements."),
+         description="The first browser Studio: choose independent loops, then play the authored portrait and landscape arrangements. It established distinct loop identities that survive orientation changes without restart."),
     dict(slug="studio-strips", title="Full-bleed strips Studio", date="2026-11-06",
          committed_at="2026-11-06T02:09:42Z", kind="studio",
          revision="cf0209a4b51d30540bc3d960e830a660a63a8b77",
-         description="The original 1–12-panel strips interface, with its crop curve and authored-layout alternative."),
+         description="The original 1–12-panel strips interface, with its crop curve and authored-layout alternative. It expanded the panel range to twelve while retaining authored arrangements as an alternative."),
     dict(slug="studio-instant", title="Instant-play Studio", date="2026-11-06",
          committed_at="2026-11-06T17:44:51Z", kind="studio",
          revision="f1ac9107ff4c02bc60e849663ed81a534be8ef4b",
@@ -18,42 +18,42 @@ ARCHIVED_ITERATIONS = (
     dict(slug="studio-library", title="Public-library Studio", date="2026-11-06",
          committed_at="2026-11-06T19:17:42Z", kind="studio",
          revision="9c5ce0ad0c275a23bd8c2014e47cfc8d4bcc7987",
-         description="The first Studio that could draw its compositions from a published clip library."),
+         description="The first Studio that could draw its compositions from a published clip library. It changed the Studio from local imports to selecting clips from a published manifest."),
     dict(slug="modular-lab", title="Modular Lab — original", date="2026-11-07",
          committed_at="2026-11-07T02:53:10Z", kind="lab",
          revision="a77e1defdcc246647ab715854b03498f60d83f8d",
-         description="The separate instrument with a rack of controls for ordering, relationships, timing, framing, sound and reveal."),
+         description="The separate instrument with a rack of controls for ordering, relationships, timing, framing, sound and reveal. It introduced those controls outside the simpler Studio interface."),
     dict(slug="modular-continuous", title="Modular Lab — continuous playback", date="2026-11-07",
          committed_at="2026-11-07T22:44:20Z", kind="lab",
          revision="60fe7198ed032f3465a84034c987e35c5db37206",
-         description="The Lab's continuous-playback foundation, including energy, prominence and loop-boundary timing."),
+         description="The Lab's continuous-playback foundation, including energy, prominence and loop-boundary timing. It added those playback controls to the original modular instrument."),
     dict(slug="modular-preload", title="Modular Lab — prepared successors", date="2026-11-07",
          committed_at="2026-11-07T23:08:22Z", kind="lab",
          revision="e564080feeb37b478b23f29e42022dca48889c73",
-         description="The next Lab iteration: prepare the next source before the outgoing clip finishes."),
+         description="The next Lab iteration: prepare the next source before the outgoing clip finishes. It moved source loading ahead of the succession boundary to avoid waiting after a clip ends."),
     dict(slug="modular-integrated", title="Modular Lab — reconciled", date="2026-11-08",
          committed_at="2026-11-08T20:58:20Z", kind="lab",
          revision="d6b61b72fc197455837c0fd824a9bfd0dcfafb55",
-         description="The preserved modular instrument after the two engineering histories were integrated."),
+         description="The preserved modular instrument after the two engineering histories were integrated. It combined the continuous-playback and prepared-successor changes in one implementation."),
 )
 
 EARLY_ITERATIONS = (
     dict(slug="authored-loops", title="Authored independent loops", date="2026-09-10",
          committed_at="2026-09-10T15:59:51Z", kind="replay",
          revision="65510a93c3b9842b6a6b428964681d5a0aacead4",
-         description="The first recovered N-loop browser engine, with independent clocks and paired orientation layouts."),
+         description="The first recovered N-loop browser engine, with independent clocks and paired orientation layouts. It established distinct loop identities that survive orientation changes without restart."),
     dict(slug="seamed-slices", title="Seamed slice field", date="2026-09-10",
          committed_at="2026-09-10T23:58:12Z", kind="replay",
          revision="7577a9ce36052d7f0d966206a02d06eff216f68f",
-         description="The early slice experiment: cropped windows and the original seam-processing controls."),
+         description="The early slice experiment: cropped windows and the original seam-processing controls. It added deterministic partial-frame crops and feathered joins to the independent-loop field."),
     dict(slug="spatial-audio", title="Spatial audio v1.1", date="2026-09-13",
          committed_at="2026-09-13T15:22:22Z", kind="replay",
          revision="c638a25d5c863f28b13188a50799ecbc3d723dc7",
-         description="The opt-in audio engine, replayed with sound from the selected public video clips."),
+         description="The opt-in audio engine, replayed with sound from the selected public video clips. It extended the silent schema with synchronized soundtrack and spatial loop-mix routing."),
     dict(slug="viewport-composition", title="Viewport composition", date="2026-10-25",
          committed_at="2026-10-25T03:26:01Z", kind="replay",
          revision="192ccf23728b1ac8b3848539a27520228f63c9f1",
-         description="The October browser renderer with recoverable playback and multi-panel viewport composition."),
+         description="The October browser renderer with recoverable playback and multi-panel viewport composition. It added playback recovery while retaining simultaneous multi-panel placement."),
 )
 
 DEPLOYED_ITERATIONS = (
@@ -61,60 +61,51 @@ DEPLOYED_ITERATIONS = (
          committed_at="2026-11-07T21:22:21Z", kind="deployment",
          revision="63612a9a7394d8b4e1ec1d375baaa17eaf265eb9",
          url="https://c1054351.loop-compositor-studio.pages.dev/",
-         description="Persistent video decks, overlapping arrivals, finite clip lives and competing sound."),
+         description="Persistent video decks, overlapping arrivals, finite clip lives and competing sound. It changed playback from discrete replacement to a continuous population of clips."),
     dict(slug="presence-filters", title="Clip presence filters", date="2026-11-07",
          committed_at="2026-11-07T22:47:57Z", kind="deployment",
          revision="8e3369fe77de4f50fae671a6f77f97f0b1aa7afd",
          url="https://33af4610.loop-compositor-studio.pages.dev/",
-         description="The first per-clip audiovisual presence and filter implementation."),
+         description="The first per-clip audiovisual presence and filter implementation. It added independent presence and filter state to each clip."),
     dict(slug="adjustable-filters", title="Adjustable clip filters", date="2026-11-07",
          committed_at="2026-11-07T22:58:34Z", kind="deployment",
          revision="d0ed94586192b398be5bdc458e89620b57e19016",
          url="https://0fe8f773.loop-compositor-studio.pages.dev/",
-         description="The version that exposed synchronized image and audio filter adjustments."),
+         description="The version that exposed synchronized image and audio filter adjustments. It made the previously fixed filter processing adjustable in the interface."),
     dict(slug="effects-lab", title="Effects Lab", date="2026-11-07",
          committed_at="2026-11-07T23:31:45Z", kind="deployment",
          revision="d81eec6dbebb95975f0120427f085989d5803c20",
          url="https://3d678bfa.loop-compositor-studio.pages.dev/lab.html",
-         description="The original effects experiment with independent picture and sound timing."),
+         description="The original effects experiment with independent picture and sound timing. It added separate timing paths for visual and audio effects."),
     dict(slug="arrangement-editor", title="Arrangement editor", date="2026-11-08",
          committed_at="2026-11-08T00:05:14Z", kind="deployment",
          revision="191d400fc1ce6347421c6bceeb186bf06c9834f5",
          url="https://16d63a9f.loop-compositor-studio.pages.dev/lab.html",
-         description="The first direct timeline editor, replacing the slider-only Effects Lab."),
+         description="The first direct timeline editor, replacing the slider-only Effects Lab. It changed effect arrangement from indirect sliders to timeline manipulation."),
     dict(slug="panel-workspace", title="Spatial panel workspace", date="2026-11-08",
          committed_at="2026-11-08T04:10:34Z", kind="deployment",
          revision="4998d7389418f555e2d75de0a9e1d3b930fc8335",
          url="https://fafae868.loop-compositor-studio.pages.dev/lab.html",
-         description="The editor with visible panels, per-panel clip queues and spatial assignment."),
+         description="The editor with visible panels, per-panel clip queues and spatial assignment. It added spatial assignment and separate source queues to the timeline editor."),
     dict(slug="integrated-filters", title="Integrated clip-filter editor", date="2026-11-08",
          committed_at="2026-11-08T01:54:00Z", kind="deployment",
          revision="1a2742519fc7829431deb58d459e61345d423d5e",
          url="https://6061fab7.loop-compositor-studio.pages.dev/lab.html",
-         description="The editing workspace combined with adjustable clip filters and source restoration."),
+         description="The editing workspace combined with adjustable clip filters and source restoration. It integrated the earlier filter controls and preserved source restoration into editing."),
     dict(slug="parallel-workspace", title="Parallel composition workspace", date="2026-11-08",
          committed_at="2026-11-08T18:00:34Z", kind="deployment",
          revision="e563073312b7a085d88af5f15acb0d332c5391ed",
          url="https://bf6d702a.loop-compositor-studio.pages.dev/workspace.html",
-         description="Compose becomes its own environment alongside the generative Studio."),
+         description="Compose becomes its own environment alongside the generative Studio. It separated manual composition from the generative playback interface."),
 )
-
-def _with_context(item):
-    """Give legacy records the same factual two-sentence shape as generated records."""
-    if item["description"].count(".") < 2:
-        item = dict(item, description=item["description"].rstrip(".") + ". " +
-                    ("It is preserved at its original deployment URL."
-                     if item["kind"] == "deployment" else
-                     "Its replay uses only the current admitted public clip library."))
-    return item
 
 
 def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
     """Build the one canonical catalog used by both the Studio and Markdown."""
     return list(sorted(
-        [_with_context(dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"]))
+        [dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"])
          for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
-        + [_with_context(dict(item, source_id=item["slug"])) for item in DEPLOYED_ITERATIONS]
+        + [dict(item, source_id=item["slug"]) for item in DEPLOYED_ITERATIONS]
         + list(tags) + list(editions),
         key=lambda item: (item["committed_at"], item["kind"], item["title"])))
 

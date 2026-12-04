@@ -111,8 +111,8 @@
       },
       "public_catalog": {
         "public": true,
-        "committed_at": "2026-10-02T05:30:20Z",
-        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "committed_at": "2026-09-10T17:00:31Z",
+        "revision": "362d58855578546b8a97959156b6d197d0bed6de",
         "description": "This edition introduced a configurable field of three to six independent loops. It preserves loop identity while switching between paired portrait and landscape layouts."
       }
     },
@@ -175,8 +175,8 @@
       },
       "public_catalog": {
         "public": true,
-        "committed_at": "2026-10-02T05:30:20Z",
-        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "committed_at": "2026-09-10T23:58:12Z",
+        "revision": "7577a9ce36052d7f0d966206a02d06eff216f68f",
         "description": "This edition added deterministic cropped slices for fields of two to six panels. Feathered seams join adjacent slices while preventing any source from revealing its full frame."
       }
     },
@@ -408,8 +408,8 @@
       ],
       "public_catalog": {
         "public": true,
-        "committed_at": "2026-10-02T05:30:20Z",
-        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "committed_at": "2026-09-10T17:00:31Z",
+        "revision": "362d58855578546b8a97959156b6d197d0bed6de",
         "description": "This structural-recomposition edition introduced a fracture map rather than a simple three-panel slice. Its authored grid can break, slip, and repeat material across panels."
       }
     },
@@ -672,8 +672,8 @@
       ],
       "public_catalog": {
         "public": true,
-        "committed_at": "2026-10-02T05:30:20Z",
-        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "committed_at": "2026-09-10T17:00:31Z",
+        "revision": "362d58855578546b8a97959156b6d197d0bed6de",
         "description": "This structural-recomposition edition uses one visual source as material and another as its panel-reconfiguration score. Its authored composition applies cubist slicing across the three panels."
       }
     },
@@ -810,8 +810,8 @@
       ],
       "public_catalog": {
         "public": true,
-        "committed_at": "2026-10-02T05:30:20Z",
-        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "committed_at": "2026-09-10T17:00:31Z",
+        "revision": "362d58855578546b8a97959156b6d197d0bed6de",
         "description": "This structural-recomposition edition uses serial portrait light as its arrangement model. It applies the shared three-panel recomposition rule without a separate whole-image score."
       }
     },
@@ -1030,9 +1030,9 @@
       ],
       "public_catalog": {
         "public": false,
-        "committed_at": "2026-10-02T05:30:20Z",
-        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
-        "description": "This edition is withheld from public export pending explicit content and privacy review."
+        "committed_at": "2026-09-10T17:00:31Z",
+        "revision": "362d58855578546b8a97959156b6d197d0bed6de",
+        "description": "This edition is withheld from public export pending explicit content and privacy review. The catalog discloses no source configuration or private notes."
       }
     },
     {
@@ -1261,8 +1261,8 @@
       ],
       "public_catalog": {
         "public": true,
-        "committed_at": "2026-10-02T05:30:20Z",
-        "revision": "f063a3d2aec61bf075d8d7243f9d4300af6c42f2",
+        "committed_at": "2026-09-10T17:00:31Z",
+        "revision": "362d58855578546b8a97959156b6d197d0bed6de",
         "description": "This signal-damage edition introduced compression artifacts, feedback color, and temporal misfires as visual material. Its configuration is video-ready and retains the shared three-panel engine."
       }
     }

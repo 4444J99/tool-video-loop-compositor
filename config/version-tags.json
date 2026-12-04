@@ -6,73 +6,85 @@
       "name": "archive/2026-10-13/agent7-shared-engine-consumer",
       "revision": "df076d1316aae780ab2148351813840f1fbbfbe9",
       "committed_at": "2026-10-10T18:48:41Z",
-      "message": "Align adapter source filename with repository naming policy"
+      "message": "Align adapter source filename with repository naming policy",
+      "description": "This archival Git tag preserves the repository state after the commit: Align adapter source filename with repository naming policy. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     },
     {
       "name": "archive/2026-10-13/fix/preview-post-merge-acceptance",
       "revision": "18ee18ebad9b49b1bb5ca9da62b415e616ac2dd1",
       "committed_at": "2026-10-10T20:50:42Z",
-      "message": "Retain displaced generations and require exact legacy receipts"
+      "message": "Retain displaced generations and require exact legacy receipts",
+      "description": "This archival Git tag preserves the repository state after the commit: Retain displaced generations and require exact legacy receipts. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     },
     {
       "name": "archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
-      "message": "fix: pin archive verification to isolated Git and read-only snapshots"
+      "message": "fix: pin archive verification to isolated Git and read-only snapshots",
+      "description": "This archival Git tag preserves the repository state after the commit: fix: pin archive verification to isolated Git and read-only snapshots. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     },
     {
       "name": "archive/2026-10-13/lane/evolve",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
-      "message": "fix: pin archive verification to isolated Git and read-only snapshots"
+      "message": "fix: pin archive verification to isolated Git and read-only snapshots",
+      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
     },
     {
       "name": "archive/2026-10-13/lane/expand",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
-      "message": "fix: pin archive verification to isolated Git and read-only snapshots"
+      "message": "fix: pin archive verification to isolated Git and read-only snapshots",
+      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
     },
     {
       "name": "archive/2026-10-13/lane/heal",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
-      "message": "fix: pin archive verification to isolated Git and read-only snapshots"
+      "message": "fix: pin archive verification to isolated Git and read-only snapshots",
+      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
     },
     {
       "name": "archive/2026-10-13/lane/verify",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
-      "message": "fix: pin archive verification to isolated Git and read-only snapshots"
+      "message": "fix: pin archive verification to isolated Git and read-only snapshots",
+      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
     },
     {
       "name": "archive/2026-10-13/refactor/ace-functional-identities-20261013",
       "revision": "b03c2280cd054b3a767d37f4bc924e07d0e9b9ae",
       "committed_at": "2026-10-13T18:58:10Z",
-      "message": "Expose functional loop-compositor identity with compatible APIs"
+      "message": "Expose functional loop-compositor identity with compatible APIs",
+      "description": "This archival Git tag preserves the repository state after the commit: Expose functional loop-compositor identity with compatible APIs. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     },
     {
       "name": "archive/2026-10-13/work/heal/current-projections",
       "revision": "5ea595183ab848c890c0dea638735f602e77b13e",
       "committed_at": "2026-10-03T19:16:22Z",
-      "message": "fix: derive all generated plan-index roles from the layout boundary"
+      "message": "fix: derive all generated plan-index roles from the layout boundary",
+      "description": "This archival Git tag preserves the repository state after the commit: fix: derive all generated plan-index roles from the layout boundary. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     },
     {
       "name": "archive/2026-10-13/work/heal/media-atom-reconstruction",
       "revision": "8559af7760ac4a8eb9d8526f12f7624206467d24",
       "committed_at": "2026-10-03T21:15:52Z",
-      "message": "fix: pin archive verification to isolated Git and read-only snapshots"
+      "message": "fix: pin archive verification to isolated Git and read-only snapshots",
+      "description": "This archival Git tag preserves the repository state after the commit: fix: pin archive verification to isolated Git and read-only snapshots. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     },
     {
       "name": "archive/2026-10-13/work/heal/repository-profile",
       "revision": "939a336af318e965b9bf54219b8fcb269de88552",
       "committed_at": "2026-10-03T18:49:43Z",
-      "message": "fix: reconcile draft profile with integrated layout and co-located verification"
+      "message": "fix: reconcile draft profile with integrated layout and co-located verification",
+      "description": "This archival Git tag preserves the repository state after the commit: fix: reconcile draft profile with integrated layout and co-located verification. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     },
     {
       "name": "archive/2026-10-13/work/verify/installed-wheel",
       "revision": "9661509271c390319646cb0f43682e69f5a07f7d",
       "committed_at": "2026-10-03T18:28:18Z",
-      "message": "ci: preserve wheel inputs and run clean consumer verification"
+      "message": "ci: preserve wheel inputs and run clean consumer verification",
+      "description": "This archival Git tag preserves the repository state after the commit: ci: preserve wheel inputs and run clean consumer verification. It is the first listed tag for this commit, so it is not an alias of an earlier catalog entry."
     }
   ]
 }

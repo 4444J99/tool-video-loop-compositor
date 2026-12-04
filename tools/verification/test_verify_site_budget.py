@@ -138,6 +138,16 @@ class SiteBudgetTests(unittest.TestCase):
                      PAGE + '<object data="logo.svg"></object>')
         self.assertTrue(any("evil.example.org" in f for f in budget.check(site, CONFIG)[1]))
 
+    def test_an_embedded_svg_counts_what_it_loads(self):
+        site = build({"diagram.svg": '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                                     '<image xlink:href="big.png"/><style>.a{background:url(more.png)}</style></svg>',
+                      "big.png": b"\0" * 100_000, "more.png": b"\0" * 50_000},
+                     PAGE + '<object data="diagram.svg"></object>')
+        files = budget.first_load(site, "index.html")
+        self.assertIn("big.png", files)
+        self.assertIn("more.png", files)
+        self.assertTrue(any("exceeds" in f for f in budget.check(site, CONFIG)[1]))
+
     def test_a_shared_script_is_traversed_for_each_framed_document(self):
         site = build({"shared.js": "fetch('data.json');", "a/data.json": " " * 100_000, "b/data.json": "{}",
                       "a/index.html": '<script src="/shared.js"></script>', "b/index.html": '<script src="/shared.js"></script>'},

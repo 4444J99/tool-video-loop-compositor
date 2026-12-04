@@ -272,8 +272,8 @@ archive/
 
 ---
 
-### [`LOG-001`](file:///Users/4jp/Workspace/4444J99/simvltanea/archive/chatgpt/logs/LOG-001_historical-37-tests.log): Historical 37-Test Execution Log
-- **File**: [`archive/chatgpt/logs/LOG-001_historical-37-tests.log`](file:///Users/4jp/Workspace/4444J99/simvltanea/archive/chatgpt/logs/LOG-001_historical-37-tests.log)
+### Historical 37-Test Execution Log (not retained)
+- **File**: Not present in the retained archive; the checksum and catalogue description survive, but the log itself does not.
 - **Size**: 4,746 bytes | **SHA-256**: `1911a03c5cb3ce5c798eb4835848bb2fb7e96b301777d12fbf00e008d3810156`
 - **Date**: 2026-09-05
 - **Tags**: `#test-log`, `#37-tests`, `#composition-tests`, `#legacy-compatibility`

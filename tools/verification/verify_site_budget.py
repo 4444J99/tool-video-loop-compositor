@@ -11,6 +11,7 @@ What counts as loaded before interaction:
 * from HTML: ``script src``, ``link`` stylesheets, icons, manifest and preloads, ``img``/``source``/``srcset``/
   ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``;
 * from CSS: ``@import`` and ``url()``;
+* from an embedded SVG: its ``href``/``xlink:href``/``src`` references and CSS ``url()``;
 * from scripts: quoted strings that name a file of the site with a loadable extension (scripts, styles, data, images,
   fonts). Clip media (``.mp4``, ``.webm``, ``.mp3``) named only by a script is streamed after the visitor acts
   and is not counted; the offline worker (``sw.js``) is counted but its cache list is not followed; ``<a href>`` links are not loaded and are not counted.
@@ -45,6 +46,7 @@ LOADING_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest"
 URL_RE = re.compile(r"""(?<![A-Za-z0-9_])https?://[^\s"'<>`)\\,;]+""", re.IGNORECASE)
 PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?//([A-Za-z0-9-]+\.[A-Za-z0-9.-]+)""")
 IMPORT_BEFORE_RE = re.compile(r"""(?:\bfrom|\bimport|\bimport\s*\()\s*\(?\s*$""")
+SVG_ATTR_RE = re.compile(r"""\b(?:xlink:)?(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 CSS_REF_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""")
 JS_STRING_RE = re.compile(r"""(["'`])((?:(?!\1)[^\n\\]){1,200})\1""")
 
@@ -190,7 +192,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
         files[rel] = (site / rel).stat().st_size
         suffix = posixpath.splitext(rel)[1].lower()
         refs: list[str] = []
-        if suffix in (".html", ".css", ".js", ".mjs"):
+        if suffix in (".html", ".css", ".js", ".mjs", ".svg"):
             text = _read(site / rel)
             if suffix == ".html":
                 owner = rel
@@ -201,6 +203,11 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
                     refs += [r for r in (_local(u, rel, own) for u in _css_refs(css)) if r]
                 for js in parser.inline_js:
                     refs += _js_refs(js, site, rel, own)
+            elif suffix == ".svg":
+                # An SVG document loads its own images, stylesheets and scripts when it is embedded.
+                svg_urls = [next(g for g in m.groups() if g is not None) for m in SVG_ATTR_RE.finditer(text)]
+                svg_urls += _css_refs(text)
+                refs = [r for r in (_local(u, rel, own) for u in svg_urls) if r]
             elif suffix == ".css":
                 refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
             elif posixpath.basename(rel) not in BACKGROUND_SCRIPTS:

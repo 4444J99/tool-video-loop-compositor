@@ -1,0 +1,141 @@
+"""Tests for the site budget gate: planted weight and external hosts fail, a clean site and the config pass."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.verification import verify_site_budget as budget
+
+PAGE = '<!doctype html><link rel="stylesheet" href="style.css"><script src="app.js" defer></script><p>hello</p>'
+CONFIG = {
+    "schema": budget.SCHEMA,
+    "kinds": [
+        {"name": "front", "match": ["index.html"], "max_bytes": 20000, "reason": "test front page"},
+        {"name": "page", "match": ["*"], "max_bytes": 5000, "reason": "test other pages"},
+    ],
+    "hosts": {"own": ["example.test"], "allowed": {"www.w3.org": "namespace identifier, never fetched"}},
+}
+
+
+def build(extra: dict[str, str | bytes] | None = None, index: str = PAGE) -> Path:
+    root = Path(tempfile.mkdtemp())
+    files = {"index.html": index, "style.css": "p{color:#222;background:url(bg.png)}", "bg.png": b"x" * 1000,
+             "app.js": "fetch('data.json'); const label = 'lab.html';", "data.json": "{}" + " " * 500,
+             "lab.html": "<p>lab</p>"}
+    files.update(extra or {})
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+    return root
+
+
+class SiteBudgetTests(unittest.TestCase):
+    def test_clean_site_passes_and_weighs_the_closure(self):
+        site = build()
+        rows, failures = budget.check(site, CONFIG)
+        self.assertEqual(failures, [])
+        index = next(row for row in rows if row["page"] == "index.html")
+        expected = sum((site / n).stat().st_size for n in ("index.html", "style.css", "bg.png", "app.js", "data.json"))
+        self.assertEqual(index["bytes"], expected)  # css url() and script literal followed; page names are not loads
+        self.assertEqual(rows, sorted(rows, key=lambda row: -row["bytes"]))
+
+    def test_planted_five_megabyte_image_fails(self):
+        site = build({"huge.jpg": b"\0" * (5 * 1024 * 1024)}, PAGE + '<img src="huge.jpg" alt="">')
+        failures = budget.check(site, CONFIG)[1]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("index.html: first load", failures[0])
+        self.assertIn("front budget", failures[0])
+
+    def test_planted_google_fonts_link_fails(self):
+        link = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">'
+        failures = budget.check(build(index=PAGE + link), CONFIG)[1]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("fonts.googleapis.com", failures[0])
+
+    def test_planted_external_script_fails(self):
+        failures = budget.check(build(index=PAGE + '<script src="https://cdn.example.org/lib.js"></script>'), CONFIG)[1]
+        self.assertTrue(any("cdn.example.org" in failure for failure in failures))
+
+    def test_other_external_references_fail(self):
+        for name, text in {"protocol-relative": '<script src="//evil.example.org/a.js"></script>',
+                           "css import": "@import url(https://fonts.example.org/f.css);",
+                           "script literal": "load('https://analytics.example.org/t.js')"}.items():
+            suffix = ".css" if name == "css import" else ".js" if name == "script literal" else ".html"
+            site = build({f"extra{suffix}": text} if suffix != ".html" else {"extra.html": text})
+            self.assertTrue(budget.check(site, CONFIG)[1], name)
+
+    def test_own_host_and_allowed_host_pass(self):
+        index = PAGE + '<a href="https://example.test/x">x</a><a href="https://sub.example.test/">y</a>' \
+                       '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+        self.assertEqual(budget.check(build(index=index), CONFIG)[1], [])
+        self.assertTrue(budget.check(build(index=PAGE + '<a href="https://example.test.evil.org/">z</a>'), CONFIG)[1])
+
+    def test_media_named_by_a_script_and_anchors_are_not_first_load(self):
+        site = build({"clip.mp4": b"\0" * 3_000_000, "app.js": "play('clip.mp4')"}, PAGE + '<a href="clip.mp4">clip</a>')
+        self.assertEqual(budget.check(site, CONFIG)[1], [])
+
+    def test_video_loads_unless_preload_none(self):
+        site = build({"clip.mp4": b"\0" * 100_000})
+        self.assertTrue(budget.check(site, CONFIG)[0][0]["bytes"] < 20000)
+        loaded = build({"clip.mp4": b"\0" * 100_000}, PAGE + '<video src="clip.mp4" autoplay></video>')
+        self.assertTrue(budget.check(loaded, CONFIG)[1])
+        lazy = build({"clip.mp4": b"\0" * 100_000}, PAGE + '<video src="clip.mp4" preload="none"></video>')
+        self.assertEqual(budget.check(lazy, CONFIG)[1], [])
+
+    def test_offline_worker_cache_list_is_not_followed(self):
+        site = build({"sw.js": "const FILES=['big.png']", "big.png": b"\0" * 1_000_000},
+                     PAGE + '<script src="sw.js"></script>')
+        self.assertEqual(budget.check(site, CONFIG)[1], [])
+
+    def test_measure_suggests_headroom(self):
+        rows, _ = budget.check(build(), CONFIG)
+        suggestion = budget.suggested(rows)
+        self.assertGreaterEqual(suggestion["front"], int(rows[0]["bytes"] * 1.25))
+        self.assertEqual(suggestion["front"] % 1024, 0)
+
+    def test_config_needs_reasons_and_schema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.json"
+            bad = json.loads(json.dumps(CONFIG))
+            bad["kinds"][0]["reason"] = ""
+            path.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                budget.load_config(path)
+            bad = json.loads(json.dumps(CONFIG))
+            bad["hosts"]["allowed"]["x.example.org"] = ""
+            path.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                budget.load_config(path)
+            path.write_text(json.dumps({**CONFIG, "schema": "other"}))
+            with self.assertRaises(ValueError):
+                budget.load_config(path)
+
+    def test_repository_config_is_valid_and_classifies_every_kind_of_page(self):
+        config = budget.load_config(budget.config_path())
+        self.assertEqual(config["kinds"][-1]["match"], ["*"])  # a catch-all, so no page is unbudgeted
+        for page, kind in (("watch.html", "studio-watch"), ("iterations/studio-library/original/index.html", "replay-original-library"),
+                           ("iterations/spatial-audio/index.html", "replay-plan"), ("iterations.html", "catalog"),
+                           ("about.html", "page")):
+            self.assertEqual(budget.kind_of(page, config["kinds"])["name"], kind, page)
+
+    def test_command_line_reports_a_table_and_the_status(self):
+        config = Path(tempfile.mkdtemp()) / "c.json"
+        config.write_text(json.dumps(CONFIG))
+        for site, status in ((build(), 0), (build(index=PAGE + '<script src="https://cdn.example.org/a.js"></script>'), 1)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = budget.main(["--site-dir", str(site), "--config", str(config)])
+            self.assertEqual(code, status)
+            self.assertIn("index.html", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(budget.main(["--site-dir", str(site / "missing"), "--config", str(config)]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

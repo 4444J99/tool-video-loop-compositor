@@ -1,0 +1,298 @@
+"""Hold the built public site to a first-load weight budget and to its own host.
+
+For every HTML page of the built site (``SITE_DIR`` or ``--site-dir``) this computes the first-load weight: the page
+plus everything it references that loads before interaction, followed transitively through stylesheets and scripts.
+Each page falls in one kind (``studio``, ``replay``, ``catalog`` and so on, matched by the path globs in
+``config/site-budget.json``) and fails above that kind's byte budget. Any reference to a host other than the site's
+own (fonts, CDNs, analytics, embeds) fails too, unless the config names the host with a reason.
+
+What counts as loaded before interaction:
+
+* from HTML: ``script src``, ``link`` stylesheets, icons, manifest and preloads, ``img``/``source``/``srcset``/
+  ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``;
+* from CSS: ``@import`` and ``url()``;
+* from scripts: quoted strings that name a file of the site with a loadable extension (scripts, styles, data, images,
+  fonts). Clip media (``.mp4``, ``.webm``, ``.mp3``) named only by a script is streamed after the visitor acts
+  and is not counted; the offline worker (``sw.js``) is counted but its cache list is not followed; ``<a href>`` links are not loaded and are not counted.
+
+Run ``python3 -m tools.verification.verify_site_budget`` after the site build. ``--measure`` prints the measured
+weights with the budget that gives each kind 25% headroom, for changing a budget on purpose (see
+``docs/authoring/STUDIO_DEPLOYMENT.md``). The exit status is non-zero on any finding.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import posixpath
+import re
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+SCHEMA = "simvltanea.site-budget/1"
+CONFIG_NAME = "site-budget.json"
+HEADROOM = 0.25
+TEXT_SUFFIXES = {".html", ".css", ".js", ".json", ".webmanifest", ".xml", ".txt"}
+# Files a script can fetch or inject that a page loads before interaction. Clip media is deliberately absent.
+SCRIPT_LOADABLE = {".js", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
+                   ".woff", ".woff2", ".ttf", ".otf", ".webmanifest"}
+# The offline worker caches the whole site in the background after the page has loaded; it is counted itself but its
+# file list is not followed.
+BACKGROUND_SCRIPTS = {"sw.js"}
+LOADING_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest", "modulepreload", "preload", "mask-icon"}
+URL_RE = re.compile(r"""(?<![A-Za-z0-9_])https?://[^\s"'<>`)\\,;]+""", re.IGNORECASE)
+PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?//[A-Za-z0-9-]+\.[A-Za-z0-9.-]+""")
+CSS_REF_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""")
+JS_STRING_RE = re.compile(r"""(["'`])((?:(?!\1)[^\n\\]){1,200})\1""")
+
+
+class _Refs(HTMLParser):
+    """The URLs an HTML page loads before interaction, and its inline style and script text."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.loads: list[str] = []
+        self.inline_css: list[str] = []
+        self.inline_js: list[str] = []
+        self._text_into: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: (v or "") for k, v in attrs}
+        if tag == "script":
+            if a.get("src"):
+                self.loads.append(a["src"])
+            elif a.get("type", "").lower() in ("", "text/javascript", "module"):
+                self._text_into = self.inline_js
+        elif tag == "style":
+            self._text_into = self.inline_css
+        elif tag == "link":
+            rels = set(a.get("rel", "").lower().split())
+            if a.get("href") and rels & LOADING_RELS:
+                self.loads.append(a["href"])
+        elif tag in ("img", "source", "iframe", "embed", "track", "input"):
+            if tag != "input" or a.get("type", "").lower() == "image":
+                if a.get("src"):
+                    self.loads.append(a["src"])
+        elif tag in ("video", "audio"):
+            if a.get("src") and a.get("preload", "").lower() != "none":
+                self.loads.append(a["src"])
+            if a.get("poster"):
+                self.loads.append(a["poster"])
+        elif tag == "object" and a.get("data"):
+            self.loads.append(a["data"])
+        for name in ("srcset", "imagesrcset"):
+            for candidate in a.get(name, "").split(","):
+                if candidate.strip():
+                    self.loads.append(candidate.strip().split()[0])
+        if a.get("style"):
+            self.inline_css.append(a["style"])
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self._text_into = None
+
+    def handle_data(self, data):
+        if self._text_into is not None:
+            self._text_into.append(data)
+
+
+def _local(ref: str, base: str) -> str | None:
+    """The site-relative path a reference resolves to, or ``None`` for data:, fragments and absolute URLs."""
+    ref = ref.strip()
+    if not ref or ref.startswith(("#", "data:", "blob:", "javascript:", "mailto:")) or re.match(r"^(?:[a-z][a-z0-9+.-]*:)?//", ref, re.I):
+        return None
+    if re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I):
+        return None
+    path = unquote(urlsplit(ref).path)
+    if not path:
+        return None
+    joined = path.lstrip("/") if path.startswith("/") else posixpath.join(posixpath.dirname(base), path)
+    resolved = posixpath.normpath(joined)
+    return None if resolved.startswith("..") else resolved
+
+
+def _resolve(site: Path, rel: str) -> str | None:
+    """A directory reference loads its ``index.html``; a missing file loads nothing."""
+    target = site / rel
+    if target.is_dir():
+        rel = posixpath.join(rel, "index.html")
+        target = site / rel
+    return rel if target.is_file() else None
+
+
+def _css_refs(text: str) -> list[str]:
+    refs = []
+    for match in CSS_REF_RE.finditer(text):
+        refs.append(next(group for group in match.groups() if group is not None))
+    return refs
+
+
+def _js_refs(text: str, site: Path, base: str) -> list[str]:
+    found = []
+    for match in JS_STRING_RE.finditer(text):
+        value = match.group(2)
+        if "${" in value or " " in value:
+            continue
+        suffix = posixpath.splitext(urlsplit(value).path)[1].lower()
+        if suffix not in SCRIPT_LOADABLE:
+            continue
+        for anchor in (base, "index.html"):  # relative to the page, then to the site root
+            rel = _local(value, anchor)
+            if rel and (site / rel).is_file():
+                found.append(rel)
+                break
+    return found
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def first_load(site: Path, page: str) -> dict[str, int]:
+    """Map each file the page loads before interaction (the page included) to its size in bytes."""
+    files: dict[str, int] = {}
+    queue = [page]
+    while queue:
+        rel = queue.pop()
+        if rel in files:
+            continue
+        files[rel] = (site / rel).stat().st_size
+        suffix = posixpath.splitext(rel)[1].lower()
+        refs: list[str] = []
+        if suffix in (".html", ".css", ".js"):
+            text = _read(site / rel)
+            if suffix == ".html":
+                parser = _Refs()
+                parser.feed(text)
+                refs = [r for r in map(lambda u: _local(u, rel), parser.loads) if r]
+                for css in parser.inline_css:
+                    refs += [r for r in (_local(u, rel) for u in _css_refs(css)) if r]
+                for js in parser.inline_js:
+                    refs += _js_refs(js, site, rel)
+            elif suffix == ".css":
+                refs = [r for r in (_local(u, rel) for u in _css_refs(text)) if r]
+            else:
+                # A script's own relative strings resolve against the page that loads it, which is the root page
+                # `page` here; fall back to the script's own directory for replay pages that load a sibling file.
+                refs = [] if posixpath.basename(rel) in BACKGROUND_SCRIPTS else _js_refs(text, site, page)
+        for ref in refs:
+            resolved = _resolve(site, ref)
+            if resolved and resolved not in files:
+                queue.append(resolved)
+    return files
+
+
+def kind_of(page: str, kinds: list[dict]) -> dict:
+    for kind in kinds:
+        if any(fnmatch.fnmatchcase(page, pattern) for pattern in kind["match"]):
+            return kind
+    raise KeyError(page)
+
+
+def host_allowed(host: str, config: dict) -> bool:
+    host = host.lower().rstrip(".")
+    for own in config["hosts"]["own"]:
+        if host == own or host.endswith("." + own):
+            return True
+    return host in config["hosts"]["allowed"]
+
+
+def external_references(site: Path, config: dict) -> list[tuple[str, int, str]]:
+    """``(file, line, host)`` for every reference in the site's text files to a host that is not allowed."""
+    found = []
+    for path in sorted(site.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES and path.name != "_headers":
+            continue
+        name = path.relative_to(site).as_posix()
+        for number, line in enumerate(_read(path).splitlines(), 1):
+            for match in URL_RE.finditer(line):
+                host = urlsplit(match.group(0)).hostname or ""
+                if not host_allowed(host, config):
+                    found.append((name, number, host))
+            if PROTOCOL_RELATIVE_RE.search(line):
+                found.append((name, number, "protocol-relative URL"))
+    return found
+
+
+def load_config(path: Path) -> dict:
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if config.get("schema") != SCHEMA:
+        raise ValueError(f"{path}: schema must be {SCHEMA}")
+    for kind in config["kinds"]:
+        if not kind.get("reason") or not isinstance(kind.get("max_bytes"), int) or not kind.get("match"):
+            raise ValueError(f"{path}: kind {kind.get('name')!r} needs match, an integer max_bytes and a reason")
+    for host, reason in config["hosts"]["allowed"].items():
+        if not reason:
+            raise ValueError(f"{path}: allowed host {host} needs a reason")
+    return config
+
+
+def measure(site: Path, config: dict) -> list[dict]:
+    pages = sorted(p.relative_to(site).as_posix() for p in site.rglob("*.html"))
+    rows = []
+    for page in pages:
+        kind = kind_of(page, config["kinds"])
+        files = first_load(site, page)
+        rows.append({"page": page, "kind": kind["name"], "bytes": sum(files.values()), "files": len(files),
+                     "budget": kind["max_bytes"]})
+    return sorted(rows, key=lambda row: -row["bytes"])
+
+
+def check(site: Path, config: dict) -> tuple[list[dict], list[str]]:
+    rows = measure(site, config)
+    failures = [f"{row['page']}: first load {row['bytes']} bytes exceeds the {row['kind']} budget of {row['budget']}"
+                for row in rows if row["bytes"] > row["budget"]]
+    failures += [f"{name}:{number}: reference to host {host}, which is not the site's own and not allowed in the budget config"
+                 for name, number, host in external_references(site, config)]
+    return rows, failures
+
+
+def table(rows: list[dict]) -> str:
+    lines = [f"{'bytes':>10}  {'budget':>10}  {'files':>5}  {'kind':<9} page"]
+    lines += [f"{r['bytes']:>10}  {r['budget']:>10}  {r['files']:>5}  {r['kind']:<9} {r['page']}" for r in rows]
+    return "\n".join(lines)
+
+
+def suggested(rows: list[dict]) -> dict[str, int]:
+    heaviest: dict[str, int] = {}
+    for row in rows:
+        heaviest[row["kind"]] = max(heaviest.get(row["kind"], 0), row["bytes"])
+    return {kind: -(-int(weight * (1 + HEADROOM)) // 1024) * 1024 for kind, weight in heaviest.items()}
+
+
+def config_path(layout=None) -> Path:
+    from tools.paths import LAYOUT, REPO_ROOT
+    layout = layout or LAYOUT
+    return REPO_ROOT / layout.relative("config").rstrip("/") / CONFIG_NAME
+
+
+def main(argv: list[str] | None = None) -> int:
+    from tools.paths import SITE_DIR
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--site-dir", type=Path, default=Path(SITE_DIR), help="the built site (default: SITE_DIR)")
+    parser.add_argument("--config", type=Path, default=None, help="budget file (default: config/site-budget.json)")
+    parser.add_argument("--measure", action="store_true", help="also print the budget each kind would get with 25%% headroom")
+    args = parser.parse_args(argv)
+    if not args.site_dir.is_dir():
+        print(f"no built site at {args.site_dir}; run python3 -m tools.publishing.build_studio_site first")
+        return 1
+    config = load_config(args.config or config_path())
+    rows, failures = check(args.site_dir, config)
+    print(table(rows))
+    if args.measure:
+        print("\nbudget with 25% headroom (rounded up to 1 KiB):")
+        for kind, budget in sorted(suggested(rows).items()):
+            print(f"  {kind}: {budget}")
+    for failure in failures:
+        print(failure)
+    if failures:
+        print(f"{len(failures)} site budget finding(s)")
+        return 1
+    print("site budget ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

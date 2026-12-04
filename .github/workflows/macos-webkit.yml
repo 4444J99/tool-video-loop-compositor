@@ -51,6 +51,12 @@ jobs:
           set -euo pipefail
           python3 -m tools.publishing.build_studio_site --output var/site/macos-webkit 2>&1 | tee var/proofs/macos-webkit/build.log
 
+      - name: Hold the staged site to its page-weight and host budget
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          python3 -m tools.verification.verify_site_budget --site-dir var/site/macos-webkit 2>&1 | tee var/proofs/macos-webkit/site-budget.log
+
       - name: Collect separate wrap timing diagnostic
         timeout-minutes: 4
         continue-on-error: true

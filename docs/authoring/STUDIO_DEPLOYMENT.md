@@ -144,6 +144,49 @@ with Cloudflare error 1010. The build identifies its requests with
 `simvltanea-pages-build/1`; it retains TLS verification and inherited proxy
 settings.
 
+## Page weight and host budget
+
+Visitors arrive from posts, on phones, over slow networks, so every built page is
+held to a first-load budget and to the site's own host. After the build, run:
+
+```bash
+python3 -m tools.verification.verify_site_budget            # checks SITE_DIR
+python3 -m tools.verification.verify_site_budget --site-dir var/site/release-check --measure
+```
+
+It prints every HTML page with its first-load bytes, the budget of its kind and the
+number of files, heaviest first, then one line for each finding. The first-load
+weight is the page plus everything it loads before interaction, followed through
+stylesheets (`@import`, `url()`) and scripts (quoted names of site files that a
+script can fetch). Clip media that only a script names is streamed after the visitor
+acts and is not counted; links are not loads; the offline worker `sw.js` is counted
+but the cache list inside it is not followed. The same command runs in CI
+(`macOS WebKit playback` workflow) right after the site build.
+
+A reference to any host other than the site's own (`loop-compositor-studio.pages.dev`
+and its deployment subdomains) fails: web fonts, CDNs, analytics, embeds, an
+`@import` or a protocol-relative `//host/...` URL. A host that is only named, never
+loaded at first load (an XML namespace, an attribution link, a demo clip fetched
+after a button press) is listed under `hosts.allowed` with the reason.
+
+### Changing a budget on purpose
+
+Budgets live in `config/site-budget.json`, one entry per kind of page, each with
+`match` globs (the first kind that matches a page wins, and the last is a catch-all),
+`max_bytes` and a `reason`. Do not raise a budget to make a build pass: shrink the
+asset (resize or recompress the image, drop the font, split the script) or, when the
+extra weight is the point, say why.
+
+1. Run `python3 -m tools.verification.verify_site_budget --measure` on the new build.
+   It prints the budget each kind would get with 25% headroom, rounded up to 1 KiB.
+2. Edit that kind's `max_bytes` and rewrite its `reason` so it names the change and
+   the date, for example `"... Raised from 400 KiB to 512 KiB on 2027-01-10 for the
+   new compare panel (about 90 KiB of script)."`. A new kind of page goes above the
+   catch-all with its own entry. A new outside host goes under `hosts.allowed` with a
+   reason that says why it is safe and when it loads.
+3. Say in the pull request what grew and why it could not be smaller. The budget
+   file and its reasons are reviewed like code.
+
 ## Prepared boomerang library
 
 Build variants from the already admitted public library. The source manifest,

@@ -34,6 +34,7 @@
 - [Structure](governance/STRUCTURE.md), [naming](governance/NAMING.md), [branches](governance/BRANCHES.md), and [status](governance/STATUS.md)
 - [Documentation links](../tools/verification/verify_doc_links.py): `python3 -m tools.verification.verify_doc_links` checks every relative link and anchor, and that this index links every guide
 - [Privacy gate](../tools/verification/verify_privacy.py): `python3 -m tools.verification.verify_privacy` fails on email addresses, phone numbers, street addresses, tokens and keys, and any entry of the owner's [deny list](../config/privacy-denylist.txt), in `archive/`, `docs/`, `editions/`, `examples/` and the generated site; it also runs in the test suite
+- [Site budget](../tools/verification/verify_site_budget.py): `python3 -m tools.verification.verify_site_budget` fails when a built page's first-load weight is over its kind's budget in [`config/site-budget.json`](../config/site-budget.json), or when anything refers to a host other than the site's own; how to change a budget on purpose is in [Studio deployment](authoring/STUDIO_DEPLOYMENT.md#page-weight-and-host-budget)
 - [Test child processes](governance/TEST_CHILD_PROCESSES.md): why tests run render, ffmpeg and node children through a retry helper
 - [Provenance](provenance/PROVENANCE.md) and [recovery](provenance/RECOVERY.md)
 - [Plans](plans/INDEX.md)

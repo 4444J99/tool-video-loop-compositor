@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 from simvltanea.browser import OFFLINE_WORKER_FILE, check_offline_site
 from tools.paths import REPO_ROOT, SITE_DIR
+from tools.verification.verify_site_manifest import verify_site_manifest
 
 
 SCRIPT_DIR = REPO_ROOT
@@ -3717,6 +3718,7 @@ def main() -> int:
     validate_release_matrix(site_dir, receipts, errors)
     validate_release_matrix_doc(site_dir, receipts, errors)
     validate_public_manifest(site_dir, receipts, errors)
+    errors.extend(verify_site_manifest(site_dir))
     validate_offline_studio(site_dir, errors)
     validate_feed_files(site_dir, errors)
     site_bytes, edition_sizes = validate_size(site_dir, args.max_site_mb, args.max_edition_mb, errors)

@@ -49,8 +49,7 @@ from tools.publishing.about_page import public_pages
 HEADERS_FILE = '_headers'
 NOT_FOUND_FILE = '404.html'
 ROBOTS_FILE = 'robots.txt'
-LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE,
-                'process.html')
+LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE)
 # Cloudflare Pages reads at most 100 header rules; more is a build error, not a silent truncation.
 MAX_HEADER_RULES = 100
 # Cloudflare Pages rejects a _headers line longer than 2,000 characters.

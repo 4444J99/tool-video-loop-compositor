@@ -144,8 +144,7 @@ def render_page(source: Path, current: str) -> bytes:
 
 
 def public_pages() -> dict[str, bytes]:
-    pages = {"about/index.html": render_page(ABOUT_SOURCE, "about"),
-             "process.html": render_page(PROCESS_SOURCE, "process")}
+    pages = {"about/index.html": render_page(ABOUT_SOURCE, "about")}
     capture_root = REPO_ROOT / "evidence" / "visual-proof" / "frames"
     pages.update({f"about/captures/{name}": (capture_root / name).read_bytes() for name in CAPTURES})
     return pages

@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Process and proof
 
 SIMVLTANEA separates behaviour that automated tests prove from review that only the owner can perform. The launch checklist records each request, its test evidence and any remaining owner-only check. It does not turn an open artistic decision into an engineering claim.
@@ -11,9 +10,6 @@ The public versions catalog records source-pinned engineered versions and identi
 - [Iterations catalog](https://loop-compositor-studio.pages.dev/iterations.html): the public version history.
 - [About SIMVLTANEA](https://loop-compositor-studio.pages.dev/about/): a plain-language introduction.
 - [Studio](https://loop-compositor-studio.pages.dev/#watch): the current public Studio.
-||||||| 37cf55d
-=======
-# Process
 
 SIMVLTANEA was made through recovery, separation, testing, and publication. This is a curated chronology: each entry selects the records that explain a change and links back to evidence. Archived conversations are summarized by identifier rather than reproduced. The archive contains no substitute for review of the linked artifact.
 
@@ -48,4 +44,3 @@ A first-minute welcome, an end-to-end browser journey, a launch ledger, and capt
 ## 2026-12-02 — The deployed Studio is checked end to end
 
 Launch closed with a check of the same deployed Studio visitors receive, complementing the repository build, browser journey, accessibility, and public-media checks rather than treating an upload as proof of playback. [PR #335](https://github.com/4444J99/tool-video-loop-compositor/pull/335) is the live-check milestone; the [deployment guide](authoring/STUDIO_DEPLOYMENT.md) and [launch record](LAUNCH.md) give its operational context.
->>>>>>> origin/main

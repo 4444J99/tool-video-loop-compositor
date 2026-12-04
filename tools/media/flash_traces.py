@@ -1,7 +1,9 @@
 """Flash traces: the small pictures the Studio's viewer-safety guard measures instead of reading video back.
 
-A trace holds every frame of one clip, resampled to TRACE_FPS and reduced by area averaging to a picture
-whose long side is TRACE_LONG_SIDE pixels, as 8-bit sRGB. In the browser the guard draws, for each video on
+A trace holds every frame of one clip at the clip's own frame cadence (its source rate rounded up, never
+below TRACE_FPS and never above MAX_TRACE_FPS, so a 60 fps clip keeps every frame) reduced by area averaging
+to a picture whose long side is TRACE_LONG_SIDE pixels (the size the flash meter itself measures), as
+8-bit sRGB. In the browser the guard draws, for each video on
 show, the trace frame at that video's current time where the video sits (its object-fit crop, panel clip,
 opacity and CSS filter) and measures the composed picture with the unchanged FlashMeter and FlashLimiter
 (browser.safety.js). No <video> is read back, which on macOS WebKit starved playback (runs 46785097792,
@@ -10,9 +12,9 @@ opacity and CSS filter) and measures the composed picture with the unchanged Fla
 Traces are keyed by the SHA-256 of the clip's bytes and listed, versioned, in ``flash-traces.json`` beside
 the library manifest:
 
-    {"schema": "simvltanea.flash-traces/1", "version": 1, "fps": 30, "long_side": 16,
+    {"schema": "simvltanea.flash-traces/1", "version": 1, "min_fps": 30, "long_side": 72,
      "clips": {"<clip sha256>": {"file": "flash-traces/<clip sha256>.v1.svft", "sha256": "<trace sha256>",
-                                  "width": 12, "height": 16, "frames": 97}}}
+                                  "width": 54, "height": 72, "fps": 30, "frames": 97}}}
 
 A trace file is a 16-byte little-endian header (b'SVFT', version, 0, width u16, height u16, fps u16,
 frames u32) followed by frames x height x width x 3 bytes of RGB.
@@ -28,21 +30,24 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
+import re
 import struct
 import subprocess
 import sys
 from pathlib import Path
 
 TRACE_VERSION = 1
-TRACE_FPS = 30
-TRACE_LONG_SIDE = 16
+TRACE_FPS = 30  # the lowest trace rate; a faster clip is traced at its own rate
+MAX_TRACE_FPS = 120
+TRACE_LONG_SIDE = 72  # the flash meter's own measuring picture is 72 x 54
 MAGIC = b'SVFT'
 HEADER = struct.Struct('<4sBBHHHI')
 INDEX_NAME = 'flash-traces.json'
 FOLDER = 'flash-traces'
 SCHEMA = 'simvltanea.flash-traces/1'
-MAX_FRAMES = TRACE_FPS * 600  # the library's longest admitted clip is 600 s
+MAX_FRAMES = MAX_TRACE_FPS * 600  # the library's longest admitted clip is 600 s
 
 
 class TraceError(ValueError):
@@ -63,18 +68,37 @@ def ffmpeg_executable(explicit: str | None = None) -> str:
     return explicit or os.environ.get('SIMVLTANEA_FFMPEG') or 'ffmpeg'
 
 
+def trace_rate(source_fps: float | None) -> int:
+    """The trace rate for a clip of ``source_fps`` (unknown: TRACE_FPS): the rate rounded up, within bounds."""
+    if not source_fps or source_fps != source_fps or source_fps <= 0:
+        return TRACE_FPS
+    return max(TRACE_FPS, min(MAX_TRACE_FPS, math.ceil(source_fps - 0.02)))
+
+
+def probe_fps(path: Path, ffmpeg: str | None = None) -> float | None:
+    """The video stream's frame rate as ffmpeg reports it, or None when it does not say."""
+    try:
+        completed = subprocess.run([ffmpeg_executable(ffmpeg), '-nostdin', '-i', str(path)], capture_output=True,
+                                   check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r'Video:.*?,\s*([0-9.]+)\s*fps', completed.stderr.decode(errors='replace'))
+    return float(found.group(1)) if found else None
+
+
 def generate_trace(path: Path, width: int, height: int, ffmpeg: str | None = None) -> bytes:
-    """Decode ``path`` into a trace (header and RGB frames)."""
+    """Decode ``path`` into a trace (header and RGB frames) at the clip's own cadence."""
     w, h = trace_size(width, height)
+    rate = trace_rate(probe_fps(path, ffmpeg))
     command = [ffmpeg_executable(ffmpeg), '-v', 'error', '-nostdin', '-i', str(path), '-an', '-sn',
-               '-vf', f'fps={TRACE_FPS},scale={w}:{h}:flags=area,format=rgb24', '-f', 'rawvideo', '-']
+               '-vf', f'fps={rate},scale={w}:{h}:flags=area,format=rgb24', '-f', 'rawvideo', '-']
     try:
         completed = subprocess.run(command, capture_output=True, check=False, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise TraceError(f'{path.name}: ffmpeg could not run ({type(error).__name__})') from None
     if completed.returncode != 0:
         raise TraceError(f'{path.name}: ffmpeg failed: {completed.stderr.decode(errors="replace").strip()[:200]}')
-    return pack_trace(w, h, TRACE_FPS, completed.stdout)
+    return pack_trace(w, h, rate, completed.stdout)
 
 
 def pack_trace(width: int, height: int, fps: int, pixels: bytes) -> bytes:
@@ -138,7 +162,7 @@ def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | N
         name = f'{FOLDER}/{digest}.v{TRACE_VERSION}.svft'
         (library / name).write_bytes(trace)
         return digest, {'file': name, 'sha256': hashlib.sha256(trace).hexdigest(), 'width': parsed['width'],
-                        'height': parsed['height'], 'frames': parsed['frames']}
+                        'height': parsed['height'], 'fps': parsed['fps'], 'frames': parsed['frames']}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs or os.cpu_count() or 4)) as pool:
         entries = dict(pool.map(one, assets))
@@ -148,7 +172,7 @@ def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | N
 def write_index(library: Path, entries: dict | None = None) -> dict:
     """Write the index for ``entries`` (none: an empty index, so a library without traces still answers
     the Studio's request for it, and every clip is measured as untraced). Returns the index."""
-    index = {'schema': SCHEMA, 'version': TRACE_VERSION, 'fps': TRACE_FPS, 'long_side': TRACE_LONG_SIDE,
+    index = {'schema': SCHEMA, 'version': TRACE_VERSION, 'min_fps': TRACE_FPS, 'long_side': TRACE_LONG_SIDE,
              'clips': dict(sorted((entries or {}).items()))}
     (Path(library) / INDEX_NAME).write_text(json.dumps(index, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     return index
@@ -158,14 +182,15 @@ def read_index(library: Path) -> dict:
     """The index in ``library``, with every listed trace checked against its digest and header."""
     library = Path(library)
     index = json.loads((library / INDEX_NAME).read_text(encoding='utf-8'))
-    if index.get('schema') != SCHEMA or index.get('version') != TRACE_VERSION or index.get('fps') != TRACE_FPS:
+    if index.get('schema') != SCHEMA or index.get('version') != TRACE_VERSION or index.get('min_fps') != TRACE_FPS:
         raise TraceError('flash-trace index is not version 1')
     for digest, entry in index['clips'].items():
         data = (library / entry['file']).read_bytes()
         if hashlib.sha256(data).hexdigest() != entry['sha256']:
             raise TraceError(f'{entry["file"]}: digest does not match the index')
         parsed = parse_trace(data)
-        if (parsed['width'], parsed['height'], parsed['frames']) != (entry['width'], entry['height'], entry['frames']):
+        if (parsed['width'], parsed['height'], parsed['fps'], parsed['frames']) != (
+                entry['width'], entry['height'], entry['fps'], entry['frames']):
             raise TraceError(f'{entry["file"]}: header does not match the index')
         if entry['file'] != f'{FOLDER}/{digest}.v{TRACE_VERSION}.svft':
             raise TraceError(f'{entry["file"]}: not named for its clip')

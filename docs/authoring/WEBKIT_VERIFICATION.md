@@ -14,25 +14,32 @@ the staged files. Generated media and receipts remain below `var/`.
 
 ## 2026-12-03 hosted-runner incident
 
-The failed run at PR #383 head `f19b00c` did not reach sustained playback. All
-five sessions timed out waiting for `compositionRuntime.ready`, retained no
-sustained samples, and reported failed Blob requests. Consequently that artifact
-does **not** establish an H.264/AAC rejection or a playback stall; the earlier
-codec diagnosis was removed rather than recorded as fact. The observed cause of
-the red verdict was failed initial Blob admission: no complete resident set was
-created before the readiness deadline, so sustained measurement never began.
+Two separate failure modes were observed on `macos-15` in `2026-12-03`:
 
-The verifier now captures the active residents' native media errors when the
-readiness wait fails. No samples is reported as `UNKNOWN`. It reports
-`UNAVAILABLE` only when every actually attempted resident has native
-`MEDIA_ERR_SRC_NOT_SUPPORTED` (`code === 4`), and it accepts that infrastructure
-result only when both independent baseline sessions agree, the timeout occurred
-at the readiness wait, and there is no page, runtime, or HTTP failure. A codec
-query by itself is not sufficient. The independent native audio render still
-runs and must pass; media controls and source-cohort experiments are explicitly
-recorded as not applicable. Any admitted resident, mixed native result, or
-unrelated initialization failure remains red, and normal playback retains every
-stall, controls, held-source, and seek-cohort assertion below.
+- On `main` commit `5d874f3` (run `47247905195`), the `seeded` session completed
+  906 samples with 69 stall episodes up to 9.8 s while `fresh`, `held-sources`,
+  and both `seek-cohort` arms timed out waiting for `compositionRuntime.ready`.
+- On PR #383 head `f19b00c` (run `47231951084`), all five sessions timed out
+  waiting for `compositionRuntime.ready`, retained zero sustained samples, and
+  reported failed `blob:` requests.
+
+Because no session on `f19b00c` reached sustained playback, that run does not
+establish an H.264/AAC codec rejection; on `5d874f3`, WebKit decoded `seeded`
+with severe playback stalls before timing out on later sessions.
+
+When the readiness wait fails, `collectInitializationSnapshot` now records every
+attempted resident across both active nodes and retired decks, including
+`nativeError: null` for any admitted resident. Missing samples are reported as
+`UNKNOWN`. `UNAVAILABLE` is reported only when every attempted resident across
+both active and retired decks has `MEDIA_ERR_SRC_NOT_SUPPORTED` (`code === 4`) in
+both baseline sessions, with no admitted resident, no `ready` state, and no
+page, runtime, or HTTP failure. A codec query by itself is not sufficient. Even
+when `UNAVAILABLE` holds, the independent native audio render still runs,
+video-dependent checks are recorded as not applicable, and `receipt.pass`
+remains `false` so a run with zero decoded video never passes the macOS playback
+gate. Any admitted resident, mixed native result, or unrelated initialization
+failure also remains red, and normal playback retains every stall, controls,
+held-source, and seek-cohort assertion below.
 
 ## Sustained playback
 

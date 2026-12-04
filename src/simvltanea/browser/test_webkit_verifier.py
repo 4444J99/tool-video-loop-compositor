@@ -1326,7 +1326,12 @@ result.samples.slice(800, 830).forEach(row => {row.nodes[0].decoded = .5;});
     def test_unavailable_backend_is_distinct_from_a_stalled_player(self):
         program = FIXTURE + r'''
 const assert = require('node:assert/strict');
-const {playbackAvailability, unavailableInfrastructure} = require(process.argv[1]);
+const {
+  collectInitializationSnapshot,
+  playbackAvailability,
+  unavailableInfrastructure,
+  applyUnavailableInfrastructure,
+} = require(process.argv[1]);
 result.samples.forEach(row => row.nodes.forEach(node => {
   node.current = node.decoded = 0; node.callbacks = 0;
   node.nativeError = {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'};
@@ -1350,16 +1355,70 @@ assert.match(unknown.message, /not established/);
 const verdict = analyse(result);
 assert.equal(verdict.pass, false);
 assert.equal(verdict.checks.noFailure, false);
-result.initialization = {lastFailure: 'Incoming clip could not be decoded', nativeAttempts: [
-  {id: 'loop-1', nativeError: {code: 4}}, {id: 'loop-2', nativeError: {code: 4}}]};
+
+// 1. All-code-4 runtime across active nodes and proofRetired -> UNAVAILABLE + infrastructureUnavailable=true.
+const allRejectedRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', media: {error: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}}]].map(x => x)),
+  proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
+};
+result.initialization = collectInitializationSnapshot(allRejectedRuntime);
+assert.equal(result.initialization.nativeAttempts.length, 2);
 assert.equal(playbackAvailability(result).status, 'UNAVAILABLE');
 assert.equal(unavailableInfrastructure(result), true);
 result.errors.push('an unrelated page error');
 assert.equal(unavailableInfrastructure(result), false);
 result.errors.pop();
-result.initialization.nativeAttempts[1].nativeError = null;
+
+// 2. Mixed runtime (1 admitted active node with error: null + 1 retired code 4) -> STALLED, NOT UNAVAILABLE.
+const mixedAdmittedRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', media: {error: null}}]]),
+  proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
+};
+result.initialization = collectInitializationSnapshot(mixedAdmittedRuntime);
+assert.equal(result.initialization.nativeAttempts.length, 2);
+assert.equal(result.initialization.nativeAttempts[0].nativeError, null);
 assert.equal(unavailableInfrastructure(result), false);
 assert.equal(playbackAvailability(result).status, 'STALLED');
+
+// 3. Mixed native errors (code 2 + code 4) -> NOT UNAVAILABLE.
+const mixedErrorRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', media: {error: {code: 2, message: 'MEDIA_ERR_NETWORK'}}}]].map(x => x)),
+  proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
+};
+result.initialization = collectInitializationSnapshot(mixedErrorRuntime);
+assert.equal(result.initialization.nativeAttempts.length, 2);
+assert.equal(unavailableInfrastructure(result), false);
+assert.notEqual(playbackAvailability(result).status, 'UNAVAILABLE');
+
+// 4. Zero-argument call reads globalThis.compositionRuntime (matching page.evaluate(collectInitializationSnapshot)).
+globalThis.compositionRuntime = mixedAdmittedRuntime;
+try {
+  const zeroArg = collectInitializationSnapshot();
+  assert.equal(zeroArg.nativeAttempts.length, 2);
+  assert.equal(zeroArg.nativeAttempts[0].nativeError, null);
+  assert.equal(zeroArg.nativeAttempts[1].nativeError.code, 4);
+} finally {
+  delete globalThis.compositionRuntime;
+}
+
+// 5. applyUnavailableInfrastructure keeps receipt.pass === false even when audio passes.
+const receipt = {};
+applyUnavailableInfrastructure(receipt, {pass: true}, {heldDiagnostic: true, seekDiagnostic: true});
+assert.equal(receipt.pass, false);
+assert.equal(receipt.infrastructure.status, 'UNAVAILABLE');
+assert.equal(receipt.infrastructure.pass, false);
+assert.equal(receipt.infrastructure.audioPass, true);
+for (const key of ['controls', 'regimeCoverage', 'heldSources', 'seekCohort']) {
+  assert.equal(receipt[key].pass, null);
+  assert.equal(typeof receipt[key].notApplicable, 'string');
+  assert.ok(receipt[key].notApplicable.length > 0);
+}
 '''
         retry.run(['node', '-e', program, str(VERIFIER)], check=True,
                   capture_output=True, text=True, timeout=15)
@@ -1370,13 +1429,6 @@ assert.equal(playbackAvailability(result).status, 'STALLED');
         probe = source.index("result.mediaCapability = await page.evaluate", navigation)
         ready = source.index("await ready(page)", navigation)
         self.assertLess(probe, ready)
-
-    def test_ready_failure_preserves_native_initialization_evidence(self):
-        source = VERIFIER.read_text()
-        catch = source.index("result.failure = String(error.stack || error);")
-        snapshot = source.index("result.initialization = await page.evaluate", catch)
-        analyse = source.index("result.summary = analyse(result", snapshot)
-        self.assertLess(snapshot, analyse)
 
     def test_rest_boundary_does_not_reset_a_continuous_frame_hold(self):
         summary = self.assert_refused('''

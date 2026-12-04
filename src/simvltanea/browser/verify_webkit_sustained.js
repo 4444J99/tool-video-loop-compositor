@@ -27,6 +27,29 @@ const concurrentEpisodes = walls => {
   for (const wall of [...walls].sort((a, b) => a - b)) if (wall - start > CONCURRENT_STALL_MS) { count++; start = wall; }
   return count;
 };
+function collectInitializationSnapshot(runtime = globalThis.compositionRuntime) {
+  const nodes = runtime ? [...runtime.nodes.values()].map(node => ({
+    id: node.id,
+    phase: node.phase,
+    nativeError: node.media?.error ? {code: node.media.error.code, message: node.media.error.message} : null,
+  })) : [];
+  const retired = (runtime?.proofRetired || []).map(row => ({
+    id: row.id,
+    phase: row.phase || null,
+    nativeError: row.nativeError || null,
+  }));
+  // Keep every attempted resident (including null nativeError) so an admitted
+  // resident never drops out of the mixed-result check.
+  const nativeAttempts = [...nodes, ...retired];
+  return {
+    lastFailure: runtime?.lastFailure || null,
+    ready: runtime?.ready === true,
+    nodes,
+    retired,
+    nativeAttempts,
+  };
+}
+
 // An unavailable media backend is an infrastructure result, not evidence that a
 // player which started decoding later stalled.  Keep this deliberately narrow:
 // absence of frame progress alone is still STALLED.  UNAVAILABLE requires the
@@ -36,9 +59,11 @@ function playbackAvailability(result) {
   const capability = result.mediaCapability || {};
   const sampled = (result.samples || []).flatMap(row => row.nodes || []);
   // ready() is deliberately stricter than native media admission.  If admission
-  // fails, there are no sustained samples, so retain the native state read in
-  // the catch path instead of turning "not observed" into "the player stalled".
-  const nodes = sampled.length ? sampled : (result.initialization?.nativeAttempts || result.initialization?.nodes || []);
+  // fails, there are no sustained samples, so retain every attempted resident's
+  // native state read in the catch path instead of dropping admitted residents.
+  const initialization = result.initialization || {};
+  const initNodes = initialization.nativeAttempts ?? [...(initialization.nodes || []), ...(initialization.retired || [])];
+  const nodes = sampled.length ? sampled : initNodes;
   const previous = new Map();
   const progressed = nodes.some(node => {
     const old = previous.get(node.id); previous.set(node.id, node);
@@ -62,17 +87,32 @@ function unavailableInfrastructure(result) {
   const availability = playbackAvailability(result);
   if (availability.status !== 'UNAVAILABLE' || result.completed || (result.samples || []).length) return false;
   const initialization = result.initialization;
-  const native = initialization?.nativeAttempts || [];
+  const native = initialization?.nativeAttempts ?? [...(initialization?.nodes || []), ...(initialization?.retired || [])];
   // A canPlayType answer alone is not enough to excuse a broken page.  Require
   // actual attempted residents and a native SRC_NOT_SUPPORTED result for every
-  // one, with no page/runtime/HTTP failure.  The ready timeout is then a
-  // consequence of those rejected admissions, not an unrelated setup failure.
-  return native.length > 0 && native.every(node => node.nativeError?.code === 4) &&
+  // one (with no admitted resident or ready state), and no page/runtime/HTTP
+  // failure.  The ready timeout is then a consequence of those rejected
+  // admissions, not an unrelated setup failure.
+  return !(initialization?.ready) && native.length > 0 && native.every(node => node.nativeError?.code === 4) &&
     initialization.lastFailure === 'Incoming clip could not be decoded' && !result.initializationFailure &&
     !(result.errors || []).length &&
     !(result.httpErrors || []).length && (result.requestFailures || []).every(error => error.url?.startsWith('blob:')) &&
     (result.consoleErrors || []).every(error => error.url?.startsWith('blob:')) &&
     /waitForFunction: Timeout .* at ready/.test(result.failure || '');
+}
+
+function applyUnavailableInfrastructure(receipt, audio, {heldDiagnostic = false, seekDiagnostic = false} = {}) {
+  const message = 'Every attempted resident was rejected with MEDIA_ERR_SRC_NOT_SUPPORTED in both baseline sessions.';
+  receipt.audio = audio;
+  // Never pass a zero-video run: native audio may still run and pass, while the
+  // overall playback proof remains red when no video was decoded.
+  receipt.infrastructure = {status: 'UNAVAILABLE', pass: false, audioPass: Boolean(audio?.pass), message};
+  receipt.controls = {pass: null, notApplicable: 'Video controls require a native video backend.'};
+  receipt.regimeCoverage = {seen: [], pass: null, notApplicable: 'No video resident was admitted.'};
+  if (heldDiagnostic) receipt.heldSources = {pass: null, notApplicable: message};
+  if (seekDiagnostic) receipt.seekCohort = {pass: null, notApplicable: message};
+  receipt.pass = false;
+  return receipt;
 }
 const REGIMES = ['SPARSE_BREATH', 'STEADY_FLOW', 'BURST_CHORUS'];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -1036,16 +1076,7 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
   } catch (error) {
     result.failure = String(error.stack || error);
     if (page) try {
-      result.initialization = await page.evaluate(() => {
-        const runtime = globalThis.compositionRuntime;
-        const nodes = runtime ? [...runtime.nodes.values()].map(node => ({id: node.id, phase: node.phase,
-          nativeError: node.media?.error ? {code: node.media.error.code, message: node.media.error.message} : null})) : [];
-        const retired = runtime?.proofRetired || [];
-        const nativeAttempts = [...nodes.filter(node => node.nativeError), ...retired.filter(row => row.nativeError)
-          .map(row => ({id: row.id, nativeError: row.nativeError}))];
-        return {lastFailure: runtime?.lastFailure || null, ready: runtime?.ready === true,
-          nodes, retired: retired.map(row => ({id: row.id, nativeError: row.nativeError || null})), nativeAttempts};
-      });
+      result.initialization = await page.evaluate(collectInitializationSnapshot);
       await journal.append('initialization-failure', result.initialization);
     } catch (snapshotError) { result.initializationFailure = String(snapshotError.stack || snapshotError); }
   }
@@ -1252,14 +1283,7 @@ async function main() {
     const unavailable = [receipt.seeded, receipt.fresh].every(result => result.infrastructureUnavailable === true);
     if (unavailable) {
       // Native audio is independent of video decoding and must still be proven.
-      receipt.audio = await audioProof(webkit, out);
-      receipt.infrastructure = {status: 'UNAVAILABLE', pass: receipt.audio.pass,
-        message: 'Every attempted resident was rejected with MEDIA_ERR_SRC_NOT_SUPPORTED in both baseline sessions.'};
-      receipt.controls = {pass: null, notApplicable: 'Video controls require a native video backend.'};
-      receipt.regimeCoverage = {seen: [], pass: null, notApplicable: 'No video resident was admitted.'};
-      if (heldDiagnostic) receipt.heldSources = {pass: null, notApplicable: receipt.infrastructure.message};
-      if (seekDiagnostic) receipt.seekCohort = {pass: null, notApplicable: receipt.infrastructure.message};
-      receipt.pass = receipt.audio.pass;
+      applyUnavailableInfrastructure(receipt, await audioProof(webkit, out), {heldDiagnostic, seekDiagnostic});
       return;
     }
     const seenRegimes = [...new Set([...receipt.seeded.regimes, ...receipt.fresh.regimes])];
@@ -1325,4 +1349,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, classifyResourceErrors, playbackAvailability, unavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};

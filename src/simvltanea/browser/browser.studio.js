@@ -5655,16 +5655,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // A cheap live read for callers that poll every frame (the Studio benchmark's evolve loop).
     selectionPending: () => pendingSelection,
     snapshot: () => ({
-<<<<<<< HEAD
-      busy: busy > 0, pendingSelection, frames, loading: layout.loading, seed: selection ? selection.seed : null,
-||||||| bd37161
-      busy: busy > 0, frames, loading: layout.loading, seed: selection ? selection.seed : null,
-=======
       // busy also covers a selected launch still settling (pendingSelection), so `!busy` means the published metadata is final.
       busy: busy > 0 || pendingSelection, pendingSelection,
       // A slow first composition playing the clips that have arrived while the rest of its roll loads (startEarly).
       provisional: Boolean(earlyWait), frames, loading: layout.loading, seed: selection ? selection.seed : null,
->>>>>>> origin/main
       family: selection ? selection.family : null, panels: selection ? selection.loops.length : null,
       counts: selection ? layout.families[selection.family].counts.slice() : [],
       families: Object.entries(layout.families).map(([name, family]) => ({name, label: family.label, counts: family.counts.slice()})),

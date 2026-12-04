@@ -47,6 +47,11 @@ class FormatTests(unittest.TestCase):
         with self.assertRaises(ft.TraceError):
             ft.trace_size(0, 10)
 
+    def test_a_trace_too_large_to_publish_is_refused(self):
+        frame = 72 * 54 * 3
+        with self.assertRaises(ft.TraceError):
+            ft.pack_trace(72, 54, 30, bytes(frame * (ft.MAX_TRACE_BYTES // frame + 1)))
+
     def test_the_trace_rate_follows_the_source_cadence(self):
         self.assertEqual([ft.trace_rate(r) for r in (None, 0, 24, 29.97, 30, 59.94, 60, 120, 240)],
                          [30, 30, 30, 30, 30, 60, 60, 120, 120])

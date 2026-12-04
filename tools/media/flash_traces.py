@@ -47,7 +47,8 @@ HEADER = struct.Struct('<4sBBHHHI')
 INDEX_NAME = 'flash-traces.json'
 FOLDER = 'flash-traces'
 SCHEMA = 'simvltanea.flash-traces/1'
-MAX_FRAMES = MAX_TRACE_FPS * 600  # the library's longest admitted clip is 600 s
+MAX_FRAMES = MAX_TRACE_FPS * 600
+MAX_TRACE_BYTES = 24 * 1024 * 1024  # under the Pages 25 MiB file limit  # the library's longest admitted clip is 600 s
 
 
 class TraceError(ValueError):
@@ -106,6 +107,8 @@ def pack_trace(width: int, height: int, fps: int, pixels: bytes) -> bytes:
     if not pixels or len(pixels) % frame:
         raise TraceError('trace pixels are not whole frames')
     frames = len(pixels) // frame
+    if HEADER.size + len(pixels) > MAX_TRACE_BYTES:
+        raise TraceError('trace is larger than a published file may be')
     if frames > MAX_FRAMES:
         raise TraceError('trace is longer than any admitted clip')
     return HEADER.pack(MAGIC, TRACE_VERSION, 0, width, height, fps, frames) + bytes(pixels)

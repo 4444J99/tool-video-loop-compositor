@@ -9,6 +9,7 @@ import json
 import re
 import shutil
 import sys
+import types
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -291,6 +292,15 @@ class StagedPageTests(unittest.TestCase):
         self.assertNotRegex(script + CHECK_HTML, r'https?://|XMLHttpRequest|sendBeacon|WebSocket|EventSource')
 
 
+def fake_playwright_module(playwright_instance):
+    """Stand in for `playwright.sync_api`, so the mocked probe tests run where the optional package is absent."""
+    api = types.ModuleType('playwright.sync_api')
+    api.sync_playwright = lambda: playwright_instance
+    package = types.ModuleType('playwright')
+    package.sync_api = api
+    return mock.patch.dict(sys.modules, {'playwright': package, 'playwright.sync_api': api})
+
+
 class FrameShapeTests(unittest.TestCase):
     """The Studio's frame takes the page's orientation, so turning any phone turns the Studio's layout."""
 
@@ -372,10 +382,8 @@ class FrameShapeTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-        from playwright import sync_api
-
         with mock.patch.object(sys.modules[__name__], 'browser_executable', return_value='/fake/chromium'), \
-                mock.patch.object(sync_api, 'sync_playwright', return_value=FakePlaywright()), \
+                fake_playwright_module(FakePlaywright()), \
                 mock.patch.object(sys.modules[__name__], 'silent_launch', return_value=FakeBrowser()), \
                 self.assertRaisesRegex(AssertionError, 'frame probe failed'):
             self.probe()
@@ -383,16 +391,11 @@ class FrameShapeTests(unittest.TestCase):
         with mock.patch.object(
                 sys.modules[__name__], 'browser_executable',
                 side_effect=RuntimeError('PORTVS_BROWSER_EXECUTABLE does not exist')), \
+                fake_playwright_module(FakePlaywright()), \
                 self.assertRaisesRegex(AssertionError, 'frame probe failed'):
             self.probe()
 
     def test_a_confirmed_missing_chromium_installation_is_skipped(self):
-        with mock.patch.object(
-                sys.modules[__name__], 'browser_executable',
-                side_effect=RuntimeError('Installed Chromium/Chrome is required; set PORTVS_BROWSER_EXECUTABLE')), \
-                self.assertRaises(unittest.SkipTest):
-            self.probe()
-
         class FakePlaywright:
             chromium = object()
 
@@ -402,10 +405,15 @@ class FrameShapeTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-        from playwright import sync_api
+        with mock.patch.object(
+                sys.modules[__name__], 'browser_executable',
+                side_effect=RuntimeError('Installed Chromium/Chrome is required; set PORTVS_BROWSER_EXECUTABLE')), \
+                fake_playwright_module(FakePlaywright()), \
+                self.assertRaises(unittest.SkipTest):
+            self.probe()
 
         with mock.patch.object(sys.modules[__name__], 'browser_executable', return_value='/fake/chromium'), \
-                mock.patch.object(sync_api, 'sync_playwright', return_value=FakePlaywright()), \
+                fake_playwright_module(FakePlaywright()), \
                 mock.patch.object(sys.modules[__name__], 'silent_launch',
                                   side_effect=RuntimeError("browserType.launch: Executable doesn't exist")), \
                 self.assertRaises(unittest.SkipTest):

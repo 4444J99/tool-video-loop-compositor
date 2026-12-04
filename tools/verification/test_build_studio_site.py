@@ -107,12 +107,14 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json', 'library/flash-traces.json'}   # these clips cannot be traced: empty index
                          | {'library/' + clip['file'] for clip in self.clips})
-        self.assertTrue(all('/' not in name or name.startswith(('library/', 'iterations/', 'previews/')) for name in files))
+        unexpected = {name for name in files
+                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'previews/'))}
+        self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
         self.assertEqual(len(catalog), len(ENGINEERED_ITERATIONS))
         for item in catalog:
-            if item['url'].startswith('iterations/'):
+            if item.get('url', '').startswith('iterations/'):
                 self.assertIn(item['url'] + 'index.html', files)
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)

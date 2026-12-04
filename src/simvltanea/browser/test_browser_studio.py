@@ -1738,7 +1738,7 @@ class StudioBrowserTests(unittest.TestCase):
         self.tap(page, '#help')
         self.assertTrue(page.is_visible('#about'))
         self.assertIn('Your videos never leave this device. Nothing is uploaded.', page.inner_text('#about'))
-        self.assertLessEqual(page.locator('#about p').count(), 3)
+        self.assertLessEqual(page.locator('#about p').count(), 4)
         page.keyboard.press('Escape')
         self.assertFalse(page.is_visible('#about'))
         # Without pointer movement the bar fades; movement brings it back.

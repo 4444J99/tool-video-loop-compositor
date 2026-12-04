@@ -111,7 +111,7 @@ def assemble_release(output: Path, library: Path, commit: str, flash_traces: str
         if len(body) > PAGES_MAX_BYTES:
             raise LibrarySiteError('historical iteration exceeds the Pages 25 MiB file limit')
     for item in ENGINEERED_ITERATIONS:
-        if item['url'].startswith('iterations/') and item['url'] + 'index.html' not in historical:
+        if item.get('url', '').startswith('iterations/') and item['url'] + 'index.html' not in historical:
             raise LibrarySiteError('advertised historical iteration is missing: ' + item['slug'])
 
     # A sibling staging tree makes the final rename atomic on the output filesystem.
@@ -129,6 +129,8 @@ def assemble_release(output: Path, library: Path, commit: str, flash_traces: str
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
+        # _headers, 404.html, robots.txt and the About page must exist before the public-page walk below.
+        write_launch_files(release, clips)
         # Link-preview tags and title cards for every public page outside the Studio, found by walking the tree;
         # before the offline check, because the catalog page is precached by content.
         write_page_previews(release)
@@ -137,8 +139,6 @@ def assemble_release(output: Path, library: Path, commit: str, flash_traces: str
         if problems:
             raise LibrarySiteError('offline worker does not match this build: ' + '; '.join(problems))
         (release / BUILD_RECORD).write_bytes(record)
-        # _headers, 404.html, robots.txt and the link-preview still, derived from the staged pages.
-        write_launch_files(release, clips)
         # The manifest is written last so it covers every other published file, and never itself.
         (release / MANIFEST_FILE).write_bytes(site_manifest(release, commit))
         if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):

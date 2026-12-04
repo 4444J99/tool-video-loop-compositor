@@ -49,6 +49,7 @@ CLIP_MEDIA = {".mp4", ".webm", ".mp3", ".ogg", ".m4a", ".wav"}
 # file list is not followed. A script is the worker only when another script registers it by name.
 REGISTER_RE = re.compile(r"""serviceWorker\s*\.\s*register\s*\(\s*(["'`])([^"'`\n]{1,200})\1""")
 # Explicit loading operations: the argument is a request whatever its extension.
+WORKER_RE = re.compile(r"""\bnew\s+(?:Shared)?Worker\s*\(\s*(["'`])([^"'`\n]{1,200})\1""")
 LOADING_CALL_RE = re.compile(
     r"""(?:\bfetch\s*\(|\bimportScripts\s*\(|\bnew\s+(?:Shared)?Worker\s*\(|\bimport\s*\(|\.src\s*=(?!=))\s*(["'`])([^"'`\n]{1,200})\1""")
 LOADING_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest", "modulepreload", "preload", "mask-icon"}
@@ -319,6 +320,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
     queue = [(page, page)]
     visited: set[tuple[str, str]] = set()  # a shared script is traversed once per owning document
     workers: set[str] = set()  # scripts another script registers as the offline worker
+    thread_scripts: set[str] = set()  # scripts started with ``new Worker(...)``: their requests resolve against themselves
     while queue:
         rel, owner = queue.pop()
         if (rel, owner) in visited:
@@ -347,12 +349,16 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
             elif suffix == ".css":
                 refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
             elif rel not in workers:
-                for match in REGISTER_RE.finditer(_strip_js_comments(text)):
-                    for anchor in (owner, rel):
-                        registered = _local(match.group(2), anchor, own)
-                        if registered and (site / registered).is_file():
-                            workers.add(registered)
-                            break
+                code = _strip_js_comments(text)
+                for pattern, found in ((REGISTER_RE, workers), (WORKER_RE, thread_scripts)):
+                    for match in pattern.finditer(code):
+                        for anchor in (owner, rel):
+                            started = _local(match.group(2), anchor, own)
+                            if started and (site / started).is_file():
+                                found.add(started)
+                                break
+                if rel in thread_scripts:
+                    owner = rel
                 refs = _js_refs(text, site, owner, own, rel)
         for ref in refs:
             resolved = _resolve(site, ref)
@@ -415,10 +421,12 @@ def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
     found = []
     for path in sorted(site.rglob("*")):
         suffix = path.suffix.lower()
-        if not path.is_file() or suffix not in (".html", ".css", ".svg"):
+        if not path.is_file() or suffix not in (".html", ".css", ".svg", ".js", ".mjs"):
             continue
         text = _read(path)
-        if suffix == ".html":
+        if suffix in (".js", ".mjs"):  # a literal handed straight to fetch/import/Worker/.src is a request
+            urls = [m.group(2) for m in LOADING_CALL_RE.finditer(_strip_js_comments(text))]
+        elif suffix == ".html":
             parser = _Refs()
             parser.feed(text)
             urls = parser.loads + [u for css in parser.inline_css for u in _css_refs(css)]

@@ -261,6 +261,20 @@ class SiteBudgetTests(unittest.TestCase):
             failures = budget.check(build(index=PAGE + markup), CONFIG)[1]
             self.assertTrue(any("evil.example.org" in f for f in failures), markup)
 
+    def test_a_script_request_to_an_allowed_host_is_a_load(self):
+        site = build({"app.js": "fetch('https://www.w3.org/huge.json');"})
+        self.assertTrue(any("loads from host www.w3.org" in f for f in budget.check(site, CONFIG)[1]))
+        named = build({"app.js": "const SOURCES = {a: 'https://www.w3.org/x.webm'};"})
+        self.assertEqual(budget.check(named, CONFIG)[1], [])
+
+    def test_worker_requests_resolve_against_the_worker(self):
+        site = build({"app.js": "new Worker('assets/worker.js');", "assets/worker.js": "fetch('data.json');",
+                      "assets/data.json": " " * 100_000, "data.json": "{}"})
+        files = budget.first_load(site, "index.html")
+        self.assertIn("assets/data.json", files)
+        self.assertNotIn("data.json", files)
+        self.assertTrue(budget.check(site, CONFIG)[1])
+
     def test_a_site_with_no_pages_fails(self):
         empty = Path(tempfile.mkdtemp())
         self.assertTrue(any("no HTML pages" in f for f in budget.check(empty, CONFIG)[1]))

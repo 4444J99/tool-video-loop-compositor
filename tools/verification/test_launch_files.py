@@ -176,16 +176,9 @@ class StagedLaunchFilesTests(unittest.TestCase):
 
     def test_the_launch_files_are_staged_beside_the_studio(self):
         top = {path.name for path in self.site.iterdir() if path.is_file()}
-<<<<<<< HEAD
-        # The source-commit record and reproducible site manifest are the other top-level files.
+        # build.json (the source commit, read by check.html) and the reproducible manifest.json
+        # (#374, every published file's hash) are the other top-level files.
         self.assertEqual(top, {*STUDIO_FILES, *lf.LAUNCH_FILES, 'build.json', 'manifest.json'})
-||||||| 7d3f623
-        # build.json (the source commit, read by check.html) is the one other top-level file.
-        self.assertEqual(top, {*STUDIO_FILES, *lf.LAUNCH_FILES, 'build.json'})
-=======
-        # build.json (the source commit, read by check.html) and manifest.json (#374, every published file's hash) are the other top-level files.
-        self.assertEqual(top, {*STUDIO_FILES, *lf.LAUNCH_FILES, 'build.json', 'manifest.json'})
->>>>>>> origin/main
         self.assertEqual(set(lf.LAUNCH_FILES), {'_headers', '404.html', 'robots.txt', SHARE_PREVIEW_FILE,
                                                   'feed.xml', 'sitemap.xml'})
 

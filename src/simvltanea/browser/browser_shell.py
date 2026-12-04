@@ -119,14 +119,9 @@ def _iteration_cards() -> str:
 # The catalog's own description for link previews: what the page lists, in the words of its introduction.
 ITERATIONS_DESCRIPTION = (f'All {len(ENGINEERED_ITERATIONS)} engineered versions of SIMVLTANEA, from the earliest recovered '
                           'browser engines to the composition workspace, each openable in its own tab.')
-<<<<<<< HEAD
-PROCESS_DESCRIPTION = ('A selected chronology of decisions, handoffs, evidence and releases. It links to the records that '
-                       'explain the work; archived conversations are summarized, not reproduced.')
-||||||| 7d3f623
-=======
 PROCESS_DESCRIPTION = ('How SIMVLTANEA was made: a curated timeline from the 2017 TripTicks lineage to the '
-                       'governed repository, with links to the records behind each step.')
->>>>>>> origin/main
+                       'governed repository, covering selected decisions, handoffs, evidence and releases, with links '
+                       'to the records behind each step; archived conversations are summarized, not reproduced.')
 
 
 def _shell_html(default_view: str) -> str:
@@ -149,17 +144,9 @@ def _shell_html(default_view: str) -> str:
         f'<meta name="theme-color" content="{THEME_COLOR}">{OFFLINE_HEAD_TAGS}'
         + feed_links() + (page_meta(
             'iterations.html', title, ITERATIONS_DESCRIPTION, 'previews/iterations.png', 'SIMVLTANEA: Iterations.')
-<<<<<<< HEAD
             if direct else page_meta(
                 'process.html', title, PROCESS_DESCRIPTION, 'previews/process.png', 'SIMVLTANEA: Process.')
             if default_view == 'process' else share_meta('')) +
-||||||| 7d3f623
-            if direct else share_meta('')) +
-=======
-            if direct else page_meta(
-            'process.html', title, PROCESS_DESCRIPTION, 'previews/process.png', 'SIMVLTANEA: Process.')
-            if default_view == 'process' else share_meta('')) +
->>>>>>> origin/main
         f'<title>{title}</title><style>{STYLE}</style>'
         '<script src="shell.js" defer></script></head>'
         f'<body data-default-view="{default_view}"><header><strong class="brand">SIMVLTANEA</strong>'

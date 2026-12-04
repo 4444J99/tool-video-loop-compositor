@@ -136,6 +136,15 @@ const other = {node: false, studio: false, library: false};
 const runtime = {clock, fade: null, nodes: new Map([[1, node]]),
   report() { callbackCalls.report += 1; }, error: null, running: true};
 const originalReport = runtime.report;
+const callbackAssignments = {requestFrame: 0, cancelFrame: 0, report: 0};
+for (const [owner, name] of [[clock, 'requestFrame'], [clock, 'cancelFrame'], [runtime, 'report']]) {
+  let callback = owner[name];
+  Object.defineProperty(owner, name, {
+    get: () => callback,
+    set: value => { callbackAssignments[name] += 1; callback = value; },
+    configurable: true,
+  });
+}
 clock.boundTick = () => {
   clock.simTime += 0.1;
   if (otherBusy !== null) {
@@ -203,7 +212,7 @@ sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
   process.stdout.write(JSON.stringify({rejected: String(error && error.message || error),
     callbacksUnchanged: runtime.report === originalReport && clock.requestFrame === originalRequestFrame &&
       clock.cancelFrame === originalCancelFrame,
-    callbackCalls}));
+    callbackCalls, callbackAssignments}));
   process.exit(0);
 });
 '''
@@ -296,6 +305,7 @@ class EvolvePacingTests(unittest.TestCase):
         self.assertIn('selectionPending', out.get('rejected', ''), out)
         self.assertTrue(out['callbacksUnchanged'], out)
         self.assertEqual(out['callbackCalls'], {'requestFrame': 0, 'cancelFrame': 0, 'report': 0}, out)
+        self.assertEqual(out['callbackAssignments'], {'requestFrame': 0, 'cancelFrame': 0, 'report': 0}, out)
 
     def test_the_real_studio_exposes_a_live_selection_pending_accessor(self):
         # The benchmark throws without this accessor (test above); this keeps the Studio publishing it on

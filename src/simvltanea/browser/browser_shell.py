@@ -94,22 +94,23 @@ def _process_html(hidden: str) -> str:
 
 def _iteration_cards() -> str:
     labels = {'replay': 'Early engine', 'studio': 'Studio',
-              'lab': 'Modular Lab', 'deployment': 'Preserved website'}
+              'lab': 'Modular Lab', 'deployment': 'Preserved website',
+              'tag': 'Git tag', 'edition': 'Edition'}
     cards = []
     for item in ENGINEERED_ITERATIONS:
         title = escape(item['title'])
         stamp = date.fromisoformat(item['date'])
         display_date = f"{stamp.day} {stamp.strftime('%b %Y')}"
         revision = escape(item['revision'])
+        open_link = (f'<a class="iteration-open" href="{escape(item["url"], quote=True)}" '
+            f'target="_blank" rel="noopener" aria-label="Open {title} in a new tab">'
+            'Open version <span aria-hidden="true">↗</span></a>') if item.get('url') else ''
         cards.append(
             '<li class="iteration">'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'<h2>{title}</h2><p>{escape(item["description"])}</p>'
-            f'<a class="iteration-open" href="{escape(item["url"], quote=True)}" '
-            f'target="_blank" rel="noopener" aria-label="Open {title} in a new tab">'
-            'Open version <span aria-hidden="true">↗</span></a>'
+            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{open_link}'
             f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
             '</li>')
     return '\n'.join(cards)
@@ -149,9 +150,9 @@ def _shell_html(default_view: str) -> str:
         f'<nav aria-label="Main navigation">{navigation}</nav></header><main id="views">'
         f'<section id="iterations" aria-labelledby="iterations-title"{hidden}>'
         '<p class="eyebrow">The project through its versions</p><h1 id="iterations-title">Iterations</h1>'
-        f'<p class="intro"><span class="catalog-count">{len(ENGINEERED_ITERATIONS)} engineered versions</span>, '
-        'from the earliest recovered browser engines to the composition workspace. '
-        'Open any version in its own tab and use its original controls.</p>'
+        f'<p class="intro"><span class="catalog-count">{len(ENGINEERED_ITERATIONS)} versions</span>, '
+        'including every engineered iteration, Git tag, production edition and preserved website. '
+        'Playable versions link to their replay or original deployment.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '
         'Their pages explain the source version and any media adaptation. '

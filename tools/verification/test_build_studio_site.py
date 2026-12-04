@@ -110,7 +110,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
         self.assertEqual(len(catalog), len(ENGINEERED_ITERATIONS))
         for item in catalog:
-            if item['url'].startswith('iterations/'):
+            if item.get('url', '').startswith('iterations/'):
                 self.assertIn(item['url'] + 'index.html', files)
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)

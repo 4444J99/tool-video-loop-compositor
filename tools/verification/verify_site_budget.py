@@ -34,7 +34,7 @@ from urllib.parse import unquote, urlsplit
 SCHEMA = "simvltanea.site-budget/1"
 CONFIG_NAME = "site-budget.json"
 HEADROOM = 0.25
-TEXT_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".webmanifest", ".xml", ".txt"}
+TEXT_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".webmanifest", ".xml", ".txt", ".svg"}
 # Files a script can fetch or inject that a page loads before interaction. Clip media is deliberately absent.
 SCRIPT_LOADABLE = {".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
                    ".woff", ".woff2", ".ttf", ".otf", ".webmanifest"}
@@ -181,10 +181,12 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
     """
     files: dict[str, int] = {}
     queue = [(page, page)]
+    visited: set[tuple[str, str]] = set()  # a shared script is traversed once per owning document
     while queue:
         rel, owner = queue.pop()
-        if rel in files:
+        if (rel, owner) in visited:
             continue
+        visited.add((rel, owner))
         files[rel] = (site / rel).stat().st_size
         suffix = posixpath.splitext(rel)[1].lower()
         refs: list[str] = []
@@ -205,7 +207,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
                 refs = _js_refs(text, site, owner, own, rel)
         for ref in refs:
             resolved = _resolve(site, ref)
-            if resolved and resolved not in files:
+            if resolved:
                 queue.append((resolved, owner))
     return files
 

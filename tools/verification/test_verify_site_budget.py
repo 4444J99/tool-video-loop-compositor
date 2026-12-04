@@ -133,6 +133,18 @@ class SiteBudgetTests(unittest.TestCase):
         self.assertIn("data.json", budget.first_load(site, "index.html"))
         self.assertNotIn("assets/data.json", budget.first_load(site, "index.html"))
 
+    def test_svg_documents_are_scanned_for_foreign_hosts(self):
+        site = build({"logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example.org/t.png"/></svg>'},
+                     PAGE + '<object data="logo.svg"></object>')
+        self.assertTrue(any("evil.example.org" in f for f in budget.check(site, CONFIG)[1]))
+
+    def test_a_shared_script_is_traversed_for_each_framed_document(self):
+        site = build({"shared.js": "fetch('data.json');", "a/data.json": " " * 100_000, "b/data.json": "{}",
+                      "a/index.html": '<script src="/shared.js"></script>', "b/index.html": '<script src="/shared.js"></script>'},
+                     '<!doctype html><iframe src="a/index.html"></iframe><iframe src="b/index.html"></iframe>')
+        self.assertIn("a/data.json", budget.first_load(site, "index.html"))
+        self.assertIn("b/data.json", budget.first_load(site, "index.html"))
+
     def test_sources_inside_a_deferred_video_are_not_first_load(self):
         clip = {"big.mp4": b"\0" * 100_000}
         lazy = build(clip, PAGE + '<video preload="none"><source src="big.mp4"></video>')

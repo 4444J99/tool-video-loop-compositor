@@ -138,6 +138,14 @@ def _indexable(path: Path) -> bool:
     return not parser.noindex
 
 
+def page_url(name: str) -> str:
+    """The public URL of the staged page ``name`` (``index.html`` is its folder; the root's is the site root)."""
+    posix = PurePosixPath(name)
+    if posix.name == 'index.html':
+        return PUBLIC_SITE_URL + ('' if str(posix.parent) == '.' else posix.parent.as_posix() + '/')
+    return PUBLIC_SITE_URL + name
+
+
 def page_urls(site: Path) -> list[str]:
     """The public URL of every staged page, in a fixed order (``index.html`` is the site root)."""
     site = Path(site)
@@ -146,11 +154,7 @@ def page_urls(site: Path) -> list[str]:
         name = path.relative_to(site).as_posix()
         if name in UNLISTED or not path.is_file() or not _indexable(path):
             continue
-        posix = PurePosixPath(name)
-        if posix.name == 'index.html':
-            urls.append(PUBLIC_SITE_URL + ('' if str(posix.parent) == '.' else posix.parent.as_posix() + '/'))
-        else:
-            urls.append(PUBLIC_SITE_URL + name)
+        urls.append(page_url(name))
     return urls
 
 
@@ -197,6 +201,6 @@ def write_feed_files(site: Path, process_md: Path) -> None:
     (site / SITEMAP_FILE).write_bytes(sitemap_xml(page_urls(site)))
 
 
-__all__ = ['FEED_FILE', 'SITEMAP_FILE', 'SiteFeedError', 'atom_feed', 'feed_entries', 'feed_ids', 'page_urls',
+__all__ = ['FEED_FILE', 'SITEMAP_FILE', 'SiteFeedError', 'atom_feed', 'feed_entries', 'feed_ids', 'page_url', 'page_urls',
            'process_entries', 'robots_lines', 'sitemap_file_for', 'sitemap_paths', 'sitemap_xml',
            'version_entries', 'write_feed_files']

@@ -1775,11 +1775,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let ecologicalRequest = null, lastSpaceTime = -1;
   let previousLogicalIds = new Set(), currentLogicalIds = new Set();
   /* Flash traces (library/flash-traces.json, built by tools/media/flash_traces.py): each library clip's
-   * picture, frame by frame, at 16 pixels on its long side. The guard measures a traced clip from its trace
+   * picture, frame by frame, at 72 pixels on its long side, at the clip's own frame rate. The guard measures a traced clip from its trace
    * and never reads its <video> back (reading videos back starves playback on macOS WebKit). Each trace is
    * fetched once its clip has passed its own digest check, and is used only if its own digest matches the
    * index; a clip without one is read live, or on WebKit left unread with its cuts softened. */
-  const flashTraces = {index: null, loaded: new Map(), pending: new Map()};
+  const flashTraces = {index: null, loaded: new Map(), pending: new Map(), evicted: new Set(), bytes: 0, maxBytes: 64 * 1024 * 1024};
+  // Decoded traces are held up to a byte budget, least recently used first out; a trace a video on show
+  // still draws from is wanted again by the next sample, so it is fetched back rather than lost for good.
+  function keepTrace(sha256, trace) {
+    flashTraces.loaded.set(sha256, trace); flashTraces.evicted.delete(sha256); flashTraces.bytes += trace.pixels.length;
+    for (const [oldest, held] of flashTraces.loaded) {
+      if (flashTraces.bytes <= flashTraces.maxBytes || flashTraces.loaded.size <= 1 || oldest === sha256) break;
+      flashTraces.loaded.delete(oldest); flashTraces.evicted.add(oldest); flashTraces.bytes -= held.pixels.length;
+    }
+  }
   function traceIndex() {
     if (!flashTraces.index) {
       flashTraces.index = fetch('library/flash-traces.json', {redirect: 'error'})
@@ -1802,13 +1811,18 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (hex(await crypto.subtle.digest('SHA-256', buffer)) !== entry.sha256) return;
       const trace = root.SimvltaneaSafety.parseTrace(buffer);
       if (trace && trace.width === entry.width && trace.height === entry.height && trace.frames === entry.frames) {
-        flashTraces.loaded.set(sha256, trace);
+        keepTrace(sha256, trace);
       }
     }).catch(() => {}).finally(() => flashTraces.pending.delete(sha256));
     flashTraces.pending.set(sha256, pending);
   }
   const secureTraces = () => Boolean(root.isSecureContext && root.crypto && crypto.subtle);
-  const traceFor = media => flashTraces.loaded.get(media.dataset.sha256) || null;
+  const traceFor = media => {
+    const sha256 = media.dataset.sha256, held = flashTraces.loaded.get(sha256) || null;
+    if (held) { flashTraces.loaded.delete(sha256); flashTraces.loaded.set(sha256, held); }  // most recently used last
+    else if (flashTraces.evicted.has(sha256)) wantTrace(sha256);
+    return held;
+  };
   // Viewer safety: measures the composed picture, holds flashing under the threshold, softens cuts.
   const guard = root.SimvltaneaSafety ? new root.SimvltaneaSafety.StageGuard(ui.frame,
     {layers: [stage, ui.preview], calm, onChange: () => renderSafety(), traceFor}) : null;

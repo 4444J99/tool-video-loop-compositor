@@ -158,6 +158,13 @@ class OfflineFilesTests(unittest.TestCase):
         register = (self.site / REGISTER_FILE).read_text(encoding='utf-8')
         self.assertIn("register('sw.js', {scope: './', updateViaCache: 'none'})", register)
 
+    def test_worker_keeps_a_played_clip_trace_and_drops_it_with_the_clip(self):
+        source = WORKER_SOURCE.read_text(encoding='utf-8')
+        for needle in ("const TRACE_INDEX = 'library/flash-traces.json';", 'async function keepTrace(sha)',
+                       "event.respondWith(libraryManifest(request, TRACE_INDEX))", 'event.respondWith(trace(request, name))',
+                       'await library.delete(urlFor(`library/flash-traces/${shas[index]}.v1.svft`))'):
+            self.assertIn(needle, source)
+
     def test_worker_template_and_studio_agree_on_the_clip_cache(self):
         source = WORKER_SOURCE.read_text(encoding='utf-8')
         self.assertEqual(source.count('__SIMVLTANEA_BUILD__'), 1)

@@ -8,13 +8,14 @@ import io
 import json
 import re
 import shutil
-from subprocess import CompletedProcess
+import sys
+import types
 import unittest
 from unittest import mock
 from pathlib import Path
 
 from simvltanea import subprocess_retry as retry
-from simvltanea.browser import STUDIO_FILES, stage_studio
+from simvltanea.browser import STUDIO_FILES, browser_executable, silent_launch, stage_studio
 from simvltanea.browser.browser_check import CHECK_CONTENT_SECURITY_POLICY, CHECK_FILES, CHECK_HTML
 from simvltanea.browser.browser_studio import INDEX_HTML, studio_files
 from tools.paths import PROOFS_DIR, REPO_ROOT
@@ -291,34 +292,57 @@ class StagedPageTests(unittest.TestCase):
         self.assertNotRegex(script + CHECK_HTML, r'https?://|XMLHttpRequest|sendBeacon|WebSocket|EventSource')
 
 
-@needs_node
+def fake_playwright_module(playwright_instance):
+    """Stand in for `playwright.sync_api`, so the mocked probe tests run where the optional package is absent."""
+    api = types.ModuleType('playwright.sync_api')
+    api.sync_playwright = lambda: playwright_instance
+    package = types.ModuleType('playwright')
+    package.sync_api = api
+    return mock.patch.dict(sys.modules, {'playwright': package, 'playwright.sync_api': api})
+
+
 class FrameShapeTests(unittest.TestCase):
     """The Studio's frame takes the page's orientation, so turning any phone turns the Studio's layout."""
 
+    VIEWPORTS = ((375, 548), (548, 375), (320, 568), (568, 320), (390, 844), (844, 390), (1280, 800))
+
     @staticmethod
     def probe() -> list[list[int]]:
-        program = r'''
-const {chromium} = require('playwright');
-(async () => {
-  const browser = await chromium.launch(), html = process.argv[1], shapes = [];
-  for (const [width, height] of [[375, 548], [548, 375], [320, 568], [568, 320], [390, 844], [844, 390], [1280, 800]]) {
-    const page = await browser.newPage({viewport: {width, height}});
-    await page.setContent(html);
-    shapes.push(await page.$eval('#check-frame', frame => [frame.clientWidth, frame.clientHeight]));
-    await page.close();
-  }
-  await browser.close();
-  process.stdout.write(JSON.stringify(shapes));
-})().catch(error => { console.error(error); process.exit(1); });'''
-        done = retry.run(['node', '-e', program, CHECK_HTML], capture_output=True, text=True, timeout=120,
-                         cwd=REPO_ROOT)
-        if done.returncode != 0:
-            unavailable = ('Executable doesn\'t exist', 'browserType.launch: Executable',
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as error:
+            raise unittest.SkipTest(f'Playwright is not available: {error}') from None
+        try:
+            executable = browser_executable()
+        except RuntimeError as error:
+            if 'Installed Chromium/Chrome is required' in str(error):
+                raise unittest.SkipTest(f'Playwright Chromium is not available: {error}') from None
+            raise AssertionError(f'Chromium frame probe failed: {error}') from None
+        shapes: list[list[int]] = []
+        try:
+            with sync_playwright() as playwright:
+                browser = silent_launch(playwright.chromium, headless=True, executable_path=executable,
+                                        args=['--no-sandbox', '--disable-dev-shm-usage'])
+                try:
+                    for width, height in FrameShapeTests.VIEWPORTS:
+                        context = browser.new_context(viewport={'width': width, 'height': height})
+                        try:
+                            page = context.new_page()
+                            page.set_content(CHECK_HTML)
+                            shapes.append(page.eval_on_selector(
+                                '#check-frame', 'frame => [frame.clientWidth, frame.clientHeight]'))
+                        finally:
+                            context.close()
+                finally:
+                    browser.close()
+        except Exception as error:
+            message = str(error)
+            unavailable = ("Executable doesn't exist", 'browserType.launch: Executable',
                            'Please run the following command to download new browsers')
-            if any(message in done.stderr for message in unavailable):
-                raise unittest.SkipTest(f'Playwright Chromium is not available: {done.stderr.strip()[-200:]}')
-            raise AssertionError(f'Chromium frame probe failed: {done.stderr.strip()[-500:]}')
-        return json.loads(done.stdout)
+            if any(marker in message for marker in unavailable):
+                raise unittest.SkipTest(f'Playwright Chromium is not available: {message[-200:]}') from None
+            raise AssertionError(f'Chromium frame probe failed: {message[-500:]}') from None
+        return shapes
 
     def test_frame_follows_the_page_orientation_on_small_phones(self):
         shapes = self.probe()
@@ -328,14 +352,71 @@ const {chromium} = require('playwright');
         self.assertTrue(all(width > height for width, height in landscape), shapes)
 
     def test_a_page_measurement_failure_is_not_skipped(self):
-        result = CompletedProcess([], 1, stdout='', stderr='Error: failed to find element matching selector "#check-frame"')
-        with mock.patch.object(retry, 'run', return_value=result), self.assertRaisesRegex(
-                AssertionError, 'frame probe failed'):
+        class FakePage:
+            def set_content(self, _html: str) -> None:
+                pass
+
+            def eval_on_selector(self, _selector: str, _expr: str):
+                raise RuntimeError('Error: failed to find element matching selector "#check-frame"')
+
+        class FakeContext:
+            def new_page(self) -> FakePage:
+                return FakePage()
+
+            def close(self) -> None:
+                pass
+
+        class FakeBrowser:
+            def new_context(self, **_kwargs) -> FakeContext:
+                return FakeContext()
+
+            def close(self) -> None:
+                pass
+
+        class FakePlaywright:
+            chromium = object()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(sys.modules[__name__], 'browser_executable', return_value='/fake/chromium'), \
+                fake_playwright_module(FakePlaywright()), \
+                mock.patch.object(sys.modules[__name__], 'silent_launch', return_value=FakeBrowser()), \
+                self.assertRaisesRegex(AssertionError, 'frame probe failed'):
+            self.probe()
+
+        with mock.patch.object(
+                sys.modules[__name__], 'browser_executable',
+                side_effect=RuntimeError('PORTVS_BROWSER_EXECUTABLE does not exist')), \
+                fake_playwright_module(FakePlaywright()), \
+                self.assertRaisesRegex(AssertionError, 'frame probe failed'):
             self.probe()
 
     def test_a_confirmed_missing_chromium_installation_is_skipped(self):
-        result = CompletedProcess([], 1, stdout='', stderr="browserType.launch: Executable doesn't exist")
-        with mock.patch.object(retry, 'run', return_value=result), self.assertRaises(unittest.SkipTest):
+        class FakePlaywright:
+            chromium = object()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(
+                sys.modules[__name__], 'browser_executable',
+                side_effect=RuntimeError('Installed Chromium/Chrome is required; set PORTVS_BROWSER_EXECUTABLE')), \
+                fake_playwright_module(FakePlaywright()), \
+                self.assertRaises(unittest.SkipTest):
+            self.probe()
+
+        with mock.patch.object(sys.modules[__name__], 'browser_executable', return_value='/fake/chromium'), \
+                fake_playwright_module(FakePlaywright()), \
+                mock.patch.object(sys.modules[__name__], 'silent_launch',
+                                  side_effect=RuntimeError("browserType.launch: Executable doesn't exist")), \
+                self.assertRaises(unittest.SkipTest):
             self.probe()
 
 

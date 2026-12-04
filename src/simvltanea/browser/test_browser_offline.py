@@ -171,6 +171,8 @@ class OfflineFilesTests(unittest.TestCase):
         head = kept[:kept.index('const response = await fetch')]
         self.assertIn('crypto.subtle.digest', head)
         self.assertIn('headers.set(CLIP_SHA_HEADER, sha)', head)
+        self.assertNotIn('kept.clone()', head)
+        self.assertIn('const stored = await cache.match(key)', head)
         self.assertIn('await evict(cache)', head)
 
     def test_studio_keeps_traces_of_videos_on_show_when_the_decoded_budget_is_exceeded(self):

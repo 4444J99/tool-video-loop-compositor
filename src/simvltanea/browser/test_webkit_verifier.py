@@ -1336,16 +1336,30 @@ const unavailable = playbackAvailability(result);
 assert.equal(unavailable.status, 'UNAVAILABLE');
 assert.match(unavailable.message, /media backend unavailable/);
 result.samples.forEach(row => row.nodes.forEach(node => {node.nativeError = null;}));
-delete result.mediaCapability;
+result.mediaCapability = {canPlayMp4: 'probably', mediaCapabilitiesSupported: false};
 const stalled = playbackAvailability(result);
 assert.equal(stalled.status, 'STALLED');
 assert.equal(stalled.available, true);
+result.samples = [];
+result.completed = false;
+result.failure = 'page.waitForFunction: Timeout at ready';
+const unknown = playbackAvailability(result);
+assert.equal(unknown.status, 'UNKNOWN');
+assert.equal(unknown.available, null);
+assert.match(unknown.message, /not established/);
 const verdict = analyse(result);
 assert.equal(verdict.pass, false);
-assert.equal(verdict.checks.decodedProgress, false);
+assert.equal(verdict.checks.noFailure, false);
 '''
         retry.run(['node', '-e', program, str(VERIFIER)], check=True,
                   capture_output=True, text=True, timeout=15)
+
+    def test_capability_probe_precedes_media_dependent_ready_wait(self):
+        source = VERIFIER.read_text()
+        navigation = source.index("await page.goto(result.requestedUrl")
+        probe = source.index("result.mediaCapability = await page.evaluate", navigation)
+        ready = source.index("await ready(page)", navigation)
+        self.assertLess(probe, ready)
 
     def test_rest_boundary_does_not_reset_a_continuous_frame_hold(self):
         summary = self.assert_refused('''

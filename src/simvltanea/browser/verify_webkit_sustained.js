@@ -39,7 +39,7 @@ function playbackAvailability(result) {
     const old = previous.get(node.id); previous.set(node.id, node);
     return Boolean(old && (node.callbacks > old.callbacks || node.decoded !== old.decoded));
   });
-  const unsupportedCodec = capability.canPlayMp4 === '' || capability.mediaCapabilitiesSupported === false;
+  const unsupportedCodec = capability.canPlayMp4 === '';
   const unsupportedSources = nodes.length > 0 && nodes.every(node => node.nativeError?.code === 4);
   if (!progressed && (unsupportedCodec || unsupportedSources)) return {
     status: 'UNAVAILABLE', available: false,
@@ -47,8 +47,10 @@ function playbackAvailability(result) {
       ? 'macOS WebKit media backend unavailable: staged H.264/AAC MP4 is not supported by this runner'
       : 'macOS WebKit media backend unavailable: every resident reported MEDIA_ERR_SRC_NOT_SUPPORTED',
   };
-  return {status: progressed ? 'AVAILABLE' : 'STALLED', available: true,
-    message: progressed ? 'Native decoded playback was observed' : 'Media backend was available but playback did not advance'};
+  if (progressed) return {status: 'AVAILABLE', available: true, message: 'Native decoded playback was observed'};
+  if (!nodes.length) return {status: 'UNKNOWN', available: null,
+    message: 'Playback availability was not established before initialization failed'};
+  return {status: 'STALLED', available: true, message: 'Playback was observed but decoded frames did not advance'};
 }
 const REGIMES = ['SPARSE_BREATH', 'STEADY_FLOW', 'BURST_CHORUS'];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -957,7 +959,9 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     if (diagnostic?.initialize) await diagnostic.initialize(page, result, diagnostic.options);
     const initialAt = performance.now();
     result.phase = 'navigation';
-    await page.goto(result.requestedUrl, {waitUntil: 'domcontentloaded'}); await documentClock(page, result); await ready(page);
+    await page.goto(result.requestedUrl, {waitUntil: 'domcontentloaded'}); await documentClock(page, result);
+    // This probe must precede ready(): unsupported native sources can prevent
+    // compositionRuntime.ready from ever becoming true.
     result.mediaCapability = await page.evaluate(async () => {
       const video = document.createElement('video');
       const canPlayMp4 = video.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"');
@@ -973,6 +977,7 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
       }
       return {canPlayMp4, mediaCapabilitiesSupported};
     });
+    await ready(page);
     result.initialSeconds = (performance.now() - initialAt) / 1000;
     result.phase = 'sound-unlock'; await click(page, '#speaker');
     await page.waitForFunction(() => compositionRuntime.audio.context?.state === 'running' && SimvltaneaStudio.snapshot().sound === 'on');
@@ -1206,13 +1211,6 @@ async function main() {
     const base = `http://127.0.0.1:${server.address().port}/`;
     receipt.seeded = await sustained(webkit, device, base, out, 'seeded', '?seed=528316659&proof=1');
     receipt.fresh = await sustained(webkit, device, base, out, 'fresh', '?proof=1');
-    if (receipt.seeded.availability.status === 'UNAVAILABLE' && receipt.fresh.availability.status === 'UNAVAILABLE') {
-      receipt.outcome = 'UNAVAILABLE';
-      receipt.message = 'macOS runner cannot decode the staged H.264/AAC library; no playback-stall verdict was made';
-      receipt.pass = true;
-      console.log('UNAVAILABLE: ' + receipt.message);
-      return;
-    }
     const seenRegimes = [...new Set([...receipt.seeded.regimes, ...receipt.fresh.regimes])];
     receipt.regimeCoverage = {seen: seenRegimes, pass: REGIMES.every(regime => seenRegimes.includes(regime))};
     receipt.controls = await controls(webkit, device, base, out);

@@ -114,7 +114,7 @@ class SiteBudgetTests(unittest.TestCase):
         self.assertFalse(any("reference to host" in f for f in failures))
         sub = build({}, PAGE + '<img src="//75cafe28.example.test/x.png" alt="">')
         self.assertEqual(budget.check(sub, CONFIG)[1], [])
-        allowed = build({}, PAGE + '<img src="//www.w3.org/x.png" alt="">')
+        allowed = build({}, PAGE + '<a href="//www.w3.org/x.png">link</a>')
         self.assertEqual(budget.check(allowed, CONFIG)[1], [])
         foreign = build({}, PAGE + '<img src="//evil.example.org/x.png" alt="">')
         self.assertTrue(any("evil.example.org" in f for f in budget.check(foreign, CONFIG)[1]))
@@ -177,7 +177,7 @@ class SiteBudgetTests(unittest.TestCase):
 
     def test_a_document_the_page_mounts_on_load_counts_through_also_loads(self):
         site = build({"watch.html": '<script src="big.js"></script>', "big.js": "x" * 100_000},
-                     PAGE + "<script>const f=document.createElement('iframe');f.src='watch.html';</script>")
+                     PAGE + "<script>const f=document.createElement('iframe');f.src='wat'+'ch.html';</script>")
         self.assertNotIn("watch.html", budget.first_load(site, "index.html"))
         config = json.loads(json.dumps(CONFIG))
         config["kinds"][0]["also_loads"] = ["watch.html"]
@@ -202,9 +202,68 @@ class SiteBudgetTests(unittest.TestCase):
             self.assertEqual(counted, "<a " not in markup, markup)
 
     def test_offline_worker_cache_list_is_not_followed(self):
-        site = build({"sw.js": "const FILES=['big.png']", "big.png": b"\0" * 1_000_000},
-                     PAGE + '<script src="sw.js"></script>')
+        site = build({"sw.js": "const FILES=['big.png']", "big.png": b"\0" * 1_000_000,
+                      "offline.js": "navigator.serviceWorker.register('sw.js', {scope: './'});"},
+                     PAGE + '<script src="offline.js"></script>')
         self.assertEqual(budget.check(site, CONFIG)[1], [])
+
+    def test_a_script_named_sw_js_that_nothing_registers_is_followed(self):
+        site = build({"assets/sw.js": "fetch('/big.json')", "big.json": " " * 100_000},
+                     PAGE + '<script src="assets/sw.js"></script>')
+        self.assertIn("big.json", budget.first_load(site, "index.html"))
+        self.assertTrue(budget.check(site, CONFIG)[1])
+
+    def test_an_allowed_host_may_be_linked_but_not_loaded(self):
+        linked = build(index=PAGE + '<a href="https://www.w3.org/x">x</a>')
+        self.assertEqual(budget.check(linked, CONFIG)[1], [])
+        for markup in ('<script src="https://www.w3.org/lib.js"></script>',
+                       '<link rel="stylesheet" href="https://www.w3.org/s.css">',
+                       '<img src="https://www.w3.org/x.png" alt="">',
+                       '<iframe src="//www.w3.org/"></iframe>',
+                       '<style>p{background:url(https://www.w3.org/x.png)}</style>'):
+            failures = budget.check(build(index=PAGE + markup), CONFIG)[1]
+            self.assertTrue(any("loads from host www.w3.org" in f for f in failures), markup)
+        svg = build({"logo.svg": '<svg><image href="https://www.w3.org/x.png"/></svg>'}, PAGE + '<object data="logo.svg"></object>')
+        self.assertTrue(any("loads from host" in f for f in budget.check(svg, CONFIG)[1]))
+
+    def test_inert_template_contents_load_nothing_but_declarative_shadow_roots_do(self):
+        big = {"big.png": b"\0" * 100_000}
+        self.assertEqual(budget.check(build(big, PAGE + '<template><img src="big.png"></template>'), CONFIG)[1], [])
+        self.assertTrue(budget.check(build(big, PAGE + '<template shadowrootmode="open"><img src="big.png"></template>'), CONFIG)[1])
+        after = PAGE + '<template><p>x</p></template><img src="big.png">'
+        self.assertTrue(budget.check(build(big, after), CONFIG)[1])
+
+    def test_inline_svg_navigation_links_and_embedded_svg_links_are_not_loads(self):
+        big = {"big.png": b"\0" * 100_000}
+        site = build({**big, "d.svg": '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="big.png"><text>x</text></a></svg>'},
+                     PAGE + '<object data="d.svg"></object>')
+        self.assertEqual(budget.check(site, CONFIG)[1], [])
+
+    def test_explicit_fetches_count_whatever_the_extension(self):
+        site = build({"app.js": "fetch('payload.txt'); const label = 'notes.txt';", "payload.txt": " " * 100_000,
+                      "notes.txt": " " * 100_000})
+        files = budget.first_load(site, "index.html")
+        self.assertIn("payload.txt", files)
+        self.assertNotIn("notes.txt", files)
+
+    def test_comments_do_not_hide_imports_or_strings(self):
+        site = build({"assets/main.js": "import /* dependency */ './dep.js';", "assets/dep.js": "//" + "x" * 100_000,
+                      "dep.js": "", "app.js": "/* don't */ fetch('data.json');"},
+                     '<!doctype html><script type="module" src="assets/main.js"></script><script src="app.js"></script>')
+        files = budget.first_load(site, "index.html")
+        self.assertIn("assets/dep.js", files)
+        self.assertNotIn("dep.js", files)
+        self.assertIn("data.json", files)
+
+    def test_decoded_and_userinfo_hosts_are_foreign(self):
+        for markup in ('<script src="https&#58;//evil.example.org/a.js"></script>',
+                       '<img src="//example.test@evil.example.org/x.png" alt="">'):
+            failures = budget.check(build(index=PAGE + markup), CONFIG)[1]
+            self.assertTrue(any("evil.example.org" in f for f in failures), markup)
+
+    def test_a_site_with_no_pages_fails(self):
+        empty = Path(tempfile.mkdtemp())
+        self.assertTrue(any("no HTML pages" in f for f in budget.check(empty, CONFIG)[1]))
 
     def test_measure_suggests_headroom(self):
         rows, _ = budget.check(build(), CONFIG)

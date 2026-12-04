@@ -273,15 +273,22 @@ number of files, heaviest first, then one line for each finding. The first-load
 weight is the page plus everything it loads before interaction, followed through
 stylesheets (`@import`, `url()`) and scripts (quoted names of site files that a
 script can fetch). Clip media that only a script names is streamed after the visitor
-acts and is not counted; links are not loads; the offline worker `sw.js` is counted
-but the cache list inside it is not followed. The same command runs in CI
+acts and is not counted; links are not loads; contents of an inert `<template>` are
+not loads; an explicit `fetch(...)`, `import(...)` or `.src =` names a load whatever
+its extension; the offline worker is counted but the cache list inside it is not
+followed, and only a script that another script registers with
+`serviceWorker.register('...')` counts as the worker. The same command runs in CI
 (`macOS WebKit playback` workflow) right after the site build.
 
 A reference to any host other than the site's own (`loop-compositor-studio.pages.dev`
 and its deployment subdomains) fails: web fonts, CDNs, analytics, embeds, an
 `@import` or a protocol-relative `//host/...` URL. A host that is only named, never
 loaded at first load (an XML namespace, an attribution link, a demo clip fetched
-after a button press) is listed under `hosts.allowed` with the reason.
+after a button press) is listed under `hosts.allowed` with the reason. That
+allowance is for names and links only: a `<script>`, stylesheet, image, frame,
+media element, SVG image or CSS `url()` that loads from an allowed host fails too.
+HTML character references are decoded before hosts are read, and a site with no HTML
+page fails instead of passing.
 
 ### Changing a budget on purpose
 

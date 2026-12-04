@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import html
 import json
 import posixpath
 import re
@@ -42,16 +43,21 @@ TEXT_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".webmanifest", ".xml"
 # Files a script can fetch or inject that a page loads before interaction. Clip media is deliberately absent.
 SCRIPT_LOADABLE = {".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
                    ".woff", ".woff2", ".ttf", ".otf", ".webmanifest"}
+# Clip media a script names is streamed after the visitor acts, even when a script fetches it.
+CLIP_MEDIA = {".mp4", ".webm", ".mp3", ".ogg", ".m4a", ".wav"}
 # The offline worker caches the whole site in the background after the page has loaded; it is counted itself but its
-# file list is not followed.
-BACKGROUND_SCRIPTS = {"sw.js"}
+# file list is not followed. A script is the worker only when another script registers it by name.
+REGISTER_RE = re.compile(r"""serviceWorker\s*\.\s*register\s*\(\s*(["'`])([^"'`\n]{1,200})\1""")
+# Explicit loading operations: the argument is a request whatever its extension.
+LOADING_CALL_RE = re.compile(
+    r"""(?:\bfetch\s*\(|\bimportScripts\s*\(|\bnew\s+(?:Shared)?Worker\s*\(|\bimport\s*\(|\.src\s*=(?!=))\s*(["'`])([^"'`\n]{1,200})\1""")
 LOADING_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest", "modulepreload", "preload", "mask-icon"}
 URL_RE = re.compile(r"""(?<![A-Za-z0-9_])https?://[^\s"'<>`)\\,;]+""", re.IGNORECASE)
-PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?//([A-Za-z0-9-]+\.[A-Za-z0-9.-]+)""")
+PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?(//[^\s/"'<>`)\\?#,;]+)""")
 IMPORT_BEFORE_RE = re.compile(r"""(?:\bfrom|\bimport|\bimport\s*\()\s*\(?\s*$""")
-SVG_ATTR_RE = re.compile(r"""\b(?:xlink:)?(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 CSS_REF_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""")
 JS_STRING_RE = re.compile(r"""(["'`])((?:(?!\1)[^\n\\]){1,200})\1""")
+SVG_LOADING = {"image", "use", "feimage", "script", "mpath"}  # elements whose href loads; <a href> only navigates
 
 
 class _Refs(HTMLParser):
@@ -65,9 +71,15 @@ class _Refs(HTMLParser):
         self._text_into: list[str] | None = None
         self.base: str | None = None  # the first <base href>, which every other relative reference resolves against
         self._deferred_media = False  # inside a <video>/<audio> that says preload="none"
+        self._templates: list[bool] = []  # open <template>s, True for an inert one (a declarative shadow root is live)
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
+        if tag == "template":
+            self._templates.append(not ({"shadowrootmode", "shadowroot"} & set(a)))
+            return
+        if any(self._templates):  # an inert template's content loads nothing until it is instantiated
+            return
         if tag == "base" and self.base is None and a.get("href", "").strip():
             self.base = a["href"].strip()
         svg_ref = a.get("href") or a.get("xlink:href")
@@ -104,14 +116,76 @@ class _Refs(HTMLParser):
             self.inline_css.append(a["style"])
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style"):
+        if tag == "template":
+            if self._templates:
+                self._templates.pop()
+        elif tag in ("script", "style"):
             self._text_into = None
         elif tag in ("video", "audio"):
             self._deferred_media = False
 
     def handle_data(self, data):
-        if self._text_into is not None:
+        if self._text_into is not None and not any(self._templates):
             self._text_into.append(data)
+
+
+class _SvgRefs(HTMLParser):
+    """The references an SVG document loads: images, uses, scripts and ``src`` attributes, not ``<a href>`` links."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.loads: list[str] = []
+        self.css: list[str] = []
+        self._in_style = False
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag in SVG_LOADING:
+            ref = a.get("href") or a.get("xlink:href")
+            if ref:
+                self.loads.append(ref)
+        if a.get("src"):
+            self.loads.append(a["src"])
+        if a.get("style"):
+            self.css.append(a["style"])
+        self._in_style = tag == "style"
+
+    def handle_endtag(self, tag):
+        if tag == "style":
+            self._in_style = False
+
+    def handle_data(self, data):
+        if self._in_style:
+            self.css.append(data)
+
+
+def _strip_js_comments(text: str) -> str:
+    """The script with ``//`` and ``/* */`` comments blanked, so an apostrophe in a comment cannot pair with a quote
+    in code. Strings and template literals are copied through untouched."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'`":
+            j = i + 1
+            while j < n and text[j] != c and not (c != "`" and text[j] == "\n"):
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i) and (i == 0 or text[i - 1] != ":"):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" ")
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(" ")
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def _largest_candidate(srcset: str) -> str | None:
@@ -212,12 +286,14 @@ def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script
     other string (``fetch``, ``src`` assignments) resolves against the owning document ``base`` first, then the
     script's directory, then the root."""
     found = []
+    text = _strip_js_comments(text)
+    explicit = {m.start(2) for m in LOADING_CALL_RE.finditer(text)}
     for match in JS_STRING_RE.finditer(text):
         value = match.group(2)
         if "${" in value or " " in value:
             continue
         suffix = posixpath.splitext(urlsplit(value).path)[1].lower()
-        if suffix not in SCRIPT_LOADABLE:
+        if suffix in CLIP_MEDIA or (suffix not in SCRIPT_LOADABLE and match.start(2) not in explicit):
             continue
         is_import = bool(IMPORT_BEFORE_RE.search(text[max(0, match.start() - 40):match.start()]))
         order = (script, base, "index.html") if is_import else (base, script, "index.html")
@@ -242,6 +318,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
     files: dict[str, int] = {}
     queue = [(page, page)]
     visited: set[tuple[str, str]] = set()  # a shared script is traversed once per owning document
+    workers: set[str] = set()  # scripts another script registers as the offline worker
     while queue:
         rel, owner = queue.pop()
         if (rel, owner) in visited:
@@ -263,12 +340,19 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
                     refs += _js_refs(js, site, rel, own)
             elif suffix == ".svg":
                 # An SVG document loads its own images, stylesheets and scripts when it is embedded.
-                svg_urls = [next(g for g in m.groups() if g is not None) for m in SVG_ATTR_RE.finditer(text)]
-                svg_urls += _css_refs(text)
+                svg = _SvgRefs()
+                svg.feed(text)
+                svg_urls = svg.loads + [u for css in svg.css for u in _css_refs(css)]
                 refs = [r for r in (_local(u, rel, own) for u in svg_urls) if r]
             elif suffix == ".css":
                 refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
-            elif posixpath.basename(rel) not in BACKGROUND_SCRIPTS:
+            elif rel not in workers:
+                for match in REGISTER_RE.finditer(_strip_js_comments(text)):
+                    for anchor in (owner, rel):
+                        registered = _local(match.group(2), anchor, own)
+                        if registered and (site / registered).is_file():
+                            workers.add(registered)
+                            break
                 refs = _js_refs(text, site, owner, own, rel)
         for ref in refs:
             resolved = _resolve(site, ref)
@@ -289,22 +373,65 @@ def host_allowed(host: str, config: dict) -> bool:
     return _is_own(host, tuple(config["hosts"]["own"])) or host in config["hosts"]["allowed"]
 
 
+def _host_of(url: str) -> str:
+    url = url.strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    return (urlsplit(url).hostname or "").lower() if re.match(r"^(?:https?:)?//", url, re.I) else ""
+
+
 def external_references(site: Path, config: dict) -> list[tuple[str, int, str]]:
-    """``(file, line, host)`` for every reference in the site's text files to a host that is not allowed."""
-    found = []
+    """``(file, line, host)`` for every reference in the site's text files to a host that is not allowed.
+
+    Each line is read as written and again with HTML character references decoded, so ``https&#58;//host`` is seen.
+    The host is the parsed hostname of the whole authority, so ``//own.host@evil.org`` is evil.org.
+    """
+    found: list[tuple[str, int, str]] = []
     for path in sorted(site.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES and path.name != "_headers":
             continue
         name = path.relative_to(site).as_posix()
-        for number, line in enumerate(_read(path).splitlines(), 1):
-            for match in URL_RE.finditer(line):
-                host = urlsplit(match.group(0)).hostname or ""
+        for number, raw in enumerate(_read(path).splitlines(), 1):
+            hosts = []
+            for line in dict.fromkeys((raw, html.unescape(raw))):
+                hosts += [urlsplit(m.group(0)).hostname or "" for m in URL_RE.finditer(line)]
+                for match in PROTOCOL_RELATIVE_RE.finditer(line):
+                    host = _host_of(match.group(1))
+                    if "." in host:
+                        hosts.append(host)
+            for host in dict.fromkeys(host.lower() for host in hosts):
                 if not host_allowed(host, config):
                     found.append((name, number, host))
-            for match in PROTOCOL_RELATIVE_RE.finditer(line):
-                host = match.group(1).lower()
-                if not host_allowed(host, config):
-                    found.append((name, number, host))
+    return found
+
+
+def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
+    """``(file, host)`` for every reference that loads at first load from a host other than the site's own.
+
+    ``hosts.allowed`` is for links the visitor may follow; a script, stylesheet, image, frame or media element on an
+    allowed host is a load whose bytes the gate cannot weigh, so it fails like any other foreign load.
+    """
+    own = tuple(config["hosts"]["own"])
+    found = []
+    for path in sorted(site.rglob("*")):
+        suffix = path.suffix.lower()
+        if not path.is_file() or suffix not in (".html", ".css", ".svg"):
+            continue
+        text = _read(path)
+        if suffix == ".html":
+            parser = _Refs()
+            parser.feed(text)
+            urls = parser.loads + [u for css in parser.inline_css for u in _css_refs(css)]
+        elif suffix == ".svg":
+            svg = _SvgRefs()
+            svg.feed(text)
+            urls = svg.loads + [u for css in svg.css for u in _css_refs(css)]
+        else:
+            urls = _css_refs(text)
+        for url in urls:
+            host = _host_of(url)
+            if host and not _is_own(host, own) and host_allowed(host, config):  # other hosts are reported as references
+                found.append((path.relative_to(site).as_posix(), host))
     return found
 
 
@@ -345,6 +472,10 @@ def check(site: Path, config: dict) -> tuple[list[dict], list[str]]:
     rows = measure(site, config)
     failures = [f"{row['page']}: first load {row['bytes']} bytes exceeds the {row['kind']} budget of {row['budget']}"
                 for row in rows if row["bytes"] > row["budget"]]
+    if not rows:
+        failures.append(f"{site}: no HTML pages to measure")
+    failures += [f"{name}: loads from host {host} at first load; hosts.allowed covers links, not loads, so only the "
+                 f"site's own hosts may be loaded" for name, host in dict.fromkeys(loading_references(site, config))]
     failures += [f"{name}:{number}: reference to host {host}, which is not the site's own and not allowed in the budget config"
                  for name, number, host in external_references(site, config)]
     return rows, failures

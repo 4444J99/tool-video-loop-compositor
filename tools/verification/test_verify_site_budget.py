@@ -383,6 +383,22 @@ class ReviewRoundTests(unittest.TestCase):
         files = budget.first_load(build({"art.svg": svg, "big.png": b"x" * 30000}, page), "index.html")
         self.assertIn("big.png", files)
 
+    def test_commented_out_css_declarations_load_nothing(self):
+        extra = {"style.css": "/* retired hero: url(big.png) */ p{color:#222}", "big.png": b"x" * 30000}
+        self.assertNotIn("big.png", budget.first_load(build(extra), "index.html"))
+
+    def test_autoplay_media_loads_despite_preload_none(self):
+        extra = {"clip.mp4": b"x" * 30000}
+        for markup in ('<video autoplay muted preload="none" src="clip.mp4"></video>',
+                       '<video autoplay muted preload="none"><source src="clip.mp4"></video>'):
+            self.assertIn("clip.mp4", budget.first_load(build(extra, PAGE + markup), "index.html"), markup)
+
+    def test_script_loaded_by_an_embedded_svg_resolves_against_the_svg(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><script href="app2.js"/></svg>'
+        extra = {"assets/art.svg": svg, "assets/app2.js": "fetch('data.json')", "assets/data.json": b"x" * 30000}
+        files = budget.first_load(build(extra, PAGE + '<object data="assets/art.svg"></object>'), "index.html")
+        self.assertIn("assets/data.json", files)
+
     def test_regex_literal_does_not_hide_a_fetch(self):
         script = "const re = /\\/\\//; fetch('big.json');"
         _, (rows, failures) = self.weight({"app.js": script, "big.json": b"x" * 30000})

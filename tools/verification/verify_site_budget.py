@@ -117,7 +117,7 @@ class _Refs(HTMLParser):
                 if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media):
                     self._load(a["src"], tag)  # a width-descriptor srcset replaces src, so src is not downloaded
         elif tag in ("video", "audio"):
-            self._deferred_media = a.get("preload", "").lower() == "none"
+            self._deferred_media = a.get("preload", "").lower() == "none" and "autoplay" not in a  # autoplay overrides the hint
             if a.get("src") and not self._deferred_media:
                 self.loads.append(a["src"])
             if a.get("poster"):
@@ -327,6 +327,7 @@ def _resolve(site: Path, rel: str) -> str | None:
 
 def _css_refs(text: str) -> list[str]:
     refs = []
+    text = re.sub(r"/\*.*?(?:\*/|$)", " ", text, flags=re.S)  # a commented-out declaration loads nothing
     for match in CSS_REF_RE.finditer(text):
         refs.append(next(group for group in match.groups() if group is not None))
     return refs
@@ -421,6 +422,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
             elif suffix == ".svg" and not image_mode:
                 # An SVG embedded as a document (<object>, <iframe>, <embed>) loads its own images, stylesheets and
                 # scripts. Through <img> or a CSS background it runs in image mode and loads nothing external.
+                owner = rel  # the SVG is the document its scripts' requests resolve against
                 svg = _SvgRefs()
                 svg.feed(text)
                 svg_urls = svg.loads + [u for css in svg.css for u in _css_refs(css)]

@@ -1441,6 +1441,83 @@ for (const key of ['controls', 'regimeCoverage', 'heldSources', 'seekCohort']) {
         ready = source.index("await ready(page)", navigation)
         self.assertLess(probe, ready)
 
+    def test_promoting_resident_and_observed_stalls_stay_red(self):
+        program = FIXTURE + NATIVE_PROGRESS + r'''
+const assert = require('node:assert/strict');
+const {
+  collectInitializationSnapshot,
+  playbackAvailability,
+  unavailableInfrastructure,
+} = require(process.argv[1]);
+
+// 1. In-flight promoting resident (active: null, promoting: {media: {error: null}}) next to a code-4 retired deck
+// must stay STALLED and must never be misclassified as UNAVAILABLE.
+const promotingRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  nodes: new Map([
+    ['loop-1', {id: 'loop-1', phase: 'PROMOTING', active: null, promoting: {media: {error: null}}, media: null}],
+    ['loop-2', {id: 'loop-2', phase: 'IDLE', active: null, promoting: null, media: null}],
+  ]),
+  proofRetired: [
+    {id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}},
+  ],
+};
+const promotingResult = {
+  completed: false, samples: [], errors: [], httpErrors: [],
+  requestFailures: [{url: 'blob:http://127.0.0.1/a'}],
+  consoleErrors: [{url: 'blob:http://127.0.0.1/a'}],
+  failure: 'page.waitForFunction: Timeout 60000ms exceeded.\n    at ready (verify_webkit_sustained.js:100:1)',
+  mediaCapability: {canPlayMp4: 'probably', mediaCapabilitiesSupported: true},
+  initialization: collectInitializationSnapshot(promotingRuntime),
+};
+assert.equal(promotingResult.initialization.nativeAttempts.length, 2);
+assert.equal(promotingResult.initialization.nativeAttempts[0].nativeError, null);
+assert.equal(unavailableInfrastructure(promotingResult), false);
+assert.equal(playbackAvailability(promotingResult).status, 'STALLED');
+
+// 2. Observed #368 ready() timeout with failed blob: requests and no native attempts -> UNKNOWN, not UNAVAILABLE.
+const readyTimeoutResult = {
+  completed: false, samples: [], coarse: [], events: [], errors: [], httpErrors: [],
+  requestFailures: [{url: 'blob:http://127.0.0.1/b'}],
+  consoleErrors: [],
+  failure: 'page.waitForFunction: Timeout 60000ms exceeded.\n    at ready (verify_webkit_sustained.js:100:1)',
+  mediaCapability: {canPlayMp4: 'probably', mediaCapabilitiesSupported: true},
+  initialization: collectInitializationSnapshot({lastFailure: null, ready: false, nodes: new Map(), proofRetired: []}),
+};
+assert.equal(playbackAvailability(readyTimeoutResult).status, 'UNKNOWN');
+assert.equal(unavailableInfrastructure(readyTimeoutResult), false);
+assert.equal(analyse(readyTimeoutResult).pass, false);
+
+// 3. Observed #368 seeded multi-second decoded hold (>4.2s) fails decodedProgress while availability is AVAILABLE.
+const frozenWall = result.samples[800].wall;
+const frozenTime = result.samples[800].nodes[0].decoded;
+const frozenChanges = result.samples[800].nodes[0].progress.changes;
+const frozenSourceChanges = result.samples[800].nodes[0].progress.sourceChanges;
+result.samples.slice(800, 835).forEach((row, offset) => {
+  const node = row.nodes[0];
+  const gap = offset * 140;
+  node.decoded = frozenTime;
+  node.progress.mediaTime = frozenTime;
+  node.progress.changes = frozenChanges;
+  node.progress.sourceChanges = frozenSourceChanges;
+  node.progress.lastChangeWall = frozenWall;
+  node.progress.lastForegroundChangeWall = frozenWall;
+  node.progress.currentGapMs = gap;
+  node.progress.maxGapMs = Math.max(node.progress.maxGapMs, gap);
+  node.progress.lifetimeMaxGapMs = Math.max(node.progress.lifetimeMaxGapMs, gap);
+  row.progressSummary.maxGapMs = Math.max(row.progressSummary.maxGapMs, gap);
+});
+const stalledVerdict = analyse(result);
+assert.equal(stalledVerdict.pass, false);
+assert.equal(stalledVerdict.verdict, 'FAIL');
+assert.equal(stalledVerdict.checks.decodedProgress, false);
+assert.equal(stalledVerdict.availability.status, 'AVAILABLE');
+assert.equal(unavailableInfrastructure(result), false);
+'''
+        retry.run(['node', '-e', program, str(VERIFIER)], check=True,
+                  capture_output=True, text=True, timeout=15)
+
     def test_rest_boundary_does_not_reset_a_continuous_frame_hold(self):
         summary = self.assert_refused('''
 result.samples.slice(800, 830).forEach((row, index) => {

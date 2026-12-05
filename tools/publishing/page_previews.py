@@ -184,11 +184,6 @@ def png_size(data: bytes) -> tuple[int, int] | None:
 
 # ---- reading a page -----------------------------------------------------------------------------------
 
-VOID_ELEMENTS = frozenset({
-    'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
-})
-
-
 class PageHead(HTMLParser):
     """What a link-preview crawler reads: title, headings, tags, the canonical link, and the page's own prose."""
 
@@ -200,25 +195,19 @@ class PageHead(HTMLParser):
         self.canonical: list[str] = []
         self.paragraphs: list[str] = []
         self._in: list[str] = []
-        self._open_tags: list[str] = []
-        self._hidden: list[int] = []
         self._main = 0
         self._text: dict[str, list[str]] = {}
         self._label = False  # the open <p> is an eyebrow: a label above a heading, not prose
 
     def handle_starttag(self, tag, attrs):
         values = {key: value or '' for key, value in attrs}
-        if tag not in VOID_ELEMENTS:
-            self._open_tags.append(tag)
-            if 'hidden' in values:
-                self._hidden.append(len(self._open_tags))
         if tag == 'meta':
             key = values.get('property') or values.get('name')
             if key and 'content' in values:
                 self.meta.setdefault(key.lower(), []).append(values['content'])
         elif tag == 'link' and 'canonical' in values.get('rel', '').lower().split():
             self.canonical.append(values.get('href', ''))
-        elif tag in ('title', 'h1', 'p') and not self._hidden:
+        elif tag in ('title', 'h1', 'p'):
             self._in.append(tag)
             self._text[tag] = []
             if tag == 'p':
@@ -238,13 +227,6 @@ class PageHead(HTMLParser):
                 self.h1.append(text)
             elif tag == 'p' and text and self._main and not self._label:
                 self.paragraphs.append(text)
-        if tag in self._open_tags:
-            while self._open_tags:
-                top = self._open_tags.pop()
-                while self._hidden and self._hidden[-1] > len(self._open_tags):
-                    self._hidden.pop()
-                if top == tag:
-                    break
 
     def handle_data(self, data):
         for tag in self._in:

@@ -44,7 +44,6 @@ class BuiltSiteTests(unittest.TestCase):
     def test_the_site_walk_finds_the_catalog_and_every_replay_but_no_studio_or_frozen_page(self):
         pages = pp.public_pages(self.site)
         self.assertIn('iterations.html', pages)
-        self.assertIn('process.html', pages)
         self.assertEqual(len([name for name in pages if name.startswith('iterations/')]), 12)
         self.assertFalse(set(pages) & {*pp.STUDIO_PAGES, '404.html'})
         self.assertFalse([name for name in pages if '/original/' in name])
@@ -66,22 +65,10 @@ class BuiltSiteTests(unittest.TestCase):
                 self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)
 
     def test_the_catalog_keeps_the_tags_written_in_its_own_source(self):
-        for name in ('iterations.html', 'process.html'):
-            with self.subTest(page=name):
-                page = pp.read_page(self.site / name)
-                for key in ('description', 'og:title', 'og:image', 'twitter:image'):
-                    self.assertEqual(len(page.meta[key]), 1, key)  # the build added nothing twice
-                self.assertEqual(len(page.canonical), 1)
-
-    def test_process_page_uses_its_visible_heading_for_its_preview_card(self):
-        from simvltanea.browser import check_offline_site
-        from simvltanea.browser.browser_studio import studio_files
-
-        page = pp.read_page(self.site / 'process.html')
-        self.assertEqual(pp.card_title(page), 'Process')
-        self.assertEqual(page.meta['og:image'], [PUBLIC_SITE_URL + 'previews/process.png'])
-        self.assertEqual((self.site / 'process.html').read_bytes(), studio_files()['process.html'])
-        self.assertEqual(check_offline_site(self.site), [])
+        page = pp.read_page(self.site / 'iterations.html')
+        for key in ('description', 'og:title', 'og:image', 'twitter:image'):
+            self.assertEqual(len(page.meta[key]), 1, key)  # the build added nothing twice
+        self.assertEqual(len(page.canonical), 1)
 
     def test_a_replay_describes_itself_in_its_own_words(self):
         page = pp.read_page(self.site / 'iterations/authored-loops/index.html')

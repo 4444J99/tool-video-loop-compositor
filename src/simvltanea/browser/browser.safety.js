@@ -382,12 +382,18 @@
   /* Browser side: sample what the layers show into a small canvas each animation frame, feed the
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
-   * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests). */
+   * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests).
+   * `liveReads` (default `!isWebKit()`) controls whether `<video>` elements are read back live; on
+   * WebKit, reading playing videos back starves playback, so videos are left unread, non-video layers
+   * (`<canvas>`, `<img>`) are still measured, and cuts are softened while any unread video is on show. */
+  // WebKit (Safari, and every iOS browser): reading playing <video> frames back
+  // starves playback regardless of path (2D canvas, VideoFrame, WebGL), so never read one.
+  const isWebKit = () => Boolean(root.navigator && root.navigator.vendor === 'Apple Computer, Inc.');
   // What a <video> plays: its resolved URL, or its stream or object.
   const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
 
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true, liveReads = !isWebKit()} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -402,6 +408,7 @@
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
       this.framesPending = false;
+      this.liveReads = Boolean(liveReads); this.unreadVideosShown = 0;
     }
     start() {
       if (this.running || !this.measurable) return;
@@ -420,6 +427,7 @@
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
+      this.unreadVideosShown = 0;
       for (const media of [...this.frames.keys()]) this.forget(media);
     }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
@@ -427,7 +435,7 @@
       const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
       context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      if (!(bounds.width > 0 && bounds.height > 0)) { this.keepFrames(new Set()); return false; }
+      if (!(bounds.width > 0 && bounds.height > 0)) { this.unreadVideosShown = 0; this.keepFrames(new Set()); return false; }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {
@@ -449,11 +457,17 @@
           }
         }
       }
-      if (this.videoFrames && !this.takeFrames(parts, now)) {
+      const live = [];
+      this.unreadVideosShown = 0;
+      for (const part of parts) {
+        if (part.media.tagName === 'VIDEO' && !this.liveReads) { this.unreadVideosShown++; continue; }
+        live.push(part);
+      }
+      if (this.videoFrames && !this.takeFrames(live, now)) {
         // A video on show gave no frame: never leave it unmeasured, read elements from now on.
         this.videoFrames = false; for (const media of [...this.frames.keys()]) this.forget(media);
       }
-      if (!this.videoFrames) this.readTiles(parts, sx, sy, now);
+      if (!this.videoFrames) this.readTiles(live, sx, sy, now);
       if (this.unreadable) throw new Error('A video frame cannot be read');
       // CSS z-index, then document order, is the order in which overlapping decks are painted.
       parts.sort((a, b) => (Number(a.boxStyle.zIndex) || 0) - (Number(b.boxStyle.zIndex) || 0) ||
@@ -461,7 +475,9 @@
       for (const part of parts) {
         const {media, style, alpha, clip, rect} = part;
         let source = media, natural = part.natural, crop = null;
-        if (media.tagName === 'VIDEO' && this.videoFrames) {
+        if (media.tagName === 'VIDEO' && !this.liveReads) {
+          continue;
+        } else if (media.tagName === 'VIDEO' && this.videoFrames) {
           source = this.frames.get(media)?.frame;
           if (!source) continue;
           natural = [source.displayWidth, source.displayHeight];
@@ -603,13 +619,16 @@
         this.onChange?.(this.state());
       }
     }
+    // An unread video leaves the picture unmeasured: soften every cut while one is on show.
+    get fullyMeasured() { return this.measurable && !(this.unreadVideosShown > 0 && !this.liveReads); }
     cutSeconds(requested) {
-      return this.measurable ? this.limiter.cutSeconds(requested)
+      return this.fullyMeasured ? this.limiter.cutSeconds(requested)
         : Math.max(Number(requested) || 0, this.limiter.calm ? MODES.calm.cutSeconds : MODES.standard.cutSeconds);
     }
     state() {
       return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running,
-        videoSource: this.videoFrames ? 'frames' : 'elements'};
+        videoSource: this.videoFrames ? 'frames' : 'elements', liveReads: this.liveReads,
+        fullyMeasured: this.fullyMeasured};
     }
   }
 

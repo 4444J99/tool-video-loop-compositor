@@ -29,15 +29,20 @@ const concurrentEpisodes = walls => {
 };
 function collectInitializationSnapshot(runtime = globalThis.compositionRuntime) {
   // A failed initial preparation leaves its slot in runtime.nodes after unload(),
-  // with no active deck and no media.  That slot is not an admitted attempt;
-  // the rejected deck itself is retained in proofRetired.  Conversely, active
-  // decks must remain in the snapshot even when their native error is null so
-  // a partially admitted initialization cannot look like an all-code-4 run.
-  const nodes = runtime ? [...runtime.nodes.values()].filter(node => Boolean(node.active)).map(node => ({
-    id: node.id,
-    phase: node.phase,
-    nativeError: node.media?.error ? {code: node.media.error.code, message: node.media.error.message} : null,
-  })) : [];
+  // with no active deck, no promoting deck, and no media.  That empty IDLE slot
+  // is not an admitted attempt; the rejected deck itself is retained in
+  // proofRetired.  Conversely, both committed active decks and in-flight
+  // promoting decks must remain in the snapshot even when their native error is
+  // null so a partially admitted or stalled initialization cannot look like an
+  // all-code-4 run.
+  const nodes = runtime ? [...runtime.nodes.values()].filter(node => Boolean(node.active || node.promoting)).map(node => {
+    const media = node.active ? node.media : (node.promoting?.media || node.media);
+    return {
+      id: node.id,
+      phase: node.phase,
+      nativeError: media?.error ? {code: media.error.code, message: media.error.message} : null,
+    };
+  }) : [];
   const retired = (runtime?.proofRetired || []).map(row => ({
     id: row.id,
     phase: row.phase || null,

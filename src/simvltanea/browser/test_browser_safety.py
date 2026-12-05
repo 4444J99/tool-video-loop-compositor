@@ -538,6 +538,86 @@ process.stdout.write(JSON.stringify({first, still, after: reads, pixel: Array.fr
         self.assertEqual(out['after'], 2, out)
         self.assertEqual(out['pixel'], [255, 255, 255], 'the new source is what is measured')
 
+    def test_webkit_disables_live_video_reads_and_softens_cuts(self):
+        out = node_json(FAKE_PAGE + r'''
+let rvfcCalls = 0, videoFrameCalls = 0;
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+globalThis.HTMLVideoElement = {
+  prototype: {
+    requestVideoFrameCallback: () => { rvfcCalls++; return 1; },
+    cancelVideoFrameCallback: () => {},
+  },
+};
+globalThis.VideoFrame = function () { videoFrameCalls++; return {close() {}}; };
+const setVendor = vendor => Object.defineProperty(globalThis, 'navigator',
+  {value: {vendor}, configurable: true, writable: true});
+
+// 1. Apple WebKit with flashing <video> elements: no live reads, cuts softened.
+globalThis.reads = 0;
+setVendor('Apple Computer, Inc.');
+const videoPage = fakePage(S, video => video.colourNow);
+const target = {getBoundingClientRect: () => ({left: 0, top: 0, width: 720, height: 540}),
+  style: {setProperty() {}, removeProperty() {}}};
+const videoBoxes = videoPage.videos.map(v => ({getBoundingClientRect: v.getBoundingClientRect, querySelectorAll: () => [v]}));
+const videoLayer = {querySelectorAll: () => videoBoxes};
+const webkitGuard = new S.StageGuard(target, {layers: [videoLayer]});
+webkitGuard.start();
+for (let frame = 0; frame < 30; frame++) {
+  for (const v of videoPage.videos) {
+    v.colourNow = frame % 2 ? [255, 255, 255] : [0, 0, 0];
+    v.currentTime = frame / 60;
+  }
+  webkitGuard.tick(frame * 1000 / 60);
+}
+const videoState = webkitGuard.state();
+const standardCut = webkitGuard.cutSeconds(.2);
+webkitGuard.setCalm(true);
+const calmCut = webkitGuard.cutSeconds(.2);
+webkitGuard.stop();
+
+// 2. Apple WebKit with a flashing <canvas> and no <video>: canvas is still measured and clamped.
+fakePage(S, () => [0, 0, 0], {count: 0});
+let canvasColour = [0, 0, 0];
+const rect = {left: 0, top: 0, width: 720, height: 540};
+const canvasMedia = {tagName: 'CANVAS', width: 64, height: 48, getBoundingClientRect: () => rect,
+  get colour() { return canvasColour; }, compareDocumentPosition: () => 2};
+const canvasLayer = {querySelectorAll: () => [{getBoundingClientRect: () => rect, querySelectorAll: () => [canvasMedia]}]};
+const canvasGuard = new S.StageGuard(target, {layers: [canvasLayer]});
+canvasGuard.start();
+for (let frame = 0; frame < 120; frame++) {
+  canvasColour = Math.floor(frame / 3) % 2 ? [255, 255, 255] : [0, 0, 0];
+  canvasGuard.tick(frame * 1000 / 60);
+}
+const canvasState = canvasGuard.state();
+canvasGuard.stop();
+
+// 3. Non-WebKit defaults liveReads to true; explicit {liveReads: true} overrides WebKit default.
+const overrideGuard = new S.StageGuard(target, {layers: [videoLayer], liveReads: true});
+setVendor('Google Inc.');
+const chromeGuard = new S.StageGuard(target, {layers: [videoLayer]});
+
+process.stdout.write(JSON.stringify({
+  reads: globalThis.reads, rvfcCalls, videoFrameCalls,
+  videoState, standardCut, calmCut,
+  canvasState,
+  overrideLiveReads: overrideGuard.liveReads,
+  chromeLiveReads: chromeGuard.liveReads,
+  chromeFullyMeasured: chromeGuard.state().fullyMeasured,
+}));''')
+        self.assertEqual((out['reads'], out['rvfcCalls'], out['videoFrameCalls']), (0, 0, 0), out)
+        self.assertFalse(out['videoState']['liveReads'], out)
+        self.assertTrue(out['videoState']['measurable'], out)
+        self.assertFalse(out['videoState']['fullyMeasured'], out)
+        self.assertEqual((out['standardCut'], out['calmCut']), (1, 2), out)
+        self.assertFalse(out['canvasState']['liveReads'], out)
+        self.assertTrue(out['canvasState']['fullyMeasured'], out)
+        self.assertGreaterEqual(out['canvasState']['clamps'], 1, out)
+        self.assertLess(out['canvasState']['contrast'], 1, out)
+        self.assertTrue(out['overrideLiveReads'], out)
+        self.assertTrue(out['chromeLiveReads'], out)
+        self.assertTrue(out['chromeFullyMeasured'], out)
+
 
 class SafetyBrowserTests(unittest.TestCase):
     """The staged Studio in headless Chrome, through the same harness as test_browser_studio."""

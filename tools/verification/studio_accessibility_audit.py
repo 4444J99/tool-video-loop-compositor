@@ -21,9 +21,23 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
   const REFERENCES = ['aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-activedescendant', 'for'];
 
   // A short, stable name for an element: its id, or its tag with a distinguishing attribute and a parent id.
+  // A page of repeated parts (a list of links) needs keys that differ: with paths on, an element with no id of its
+  // own is named by its whole path below the nearest id.
+  let pathKeys = false;
+  const usePaths = () => { pathKeys = true; };
   function describe(el) {
     if (!el || el === document.body) return 'body';
     if (el.id) return `#${el.id}`;
+    if (pathKeys) {
+      const steps = [];
+      let node = el;
+      while (node && node !== document.body && !node.id) {
+        const siblings = node.parentElement ? [...node.parentElement.children].filter(other => other.tagName === node.tagName) : [];
+        steps.unshift(node.tagName.toLowerCase() + (siblings.length > 1 ? `:nth-of-type(${siblings.indexOf(node) + 1})` : ''));
+        node = node.parentElement;
+      }
+      return `${node && node.id ? `#${node.id} ` : ''}${steps.join(' > ')}`;
+    }
     const parent = el.parentElement && el.parentElement.closest('[id]');
     const extra = el.dataset && el.dataset.family ? `[data-family=${el.dataset.family}]` :
       el.classList.length ? `.${[...el.classList].join('.')}` : '';
@@ -36,6 +50,11 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
     if (!el.isConnected || el.closest('[hidden],[inert]')) return false;
     const dialog = el.closest('dialog');
     if (dialog && !dialog.open) return false;
+    // The body of a closed <details> is not shown (only its first <summary> is).
+    for (let node = el.closest('details'); node; node = node.parentElement && node.parentElement.closest('details')) {
+      const summary = node.querySelector(':scope > summary');
+      if (!node.open && !(summary && summary.contains(el))) return false;
+    }
     for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
       const style = getComputedStyle(node);
       if (style.display === 'none') return false;
@@ -98,7 +117,9 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
     const lang = document.documentElement.getAttribute('lang');
     if (!lang) problems.push('the page declares no language');
     if (!document.title.trim()) problems.push('the page has no title');
-    if (document.querySelectorAll('h1').length !== 1) problems.push('the page needs exactly one h1');
+    // A view the page marks `hidden` (the shell's other section) is not a heading a visitor or screen reader meets.
+    const h1s = [...document.querySelectorAll('h1')].filter(h => !h.closest('[hidden]') && !ariaHidden(h));
+    if (h1s.length !== 1) problems.push('the page needs exactly one h1');
     if (!document.querySelector('main,[role=main]')) problems.push('the page has no main landmark');
     for (const el of document.querySelectorAll('[aria-live=assertive],[role=alert]')) {
       problems.push(`${describe(el)} interrupts (assertive); changes must be announced politely`);
@@ -255,6 +276,85 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
     return regions().map(describe).sort();
   }
 
-  window.StudioAccessibilityAudit = {describe, tabbable, mark, unmark, references, contrast, focused, geometry, listen, said: []};
+  // ---- Page structure (the public pages outside the Studio) -------------------------------------------------
+
+  const LANDMARKS = 'header,nav,main,footer,aside,form[aria-label],form[aria-labelledby],section[aria-label],section[aria-labelledby],' +
+    '[role=banner],[role=navigation],[role=main],[role=contentinfo],[role=complementary],[role=region],[role=search]';
+  const GENERIC_LINKS = /^(click here|here|read more|more|link|this|this link|learn more)$/i;
+  const accessibleText = el => (el.getAttribute('aria-label') ||
+    (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => (document.getElementById(id) || {}).textContent || '').join(' ') ||
+    el.textContent || [...el.querySelectorAll('img[alt]')].map(img => img.alt).join(' ')).replace(/\s+/g, ' ').trim();
+
+  /* What a screen-reader user relies on beyond named controls: every image has alt text (empty only when it is
+   * decoration), headings start at h1 and never skip a level, landmarks hold the content and are told apart,
+   * and a link's words say where it goes (and two links with the same words go to the same place). */
+  function structure() {
+    const problems = [];
+    for (const img of document.querySelectorAll('img,input[type=image],area')) {
+      if (ariaHidden(img) || (img.tagName !== 'AREA' && !rendered(img))) continue;
+      if (!img.hasAttribute('alt') && !img.getAttribute('aria-label') && !img.getAttribute('aria-labelledby')) {
+        problems.push(`${describe(img)} is an image with no alt attribute`);
+      }
+    }
+    for (const el of document.querySelectorAll('[role=img],svg')) {
+      if (!rendered(el) || ariaHidden(el) || (el.tagName === 'svg' && !el.hasAttribute('role') && !el.querySelector('title') && !el.closest('a,button'))) continue;
+      if (el.matches('[role=img]') && !accessibleText(el)) problems.push(`${describe(el)} has role img and no name`);
+    }
+    let previous = 0;
+    for (const heading of document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')) {
+      if (!rendered(heading) || ariaHidden(heading)) continue;
+      const level = heading.matches('[role=heading]') ? Number(heading.getAttribute('aria-level')) || 2 : Number(heading.tagName[1]);
+      if (previous === 0 && level !== 1) problems.push(`${describe(heading)} is the first heading but is level ${level}, not 1`);
+      else if (level > previous + 1) problems.push(`${describe(heading)} is level ${level} after level ${previous} (a level is skipped)`);
+      if (!heading.textContent.trim() && !heading.getAttribute('aria-label')) problems.push(`${describe(heading)} is an empty heading`);
+      previous = level;
+    }
+    const mains = [...document.querySelectorAll('main,[role=main]')].filter(rendered);
+    if (mains.length !== 1) problems.push(`the page needs exactly one main landmark, not ${mains.length}`);
+    for (const [label, selector] of [['banner', 'body > header,[role=banner]'], ['contentinfo', 'body > footer,[role=contentinfo]']]) {
+      if ([...document.querySelectorAll(selector)].filter(rendered).length > 1) problems.push(`the page has more than one ${label} landmark`);
+    }
+    const navs = [...document.querySelectorAll('nav,[role=navigation]')].filter(rendered);
+    if (navs.length > 1) {
+      const names = navs.map(nav => accessibleText(nav.matches('[aria-label],[aria-labelledby]') ? nav : document.createElement('i')));
+      names.forEach((name, index) => { if (!name || names.indexOf(name) !== index) problems.push(`${describe(navs[index])} is one of ${navs.length} navigation landmarks and is not told apart by a unique name`); });
+    }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), outside = new Set();
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const el = text.parentElement;
+      if (!text.textContent.trim() || !el || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName) || !rendered(el) ||
+          ariaHidden(el) || el.closest(LANDMARKS) || el.closest('[aria-live],[role=status],[role=alert],[role=log]')) continue;
+      outside.add(describe(el));
+    }
+    for (const key of outside) problems.push(`${key} holds text outside every landmark`);
+    const names = new Map();
+    for (const link of document.querySelectorAll('a[href]')) {
+      if (!rendered(link) || ariaHidden(link)) continue;
+      const name = accessibleText(link);
+      if (GENERIC_LINKS.test(name)) problems.push(`${describe(link)} is a link whose words ("${name}") do not say where it goes`);
+      const href = link.getAttribute('href');
+      if (names.has(name) && names.get(name) !== href && name) problems.push(`two links are both named "${name}" but go to different places`);
+      names.set(name, href);
+    }
+    return [...new Set(problems)].sort();
+  }
+
+  /* Under prefers-reduced-motion: reduce nothing may be moving: no running CSS animation or transition, no
+   * autoplaying media, no smooth scrolling. */
+  function motion() {
+    const problems = [];
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) problems.push('the browser did not apply prefers-reduced-motion');
+    for (const animation of document.getAnimations()) {
+      const target = animation.effect && animation.effect.target;
+      if (animation.playState !== 'running' || !target || !rendered(target)) continue;
+      const timing = animation.effect.getComputedTiming();
+      if (timing.duration > 0) problems.push(`${describe(target)} runs ${animation.animationName || animation.transitionProperty || 'an animation'} under prefers-reduced-motion`);
+    }
+    for (const media of document.querySelectorAll('video[autoplay],audio[autoplay]')) problems.push(`${describe(media)} autoplays under prefers-reduced-motion`);
+    if (getComputedStyle(document.documentElement).scrollBehavior === 'smooth') problems.push('the page scrolls smoothly under prefers-reduced-motion');
+    return [...new Set(problems)].sort();
+  }
+
+  window.StudioAccessibilityAudit = {describe, tabbable, mark, unmark, references, contrast, focused, geometry, listen, structure, motion, usePaths, said: []};
 })();
 '''

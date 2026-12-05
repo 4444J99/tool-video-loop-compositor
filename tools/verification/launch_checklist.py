@@ -332,13 +332,20 @@ GROUPS: tuple[Group, ...] = (
             asked="Every Studio control has an accessible name and state, focus follows the layout and is "
                   "visible, text keeps 4.5:1 contrast, live changes are announced politely and nothing traps "
                   "focus, checked automatically in headless Chromium, on every surface the site serves: the "
-                  "dialogs, the cycle display, the trouble panel, the device check page and the 404 page.",
+                  "dialogs, the cycle display, the trouble panel, the device check page and the 404 page. The "
+                  "Iterations catalog and every version's replay page (every public page outside the Studio, "
+                  "found by walking the built site) are audited the same way, in light and dark, with alt "
+                  "text, heading order, landmarks and reduced motion checked too, and each carries "
+                  "link-preview tags and a title card.",
             status="proven",
             commands=("python3 -m tools.verification.verify_studio_accessibility",),
             proofs=(
                 "tools/verification/test_verify_studio_accessibility.py::StudioAuditTests",
                 "tools/verification/test_verify_studio_accessibility.py::AuditFindsFaultsTests",
                 "tools/verification/test_verify_studio_accessibility.py::AuditFindsStudioFaultsTests",
+                "tools/verification/test_verify_studio_accessibility.py::PublicPageStructureTests",
+                "tools/verification/test_verify_studio_accessibility.py::PublicSiteAuditTests",
+                "tools/verification/test_page_previews.py",
             ),
             guides=("docs/authoring/BROWSER_STUDIO.md",),
         ),

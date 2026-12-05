@@ -82,10 +82,10 @@ class GpuSafetyBrowserTests(unittest.TestCase):
         self.assertGreaterEqual(state['clamps'], 1, result)
         self.assertLessEqual(state['peakTransitions'], 6, result)
 
-    def test_a_webkit_browser_chooses_the_gpu_path_by_itself(self):
+    def test_a_webkit_browser_with_live_reads_turned_on_chooses_the_gpu_path_by_itself(self):
         page = self.open()
         page.evaluate("() => Object.defineProperty(Navigator.prototype, 'vendor', {get: () => 'Apple Computer, Inc.', configurable: true})")
-        result = self.flashing_videos(page, {})
+        result = self.flashing_videos(page, {'liveReads': True})
         self.assertEqual(result['state']['videoSource'], 'gl', result)
         self.assertEqual(result['reads'], 0, result)
         self.assertEqual(result['taken'], 0, result)

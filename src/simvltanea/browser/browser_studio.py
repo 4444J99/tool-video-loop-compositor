@@ -9,7 +9,7 @@ compiles them in the browser. The families and the counts each offers come from
 ``layouts.json``, the ``simvltanea.layout-bundle/2`` that ``layout_bundle_v2()``
 builds. Files never leave the device. ``stage_studio(output)`` writes the flat, relative-URL site::
 
-    index.html  shell.js  watch.html  iterations.html
+    index.html  shell.js  watch.html  iterations.html  process.html
     engineered-iterations.json  iterations.json
     support.js  runtime.js  compiler.js  studio.js  layouts.json  starting-points.json
     workspace.html  lab.html  lab_model.js  lab_engine.js  lab_ui.js  lab_audio.js
@@ -44,7 +44,7 @@ from simvltanea.browser.browser_lab import LAB_FILES, lab_files
 from simvltanea.browser.browser_check import CHECK_FILES, check_files
 from simvltanea.browser.browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, OFFLINE_FILES, offline_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
-from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, share_meta
+from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, feed_links, share_meta
 
 HERE = Path(__file__).resolve().parent
 STUDIO_TITLE = SHARE_TITLE
@@ -53,7 +53,7 @@ STUDIO_TITLE = SHARE_TITLE
 # The help overlay names the build. It comes from the one version source (pyproject.toml, through the
 # installed metadata), read when the page is staged, so the page and `independent-loop-compositor --version` agree.
 STUDIO_VERSION = get_version()
-STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
+STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES)
 
@@ -134,7 +134,7 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px sol
 #about{max-height:calc(100vh - 32px);overflow:auto}
 #about p{margin:0 0 8px}#about p:last-of-type{color:var(--dim);font-size:13px}
 #about a{color:inherit}
-#about-check{display:inline-flex;align-items:center;min-height:44px}
+#about-check,#about-site{display:inline-flex;align-items:center;min-height:44px}
 #about h2{font-size:14px;margin:12px 0 6px}
 #key-list,#mode-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
 #key-list dt,#mode-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -362,6 +362,7 @@ INDEX_HTML = '''<!doctype html>
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0b">
 ''' + share_meta('watch.html') + '''
+''' + feed_links() + '''
 ''' + OFFLINE_HEAD_TAGS + '''
 <title>''' + STUDIO_TITLE + '''</title>
 <style>''' + STYLE + '''</style>
@@ -576,6 +577,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
 <p>Your videos never leave this device. Nothing is uploaded.
 <a id="about-check" href="check.html" target="_top">Check this device</a>: one minute of four panels, with a receipt.</p>
+<p><a id="about-site" href="about/" target="_top">About SIMVLTANEA</a>: what it does, its versions, process and guides.</p>
 <h2 id="touch-title">Touch</h2>
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>
@@ -602,7 +604,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 
 
 from simvltanea.browser.browser_shell import (
-    ENGINEERED_ITERATIONS_JSON, ITERATIONS_HTML, ITERATIONS_JSON, SHELL_HTML, SHELL_JS,
+    ENGINEERED_ITERATIONS_JSON, ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
 )
 
 
@@ -618,6 +620,7 @@ def studio_files() -> dict[str, bytes]:
         'watch.html': INDEX_HTML.encode(),
         'shell.js': SHELL_JS.encode(),
         'iterations.html': ITERATIONS_HTML.encode(),
+        'process.html': PROCESS_HTML.encode(),
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in

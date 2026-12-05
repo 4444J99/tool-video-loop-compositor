@@ -247,6 +247,44 @@ process.stdin.on('data', chunk => { input += chunk; }).on('end', () => {
 '''
 
 
+
+# The Process page (#365) links each timeline step to the public record behind it: files of this repository on
+# main, the repository's and Portvs's pull requests, and the one surviving TripTicks video. These exact URLs
+# are the only ones the shell pages may carry beyond the catalog's; a link to any other repository, path or host
+# fails test_staged_text_is_public_safe_and_relative (see test_unlisted_https_links_are_refused).
+PROCESS_RECORD_URLS = frozenset({
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/archive/PROJECT_MANIFEST.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/archive/chatgpt/handoffs/HNDF-001_autonomous-handoff-nloop-to-rendered-system.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/archive/chatgpt/handoffs/HNDF-002_visual-form-canon-next-tranche-handoff.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/archive/chatgpt/receipts/RCPT-001_browser-continuity-receipt-2026-09-06.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/archive/chatgpt/threads/THRD-001_pr9-verification-and-paired-layouts.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/archive/chatgpt/threads/THRD-002_handoff-located-sources-to-composition-engine.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/archive/chatgpt/threads/THRD-007_independent-browser-continuity-proof-c3fbae7d.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/LAUNCH.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/authoring/BROWSER_STUDIO.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/authoring/PUBLIC_DEMO.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/authoring/STUDIO_DEPLOYMENT.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/authoring/STUDIO_PLAYBACK.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/governance/IDENTITY_MIGRATION.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/plans/2026-09-10-closeout.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/199',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/201',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/204',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/249',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/335',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/51',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/87',
+    'https://github.com/4444J99/tool-video-loop-compositor/pull/88',
+    'https://github.com/organvm/portvs/pull/9',
+    'https://www.youtube.com/watch?v=PHP7mOJT60I',
+})
+
+
+def unlisted_https_urls(text: str, allowed) -> set[str]:
+    """The https URLs of ``text`` that are not exactly in ``allowed`` (a path on an allowed host is not allowed)."""
+    return set(re.findall(r'''https://[^\s"'<>;]+''', text)) - set(allowed)
+
+
 class StageStudioTests(unittest.TestCase):
     def setUp(self):
         WORK_DIR.mkdir(parents=True, exist_ok=True)
@@ -260,7 +298,7 @@ class StageStudioTests(unittest.TestCase):
         output = self.temp / 'nested' / 'studio'
         stage_studio(output)
         self.assertEqual(sorted(path.name for path in output.iterdir()), sorted(STUDIO_FILES))
-        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'engineered-iterations.json',
+        self.assertEqual(set(STUDIO_FILES), {'shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', 'engineered-iterations.json',
                                            'iterations.json', 'index.html', 'runtime.js', 'compiler.js', 'studio.js', 'layouts.json',
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
                                            'lab_compiler.js', 'lab_layouts.js', 'check.html', 'check.js',
@@ -369,7 +407,14 @@ class StageStudioTests(unittest.TestCase):
             lab_https_urls[name] = iteration_urls
         # Link previews need absolute URLs: the page's public address and its preview image (#227).
         preview = 'https://loop-compositor-studio.pages.dev/share-preview.png'
-        lab_https_urls['index.html'] = iteration_urls | {'https://loop-compositor-studio.pages.dev/', preview}
+        # The catalog names its own address and title card the same way (#373).
+        lab_https_urls['iterations.html'] = iteration_urls | PROCESS_RECORD_URLS | {
+            'https://loop-compositor-studio.pages.dev/iterations.html',
+            'https://loop-compositor-studio.pages.dev/previews/iterations.png'}
+        lab_https_urls['index.html'] = iteration_urls | PROCESS_RECORD_URLS | {'https://loop-compositor-studio.pages.dev/', preview}
+        lab_https_urls['process.html'] = iteration_urls | PROCESS_RECORD_URLS | {
+            'https://loop-compositor-studio.pages.dev/process.html',
+            'https://loop-compositor-studio.pages.dev/previews/process.png'}
         lab_https_urls['watch.html'] = {'https://loop-compositor-studio.pages.dev/watch.html', preview}
         for path in output.iterdir():
             if path.suffix == '.png':
@@ -387,6 +432,24 @@ class StageStudioTests(unittest.TestCase):
         html = (output / 'index.html').read_text()
         self.assertIn("default-src 'none'", html)
         self.assertIn("script-src 'self'", html)
+
+    def test_unlisted_https_links_are_refused(self):
+        # The allowlist is exact URLs: the right host with another path, another repository, a path that climbs
+        # out of the records, or an unsafe scheme is never admitted by it.
+        records = 'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/LAUNCH.md'
+        self.assertIn(records, PROCESS_RECORD_URLS)
+        self.assertEqual(unlisted_https_urls(f'<a href="{records}">', PROCESS_RECORD_URLS), set())
+        for link in ('https://github.com/4444J99/private-repo/blob/main/notes.md',
+                     'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/../.env',
+                     'https://github.com/4444J99/tool-video-loop-compositor/blob/main/var/private/notes.md',
+                     'https://github.com/4444J99/tool-video-loop-compositor/issues/1',
+                     'https://internal.example.test/studio',
+                     'https://www.youtube.com/watch?v=other'):
+            with self.subTest(link=link):
+                self.assertEqual(unlisted_https_urls(f'<a href="{link}">', PROCESS_RECORD_URLS), {link})
+        for page in ('index.html', 'iterations.html', 'process.html'):
+            self.assertFalse(PROCESS_RECORD_URLS - set(re.findall(
+                r'''https://[^\s"'<>;]+''', studio_files()[page].decode())), page)
 
     def test_welcome_line_is_the_readmes_own_description(self):
         # The one sentence a first-time visitor reads is the README's description, word for word, and nothing more.
@@ -1675,7 +1738,7 @@ class StudioBrowserTests(unittest.TestCase):
         self.tap(page, '#help')
         self.assertTrue(page.is_visible('#about'))
         self.assertIn('Your videos never leave this device. Nothing is uploaded.', page.inner_text('#about'))
-        self.assertLessEqual(page.locator('#about p').count(), 3)
+        self.assertLessEqual(page.locator('#about p').count(), 4)
         page.keyboard.press('Escape')
         self.assertFalse(page.is_visible('#about'))
         # Without pointer movement the bar fades; movement brings it back.

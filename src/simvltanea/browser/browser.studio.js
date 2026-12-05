@@ -3166,7 +3166,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * change to the field, are looked through again with every one added before them. */
   let droppedOpening = null;
   function openDropped(record, added) {
-    const read = (droppedOpening && droppedOpening.record === record ? droppedOpening.read : 0) + added;
+    const resumed = droppedOpening && droppedOpening.record === record ? droppedOpening : null;
+    const read = (resumed ? resumed.read : 0) + added;
+    // Mutes the visitor changed on the part already playing follow their clips, by fingerprint; the clips that
+    // arrive now take the composition's own mutes.
+    const mutesEdited = Boolean(resumed && resumed.mutesEdited);
+    const visitorMutes = mutesEdited && selection ?
+      new Map(selection.loops.map((loop, slot) => [own[loop] && own[loop].sha256, mutedPanels.has(slot)])) : null;
     pendingOwn = null; droppedOpening = null; renderOwnWait();
     const at = new Map(own.map((item, index) => [item.sha256, index]));
     const opening = {record, found: record.own_clips.map(sha256 => (at.has(sha256) ? at.get(sha256) : null)), hashed: new Map()};
@@ -3181,6 +3187,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       installClocking(opened.clocking);
       mutedPanels.clear();
       for (const slot of opened.muted) mutedPanels.add(slot);
+      if (visitorMutes) opened.selection.loops.forEach((loop, slot) => {
+        const sha256 = own[loop] && own[loop].sha256;
+        if (!visitorMutes.has(sha256)) return;
+        if (visitorMutes.get(sha256)) mutedPanels.add(slot); else mutedPanels.delete(slot);
+      });
       writeLevels();
     } else {
       // None of its clips is here: the videos added play as dropped videos always do.
@@ -3190,7 +3201,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       selection = count === null ? selection : {seed, family, loops: own.map((_, index) => index).slice(-count), style: seedStyle(seed)};
       pendingRollVersion = ROLL_VERSION;
     }
-    if (opened && missing) droppedOpening = {record, read, edits: userEdits};
+    if (opened && missing) droppedOpening = {record, read, edits: userEdits, mutesEdited};
     writeUrl(null);
     renderControls();
     // Its clips go to the panels it names, even those already playing elsewhere from an earlier drop.
@@ -4992,6 +5003,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   function toggleMutePanel(index = chosenPanel, byKey = true) {
     if (!selection || index < 0 || index >= selection.loops.length) return;
     if (byKey) studio.dataset.keyboard = 'true';
+    // A mute made while a composition waits for the rest of its videos is kept when they arrive (openDropped).
+    if (droppedOpening) droppedOpening.mutesEdited = true;
     if (mutedPanels.has(index)) mutedPanels.delete(index); else mutedPanels.add(index);
     renderPanelMarks();
     writeLevels();

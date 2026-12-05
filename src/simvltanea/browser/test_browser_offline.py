@@ -5,13 +5,13 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
 from unittest import mock
 
+from simvltanea import subprocess_retry as retry
 from simvltanea.browser.browser_offline import (
     APPLE_ICON, CACHE_PREFIX, CLIP_CACHE, CLIP_CACHE_MAX_BYTES, CLIP_CACHE_MAX_CLIPS, ICONS, MANIFEST_FILE,
     OFFLINE_FILES, REGISTER_FILE, THEME_COLOR, WORKER_FILE, WORKER_SOURCE, build_cache_name, cache_name, check_offline_site,
@@ -146,7 +146,7 @@ class OfflineFilesTests(unittest.TestCase):
         self.assertEqual(check_offline_site(self.site), [f'{WORKER_FILE} is missing'])
 
     def test_installable_pages_link_the_manifest_ios_tags_and_registration(self):
-        for page in ('index.html', 'iterations.html', 'watch.html'):
+        for page in ('index.html', 'iterations.html', 'process.html', 'watch.html'):
             html = (self.site / page).read_text(encoding='utf-8')
             self.assertIn(f'<link rel="manifest" href="{MANIFEST_FILE}">', html, page)
             self.assertIn(f'<link rel="apple-touch-icon" href="{APPLE_ICON}">', html, page)
@@ -220,7 +220,7 @@ Function('self', 'caches', 'fetch', 'crypto', source)(self, caches, fetch, crypt
   console.log('ok');
 })().catch(error => { console.error(error); process.exit(1); });
 """
-        completed = subprocess.run(['node', '-e', script, str(self.site / WORKER_FILE), str(self.site)],
+        completed = retry.run(['node', '-e', script, str(self.site / WORKER_FILE), str(self.site)],
                                    capture_output=True, text=True, timeout=120)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(completed.stdout.strip(), 'ok')

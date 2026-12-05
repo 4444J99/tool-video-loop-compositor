@@ -538,6 +538,90 @@ process.stdout.write(JSON.stringify({first, still, after: reads, pixel: Array.fr
         self.assertEqual(out['after'], 2, out)
         self.assertEqual(out['pixel'], [255, 255, 255], 'the new source is what is measured')
 
+    def test_webkit_disables_live_video_reads_and_softens_cuts(self):
+        out = node_json(FAKE_PAGE + r'''
+let rvfcCalls = 0, videoFrameCalls = 0;
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+globalThis.HTMLVideoElement = {
+  prototype: {
+    requestVideoFrameCallback: () => { rvfcCalls++; return 1; },
+    cancelVideoFrameCallback: () => {},
+  },
+};
+globalThis.VideoFrame = function () { videoFrameCalls++; return {close() {}}; };
+const setVendor = vendor => Object.defineProperty(globalThis, 'navigator',
+  {value: {vendor}, configurable: true, writable: true});
+
+// 1. Apple WebKit with flashing <video> elements: no live reads, cuts softened.
+globalThis.reads = 0;
+setVendor('Apple Computer, Inc.');
+const videoPage = fakePage(S, video => video.colourNow);
+const target = {getBoundingClientRect: () => ({left: 0, top: 0, width: 720, height: 540}),
+  style: {setProperty() {}, removeProperty() {}}};
+const videoBoxes = videoPage.videos.map(v => ({getBoundingClientRect: v.getBoundingClientRect, querySelectorAll: () => [v]}));
+const videoLayer = {querySelectorAll: () => videoBoxes};
+const webkitGuard = new S.StageGuard(target, {layers: [videoLayer]});
+const beforeSample = {fullyMeasured: webkitGuard.state().fullyMeasured, cut: webkitGuard.cutSeconds(.2)};
+webkitGuard.start();
+for (let frame = 0; frame < 30; frame++) {
+  for (const v of videoPage.videos) {
+    v.colourNow = frame % 2 ? [255, 255, 255] : [0, 0, 0];
+    v.currentTime = frame / 60;
+  }
+  webkitGuard.tick(frame * 1000 / 60);
+}
+const videoState = webkitGuard.state();
+const standardCut = webkitGuard.cutSeconds(.2);
+webkitGuard.setCalm(true);
+const calmCut = webkitGuard.cutSeconds(.2);
+webkitGuard.stop();
+
+// 2. Apple WebKit with a flashing <canvas> and no <video>: canvas is still measured and clamped.
+fakePage(S, () => [0, 0, 0], {count: 0});
+let canvasColour = [0, 0, 0];
+const rect = {left: 0, top: 0, width: 720, height: 540};
+const canvasMedia = {tagName: 'CANVAS', width: 64, height: 48, getBoundingClientRect: () => rect,
+  get colour() { return canvasColour; }, compareDocumentPosition: () => 2};
+const canvasLayer = {querySelectorAll: () => [{getBoundingClientRect: () => rect, querySelectorAll: () => [canvasMedia]}]};
+const canvasGuard = new S.StageGuard(target, {layers: [canvasLayer]});
+canvasGuard.start();
+for (let frame = 0; frame < 120; frame++) {
+  canvasColour = Math.floor(frame / 3) % 2 ? [255, 255, 255] : [0, 0, 0];
+  canvasGuard.tick(frame * 1000 / 60);
+}
+const canvasState = canvasGuard.state();
+canvasGuard.stop();
+
+// 3. Non-WebKit defaults liveReads to true; explicit {liveReads: true} overrides WebKit default.
+const overrideGuard = new S.StageGuard(target, {layers: [videoLayer], liveReads: true});
+setVendor('Google Inc.');
+const chromeGuard = new S.StageGuard(target, {layers: [videoLayer]});
+
+process.stdout.write(JSON.stringify({
+  reads: globalThis.reads, rvfcCalls, videoFrameCalls,
+  videoState, standardCut, calmCut, beforeSample,
+  canvasState,
+  overrideLiveReads: overrideGuard.liveReads,
+  chromeLiveReads: chromeGuard.liveReads,
+  chromeFullyMeasured: chromeGuard.state().fullyMeasured,
+}));''')
+        self.assertEqual((out['reads'], out['rvfcCalls'], out['videoFrameCalls']), (0, 0, 0), out)
+        self.assertFalse(out['videoState']['liveReads'], out)
+        self.assertTrue(out['videoState']['measurable'], out)
+        self.assertFalse(out['videoState']['fullyMeasured'], out)
+        self.assertEqual((out['standardCut'], out['calmCut']), (1, 2), out)
+        # Before the first sample an unread video is assumed on show: cuts are already softened.
+        self.assertFalse(out['beforeSample']['fullyMeasured'], out)
+        self.assertEqual(out['beforeSample']['cut'], 1, out)
+        self.assertFalse(out['canvasState']['liveReads'], out)
+        self.assertTrue(out['canvasState']['fullyMeasured'], out)
+        self.assertGreaterEqual(out['canvasState']['clamps'], 1, out)
+        self.assertLess(out['canvasState']['contrast'], 1, out)
+        self.assertTrue(out['overrideLiveReads'], out)
+        self.assertTrue(out['chromeLiveReads'], out)
+        self.assertTrue(out['chromeFullyMeasured'], out)
+
 
 class SafetyBrowserTests(unittest.TestCase):
     """The staged Studio in headless Chrome, through the same harness as test_browser_studio."""
@@ -949,6 +1033,34 @@ class SafetyBrowserTests(unittest.TestCase):
         }""")
         self.assertEqual(result, [{'now': 0, 'force': False}, {'now': 1, 'force': True}])
 
+    def test_duplicate_presented_frame_callback_does_not_force_another_sample(self):
+        """WebKit callback churn must not pin the same decoder picture a second time."""
+        page = self.open()
+        result = page.evaluate(r"""() => {
+          const host = document.createElement('div');
+          const guard = new SimvltaneaSafety.StageGuard(host, {intervalMs: 30});
+          const media = document.createElement('video');
+          const callbacks = [];
+          media.requestVideoFrameCallback = next => { callbacks.push(next); return callbacks.length; };
+          media.cancelVideoFrameCallback = () => {};
+          const record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false,
+            presentedFrames: null, presentationSource: null};
+          guard.frames.set(media, record); guard.running = true;
+          const samples = [];
+          guard.sample = (now, force) => samples.push({now, force});
+          guard.watch(media, record);
+          callbacks.shift()(1, {presentedFrames: 7});
+          guard.tick(1);
+          callbacks.shift()(2, {presentedFrames: 7});
+          guard.tick(2);
+          callbacks.shift()(3, {presentedFrames: 8});
+          guard.tick(3);
+          guard.stop();
+          return samples;
+        }""")
+        self.assertEqual(result, [{'now': 1, 'force': True}, {'now': 2, 'force': False},
+                                  {'now': 3, 'force': True}])
+
     def test_without_video_frames_each_sample_reads_each_video_at_most_once(self):
         result = self.flashing_videos({'videoFrames': False})
         state = result['state']
@@ -996,7 +1108,9 @@ class SafetyBrowserTests(unittest.TestCase):
         page.evaluate("""() => { const Native = VideoFrame; let made = 0;
           window.VideoFrame = class extends Native {
             constructor(source, ...rest) {
-              if (source instanceof HTMLVideoElement && ++made > 12) throw new DOMException('refused', 'NotSupportedError');
+              // Only the fixture's own videos (fed by a stream) count: the Studio page's guard takes frames too.
+              if (source instanceof HTMLVideoElement && source.srcObject && ++made > 12)
+                throw new DOMException('refused', 'NotSupportedError');
               super(source, ...rest); } }; }""")
         result = page.evaluate('async () => { const OPTIONS = {}; %s }' % self.FLASHING_VIDEOS)
         state = result['state']

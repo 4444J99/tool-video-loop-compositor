@@ -532,12 +532,18 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
    * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests);
-   * `videoSource` ('auto', 'gl', 'frames' or 'elements') asks for a path, as videoSourceFor() decides. */
+   * `videoSource` ('auto', 'gl', 'frames' or 'elements') asks for a path, as videoSourceFor() decides.
+   * `liveReads` (default `!isWebKit()`) controls whether `<video>` elements are read at all; with it off
+   * (Apple WebKit by default) videos are left unread, non-video layers (`<canvas>`, `<img>`) are still
+   * measured, and cuts are softened while any unread video is on show. With it on, videos are sampled by
+   * the path `videoSource` names, including the GPU path on WebKit. */
+  // Apple WebKit (Safari, and every iOS browser): the default is not to read playing <video> frames back.
+  const isWebKit = () => Boolean(root.navigator && root.navigator.vendor === 'Apple Computer, Inc.');
   // What a <video> plays: its resolved URL, or its stream or object.
   const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
 
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true, videoSource = 'auto'} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true, videoSource = 'auto', liveReads = !isWebKit()} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -549,15 +555,28 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       const Video = root.HTMLVideoElement;
       this.framesCapable = typeof root.VideoFrame === 'function' && Boolean(Video)
         && typeof Video.prototype.requestVideoFrameCallback === 'function';
+      this.liveReads = Boolean(liveReads);
       this.source = videoSourceFor({vendor: root.navigator?.vendor || '', gl: typeof root.WebGL2RenderingContext === 'function',
         frames: this.framesCapable, requested: videoFrames === false ? 'elements' : videoSource});
       // The GPU path's reader, made when first needed and let go when the guard stops.
       this.gpu = null; this.tilesUploaded = 0; this.pending = null;
-      if (this.source === 'gl' && !this.openGpu()) this.leaveGpu();
+      if (this.source === 'gl' && this.liveReads && !this.openGpu()) this.leaveGpu();
       this.videoFrames = this.source === 'frames';
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
       this.framesPending = false;
+      // Before the first sample nothing has counted the unread videos: assume every <video> in the layers is
+      // on show, so cuts are softened from the start and not only once a tick has run.
+      this.unreadVideosShown = this.liveReads ? 0 : this.countVideos();
+    }
+    countVideos() {
+      let count = 0;
+      for (const layer of this.layers) {
+        for (const box of layer.querySelectorAll('.loop')) {
+          for (const media of box.querySelectorAll('video')) if (media.tagName === 'VIDEO') count++;
+        }
+      }
+      return count;
     }
     start() {
       if (this.running || !this.measurable) return;
@@ -576,6 +595,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
+      this.unreadVideosShown = 0;
       for (const media of [...this.frames.keys()]) this.forget(media);
       this.gpu?.release(); this.gpu = null; this.pending = null;
     }
@@ -597,9 +617,10 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       return this.compose(scene, now);
     }
     // What the layers show: every medium on show with its place, clip, opacity and filter; null if no area.
+    // Videos are left out (and counted in unreadVideosShown) when live reads are off.
     collect() {
       const {canvas} = this, bounds = this.target.getBoundingClientRect();
-      if (!(bounds.width > 0 && bounds.height > 0)) return null;
+      if (!(bounds.width > 0 && bounds.height > 0)) { this.unreadVideosShown = 0; return null; }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {
@@ -621,7 +642,13 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
           }
         }
       }
-      return {bounds, sx, sy, parts};
+      this.unreadVideosShown = 0;
+      const live = [];
+      for (const part of parts) {
+        if (part.media.tagName === 'VIDEO' && !this.liveReads) { this.unreadVideosShown++; continue; }
+        live.push(part);
+      }
+      return {bounds, sx, sy, parts: live};
     }
     /* Keep a collected scene as it is now, for the GPU path to measure when its read arrives: every canvas
      * and image on show is drawn now into a small still of its own (cropped as object-fit: cover shows it),
@@ -695,7 +722,11 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         if (media.tagName !== 'VIDEO') continue;
         shown.add(media);
         let record = this.frames.get(media);
-        if (!record) { record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false}; this.frames.set(media, record); }
+        if (!record) {
+          record = {frame: null, time: NaN, at: -Infinity, handle: null, presented: false,
+            presentedFrames: null, presentationSource: null};
+          this.frames.set(media, record);
+        }
         if (!record.frame || record.presented || (media.paused && record.time !== media.currentTime)) this.take(media, record, now);
         if (!record.frame) complete = false;
         if (record.handle === null && this.running) this.watch(media, record);
@@ -704,9 +735,20 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       return complete || this.unreadable;
     }
     watch(media, record) {
-      const presented = () => {
+      const presented = (_now, metadata = {}) => {
         record.handle = null;
         if (!this.running || this.frames.get(media) !== record) return;
+        // WebKit can deliver another callback for the same presented frame around seeks and visibility
+        // changes. Do not take (and temporarily pin) a second decoder surface for that same picture.
+        // `presentedFrames` is monotonic when supplied; older implementations and test doubles that omit
+        // it retain the normal one-callback/one-frame behaviour.
+        const count = Number.isFinite(metadata.presentedFrames) ? metadata.presentedFrames : null;
+        const source = videoSource(media);
+        if (count !== null && count === record.presentedFrames && source === record.presentationSource) {
+          record.handle = media.requestVideoFrameCallback(presented);
+          return;
+        }
+        if (count !== null) { record.presentedFrames = count; record.presentationSource = source; }
         record.presented = true;
         // Do not let the sampling interval hide a newly presented frame. The
         // next animation update takes every pending video frame as one cohort.
@@ -869,13 +911,15 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         this.onChange?.(this.state());
       }
     }
+    // An unread video leaves the picture unmeasured: soften every cut while one is on show.
+    get fullyMeasured() { return this.measurable && !(this.unreadVideosShown > 0 && !this.liveReads); }
     cutSeconds(requested) {
-      return this.measurable ? this.limiter.cutSeconds(requested)
+      return this.fullyMeasured ? this.limiter.cutSeconds(requested)
         : Math.max(Number(requested) || 0, this.limiter.calm ? MODES.calm.cutSeconds : MODES.standard.cutSeconds);
     }
     state() {
       return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running,
-        videoSource: this.source};
+        videoSource: this.source, liveReads: this.liveReads, fullyMeasured: this.fullyMeasured};
     }
   }
 

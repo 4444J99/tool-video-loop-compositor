@@ -397,6 +397,31 @@ class ReviewRoundTests(unittest.TestCase):
         failures = budget.check(build({"app.js": "import 'https://www.w3.org/lib.js'; export * from 'https://www.w3.org/b.js';"}), CONFIG)[1]
         self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
 
+    def test_document_and_worker_runs_of_one_script_both_count(self):
+        page = PAGE + '<script src="assets/shared.js"></script><script>new Worker("assets/shared.js")</script>'
+        extra = {"assets/shared.js": "fetch('data.json')", "assets/data.json": b"x" * 100, "data.json": b"x" * 30000}
+        site = build(extra, page)
+        files = budget.first_load(site, "index.html", ("example.test",))
+        self.assertIn("data.json", files)  # the document's run
+        self.assertIn("assets/data.json", files)  # the worker's run
+
+    def test_picture_counts_one_alternative_not_every_source(self):
+        page = PAGE + ('<picture><source media="(min-width:1px)" srcset="a.png"><source media="(max-width:0)" srcset="b.png">'
+                       '<img src="c.png" alt=""></picture>')
+        extra = {"a.png": b"x" * 9000, "b.png": b"x" * 9000, "c.png": b"x" * 9000}
+        site, (rows, failures) = self.weight(extra, page)
+        self.assertEqual(failures, [])
+        files = budget.first_load(site, "index.html", ("example.test",))
+        self.assertEqual(sum(1 for n in files if n.endswith(".png") and n != "bg.png"), 1)
+
+    def test_iframe_srcdoc_resources_count_and_hosts_are_checked(self):
+        page = PAGE + '<iframe srcdoc="&lt;img src=&quot;big.png&quot;&gt;"></iframe>'
+        _, (rows, failures) = self.weight({"big.png": b"x" * 30000}, page)
+        self.assertTrue(any("exceeds" in f for f in failures), failures)
+        page = PAGE + '<iframe srcdoc="&lt;img src=&quot;https://www.w3.org/big.png&quot;&gt;"></iframe>'
+        failures = budget.check(build(index=page), CONFIG)[1]
+        self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
+
 
 if __name__ == "__main__":
     unittest.main()

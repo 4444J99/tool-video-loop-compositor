@@ -74,6 +74,8 @@ class _Refs(HTMLParser):
         self.base: str | None = None  # the first <base href>, which every other relative reference resolves against
         self._deferred_media = False  # inside a <video>/<audio> that says preload="none"
         self._templates: list[bool] = []  # open <template>s, True for an inert one (a declarative shadow root is live)
+        self.groups: list[list[str]] = []  # <picture> alternatives: the browser loads one candidate per group
+        self._picture: list[str] | None = None
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
@@ -82,6 +84,15 @@ class _Refs(HTMLParser):
             return
         if any(self._templates):  # an inert template's content loads nothing until it is instantiated
             return
+        if tag == "picture":
+            self._picture = []
+        if tag == "iframe" and a.get("srcdoc"):  # the framed document is inline: its loads are this page's loads
+            inner = _Refs()
+            inner.feed(a["srcdoc"])
+            self.loads += inner.loads
+            self.inline_css += inner.inline_css
+            self.inline_js += inner.inline_js
+            self.groups += inner.groups
         if tag == "base" and self.base is None and a.get("href", "").strip():
             self.base = a["href"].strip()
         svg_ref = a.get("href") or a.get("xlink:href")
@@ -102,7 +113,7 @@ class _Refs(HTMLParser):
             if tag != "input" or a.get("type", "").lower() == "image":
                 width_set = tag in ("img", "source") and re.search(r"\d\s*w\s*(?:,|$)", a.get("srcset", ""))
                 if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media):
-                    self.loads.append(a["src"])  # a width-descriptor srcset replaces src, so src is not downloaded
+                    self._load(a["src"], tag)  # a width-descriptor srcset replaces src, so src is not downloaded
         elif tag in ("video", "audio"):
             self._deferred_media = a.get("preload", "").lower() == "none"
             if a.get("src") and not self._deferred_media:
@@ -114,9 +125,13 @@ class _Refs(HTMLParser):
         for name in ("srcset", "imagesrcset"):
             best = _largest_candidate(a.get(name, ""))
             if best:
-                self.loads.append(best)
+                self._load(best, tag)
         if a.get("style"):
             self.inline_css.append(a["style"])
+
+    def _load(self, url: str, tag: str) -> None:
+        """An image candidate inside a ``<picture>`` is one alternative of its group; anything else is a load."""
+        (self._picture if self._picture is not None and tag in ("img", "source") else self.loads).append(url)
 
     def handle_endtag(self, tag):
         if tag == "template":
@@ -126,6 +141,9 @@ class _Refs(HTMLParser):
             self._text_into = None
         elif tag in ("video", "audio"):
             self._deferred_media = False
+        elif tag == "picture" and self._picture is not None:
+            self.groups.append(self._picture)
+            self._picture = None
 
     def handle_data(self, data):
         if self._text_into is not None and not any(self._templates):
@@ -316,7 +334,10 @@ def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script
     found = []
     text = _strip_js_comments(text)
     explicit = {m.start(2) for m in LOADING_CALL_RE.finditer(text)}
+    threads = {m.start(2) for m in WORKER_RE.finditer(text)}  # queued as their own context by first_load
     for match in JS_STRING_RE.finditer(text):
+        if match.start(2) in threads:
+            continue
         value = match.group(2)
         if "${" in value or " " in value:
             continue
@@ -337,15 +358,17 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def _discover(code: str, site: Path, owner: str, rel: str, own: tuple[str, ...], workers: set[str], threads: set[str]) -> None:
-    """Record the scripts ``code`` registers as the offline worker or starts as a thread (``new Worker``)."""
+def _discover(code: str, site: Path, owner: str, rel: str, own: tuple[str, ...], workers: set[str]) -> list[str]:
+    """Record the scripts ``code`` registers as the offline worker; return those it starts with ``new Worker``."""
+    threads: list[str] = []
     for pattern, found in ((REGISTER_RE, workers), (WORKER_RE, threads)):
         for match in pattern.finditer(code):
             for anchor in (owner, rel):
-                started = _local(match.group(2), anchor, own)
-                if started and (site / started).is_file():
-                    found.add(started)
+                path = _local(match.group(2), anchor, own)
+                if path and (site / path).is_file():
+                    found.add(path) if isinstance(found, set) else found.append(path)
                     break
+    return threads
 
 
 def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: frozenset[str] = frozenset()) -> dict[str, int]:
@@ -356,18 +379,18 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
     """
     files: dict[str, int] = {}
     queue = [(page, page)]
-    visited: set[tuple[str, str, bool]] = set()  # a shared script is traversed once per owning document and context
+    visited: set[tuple[str, str]] = set()  # a shared script is traversed once per owning document or worker
     workers: set[str] = set(_workers)  # scripts another script registers as the offline worker
-    thread_scripts: set[str] = set()  # scripts started with ``new Worker(...)``: their requests resolve against themselves
     while queue:
         rel, owner = queue.pop()
-        key = (rel, owner, rel in thread_scripts)  # a script run as a worker resolves requests against itself
+        key = (rel, owner)  # a worker is queued as its own owner, so it is a separate context from the document's copy
         if key in visited:
             continue
         visited.add(key)
         files[rel] = (site / rel).stat().st_size
         suffix = posixpath.splitext(rel)[1].lower()
         refs: list[str] = []
+        started: list[str] = []  # scripts this file starts with ``new Worker(...)``: they resolve requests against themselves
         if suffix in (".html", ".css", ".js", ".mjs", ".svg"):
             text = _read(site / rel)
             if suffix == ".html":
@@ -375,10 +398,14 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
                 parser = _Refs()
                 parser.feed(text)
                 refs = _html_refs(parser.loads, rel, parser.base, own)
+                for group in parser.groups:  # the heaviest alternative stands in for the one the browser picks
+                    options = [r for u in group for r in _html_refs([u], rel, parser.base, own) if _resolve(site, r)]
+                    if options:
+                        refs.append(max(options, key=lambda r: (site / _resolve(site, r)).stat().st_size))
                 for css in parser.inline_css:
                     refs += _html_refs(_css_refs(css), rel, parser.base, own)
                 for js in parser.inline_js:
-                    _discover(_strip_js_comments(js), site, rel, rel, own, workers, thread_scripts)
+                    started += _discover(_strip_js_comments(js), site, rel, rel, own, workers)
                     refs += _js_refs(js, site, rel, own)
             elif suffix == ".svg":
                 # An SVG document loads its own images, stylesheets and scripts when it is embedded.
@@ -391,14 +418,13 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
             elif suffix == ".css":
                 refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
             elif rel not in workers:
-                _discover(_strip_js_comments(text), site, owner, rel, own, workers, thread_scripts)
-                if rel in thread_scripts:
-                    owner = rel
+                started += _discover(_strip_js_comments(text), site, owner, rel, own, workers)
                 refs = _js_refs(text, site, owner, own, rel)
         for ref in refs:
             resolved = _resolve(site, ref)
             if resolved:
                 queue.append((resolved, owner))
+        queue += [(path, path) for path in started]
     if workers - set(_workers):
         # A worker file queued before the script that registers it was expanded: walk again knowing the workers.
         return first_load(site, page, own, frozenset(workers))
@@ -475,7 +501,8 @@ def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
         elif suffix == ".html":
             parser = _Refs()
             parser.feed(text)
-            urls = parser.loads + [u for css in parser.inline_css for u in _css_refs(css)]
+            urls = parser.loads + [u for group in parser.groups for u in group]
+            urls += [u for css in parser.inline_css for u in _css_refs(css)]
             urls += [u for js in parser.inline_js for u in _js_loads(js)]
         elif suffix == ".svg":
             svg = _SvgRefs()

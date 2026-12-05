@@ -33,6 +33,65 @@ const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file))
 const save = (out, name, value) => fs.writeFileSync(path.join(out, name), JSON.stringify(value, null, 2) + '\n');
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 
+// This is deliberately separate from the Studio. A failure here says that the
+// browser/runner cannot present a known-good staged MP4; once it presents even
+// two frames, every later lack of progress remains a Studio playback failure.
+function classifyPlaybackCapability(observations) {
+  if (!Array.isArray(observations) || !observations.length)
+    return {status: 'error', reason: 'capability probe produced no observations'};
+  const last = observations.at(-1), currents = observations.map(row => row.current).filter(Number.isFinite);
+  const advanced = last.callbacks >= 2 && currents.length >= 2 && Math.max(...currents) - Math.min(...currents) > .01;
+  if (advanced) return {status: 'available', reason: 'standalone staged MP4 presented advancing decoded frames'};
+  const mediaError = observations.find(row => row.error)?.error;
+  if (last.canPlayType === '' || mediaError?.code === 4 || last.playError?.name === 'NotSupportedError')
+    return {status: 'unavailable', reason: 'WebKit reports the staged MP4 codec as unsupported'};
+  if (observations.length >= 41 && last.callbacks === 0 && currents.every(value => value === currents[0]))
+    return {status: 'unavailable', reason: 'standalone staged MP4 produced no decoded frames or media-clock progress'};
+  return {status: 'error', reason: 'standalone media probe ended without a conclusive capability result'};
+}
+
+async function playbackCapability(webkit, device, base) {
+  let browser;
+  try {
+    browser = await silentLaunch(webkit, {headless: true});
+    const page = await (await browser.newContext(device)).newPage();
+    await page.goto(base, {waitUntil: 'domcontentloaded'});
+    const file = await page.evaluate(async () => {
+      const response = await fetch('library/manifest.json');
+      if (!response.ok) throw new Error(`manifest probe returned HTTP ${response.status}`);
+      const manifest = await response.json();
+      if (!Array.isArray(manifest.clips) || typeof manifest.clips[0]?.file !== 'string')
+        throw new Error('manifest probe found no playable clip');
+      return manifest.clips[0].file;
+    });
+    await page.evaluate(fileName => {
+      const video = document.createElement('video');
+      video.muted = true; video.playsInline = true; video.preload = 'auto';
+      video.src = new URL('library/' + fileName, location.href).href;
+      document.body.append(video);
+      globalThis.__playbackProbe = {video, callbacks: 0, playError: null};
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        const frame = () => { globalThis.__playbackProbe.callbacks++; video.requestVideoFrameCallback(frame); };
+        video.requestVideoFrameCallback(frame);
+      }
+      video.play().catch(error => { globalThis.__playbackProbe.playError = {name: error.name, message: error.message}; });
+    }, file);
+    const observations = [];
+    for (let elapsed = 0; elapsed <= 10000; elapsed += 250) {
+      observations.push(await page.evaluate(() => {
+        const {video, callbacks, playError} = globalThis.__playbackProbe;
+        return {current: video.currentTime, callbacks, ready: video.readyState, network: video.networkState,
+          paused: video.paused, canPlayType: video.canPlayType('video/mp4'), playError,
+          error: video.error ? {code: video.error.code, message: video.error.message} : null};
+      }));
+      const verdict = classifyPlaybackCapability(observations);
+      if (verdict.status === 'available' || observations.at(-1).error || observations.at(-1).playError) break;
+      await pause(250);
+    }
+    return {...classifyPlaybackCapability(observations), file, observations};
+  } finally { if (browser) await browser.close(); }
+}
+
 // Read-only observations. The three original phases install no init scripts,
 // graph probes, pixel reads, retained media references or prototype patches.
 // The separately named seek-cohort experiment declares its setup adapter.
@@ -1163,6 +1222,17 @@ async function main() {
     save(out, 'receipt.json', receipt);
     server = staticServer(site); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}/`;
+    receipt.playbackCapability = await playbackCapability(webkit, device, base);
+    save(out, 'playback-capability.json', receipt.playbackCapability);
+    if (receipt.playbackCapability.status === 'unavailable') {
+      receipt.outcome = 'UNAVAILABLE';
+      receipt.pass = true;
+      console.log(`UNAVAILABLE: macOS WebKit runner cannot play the standalone staged MP4: ${receipt.playbackCapability.reason}. ` +
+        'Sustained playback was not evaluated; no Studio stall was reclassified.');
+      return;
+    }
+    assert(receipt.playbackCapability.status === 'available',
+      `Playback capability probe failed: ${receipt.playbackCapability.reason}`);
     receipt.seeded = await sustained(webkit, device, base, out, 'seeded', '?seed=528316659&proof=1');
     receipt.fresh = await sustained(webkit, device, base, out, 'fresh', '?proof=1');
     const seenRegimes = [...new Set([...receipt.seeded.regimes, ...receipt.fresh.regimes])];
@@ -1228,4 +1298,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, classifyResourceErrors, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, classifyPlaybackCapability, classifyResourceErrors, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};

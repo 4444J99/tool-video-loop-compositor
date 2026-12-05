@@ -259,6 +259,46 @@ def classify(mutation: str = '', fixed: bool = False) -> dict:
     return json.loads(completed.stdout)
 
 
+def classify_capability(observations: list[dict]) -> dict:
+    program = (
+        "const {classifyPlaybackCapability} = require(process.argv[1]);"
+        f"process.stdout.write(JSON.stringify(classifyPlaybackCapability({json.dumps(observations)})));"
+    )
+    completed = retry.run(['node', '-e', program, str(VERIFIER)], check=True,
+                          capture_output=True, text=True, timeout=15)
+    return json.loads(completed.stdout)
+
+
+class PlaybackCapabilityTests(unittest.TestCase):
+    def test_advancing_standalone_video_makes_later_stalls_gating(self):
+        verdict = classify_capability([
+            {'current': 0, 'callbacks': 0, 'canPlayType': 'probably'},
+            {'current': .25, 'callbacks': 2, 'canPlayType': 'probably'},
+        ])
+        self.assertEqual(verdict['status'], 'available')
+
+    def test_unsupported_codec_is_unavailable(self):
+        verdict = classify_capability([
+            {'current': 0, 'callbacks': 0, 'canPlayType': '', 'error': {'code': 4}},
+        ])
+        self.assertEqual(verdict, {
+            'status': 'unavailable',
+            'reason': 'WebKit reports the staged MP4 codec as unsupported',
+        })
+
+    def test_ten_seconds_without_a_decoded_frame_is_unavailable(self):
+        observations = [
+            {'current': 0, 'callbacks': 0, 'canPlayType': 'probably'} for _ in range(41)
+        ]
+        self.assertEqual(classify_capability(observations)['status'], 'unavailable')
+
+    def test_short_slow_start_is_not_mislabeled_unavailable(self):
+        observations = [
+            {'current': 0, 'callbacks': 0, 'canPlayType': 'probably'} for _ in range(10)
+        ]
+        self.assertEqual(classify_capability(observations)['status'], 'error')
+
+
 def classify_resources(mutation: str) -> dict:
     program = FIXTURE + mutation + r'''
 const resourceErrors = require(process.argv[1]).classifyResourceErrors(result);

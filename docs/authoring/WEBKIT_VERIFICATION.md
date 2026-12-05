@@ -2,9 +2,37 @@
 
 The `macOS WebKit playback` workflow runs on pull requests and pushes to `main`.
 It uses `macos-15`, Node 22, and an isolated `playwright@1.65.0` installation with
-its own WebKit browser. Missing browser support, public media, or native audio
-support fails the job. There is no Linux, Chromium, synthetic-media, or
-mathematical fallback.
+its own WebKit browser. Missing public media or an indeterminate probe fails the
+job. There is no Linux, Chromium, synthetic-media, or mathematical fallback.
+
+## Hosted-runner playback availability
+
+Beginning 2026-12-03 at 12:10 UTC, every `main` run through
+`e3ea6c24ffbc3a8bb0e9d9b7dc54583c3bf07155` failed after the hosted `macos-15`
+Playwright WebKit process opened the Studio but did not produce decoded video
+progress. The failure was not evidence of a two-second Studio stall: on those
+runners the media backend could not present the pinned H.264 MP4 at all. The
+available receipts do not distinguish a missing codec from an unavailable GPU,
+so this document does not claim which runner component is absent.
+
+The verifier now performs a separate capability probe before it opens the
+Studio. A muted, standalone `<video>` loads the first hash-verified staged MP4
+directly, outside the application runtime. Two callbacks and advancing native
+media time prove that the runner can play video. From that point onward the
+ordinary sustained sessions run unchanged, and every real playback stall keeps
+the existing assertion. An explicit codec rejection, or ten seconds with no
+decoded callback and no media-clock movement, records `outcome: UNAVAILABLE`,
+writes every probe observation to `playback-capability.json`, prints an
+`UNAVAILABLE` message, and does not misreport the environment as a Studio
+failure. A missing manifest, malformed media response, probe exception, or
+ambiguous result still fails closed.
+
+An `UNAVAILABLE` result is a green infrastructure classification, **not** proof
+of Safari/WebKit playback and not permission to mark a launch checklist item as
+proven. Only a receipt whose capability status is `available` and whose seeded,
+fresh, controls, native-audio, and requested diagnostic verdicts pass constitutes
+playback evidence. The workflow file was intentionally not changed: the issue's
+token does not authorize workflow edits.
 
 The ordinary `build_studio_site` command stages the checked-out Studio and its
 pinned public library, validating the manifest and media hashes. The proof

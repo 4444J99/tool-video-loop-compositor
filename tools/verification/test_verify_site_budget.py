@@ -362,6 +362,27 @@ class ReviewRoundTests(unittest.TestCase):
         _, (rows, failures) = self.weight({"art.svg": svg, "big.json": b"x" * 30000}, page)
         self.assertTrue(any("exceeds" in f for f in failures), failures)
 
+    def test_worker_started_by_an_embedded_svg_script_counts(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>new Worker("worker.js")</script></svg>'
+        page = PAGE + '<object data="art.svg"></object>'
+        _, (rows, failures) = self.weight({"art.svg": svg, "worker.js": "x" * 30000}, page)
+        self.assertTrue(any("exceeds" in f for f in failures), failures)
+
+    def test_svg_in_image_mode_loads_nothing_external(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><image href="big.png"/></svg>'
+        extra = {"art.svg": svg, "big.png": b"x" * 30000}
+        for markup in ('<img src="art.svg">', '<picture><source srcset="art.svg"><img src="art.svg"></picture>',
+                       '<div style="background:url(art.svg)"></div>'):
+            files = budget.first_load(build(extra, PAGE + markup), "index.html")
+            self.assertIn("art.svg", files)
+            self.assertNotIn("big.png", files, markup)
+
+    def test_svg_as_document_still_counts_when_also_used_as_an_image(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><image href="big.png"/></svg>'
+        page = PAGE + '<img src="art.svg"><object data="art.svg"></object>'
+        files = budget.first_load(build({"art.svg": svg, "big.png": b"x" * 30000}, page), "index.html")
+        self.assertIn("big.png", files)
+
     def test_regex_literal_does_not_hide_a_fetch(self):
         script = "const re = /\\/\\//; fetch('big.json');"
         _, (rows, failures) = self.weight({"app.js": script, "big.json": b"x" * 30000})

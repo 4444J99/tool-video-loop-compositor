@@ -75,6 +75,7 @@ class _Refs(HTMLParser):
         self._deferred_media = False  # inside a <video>/<audio> that says preload="none"
         self._templates: list[bool] = []  # open <template>s, True for an inert one (a declarative shadow root is live)
         self.groups: list[list[str]] = []  # <picture> alternatives: the browser loads one candidate per group
+        self.images: set[str] = set()  # URLs loaded as images (<img>, srcset, poster): an SVG there runs in image mode
         self._picture: list[str] | None = None
 
     def handle_starttag(self, tag, attrs):
@@ -93,6 +94,7 @@ class _Refs(HTMLParser):
             self.inline_css += inner.inline_css
             self.inline_js += inner.inline_js
             self.groups += inner.groups
+            self.images |= inner.images
         if tag == "base" and self.base is None and a.get("href", "").strip():
             self.base = a["href"].strip()
         svg_ref = a.get("href") or a.get("xlink:href")
@@ -120,6 +122,7 @@ class _Refs(HTMLParser):
                 self.loads.append(a["src"])
             if a.get("poster"):
                 self.loads.append(a["poster"])
+                self.images.add(a["poster"])
         elif tag == "object" and a.get("data"):
             self.loads.append(a["data"])
         for name in ("srcset", "imagesrcset"):
@@ -131,6 +134,8 @@ class _Refs(HTMLParser):
 
     def _load(self, url: str, tag: str) -> None:
         """An image candidate inside a ``<picture>`` is one alternative of its group; anything else is a load."""
+        if tag in ("img", "source", "input", "link"):
+            self.images.add(url)
         (self._picture if self._picture is not None and tag in ("img", "source") else self.loads).append(url)
 
     def handle_endtag(self, tag):
@@ -378,18 +383,18 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
     that loads it (the page, or the framed page inside a replay wrapper), so each queued file carries its owner.
     """
     files: dict[str, int] = {}
-    queue = [(page, page)]
-    visited: set[tuple[str, str]] = set()  # a shared script is traversed once per owning document or worker
+    queue = [(page, page, False)]
+    visited: set[tuple[str, str, bool]] = set()  # a shared script is traversed once per owning document or worker
     workers: set[str] = set(_workers)  # scripts another script registers as the offline worker
     while queue:
-        rel, owner = queue.pop()
-        key = (rel, owner)  # a worker is queued as its own owner, so it is a separate context from the document's copy
+        rel, owner, image_mode = queue.pop()
+        key = (rel, owner, image_mode)  # a worker is queued as its own owner, so it is a separate context from the document's copy
         if key in visited:
             continue
         visited.add(key)
         files[rel] = (site / rel).stat().st_size
         suffix = posixpath.splitext(rel)[1].lower()
-        refs: list[str] = []
+        refs: list[tuple[str, bool]] = []  # (reference, loaded as an image)
         started: list[str] = []  # scripts this file starts with ``new Worker(...)``: they resolve requests against themselves
         if suffix in (".html", ".css", ".js", ".mjs", ".svg"):
             text = _read(site / rel)
@@ -397,34 +402,38 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
                 owner = rel
                 parser = _Refs()
                 parser.feed(text)
-                refs = _html_refs(parser.loads, rel, parser.base, own)
+                refs = [(r, u in parser.images) for u in parser.loads for r in _html_refs([u], rel, parser.base, own)]
                 for group in parser.groups:  # the heaviest alternative stands in for the one the browser picks
                     options = [r for u in group for r in _html_refs([u], rel, parser.base, own) if _resolve(site, r)]
                     if options:
-                        refs.append(max(options, key=lambda r: (site / _resolve(site, r)).stat().st_size))
+                        refs.append((max(options, key=lambda r: (site / _resolve(site, r)).stat().st_size), True))
                 for css in parser.inline_css:
-                    refs += _html_refs(_css_refs(css), rel, parser.base, own)
+                    refs += [(r, True) for r in _html_refs(_css_refs(css), rel, parser.base, own)]
                 for js in parser.inline_js:
                     started += _discover(_strip_js_comments(js), site, rel, rel, own, workers)
-                    refs += _js_refs(js, site, rel, own)
-            elif suffix == ".svg":
-                # An SVG document loads its own images, stylesheets and scripts when it is embedded.
+                    refs += [(r, False) for r in _js_refs(js, site, rel, own)]
+            elif suffix == ".svg" and not image_mode:
+                # An SVG embedded as a document (<object>, <iframe>, <embed>) loads its own images, stylesheets and
+                # scripts. Through <img> or a CSS background it runs in image mode and loads nothing external.
                 svg = _SvgRefs()
                 svg.feed(text)
                 svg_urls = svg.loads + [u for css in svg.css for u in _css_refs(css)]
-                refs = [r for r in (_local(u, rel, own) for u in svg_urls) if r]
+                refs = [(r, True) for r in (_local(u, rel, own) for u in svg_urls) if r]
                 for js in svg.js:  # an inline SVG script runs when the SVG is embedded as a document
-                    refs += _js_refs(js, site, rel, own)
+                    started += _discover(_strip_js_comments(js), site, rel, rel, own, workers)
+                    refs += [(r, False) for r in _js_refs(js, site, rel, own)]
+            elif suffix == ".svg":
+                pass  # image mode: no scripts run and no external resource loads
             elif suffix == ".css":
-                refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
+                refs = [(r, True) for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
             elif rel not in workers:
                 started += _discover(_strip_js_comments(text), site, owner, rel, own, workers)
-                refs = _js_refs(text, site, owner, own, rel)
-        for ref in refs:
+                refs = [(r, False) for r in _js_refs(text, site, owner, own, rel)]
+        for ref, as_image in refs:
             resolved = _resolve(site, ref)
             if resolved:
-                queue.append((resolved, owner))
-        queue += [(path, path) for path in started]
+                queue.append((resolved, owner, as_image))
+        queue += [(path, path, False) for path in started]
     if workers - set(_workers):
         # A worker file queued before the script that registers it was expanded: walk again knowing the workers.
         return first_load(site, page, own, frozenset(workers))

@@ -516,6 +516,8 @@ function neverVisibleStandby(observations, event) {
   return populated;
 }
 const OBSERVER_GAP_BRIDGE_MS = 5000;
+// How long after a cancelled read in the harness's sound-unlock phase the same source may take to show advancing frames.
+const SOUND_UNLOCK_RECOVERY_MS = 5000;
 function classifyResourceErrors(result) {
   // Prelude reads belong to the same document and native source lifetimes.
   // Include them only in resource evidence, never in sustained timing/progress.
@@ -607,6 +609,18 @@ function classifyResourceErrors(result) {
           return advancingFramePair(frames);
         };
         let proof = collect(wall, wall + 1000);
+        // The speaker gesture binds every loaded deck to the audio graph (createMediaElementSource), and WebKit can cancel the
+        // deck's blob read while it does so (issue 408: sound-unlock, seek-cohort-candidate blob 45c91682 at 3136 ms and fresh blob
+        // d46295e1 at 3483 ms, #351 runs 47267865447 attempts 1 and 2). The deck then freezes for about a second before it
+        // advances, so the 1 s window above sees no new frame. That one phase and request shape gets a longer window, with the
+        // same evidence as any recovered read (same deck, url and epoch, no native error, valid progress, advancing decoded
+        // frames) and, in addition, no retirement of the url before the proof frames. A read that never plays, a retirement,
+        // another phase or any error other than a cancel stays unexpected.
+        if (!proof && error.phase === 'sound-unlock' && error.method === 'GET' && error.resourceType === 'other') {
+          const later = collect(wall, wall + SOUND_UNLOCK_RECOVERY_MS);
+          if (later && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
+              (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
+        }
         // A hidden standby whose read had already completed (ready 4, no native error) is not decoding, so a read
         // cancelled after load cannot show frames inside the sampling window. It is cleared only by the SAME deck,
         // source and native epoch continuously owning the url (never retired, never errored) until it is promoted

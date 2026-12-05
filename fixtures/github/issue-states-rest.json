@@ -1,0 +1,20 @@
+{
+  "recorded_from": "GET https://api.github.com/repos/4444J99/tool-video-loop-compositor/issues/{number}",
+  "responses": [
+    {
+      "number": 89,
+      "state": "open",
+      "title": "Implement Continuous Playback & Bio-Acoustic Game of Life Ecosystem (Draft PR #88)"
+    },
+    {
+      "number": 71,
+      "state": "open",
+      "title": "Owner decisions pending (nothing here is built until the owner answers)"
+    },
+    {
+      "number": 375,
+      "state": "open",
+      "title": "[workforce] Page weight and third-party budget for the public site, held in the gate"
+    }
+  ]
+}

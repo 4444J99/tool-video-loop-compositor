@@ -2,6 +2,7 @@
 
 The `macOS WebKit playback` workflow runs on pull requests and pushes to `main`.
 It uses `macos-15`, Node 22, and an isolated `playwright@1.65.0` installation with
+<<<<<<< HEAD
 its own WebKit browser. Missing public media or an indeterminate probe fails the
 job. There is no Linux, Chromium, synthetic-media, or mathematical fallback.
 
@@ -37,11 +38,63 @@ proven. Only a receipt whose capability status is `available` and whose seeded,
 fresh, controls, native-audio, and requested diagnostic verdicts pass constitutes
 playback evidence. The workflow file was intentionally not changed: the issue's
 token does not authorize workflow edits.
+||||||| e3ea6c2
+its own WebKit browser. Missing browser support, public media, or native audio
+support fails the job. There is no Linux, Chromium, synthetic-media, or
+mathematical fallback.
+=======
+its own WebKit browser. Missing public media or native audio support fails the
+job. A positively unavailable native video backend is recorded under the narrow
+incident rule below; an unmeasured backend still fails. There is no Linux,
+Chromium, synthetic-media, or mathematical fallback.
+>>>>>>> origin/main
 
 The ordinary `build_studio_site` command stages the checked-out Studio and its
 pinned public library, validating the manifest and media hashes. The proof
 records the Git commit, macOS/browser versions, device descriptor, and hashes of
 the staged files. Generated media and receipts remain below `var/`.
+
+## 2026-12-03 hosted-runner incident
+
+Two related failure modes were observed on `macos-15` in `2026-12-03`–`2026-12-04`:
+
+- On `main` commit `5d874f3` (run `47247905195`) and PR #383 heads `20606bb` / `b18eed3`
+  (run `47299798190`), the `seeded` session suffered 51–69 stall episodes up to 20.2 s
+  (`Incoming clip did not present a frame in time`), while `fresh`, `held-sources`,
+  and both `seek-cohort` arms timed out waiting for `compositionRuntime.ready` or
+  failed in setup (`SETUP_OR_CAPTURE_FAILED` in the wrap diagnostic).
+- On PR #383 head `f19b00c` (run `47231951084`), all five sessions timed out
+  waiting for `compositionRuntime.ready`, retained zero sustained samples, and
+  reported failed `blob:` requests.
+
+**Cause:** On macOS WebKit (`macos-15`), `StageGuard` (`src/simvltanea/browser/browser.safety.js`)
+read playing `<video>` frames back via `VideoFrame` / 2D canvas `drawImage`, which
+starved WebKit's media decoder pipeline. Independently, `diagnose_webkit_wrap_plateau.js`
+still assembled its candidate runtime from only 4 files instead of the 8-file
+staged `runtime.js`.
+
+**Fix:** `StageGuard` now disables live `<video>` readback on Apple WebKit
+(`liveReads = !isWebKit()`, matching `navigator.vendor === 'Apple Computer, Inc.'`),
+leaving `<video>` elements unread and softening cuts (`cutSeconds` at least 1 s in
+standard mode and 2 s in calm mode) while continuing to measure non-video layers
+(`<canvas>`, `<img>`) and keeping live `<video>` reads unchanged on non-WebKit
+browsers. `diagnose_webkit_wrap_plateau.js` uses the shared 8-file `RUNTIME_PARTS`
+list matching `studio_files()['runtime.js']`.
+
+When the readiness wait fails, `collectInitializationSnapshot` records every
+attempted resident across committed `active` nodes, in-flight `promoting` nodes,
+and retired decks (`proofRetired`), including `nativeError: null` for any admitted
+or promoting resident. Missing samples are reported as `UNKNOWN`. `UNAVAILABLE` is
+reported only when every attempted resident across active, promoting, and retired
+decks has `MEDIA_ERR_SRC_NOT_SUPPORTED` (`code === 4`) in both baseline sessions,
+with no admitted or promoting resident, no `ready` state, and no page, runtime,
+or HTTP failure. A codec query by itself is not sufficient. Even when
+`UNAVAILABLE` holds, the independent native audio render still runs,
+video-dependent checks are recorded as not applicable, and `receipt.pass`
+remains `false` so a run with zero decoded video never passes the macOS playback
+gate. Any admitted or promoting resident, mixed native result, or unrelated
+initialization failure also remains red, and normal playback retains every stall,
+controls, held-source, and seek-cohort assertion below.
 
 ## Sustained playback
 

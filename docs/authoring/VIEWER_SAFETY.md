@@ -76,35 +76,47 @@ into a canvas, then reading that canvas) is a synchronous copy out of the media
 pipeline in Safari (macOS WebKit). Reading several different videos that way
 starved playback, whether every video every sample, two a sample or one a
 sample in turn, while reading none or always the same one did not (the bisect
-on #281, issue #284). So the guard samples videos two ways:
+on #281, issue #284). Taking a WebCodecs `VideoFrame` from `<video>` via
+`requestVideoFrameCallback` also starved macOS WebKit playback (issues #284
+and #368). So the guard separates live `<video>` readback (`liveReads`, defaulting
+to `!isWebKit()`, i.e. `false` when `navigator.vendor === 'Apple Computer, Inc.'`)
+from its frame/element paths:
 
-- **From presented frames**, in any browser with `requestVideoFrameCallback`
-  and WebCodecs `VideoFrame` (current Safari, Chrome and Edge). The guard never
-  draws a `<video>` element. Each video on show calls back when it presents a
-  new frame, and the guard takes that frame as a `VideoFrame`, a handle on the
-  decoded picture that copies no pixels, and closes the one it held before.
-  Each sample draws the latest frame of every video into the measuring picture,
-  so the 30 ms sample still sees every video as it is on screen. A frame is
-  taken at most once per three quarters of the sample interval (22.5 ms): every
-  frame of a 30 fps or slower clip, every other one at 60 fps. A video seen
-  before it has called back, or a paused one whose time has moved (a seek), is
-  taken once on the spot; a paused video whose time has not moved is not taken
-  again. Duplicate callbacks for the same presented-frame number are ignored,
-  avoiding a second decoder handle for one picture around a seek or visibility
-  change. A video no longer on show, and every frame when the guard stops, is
-  let go.
+- **On Apple WebKit (`liveReads: false`)**, the guard never reads `<video>`
+  elements or takes `VideoFrame` handles from them. Non-video layers
+  (`<canvas>`, `<img>`) are still drawn and measured. While any unread `<video>`
+  is on show, `fullyMeasured` is `false` and every cut is softened (`cutSeconds`
+  is at least 1 s in standard mode and 2 s in calm mode), the same conservative
+  behaviour as when the picture cannot be read.
+- **From presented frames** (`liveReads: true`), in any non-WebKit browser with
+  `requestVideoFrameCallback` and WebCodecs `VideoFrame` (Chrome and Edge). The
+  guard never draws a `<video>` element. Each video on show calls back when it
+  presents a new frame, and the guard takes that frame as a `VideoFrame`, a
+  handle on the decoded picture that copies no pixels, and closes the one it
+  held before. Each sample draws the latest frame of every video into the
+  measuring picture, so the 30 ms sample still sees every video as it is on
+  screen. A frame is taken at most once per three quarters of the sample
+  interval (22.5 ms): every frame of a 30 fps or slower clip, every other one
+  at 60 fps. A video seen before it has called back, or a paused one whose time
+  has moved (a seek), is taken once on the spot; a paused video whose time has
+  not moved is not taken again. Duplicate callbacks for the same
+  presented-frame number are ignored, avoiding a second decoder handle for one
+  picture around a seek or visibility change. A video no longer on show, and
+  every frame when the guard stops, is let go.
   If the browser refuses to take a frame of a video that has one to show, the
   guard switches to the path below for good, so no video is left unmeasured.
-- **From the element, on a budget**, in a browser without them. Each sample
-  reads at most two videos (`videoBudget`), the ones read longest ago, and
-  draws the others from the small picture read for them last, so every video is
-  still measured several times a second; a paused video is not read again
-  while its time has not moved.
+- **From the element, on a budget** (`liveReads: true`), in a browser without
+  them. Each sample reads at most two videos (`videoBudget`), the ones read
+  longest ago, and draws the others from the small picture read for them last,
+  so every video is still measured several times a second; a paused video is not
+  read again while its time has not moved.
 
 Either way the picture measured, the grid, the thresholds, the 30 ms interval
 and the limiter are the same, and a video from another origin that cannot be
 read stops measuring and softens every cut, as above. `guard.state()` says
-which way videos are sampled (`videoSource`: `frames` or `elements`).
+which way videos are sampled (`videoSource`: `frames` or `elements`), whether
+live `<video>` reads are enabled (`liveReads`), and whether every visible source
+was measured (`fullyMeasured`).
 
 ## Calm mode
 

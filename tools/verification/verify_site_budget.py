@@ -34,7 +34,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 SCHEMA = "simvltanea.site-budget/1"
 CONFIG_NAME = "site-budget.json"
@@ -77,6 +77,7 @@ class _Refs(HTMLParser):
         self.groups: list[list[str]] = []  # <picture> alternatives: the browser loads one candidate per group
         self.images: list[str] = []  # URLs loaded as images (<img>, srcset, poster): an SVG there runs in image mode
         self._picture: list[str] | None = None
+        self.candidates: list[str] = []  # every srcset candidate: a display density may download any of them (host checks)
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
@@ -90,11 +91,14 @@ class _Refs(HTMLParser):
         if tag == "iframe" and a.get("srcdoc"):  # the framed document is inline: its loads are this page's loads
             inner = _Refs()
             inner.feed(a["srcdoc"])
-            self.loads += inner.loads
+            def rebased(url: str, inner=inner) -> str:  # the framed document's own <base href> applies to its references
+                return urljoin(inner.base, url.strip()) if inner.base else url
+            self.loads += [rebased(u) for u in inner.loads]
             self.inline_css += inner.inline_css
             self.inline_js += inner.inline_js
-            self.groups += inner.groups
-            self.images += inner.images
+            self.groups += [[rebased(u) for u in group] for group in inner.groups]
+            self.images += [rebased(u) for u in inner.images]
+            self.candidates += [rebased(u) for u in inner.candidates]
         if tag == "base" and self.base is None and a.get("href", "").strip():
             self.base = a["href"].strip()
         svg_ref = a.get("href") or a.get("xlink:href")
@@ -126,6 +130,7 @@ class _Refs(HTMLParser):
         elif tag == "object" and a.get("data"):
             self.loads.append(a["data"])
         for name in ("srcset", "imagesrcset"):
+            self.candidates += [c.split()[0] for c in a.get(name, "").split(",") if c.split()]
             best = _largest_candidate(a.get(name, ""))
             if best:
                 self._load(best, tag)
@@ -554,7 +559,7 @@ def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
         elif suffix == ".html":
             parser = _Refs()
             parser.feed(text)
-            urls = parser.loads + [u for group in parser.groups for u in group]
+            urls = parser.loads + [u for group in parser.groups for u in group] + parser.candidates
             urls += [u for css in parser.inline_css for u in _css_refs(css)]
             urls += [u for js in parser.inline_js for u in _js_loads(js)]
         elif suffix == ".svg":

@@ -459,6 +459,15 @@ class ReviewRoundTests(unittest.TestCase):
         failures = budget.check(build(index=page), CONFIG)[1]
         self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
 
+    def test_srcdoc_base_href_applies_to_its_own_references(self):
+        page = PAGE + '<iframe srcdoc="&lt;base href=&quot;assets/&quot;&gt;&lt;img src=&quot;big.png&quot;&gt;"></iframe>'
+        site, (rows, failures) = self.weight({"assets/big.png": b"x" * 30000}, page)
+        self.assertTrue(any("exceeds" in f for f in failures), failures)
+
+    def test_every_srcset_candidate_is_checked_for_foreign_hosts(self):
+        page = PAGE + '<img srcset="https://www.w3.org/image.png 1x, bg.png 2x" alt="">'
+        failures = budget.check(build(index=page), CONFIG)[1]
+        self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
 
     def test_import_meta_url_resolves_against_the_module_not_the_document(self):
         site = build({"assets/app.js": "fetch(new URL('data.json', import.meta.url));", "data.json": "{}",

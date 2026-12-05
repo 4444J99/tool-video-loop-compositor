@@ -1,0 +1,19 @@
+# Exact versions of the `verification` extra and everything it installs.
+# Install with: pip install -c constraints/verification.txt -e ".[verification]"
+# Refresh with: python3 -m tools.verification.sync_constraints --write
+# Gate: python3 -m tools.verification.sync_constraints --check
+
+# direct
+Pillow==13.0.0
+playwright==1.57.0
+pytest==9.2.0
+PyYAML==6.0.3
+
+# transitive
+greenlet==3.5.6
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+pyee==13.0.1
+Pygments==2.21.0
+typing_extensions==4.16.0

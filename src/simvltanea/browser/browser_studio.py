@@ -134,7 +134,7 @@ padding:18px 20px;border-radius:18px;background:rgba(16,16,18,.9);border:1px sol
 #about{max-height:calc(100vh - 32px);overflow:auto}
 #about p{margin:0 0 8px}#about p:last-of-type{color:var(--dim);font-size:13px}
 #about a{color:inherit}
-#about-check{display:inline-flex;align-items:center;min-height:44px}
+#about-check,#about-site{display:inline-flex;align-items:center;min-height:44px}
 #about h2{font-size:14px;margin:12px 0 6px}
 #key-list,#mode-list{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}
 #key-list dt,#mode-list dt{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -577,7 +577,7 @@ Flashing is held under three flashes a second; calm mode (C) makes no automatic 
 <button id="about-calm" type="button" aria-pressed="false">Calm mode</button></p>
 <p>Your videos never leave this device. Nothing is uploaded.
 <a id="about-check" href="check.html" target="_top">Check this device</a>: one minute of four panels, with a receipt.</p>
-<p><a href="about/" target="_top">About SIMVLTANEA</a>: what it does, its versions, process and guides.</p>
+<p><a id="about-site" href="about/" target="_top">About SIMVLTANEA</a>: what it does, its versions, process and guides.</p>
 <h2 id="touch-title">Touch</h2>
 <dl id="gesture-list" aria-labelledby="touch-title"></dl>
 <h2 id="keys-title">Keys</h2>

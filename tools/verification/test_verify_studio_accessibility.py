@@ -413,6 +413,18 @@ class PublicPageStructureTests(FaultFixture):
         self.assertFound(self.found(GOOD_PUBLIC_PAGE.replace('<h1>About</h1>', ''), 'structure'),
                          'is the first heading but is level 2, not 1')
 
+    def test_the_h1_of_a_hidden_view_is_not_a_second_h1(self):
+        shell = GOOD_PUBLIC_PAGE.replace('</main>', '<section hidden><h1>Process</h1></section></main>')
+        runner, page = self.load(shell)
+        runner.names(page, 'fixture')
+        self.assertEqual([item for item in runner.violations if 'h1' in item], [])
+        self.assertEqual(self.found(shell, 'structure'), [])
+
+    def test_a_second_visible_h1_fails(self):
+        runner, page = self.load(GOOD_PUBLIC_PAGE.replace('</main>', '<section><h1>Process</h1></section></main>'))
+        runner.names(page, 'fixture')
+        self.assertFound(runner.violations, 'the page needs exactly one h1')
+
     def test_a_skipped_heading_level_fails(self):
         self.assertFound(self.found(GOOD_PUBLIC_PAGE.replace('<h2>Why</h2>', '<h3>Why</h3>'), 'structure'),
                          'is level 3 after level 1 (a level is skipped)')

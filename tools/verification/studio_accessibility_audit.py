@@ -117,7 +117,9 @@ SCRIPT = r'''/* Installs window.StudioAccessibilityAudit. Every function returns
     const lang = document.documentElement.getAttribute('lang');
     if (!lang) problems.push('the page declares no language');
     if (!document.title.trim()) problems.push('the page has no title');
-    if (document.querySelectorAll('h1').length !== 1) problems.push('the page needs exactly one h1');
+    // A view the page marks `hidden` (the shell's other section) is not a heading a visitor or screen reader meets.
+    const h1s = [...document.querySelectorAll('h1')].filter(h => !h.closest('[hidden]') && !ariaHidden(h));
+    if (h1s.length !== 1) problems.push('the page needs exactly one h1');
     if (!document.querySelector('main,[role=main]')) problems.push('the page has no main landmark');
     for (const el of document.querySelectorAll('[aria-live=assertive],[role=alert]')) {
       problems.push(`${describe(el)} interrupts (assertive); changes must be announced politely`);

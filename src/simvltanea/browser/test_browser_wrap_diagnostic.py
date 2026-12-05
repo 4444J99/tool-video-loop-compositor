@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 from simvltanea import subprocess_retry as retry
+from simvltanea.browser.browser_studio import studio_files
 import unittest
 
 HARNESS = Path(__file__).with_name('diagnose_webkit_wrap_plateau.js')
@@ -19,6 +20,12 @@ def execute(body):
 
 
 class WrapDiagnosticTests(unittest.TestCase):
+    def test_candidate_parts_are_the_exact_staged_runtime(self):
+        parts = execute('console.log(JSON.stringify(harness.RUNTIME_PARTS));')
+        candidate = b'\n'.join((HARNESS.parent / name).read_bytes()
+                               for name in parts)
+        self.assertEqual(candidate, studio_files()['runtime.js'])
+
     def test_errors_and_missing_counter_never_report_clean_absence(self):
         result = execute('''
 const clean={completed:true,errors:[],sourceErrors:[],events:[],

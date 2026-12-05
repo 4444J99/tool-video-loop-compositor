@@ -380,7 +380,8 @@
   }
 
   /* Flash traces (tools/media/flash_traces.py): every frame of a library clip, resampled to its fps and
-   * area-averaged to a picture whose long side is 16 pixels, as 8-bit sRGB, keyed by the clip's SHA-256.
+   * area-averaged to a picture whose long side is 72 pixels - the flash meter's own 72 x 54 grid - as
+   * 8-bit sRGB, keyed by the clip's SHA-256.
    * The guard draws the trace frame a video is showing in place of the video, so no <video> is read back:
    * on macOS WebKit reading videos back starved playback whichever way it was done (2D canvas, VideoFrame,
    * WebGL; runs 46785097792, 47003260567, 46994284269). A file is a 16-byte little-endian header

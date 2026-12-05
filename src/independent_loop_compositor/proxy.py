@@ -21,6 +21,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from independent_loop_compositor.diagnostics import message
 from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS, metadata_problem
 
 PROGRAM = "independent-loop-compositor proxy"
@@ -263,14 +264,14 @@ def collect_inputs(arguments: list[str]) -> list[Path]:
         elif path.exists():
             raise SystemExit(f"{label}: not a file or directory")
         else:
-            raise SystemExit(f"input not found: {label}")
+            raise SystemExit(message("proxy-input", name=label))
         for candidate in candidates:
             key = candidate.resolve()
             if key not in seen:
                 seen.add(key)
                 found.append(candidate)
     if not found:
-        raise SystemExit(f"no video files found in the given inputs (looked for {', '.join(VIDEO_SUFFIXES)})")
+        raise SystemExit(message("proxy-empty", suffixes=", ".join(VIDEO_SUFFIXES)))
     return found
 
 
@@ -327,7 +328,7 @@ def prepare_output_directory(out: Path, inputs: list[Path], label: str, dry_run:
 def require_tools() -> None:
     for tool in ("ffmpeg", "ffprobe"):
         if shutil.which(tool) is None:
-            raise SystemExit(f"{tool} not found on PATH. {DOCTOR_HINT}")
+            raise SystemExit(message(f"proxy-{tool}"))
 
 
 _CONTEXT_PREFIX = re.compile(r"^(?:\[[^\]]*@ 0x[0-9a-f]+\]\s*)+")

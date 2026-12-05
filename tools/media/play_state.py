@@ -53,6 +53,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from independent_loop_compositor.diagnostics import message
 from tools.media import play_guard
 from tools.paths import WORK_DIR
 
@@ -596,7 +597,7 @@ def open_session(args: argparse.Namespace) -> int:
             raise SystemExit("--save-session must name another file than --out.")
         for target in targets:
             if (target.exists() or target.is_symlink()) and not args.force:
-                raise SystemExit("output already exists; pass --force to replace it.")
+                raise SystemExit(message("play-exists"))
         session = read_session(args.open_session)
         cfg = session["config"]
         unusable: list[dict[str, Any]] = []
@@ -660,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(describe_parameters(), indent=2) if args.json else describe_text())
             return 0
         if not args.root:
-            raise SystemExit("--root is required (or use --list-modes / --describe).")
+            raise SystemExit(message("play-root"))
         root, out = play_guard.resolve_root(args.root), play_guard.resolve_out(args.out)
         play_guard.check_analysis_dirs(root)
         side = sidecar_for(out)
@@ -670,7 +671,7 @@ def main(argv: list[str] | None = None) -> int:
         for target in (out, side, *([session_out] if session_out else [])):
             if target.exists() or target.is_symlink():
                 if not args.force:
-                    raise SystemExit("output already exists; pass --force to replace it.")
+                    raise SystemExit(message("play-exists"))
         cfg = config_from_args(args, table)
         apply_run_defaults(args)
         unusable: list[dict[str, Any]] = []

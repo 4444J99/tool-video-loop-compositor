@@ -55,6 +55,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Callable
 
+from independent_loop_compositor.diagnostics import message
 from tools.media.private_root import resolve_private_root
 from tools.media.video_geometry import display_size, first_stream, run_ffprobe, stream_rotation
 
@@ -68,10 +69,7 @@ IMAGE_EXT = {".heic", ".jpg", ".jpeg", ".png"}  # candidates for the primary sti
 ID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/L0/\d+")  # use fullmatch
 APPLESCRIPT_ERROR_RE = re.compile(r"\((-\d+)\)")
 RECEIPT_SCHEMA = "live-photo-export/v1"
-NEEDS_MACOS_MESSAGE = ("Photos export needs macOS (it drives Photos.app through osascript); on Windows, copy the "
-                       "clips from your phone or from an iCloud Photos web download into a folder and point the "
-                       "proxy, import_folder and render tools at that folder instead "
-                       "(see docs/authoring/WINDOWS_AND_MAC.md).")
+NEEDS_MACOS_MESSAGE = message("export-platform")
 MAX_VISIBLE_PANELS = 12  # the most loops one Studio field shows (the strips family runs 1..12)
 EXIT_FAILURES, EXIT_STOPPED, EXIT_METERED, EXIT_LOCKED, EXIT_IO_ERROR, EXIT_INTERRUPTED = 1, 2, 3, 4, 5, 130
 

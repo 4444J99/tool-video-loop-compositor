@@ -408,7 +408,19 @@
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
       this.framesPending = false;
-      this.liveReads = Boolean(liveReads); this.unreadVideosShown = 0;
+      this.liveReads = Boolean(liveReads);
+      // Before the first sample nothing has counted the unread videos: assume every <video> in the layers is
+      // on show, so cuts are softened from the start and not only once a tick has run.
+      this.unreadVideosShown = this.liveReads ? 0 : this.countVideos();
+    }
+    countVideos() {
+      let count = 0;
+      for (const layer of this.layers) {
+        for (const box of layer.querySelectorAll('.loop')) {
+          for (const media of box.querySelectorAll('video')) if (media.tagName === 'VIDEO') count++;
+        }
+      }
+      return count;
     }
     start() {
       if (this.running || !this.measurable) return;

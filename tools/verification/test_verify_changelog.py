@@ -4,6 +4,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -55,6 +56,26 @@ class ChangelogFreshnessTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(vc.check(self.root), ("ok", [431]))
+
+    def test_non_ascii_subject_is_read_as_utf8_whatever_the_locale(self):
+        (self.root / "file").write_text("again\n", encoding="utf-8")
+        self.git("commit", "-qam", "Studio: touch \u2014 thumb dock (#432)")
+        (self.root / vc.CHANGELOG).write_text(
+            "# Changelog\n\n[#430](https://github.com/example/project/pull/430)\n",
+            encoding="utf-8",
+        )
+        real_run = retry.run
+
+        def cp932_default(*args, **kwargs):
+            # Without an explicit encoding, Python would decode with the locale's
+            # (here CP932) codec and crash on the em dash.
+            if kwargs.get("text") and "encoding" not in kwargs:
+                kwargs["encoding"] = "cp932"
+                kwargs["errors"] = "strict"
+            return real_run(*args, **kwargs)
+
+        with mock.patch.object(vc.retry, "run", cp932_default):
+            self.assertEqual(vc.check(self.root), ("ok", [432]))
 
     def test_shallow_clone_skips_with_a_clear_message(self):
         clone = self.root.parent / f"{self.root.name}-shallow"

@@ -16,7 +16,13 @@ CHANGELOG_PR = re.compile(r"https://github\.com/[^\s)]+/pull/(\d+)")
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return retry.run(
-        ["git", *args], cwd=root, text=True, capture_output=True, check=False
+        ["git", "-c", "i18n.logOutputEncoding=UTF-8", *args],
+        cwd=root,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        check=False,
     )
 
 

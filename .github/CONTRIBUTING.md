@@ -12,7 +12,12 @@ Read `docs/governance/BRANCHES.md` before creating branches.
 
 ## Verify before PR
 
-Install Python verification dependencies with `python3 -m pip install -e ".[verification]"`.
+Install Python verification dependencies with the pinned set, so every run installs the same versions:
+`python3 -m pip install -c constraints/verification.txt -e ".[verification]"`.
+`constraints/verification.txt` lists the exact version of every package the `verification` extra pulls in.
+When you change that extra in `pyproject.toml`, refresh the file in a clean virtual environment (after
+installing the extra there) with `python3 -m tools.verification.sync_constraints --write`; CI gates it with
+`python3 -m tools.verification.sync_constraints --check`, which fails when the two disagree.
 FFmpeg/ffprobe, a browser with H.264 support, and DejaVu fonts are system prerequisites.
 
 ```bash

@@ -247,6 +247,13 @@ including MD041 titles and MD047 final newlines. See
 [Contributing](.github/CONTRIBUTING.md#verify-before-pr) for pinned tools and local
 governance commands.
 
+Install the verification dependencies from the pinned set, so a new release of a package cannot turn
+main red without a change here: `python3 -m pip install -c constraints/verification.txt -e ".[verification]"`.
+After editing the `verification` extra in `pyproject.toml`, install it in a clean virtual environment and run
+`python3 -m tools.verification.sync_constraints --write` to refresh `constraints/verification.txt`;
+`python3 -m tools.verification.sync_constraints --check` is the gate and fails when the file and
+`pyproject.toml` disagree (a missing, stale or out-of-range pin).
+
 ```bash
 # Run the full unit, media, browser, provenance, and governance suite
 python3 -m unittest discover -s tests

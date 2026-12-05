@@ -94,6 +94,8 @@ def path_violation(path: str, layout: Layout = LAYOUT) -> str | None:
         return "unapproved root directory; update the policy for an intentional addition"
     if path in policy["ALLOWED_LANE_PLACEHOLDERS"] or path in policy["ARTIFACT_BASELINE_FILES"]:
         return None
+    if path.startswith("constraints/"):
+        return None if path in policy["CONSTRAINTS_FILES"] else "constraints/ allows the pinned verification requirements file"
     if path.startswith(layout.relative("config") + "/"):
         return None if path in policy["CONFIG_FILES"] else "config/ allows documented lint configuration files"
     if path.startswith(layout.relative("editions") + "/"):

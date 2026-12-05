@@ -464,6 +464,11 @@ class ReviewRoundTests(unittest.TestCase):
         site, (rows, failures) = self.weight({"assets/big.png": b"x" * 30000}, page)
         self.assertTrue(any("exceeds" in f for f in failures), failures)
 
+    def test_iframe_src_is_ignored_when_srcdoc_is_present(self):
+        page = PAGE + '<iframe srcdoc="" src="fallback.html"></iframe>'
+        files = budget.first_load(build({"fallback.html": "x" * 30000}, page), "index.html", ("example.test",))
+        self.assertNotIn("fallback.html", files)
+
     def test_every_srcset_candidate_is_checked_for_foreign_hosts(self):
         page = PAGE + '<img srcset="https://www.w3.org/image.png 1x, bg.png 2x" alt="">'
         failures = budget.check(build(index=page), CONFIG)[1]

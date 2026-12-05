@@ -118,7 +118,8 @@ class _Refs(HTMLParser):
         elif tag in ("img", "source", "iframe", "embed", "track", "input"):
             if tag != "input" or a.get("type", "").lower() == "image":
                 width_set = tag in ("img", "source") and re.search(r"(?:\d\s*w|(?<![\d.])1(?:\.0+)?\s*x)\s*(?:,|$)", a.get("srcset", ""))
-                if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media):
+                if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media) \
+                        and not (tag == "iframe" and "srcdoc" in a):  # srcdoc wins: the fallback src is never requested
                     self._load(a["src"], tag)  # a width descriptor or an explicit 1x candidate replaces src, so src is not downloaded
         elif tag in ("video", "audio"):
             self._deferred_media = a.get("preload", "").lower() == "none" and "autoplay" not in a  # autoplay overrides the hint

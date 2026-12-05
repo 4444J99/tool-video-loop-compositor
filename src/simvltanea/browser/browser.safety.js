@@ -421,8 +421,9 @@
    * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests).
    * `traceFor(video)` returns the flash trace of the clip a video plays (or null): a traced video is drawn
    * from its trace and never read. An untraced one is read live where `liveReads` allows it (by default
-   * everywhere but WebKit); where it does not, it is left out of the picture and every cut is softened while
-   * it is on show, as when the picture cannot be read. */
+   * everywhere but WebKit, where reading a playing video back starves playback by any path); where it does not,
+   * it is left out of the picture, non-video layers (`<canvas>`, `<img>`) are still measured, and every cut is
+   * softened while it is on show, as when the picture cannot be read. */
   // What a <video> plays: its resolved URL, or its stream or object.
   const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
 
@@ -445,6 +446,18 @@
       this.traceFor = typeof traceFor === 'function' ? traceFor : null; this.liveReads = Boolean(liveReads);
       // Per <video>: the trace drawn for it, the frame index on its small canvas, and that canvas.
       this.traceTiles = new WeakMap(); this.tracedShown = 0; this.untracedShown = 0; this.traceFramesDrawn = 0;
+      // Before the first sample nothing has counted the untraced videos: assume every <video> in the layers is
+      // on show and untraced, so cuts are softened from the start and not only once a tick has run.
+      if (!this.liveReads) this.untracedShown = this.countVideos();
+    }
+    countVideos() {
+      let count = 0;
+      for (const layer of this.layers) {
+        for (const box of layer.querySelectorAll('.loop')) {
+          for (const media of box.querySelectorAll('video')) if (media.tagName === 'VIDEO') count++;
+        }
+      }
+      return count;
     }
     start() {
       if (this.running || !this.measurable) return;
@@ -463,6 +476,7 @@
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
+      this.unreadVideosShown = 0;
       for (const media of [...this.frames.keys()]) this.forget(media);
     }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
@@ -470,7 +484,7 @@
       const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
       context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      if (!(bounds.width > 0 && bounds.height > 0)) { this.keepFrames(new Set()); return false; }
+      if (!(bounds.width > 0 && bounds.height > 0)) { this.unreadVideosShown = 0; this.keepFrames(new Set()); return false; }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {

@@ -299,6 +299,115 @@ class PlaybackCapabilityTests(unittest.TestCase):
         self.assertEqual(classify_capability(observations)['status'], 'error')
 
 
+PROBE_HARNESS = r"""
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const verifier = require(process.argv[1]);
+const [mode] = process.argv.slice(2);
+const site = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-site-'));
+fs.mkdirSync(path.join(site, 'library', 'clips'), {recursive: true});
+const mp4 = mode === 'malformed' ? Buffer.from('<html>not media</html>') : Buffer.concat([
+  Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(12)]);
+fs.writeFileSync(path.join(site, 'library', 'clips', 'a.mp4'), mp4);
+fs.writeFileSync(path.join(site, 'library', 'manifest.json'),
+  JSON.stringify({clips: [{file: 'clips/a.mp4', bytes: mode === 'short' ? mp4.length + 1 : mp4.length}]}));
+const log = {launched: false, routes: [], gotos: [], evaluations: 0};
+const page = {
+  route: async (url, handler) => log.routes.push(url),
+  goto: async url => { log.gotos.push(url); },
+  evaluate: async (fn, arg) => {
+    log.evaluations++;
+    if (arg === undefined) return {current: .25 * log.evaluations, callbacks: 3, ready: 4, network: 1, paused: false,
+      canPlayType: 'probably', playError: null, error: null};
+  },
+};
+const context = {addInitScript: async () => {}, newPage: async () => page};
+const webkit = {name: () => 'webkit', launch: async () => {
+  log.launched = true;
+  return {newContext: async () => context, close: async () => {}};
+}};
+const server = verifier.staticServer(path.resolve(site));
+server.listen(0, '127.0.0.1', async () => {
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  let outcome;
+  try { outcome = {result: (await verifier.playbackCapability(webkit, {}, base)).status}; }
+  catch (error) { outcome = {error: String(error.message)}; }
+  server.closeAllConnections(); server.close();
+  process.stdout.write(JSON.stringify({outcome, log, base, probe: verifier.PROBE_PATH}));
+});
+"""
+
+
+def run_probe(mode: str) -> dict:
+    completed = retry.run(['node', '-e', PROBE_HARNESS, str(VERIFIER), mode], check=True,
+                          capture_output=True, text=True, timeout=30)
+    return json.loads(completed.stdout)
+
+
+def run_node(program: str) -> dict:
+    completed = retry.run(['node', '-e', program, str(VERIFIER)], check=True,
+                          capture_output=True, text=True, timeout=15)
+    return json.loads(completed.stdout)
+
+
+class PlaybackProbeOrchestrationTests(unittest.TestCase):
+    def test_probe_plays_the_media_in_a_bare_page_not_the_studio_shell(self):
+        run = run_probe('valid')
+        self.assertEqual(run['outcome'], {'result': 'available'})
+        probe_url = run['base'] + run['probe']
+        self.assertEqual(run['log']['gotos'], [probe_url])
+        self.assertEqual(run['log']['routes'], [probe_url])
+
+    def test_malformed_media_is_an_error_before_any_browser_starts(self):
+        run = run_probe('malformed')
+        self.assertIn('ISO media header', run['outcome']['error'])
+        self.assertFalse(run['log']['launched'])
+
+    def test_media_that_differs_from_the_manifest_is_an_error(self):
+        run = run_probe('short')
+        self.assertIn('manifest records', run['outcome']['error'])
+        self.assertFalse(run['log']['launched'])
+
+    def test_media_problems_name_status_and_type(self):
+        header = "Buffer.concat([Buffer.from([0,0,0,24]), Buffer.from('ftypisom'), Buffer.alloc(8)])"
+        verdicts = run_node(
+            "const {stagedMediaProblem: p} = require(process.argv[1]); const ok = " + header + ";"
+            "process.stdout.write(JSON.stringify([p({status: 404, contentType: 'video/mp4', bytes: ok}),"
+            "p({status: 200, contentType: 'text/html', bytes: ok}),"
+            "p({status: 200, contentType: 'video/mp4', bytes: ok, expectedBytes: ok.length}), null]));")
+        self.assertIn('HTTP 404', verdicts[0])
+        self.assertIn('text/html', verdicts[1])
+        self.assertIsNone(verdicts[2])
+
+    def test_available_runs_the_checks_unavailable_stops_green_and_error_fails(self):
+        gates = run_node(
+            "const {capabilityGate: gate} = require(process.argv[1]); let failure = null;"
+            "try { gate({status: 'error', reason: 'inconclusive'}); } catch (error) { failure = error.message; }"
+            "process.stdout.write(JSON.stringify({available: gate({status: 'available'}),"
+            "unavailable: gate({status: 'unavailable'}), failure}));")
+        self.assertEqual(gates['available'], {'proceed': True})
+        self.assertEqual(gates['unavailable'], {'proceed': False, 'outcome': 'UNAVAILABLE', 'pass': True})
+        self.assertIn('inconclusive', gates['failure'])
+
+    def test_main_runs_the_sustained_phases_only_after_the_gate_says_proceed(self):
+        source = VERIFIER.read_text(encoding='utf-8')
+        main = source[source.index('async function main()'):]
+        gate = main.index('capabilityGate(receipt.playbackCapability)')
+        self.assertIn('if (!gate.proceed)', main[gate:gate + 80])
+        self.assertLess(gate, main.index("receipt.seeded = await sustained("))
+        self.assertLess(main.index("receipt.seeded = await sustained("), main.index('receipt.controls'))
+
+    def test_a_rerun_clears_the_evidence_of_the_run_before(self):
+        left = run_node(
+            "const fs = require('node:fs'), os = require('node:os'), path = require('node:path');"
+            "const {clearPriorEvidence} = require(process.argv[1]);"
+            "const out = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-'));"
+            "for (const name of ['receipt.json', 'playback-capability.json', 'seeded.json', 'fresh.json', 'controls.json',"
+            " 'audio.json', 'held-source-origin.json', 'seek-cohort-candidate.json', 'notes.txt']) "
+            "fs.writeFileSync(path.join(out, name), '{}');"
+            "clearPriorEvidence(out); process.stdout.write(JSON.stringify(fs.readdirSync(out)));")
+        self.assertEqual(left, ['notes.txt'])
+
+
 def classify_resources(mutation: str) -> dict:
     program = FIXTURE + mutation + r'''
 const resourceErrors = require(process.argv[1]).classifyResourceErrors(result);

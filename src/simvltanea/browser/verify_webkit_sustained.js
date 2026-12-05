@@ -50,20 +50,41 @@ function classifyPlaybackCapability(observations) {
   return {status: 'error', reason: 'standalone media probe ended without a conclusive capability result'};
 }
 
+// The probe must not load the Studio shell: its CSP is `default-src 'none'` with no media-src, so a video
+// appended to that document is refused and would read as an unsupported codec on any runner. The staged
+// MP4 is therefore checked in Node first (a missing or malformed file is an error, never UNAVAILABLE) and
+// played in a bare same-origin page that carries no CSP and no application runtime.
+const PROBE_PATH = '__playback-probe__.html';
+function stagedMediaProblem({status, contentType, bytes, expectedBytes}) {
+  if (status !== 200) return `staged MP4 returned HTTP ${status}`;
+  if (!/^video\/mp4\b/.test(contentType || '')) return `staged MP4 served as ${contentType || 'no content type'}`;
+  if (!bytes || bytes.length < 12 || bytes.subarray(4, 8).toString('latin1') !== 'ftyp') return 'staged MP4 has no ISO media header';
+  if (Number.isFinite(expectedBytes) && bytes.length !== expectedBytes)
+    return `staged MP4 is ${bytes.length} bytes, the manifest records ${expectedBytes}`;
+  return null;
+}
+
+async function fetchStagedMedia(base) {
+  const manifestResponse = await fetch(new URL('library/manifest.json', base));
+  if (!manifestResponse.ok) throw new Error(`manifest probe returned HTTP ${manifestResponse.status}`);
+  const clip = (await manifestResponse.json()).clips?.[0];
+  if (typeof clip?.file !== 'string') throw new Error('manifest probe found no playable clip');
+  const response = await fetch(new URL('library/' + clip.file, base));
+  const problem = stagedMediaProblem({status: response.status, contentType: response.headers.get('content-type'),
+    bytes: Buffer.from(await response.arrayBuffer()), expectedBytes: clip.bytes});
+  if (problem) throw new Error(`Playback capability probe cannot use the staged media: ${problem}`);
+  return clip.file;
+}
+
 async function playbackCapability(webkit, device, base) {
   let browser;
   try {
+    const file = await fetchStagedMedia(base);
     browser = await silentLaunch(webkit, {headless: true});
     const page = await (await browser.newContext(device)).newPage();
-    await page.goto(base, {waitUntil: 'domcontentloaded'});
-    const file = await page.evaluate(async () => {
-      const response = await fetch('library/manifest.json');
-      if (!response.ok) throw new Error(`manifest probe returned HTTP ${response.status}`);
-      const manifest = await response.json();
-      if (!Array.isArray(manifest.clips) || typeof manifest.clips[0]?.file !== 'string')
-        throw new Error('manifest probe found no playable clip');
-      return manifest.clips[0].file;
-    });
+    await page.route(new URL(PROBE_PATH, base).href, route => route.fulfill({
+      status: 200, contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><title>playback probe</title>'}));
+    await page.goto(new URL(PROBE_PATH, base).href, {waitUntil: 'domcontentloaded'});
     await page.evaluate(fileName => {
       const video = document.createElement('video');
       video.muted = true; video.playsInline = true; video.preload = 'auto';
@@ -90,6 +111,21 @@ async function playbackCapability(webkit, device, base) {
     }
     return {...classifyPlaybackCapability(observations), file, observations};
   } finally { if (browser) await browser.close(); }
+}
+
+// What main does with the probe's verdict: only a conclusive 'unavailable' ends the run early, and that
+// result is a green infrastructure note that carries no playback evidence; 'available' runs every
+// sustained, controls and audio check; anything else fails the run.
+function capabilityGate(capability) {
+  if (capability.status === 'unavailable') return {proceed: false, outcome: 'UNAVAILABLE', pass: true};
+  if (capability.status === 'available') return {proceed: true};
+  throw new Error(`Playback capability probe failed: ${capability.reason}`);
+}
+
+// A rerun into a reused output directory must not leave an earlier run's verdicts beside this run's receipt.
+const EVIDENCE_FILE = /^(receipt|playback-capability|seeded|fresh|controls|audio)\.json$|^(held-source|seek-cohort)-.*\.json$/;
+function clearPriorEvidence(out) {
+  for (const name of fs.readdirSync(out)) if (EVIDENCE_FILE.test(name)) fs.rmSync(path.join(out, name));
 }
 
 // Read-only observations. The three original phases install no init scripts,
@@ -1185,7 +1221,7 @@ async function main() {
   const out = path.resolve(process.argv[3] || 'var/proofs/macos-webkit');
   const extra = process.argv.slice(4), heldDiagnostic = extra.includes('--held-source-diagnostic');
   const seekDiagnostic = extra.includes('--seek-cohort-diagnostic');
-  fs.mkdirSync(out, {recursive: true});
+  fs.mkdirSync(out, {recursive: true}); clearPriorEvidence(out);
   const receipt = {startedAtUtc: new Date().toISOString(), platform: process.platform, arch: process.arch,
     scope: 'macOS WebKit with iPhone viewport; Apple desktop media backend, not a physical iPhone or true-peak proof',
     durationPerBaselineMs: DURATION_MS, sampleIntervalMs: SAMPLE_MS, maximumHoldMs: MAX_HOLD_MS,
@@ -1224,15 +1260,14 @@ async function main() {
     const base = `http://127.0.0.1:${server.address().port}/`;
     receipt.playbackCapability = await playbackCapability(webkit, device, base);
     save(out, 'playback-capability.json', receipt.playbackCapability);
-    if (receipt.playbackCapability.status === 'unavailable') {
-      receipt.outcome = 'UNAVAILABLE';
-      receipt.pass = true;
+    const gate = capabilityGate(receipt.playbackCapability);
+    if (!gate.proceed) {
+      receipt.outcome = gate.outcome;
+      receipt.pass = gate.pass;
       console.log(`UNAVAILABLE: macOS WebKit runner cannot play the standalone staged MP4: ${receipt.playbackCapability.reason}. ` +
         'Sustained playback was not evaluated; no Studio stall was reclassified.');
       return;
     }
-    assert(receipt.playbackCapability.status === 'available',
-      `Playback capability probe failed: ${receipt.playbackCapability.reason}`);
     receipt.seeded = await sustained(webkit, device, base, out, 'seeded', '?seed=528316659&proof=1');
     receipt.fresh = await sustained(webkit, device, base, out, 'fresh', '?proof=1');
     const seenRegimes = [...new Set([...receipt.seeded.regimes, ...receipt.fresh.regimes])];
@@ -1298,4 +1333,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, classifyPlaybackCapability, classifyResourceErrors, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};

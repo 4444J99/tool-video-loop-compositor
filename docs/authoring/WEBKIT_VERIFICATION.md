@@ -17,7 +17,11 @@ so this document does not claim which runner component is absent.
 
 The verifier now performs a separate capability probe before it opens the
 Studio. A muted, standalone `<video>` loads the first hash-verified staged MP4
-directly, outside the application runtime. Two callbacks and advancing native
+directly, outside the application runtime, in a bare same-origin page that has no
+Content-Security-Policy and does not load the Studio shell. The file is first
+fetched in Node and must answer HTTP 200 as `video/mp4`, start with an ISO media
+header and match the manifest's byte count, or the run fails instead of reporting
+`UNAVAILABLE`. Two callbacks and advancing native
 media time prove that the runner can play video. From that point onward the
 ordinary sustained sessions run unchanged, and every real playback stall keeps
 the existing assertion. An explicit codec rejection, or ten seconds with no

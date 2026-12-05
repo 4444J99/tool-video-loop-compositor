@@ -41,7 +41,9 @@ receipts; overlapping test runners must not be added as independent coverage.
 public library and checks sustained playback plus native audio on Apple's desktop
 media backend. The selected post-merge scope requires successful runs of all
 three workflows for the observed SHA. Missing Apple evidence cannot be replaced
-by Linux browser results. See [the WebKit proof contract](../authoring/WEBKIT_VERIFICATION.md);
+by Linux browser results. A macOS WebKit run whose receipt says `UNAVAILABLE` is
+green infrastructure only: it ran no sustained playback or native-audio check, so
+it is not playback evidence and does not satisfy this scope. See [the WebKit proof contract](../authoring/WEBKIT_VERIFICATION.md);
 this does not certify physical iPhone Safari.
 
 ```bash

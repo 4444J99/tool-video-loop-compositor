@@ -562,6 +562,7 @@ const target = {getBoundingClientRect: () => ({left: 0, top: 0, width: 720, heig
 const videoBoxes = videoPage.videos.map(v => ({getBoundingClientRect: v.getBoundingClientRect, querySelectorAll: () => [v]}));
 const videoLayer = {querySelectorAll: () => videoBoxes};
 const webkitGuard = new S.StageGuard(target, {layers: [videoLayer]});
+const beforeSample = {fullyMeasured: webkitGuard.state().fullyMeasured, cut: webkitGuard.cutSeconds(.2)};
 webkitGuard.start();
 for (let frame = 0; frame < 30; frame++) {
   for (const v of videoPage.videos) {
@@ -599,7 +600,7 @@ const chromeGuard = new S.StageGuard(target, {layers: [videoLayer]});
 
 process.stdout.write(JSON.stringify({
   reads: globalThis.reads, rvfcCalls, videoFrameCalls,
-  videoState, standardCut, calmCut,
+  videoState, standardCut, calmCut, beforeSample,
   canvasState,
   overrideLiveReads: overrideGuard.liveReads,
   chromeLiveReads: chromeGuard.liveReads,
@@ -610,6 +611,9 @@ process.stdout.write(JSON.stringify({
         self.assertTrue(out['videoState']['measurable'], out)
         self.assertFalse(out['videoState']['fullyMeasured'], out)
         self.assertEqual((out['standardCut'], out['calmCut']), (1, 2), out)
+        # Before the first sample an unread video is assumed on show: cuts are already softened.
+        self.assertFalse(out['beforeSample']['fullyMeasured'], out)
+        self.assertEqual(out['beforeSample']['cut'], 1, out)
         self.assertFalse(out['canvasState']['liveReads'], out)
         self.assertTrue(out['canvasState']['fullyMeasured'], out)
         self.assertGreaterEqual(out['canvasState']['clamps'], 1, out)

@@ -732,9 +732,11 @@ GROUPS: tuple[Group, ...] = (
                 "tests/test_macos_app.py::SwiftLimitsMatchThePythonStager",
                 "tests/test_macos_app.py::SwiftLibraryPassesPythonChecks",
                 "tests/test_macos_release.py::ReleaseScriptDryRun",
+                "tools/verification/test_verify_mac_release.py::MacReleaseValidatorTests",
             ),
             guides=("tools/mac-app/README.md",),
-            commands=("cd tools/mac-app && swift run --build-system native simv-tests",
+            commands=("python3 -m tools.verification.verify_mac_release",
+                      "cd tools/mac-app && swift run --build-system native simv-tests",
                       "SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh"),
             owner="Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks "
                   "play in its web view; then decide on Developer ID signing and notarisation.",

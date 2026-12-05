@@ -162,7 +162,7 @@ def trace_release(library: Path, clips: list[dict], mode: str, ffmpeg: str | Non
         return
     try:
         build_traces(library, clips, ffmpeg)
-    except TraceError as error:
+    except (TraceError, OSError) as error:  # unreadable clip files fall back as untraceable ones do
         shutil.rmtree(library / TRACE_FOLDER, ignore_errors=True)
         write_index(library)
         if mode == 'required':

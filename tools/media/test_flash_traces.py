@@ -143,6 +143,31 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(ft.TraceError):
             ft.generate_trace(broken, 64, 48, ffmpeg=str(self.folder / 'no-such-ffmpeg'))
 
+    def test_a_manifest_path_that_leaves_the_library_is_refused(self):
+        library = self.folder / 'lib'
+        library.mkdir()
+        (self.folder / 'outside.mp4').write_bytes(b'x')
+        for name in ('../outside.mp4', '/etc/hostname', '', None):
+            with self.assertRaises(ft.TraceError):
+                ft.build_traces(library, clips=[{'file': name, 'width': 64, 'height': 48}])
+
+    def test_ffmpeg_is_limited_to_local_files(self):
+        fake = self.folder / 'fake-ffmpeg'
+        record = self.folder / 'args.txt'
+        fake.write_text(f"#!/bin/sh\necho \"$@\" > {record}\nexit 1\n")
+        fake.chmod(0o755)
+        with self.assertRaises(ft.TraceError):
+            ft.generate_trace(self.folder / 'a.mp4', 64, 48, ffmpeg=str(fake))
+        self.assertIn('-protocol_whitelist file', record.read_text())
+
+    def test_output_past_the_trace_limit_is_stopped_not_buffered(self):
+        fake = self.folder / 'endless'
+        fake.write_text('#!/bin/sh\nexec yes\n')
+        fake.chmod(0o755)
+        with self.assertRaises(ft.TraceError) as raised:
+            ft._bounded_output([str(fake)], 'endless.mp4')
+        self.assertIn('larger than a published file', str(raised.exception))
+
     def library(self) -> tuple[Path, list[dict]]:
         library = self.folder / 'library'
         (library / 'clips').mkdir(parents=True)

@@ -36,6 +36,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 TRACE_VERSION = 1
@@ -91,15 +92,52 @@ def generate_trace(path: Path, width: int, height: int, ffmpeg: str | None = Non
     """Decode ``path`` into a trace (header and RGB frames) at the clip's own cadence."""
     w, h = trace_size(width, height)
     rate = trace_rate(probe_fps(path, ffmpeg))
-    command = [ffmpeg_executable(ffmpeg), '-v', 'error', '-nostdin', '-i', str(path), '-an', '-sn',
-               '-vf', f'fps={rate},scale={w}:{h}:flags=area,format=rgb24', '-f', 'rawvideo', '-']
+    # Local files only: a playlist disguised as an .mp4 must not make the build runner open other URLs.
+    command = [ffmpeg_executable(ffmpeg), '-v', 'error', '-nostdin', '-protocol_whitelist', 'file', '-i', str(path),
+               '-an', '-sn', '-vf', f'fps={rate},scale={w}:{h}:flags=area,format=rgb24', '-f', 'rawvideo', '-']
+    return pack_trace(w, h, rate, _bounded_output(command, path.name))
+
+
+def _bounded_output(command: list[str], name: str, timeout: float = 300) -> bytes:
+    """ffmpeg's stdout, read in chunks: past the largest publishable trace it is stopped, not buffered."""
+    limit = MAX_TRACE_BYTES - HEADER.size
     try:
-        completed = subprocess.run(command, capture_output=True, check=False, timeout=300)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise TraceError(f'{path.name}: ffmpeg could not run ({type(error).__name__})') from None
-    if completed.returncode != 0:
-        raise TraceError(f'{path.name}: ffmpeg failed: {completed.stderr.decode(errors="replace").strip()[:200]}')
-    return pack_trace(w, h, rate, completed.stdout)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # nosemgrep
+    except OSError as error:
+        raise TraceError(f'{name}: ffmpeg could not run ({type(error).__name__})') from None
+    chunks: list[bytes] = []
+    size = 0
+    # stderr is drained on a thread so a chatty ffmpeg cannot block on a full pipe while stdout is read.
+    errors: list[bytes] = []
+    def drain() -> None:
+        errors.append(process.stderr.read(4096))
+        process.stderr.read()  # discard the rest
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    timer = threading.Timer(timeout, process.kill)
+    timer.start()
+    try:
+        while True:
+            chunk = process.stdout.read(1 << 20)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > limit:
+                process.kill()
+                raise TraceError(f'{name}: trace is larger than a published file may be')
+            chunks.append(chunk)
+    finally:
+        timer.cancel()
+        process.stdout.close()
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        reader.join(5)
+        process.stderr.close()
+    if process.returncode != 0:
+        raise TraceError(f'{name}: ffmpeg failed: {b"".join(errors).decode(errors="replace").strip()[:200]}')
+    return b''.join(chunks)
 
 
 def pack_trace(width: int, height: int, fps: int, pixels: bytes) -> bytes:
@@ -147,6 +185,17 @@ def _assets(clips: list[dict]) -> list[dict]:
     return out
 
 
+def _inside(library: Path, name: object) -> Path:
+    """``name`` resolved under ``library``; a path that leaves the folder is refused."""
+    if not isinstance(name, str) or not name:
+        raise TraceError('manifest asset has no file name')
+    root = Path(library).resolve()
+    path = (root / name).resolve()
+    if root not in path.parents:
+        raise TraceError(f'{name}: asset path leaves the library folder')
+    return path
+
+
 def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | None = None, jobs: int | None = None) -> dict:
     """Trace every clip and variant the manifest in ``library`` lists; write the traces and the index.
 
@@ -158,7 +207,7 @@ def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | N
     (library / FOLDER).mkdir(exist_ok=True)
 
     def one(asset: dict) -> tuple[str, dict]:
-        path = library / asset['file']
+        path = _inside(library, asset['file'])
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         trace = generate_trace(path, asset['width'], asset['height'], ffmpeg)
         parsed = parse_trace(trace)

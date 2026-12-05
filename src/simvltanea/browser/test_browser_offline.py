@@ -165,6 +165,11 @@ class OfflineFilesTests(unittest.TestCase):
                        'await library.delete(urlFor(`library/flash-traces/${shas[index]}.v1.svft`))'):
             self.assertIn(needle, source)
 
+    def test_worker_keeps_a_trace_shared_by_clips_with_identical_bytes(self):
+        source = WORKER_SOURCE.read_text(encoding='utf-8')
+        evict = source[source.index('async function evict'):source.index('async function touchClip')]
+        self.assertIn('!shas.some((other, at) => at > index && other === shas[index])', evict)
+
     def test_worker_backfills_a_clip_digest_and_evicts_after_adding_a_trace_to_a_kept_clip(self):
         source = WORKER_SOURCE.read_text(encoding='utf-8')
         kept = source[source.index('async function keepPlayedClip'):source.index("self.addEventListener('message'")]

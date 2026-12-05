@@ -1391,6 +1391,21 @@ class TraceBrowserTests(unittest.TestCase):
         self.assertGreater(result['cut'], 0, result)    # cannot measure: every cut is softened
         self.assertEqual(state['clamps'], 0, result)
 
+    def test_an_ios_browser_with_another_vendor_string_is_still_not_read_back(self):
+        page = self.open()
+        result = page.evaluate("""() => {
+          const host = document.createElement('div'), answer = {};
+          const read = () => new SimvltaneaSafety.StageGuard(host, {layers: []}).liveReads;
+          const patch = (name, value) => Object.defineProperty(navigator, name, {get: () => value, configurable: true});
+          answer.chrome = read();
+          patch('userAgent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/120 Mobile/15E148');
+          answer.ios = read();
+          patch('userAgent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'); patch('maxTouchPoints', 5);
+          answer.ipadDesktop = read();
+          return answer;
+        }""")
+        self.assertEqual(result, {'chrome': True, 'ios': False, 'ipadDesktop': False})
+
 
 if __name__ == '__main__':
     unittest.main()

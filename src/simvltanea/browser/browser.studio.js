@@ -1801,7 +1801,13 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         .then(response => (response.ok ? response.json() : null))
         .then(index => (index && index.schema === 'simvltanea.flash-traces/1' && index.version === root.SimvltaneaSafety?.TRACE_VERSION
           && index.clips && typeof index.clips === 'object' ? index.clips : null))
-        .catch(() => null);
+        .catch(() => null)
+        .then(clips => {
+          // A failed or unusable answer is not kept: the next request asks again, so a dropped connection
+          // does not leave the rest of the session without traces.
+          if (!clips) flashTraces.index = null;
+          return clips;
+        });
     }
     return flashTraces.index;
   }

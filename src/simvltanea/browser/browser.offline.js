@@ -143,7 +143,10 @@ async function evict(cache) {
   let total = sizes.reduce((sum, size) => sum + size, 0), count = keys.length;
   for (let index = 0; index < keys.length && (total > BUILD.maxBytes || count > BUILD.maxClips); index++) {
     await cache.delete(keys[index]);
-    if (shas[index]) await library.delete(urlFor(`library/flash-traces/${shas[index]}.v1.svft`));
+    // Clips with identical bytes share one trace: it goes only with the last clip that names it.
+    if (shas[index] && !shas.some((other, at) => at > index && other === shas[index])) {
+      await library.delete(urlFor(`library/flash-traces/${shas[index]}.v1.svft`));
+    }
     total -= sizes[index];
     count -= 1;
   }

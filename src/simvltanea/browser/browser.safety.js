@@ -413,7 +413,10 @@
     return into;
   }
   // WebKit (Safari, and every iOS browser): a video read back there starves playback, so never read one.
-  const isWebKit = () => Boolean(root.navigator && navigator.vendor === 'Apple Computer, Inc.');
+  // Every iOS browser is WebKit whatever vendor string it reports; an iPad asking for the desktop site says Macintosh.
+  const isWebKit = () => Boolean(root.navigator && (navigator.vendor === 'Apple Computer, Inc.'
+    || /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent || '')
+    || (/\bMacintosh\b/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1)));
 
   /* Browser side: sample what the layers show into a small canvas each animation frame, feed the
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
@@ -486,7 +489,7 @@
       context.fillRect(0, 0, canvas.width, canvas.height);
       if (!(bounds.width > 0 && bounds.height > 0)) { this.unreadVideosShown = 0; this.keepFrames(new Set()); return false; }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
-      const parts = [];
+      const parts = []; let unready = 0;  // visible videos not yet decoded far enough to draw
       for (const layer of this.layers) {
         const layerAlpha = Number(getComputedStyle(layer).opacity);
         if (!(layerAlpha > 0)) continue;
@@ -499,7 +502,7 @@
             const natural = media.videoWidth ? [media.videoWidth, media.videoHeight]
               : media.naturalWidth ? [media.naturalWidth, media.naturalHeight] : [media.width, media.height];
             if (!(alpha > 0) || style.display === 'none' || !(natural[0] > 0 && natural[1] > 0)) continue;
-            if (media.tagName === 'VIDEO' && media.readyState < 2) continue;
+            if (media.tagName === 'VIDEO' && media.readyState < 2) { unready++; continue; }
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
             parts.push({media, style, boxStyle, alpha, clip, rect, natural});
@@ -508,7 +511,7 @@
       }
       // Traced videos are drawn from their traces; only untraced ones may be read live.
       const traced = new Map(), live = [];
-      this.tracedShown = 0; this.untracedShown = 0;
+      this.tracedShown = 0; this.untracedShown = unready;  // an unready video's picture is unmeasured while it shows
       for (const part of parts) {
         if (part.media.tagName !== 'VIDEO') { live.push(part); continue; }
         const trace = this.traceFor?.(part.media) || null;

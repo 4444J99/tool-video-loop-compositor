@@ -156,7 +156,11 @@ unchanged.
 
 `build_studio_site` writes the traces when it stages a site. With
 `--flash-traces auto` (the default), it builds without them if FFmpeg is missing
-or a clip cannot be traced. `required` refuses the build instead, and the macOS
+or a clip cannot be traced: FFmpeg fails on it, it would exceed the 24 MiB trace limit, or a manifest path
+leaves the library folder or cannot be read. FFmpeg is limited to local files, and its output is read in bounded
+chunks, so an oversized trace is refused before it is held in memory. A clip with a variable frame rate is traced
+at a constant rate (its average rate, rounded up); a frame shown for less than one trace step may not appear in it.
+`required` refuses the build instead, and the macOS
 WebKit proof uses `required`. `off` skips them.
 `python3 -m tools.media.flash_traces <library folder>` traces a copy of a
 library folder.

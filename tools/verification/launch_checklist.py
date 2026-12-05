@@ -1229,7 +1229,7 @@ def load_issue_snapshot(root: Path = REPO_ROOT) -> tuple[dict[int, str], list[st
 
 
 def in_flight_problems(root: Path = REPO_ROOT) -> list[str]:
-    """An ask is either proven (an ``Ask`` cites its issue) or still being built (``IN_FLIGHT``), never both."""
+    """An ask is either proven (an ``Ask`` cites its issue) or still being built (``IN_FLIGHT``), never both, where "cited" counts only asks whose status is `proven` (an owner-check ask may cite an issue that is still open)."""
     cited = {ref for ask in all_asks() if ask.status == "proven" for ref in ask.sources}
     refs = [ref for ref, _ in IN_FLIGHT]
     found = [f"in flight: duplicate {ref}" for ref in sorted({r for r in refs if refs.count(r) > 1})]

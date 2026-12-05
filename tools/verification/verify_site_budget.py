@@ -75,7 +75,7 @@ class _Refs(HTMLParser):
         self._deferred_media = False  # inside a <video>/<audio> that says preload="none"
         self._templates: list[bool] = []  # open <template>s, True for an inert one (a declarative shadow root is live)
         self.groups: list[list[str]] = []  # <picture> alternatives: the browser loads one candidate per group
-        self.images: set[str] = set()  # URLs loaded as images (<img>, srcset, poster): an SVG there runs in image mode
+        self.images: list[str] = []  # URLs loaded as images (<img>, srcset, poster): an SVG there runs in image mode
         self._picture: list[str] | None = None
 
     def handle_starttag(self, tag, attrs):
@@ -94,7 +94,7 @@ class _Refs(HTMLParser):
             self.inline_css += inner.inline_css
             self.inline_js += inner.inline_js
             self.groups += inner.groups
-            self.images |= inner.images
+            self.images += inner.images
         if tag == "base" and self.base is None and a.get("href", "").strip():
             self.base = a["href"].strip()
         svg_ref = a.get("href") or a.get("xlink:href")
@@ -122,7 +122,7 @@ class _Refs(HTMLParser):
                 self.loads.append(a["src"])
             if a.get("poster"):
                 self.loads.append(a["poster"])
-                self.images.add(a["poster"])
+                self.images.append(a["poster"])
         elif tag == "object" and a.get("data"):
             self.loads.append(a["data"])
         for name in ("srcset", "imagesrcset"):
@@ -135,7 +135,7 @@ class _Refs(HTMLParser):
     def _load(self, url: str, tag: str) -> None:
         """An image candidate inside a ``<picture>`` is one alternative of its group; anything else is a load."""
         if tag in ("img", "source", "input", "link"):
-            self.images.add(url)
+            self.images.append(url)
         (self._picture if self._picture is not None and tag in ("img", "source") else self.loads).append(url)
 
     def handle_endtag(self, tag):
@@ -402,7 +402,13 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
                 owner = rel
                 parser = _Refs()
                 parser.feed(text)
-                refs = [(r, u in parser.images) for u in parser.loads for r in _html_refs([u], rel, parser.base, own)]
+                for u in dict.fromkeys(parser.loads):  # one URL can load both ways: as an image and as a document
+                    as_images = parser.images.count(u)
+                    for r in _html_refs([u], rel, parser.base, own):
+                        if as_images:
+                            refs.append((r, True))
+                        if parser.loads.count(u) > as_images:
+                            refs.append((r, False))
                 for group in parser.groups:  # the heaviest alternative stands in for the one the browser picks
                     options = [r for u in group for r in _html_refs([u], rel, parser.base, own) if _resolve(site, r)]
                     if options:

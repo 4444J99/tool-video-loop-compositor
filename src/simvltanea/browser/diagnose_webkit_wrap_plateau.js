@@ -253,6 +253,8 @@ async function arm(browserType,launchOptions,device,base,out,name,runtimeBytes,q
   result.outcome=classification.outcome;result.guardStatus=classification.guardStatus;
   result.observation.coverageComplete=classification.coverageComplete;
   result.observation.sourceError=classification.sourceError;
+  result.diagnosticReasons=classification.diagnosticReasons;
+  if(classification.diagnosticReasons?.length)console.log(name+' diagnosticReasons: '+JSON.stringify(classification.diagnosticReasons));
   save(out,name+'.json',result);return result;
 }
 

@@ -120,9 +120,9 @@ was measured (`fullyMeasured`).
 
 ### Apple WebKit policy decision
 
-The playback/safety trade-off is accepted for the current release: preserving
-continuous playback on Safari and every iOS browser takes precedence over live
-pixel readback known to starve WebKit's decoder. This is a bounded compromise,
+Pending owner sign-off on #424: this release preserves
+continuous playback on Safari and every iOS browser over live
+pixel readback known to starve WebKit's decoder. The trade-off is open until the owner confirms it on #424. It is a bounded compromise,
 not a claim that video on those browsers meets the flash threshold. Softened
 cuts only reduce transitions between clips; they cannot detect or limit light/dark
 alternation inside one clip. The first-screen flash warning and calm mode remain

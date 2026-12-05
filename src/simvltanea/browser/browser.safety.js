@@ -447,7 +447,7 @@
       const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
       context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      if (!(bounds.width > 0 && bounds.height > 0)) { this.unreadVideosShown = 0; this.keepFrames(new Set()); return false; }
+      if (!(bounds.width > 0 && bounds.height > 0)) { this.unreadVideosShown = this.liveReads ? 0 : this.countVideos(); this.keepFrames(new Set()); return false; }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {

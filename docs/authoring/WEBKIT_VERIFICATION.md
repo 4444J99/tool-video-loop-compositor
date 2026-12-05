@@ -58,9 +58,9 @@ controls, held-source, and seek-cohort assertion below.
 
 The recovery was not accepted from a single green run. The complete
 `sustained-playback` job passed independently in runs `47463010965` and
-`47463596466` at PR #383 revisions, then again on `main` in runs `47480008858`
+`47463596466` on the heads of #422's branch (`22d02f1` and a later one), then again on `main` in runs `47480008858`
 (the WebKit readback change) and `47480177776` (the pre-sample cut fix). These
-are four complete hosted macOS/WebKit executions across three revisions after
+are four complete hosted macOS/WebKit executions across four commits after
 the red incident; they are evidence for the tested revisions, not a guarantee
 against a future WebKit or runner regression.
 

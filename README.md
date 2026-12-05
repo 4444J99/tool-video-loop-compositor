@@ -284,13 +284,16 @@ again and must match (`tools/mac-app/release_app.sh` also stamps it into a relea
 
 ```bash
 python3 -m tools.verification.verify_version # must print "version ok: X.Y.Z"
+python3 -m tools.verification.verify_changelog # every merged PR is recorded or explicitly skipped
 python3 -m pytest -q
 ```
 
-The check fails if the command line, the Mac app or the Studio states a different version,
+The version check fails if the command line, the Mac app or the Studio states a different version,
 or if `CHANGELOG.md` has no section for it, or a newer section sits above it. An installed
 copy reports the version it was installed with, so reinstall (`python3 -m pip install -e .`)
-after a bump.
+after a bump. The changelog check compares its links with the repository's first-parent merge
+history, so a release cannot omit a merged pull request; it skips clearly in a shallow clone whose
+history is incomplete.
 
 Generate the synthetic Artifact 001 family:
 

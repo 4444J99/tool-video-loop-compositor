@@ -169,9 +169,12 @@ class OfflineFilesTests(unittest.TestCase):
         source = WORKER_SOURCE.read_text(encoding='utf-8')
         body = source[source.index('async function trace('):source.index('// Keeps the trace index')]
         self.assertLess(body.index('await fetch(request)'), body.index('return kept'))
-        self.assertIn('library.put(key, new Response(body,', body)
-        # A regenerated trace of another size is recounted on every clip that names it, then eviction runs.
-        self.assertIn('serial(() => recountTrace(sha, body.size))', body)
+        # A regenerated trace is stored in turn with eviction, only while a kept clip names it, then recounted.
+        self.assertIn('serial(() => replaceTrace(library, key, sha, body))', body)
+        replace = source[source.index('async function replaceTrace'):source.index('async function recountTrace')]
+        self.assertIn('if (!named) return;', replace)
+        self.assertLess(replace.index('if (!named) return;'), replace.index('library.put(key'))
+        self.assertIn('recountTrace(sha, body.size)', replace)
         recount = source[source.index('async function recountTrace'):source.index('// Keeps the trace index')]
         for needle in ('clipSha(cache, key) !== sha', 'headers.set(TRACE_BYTES_HEADER, String(bytes))', 'await evict(cache)'):
             self.assertIn(needle, recount)

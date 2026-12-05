@@ -116,9 +116,10 @@ async function trace(request, name) {
     const response = await fetch(request);
     if (response.ok) {
       const body = await response.clone().blob();
-      await library.put(key, new Response(body, {headers: {'content-type': 'application/octet-stream'}}));
       const sha = (/flash-traces\/([0-9a-f]{64})\.v1\.svft$/.exec(name) || [])[1];
-      if (sha && body.size) serial(() => recountTrace(sha, body.size)).catch(() => {});
+      // Replacing the kept trace runs in turn with eviction, and only while a kept clip still names it: a clip
+      // evicted meanwhile has taken its trace with it, which must not come back uncounted.
+      if (sha && body.size) serial(() => replaceTrace(library, key, sha, body)).catch(() => {});
     }
     return response;
   } catch (error) {
@@ -127,6 +128,15 @@ async function trace(request, name) {
 }
 
 // A trace regenerated under the same name may differ in size: every clip that names it counts the new size.
+async function replaceTrace(library, key, sha, body) {
+  const cache = await caches.open(BUILD.clipCache);
+  let named = false;
+  for (const clipKey of await cache.keys()) if (await clipSha(cache, clipKey) === sha) named = true;
+  if (!named) return;
+  await library.put(key, new Response(body, {headers: {'content-type': 'application/octet-stream'}}));
+  await recountTrace(sha, body.size);
+}
+
 async function recountTrace(sha, bytes) {
   const cache = await caches.open(BUILD.clipCache);
   for (const key of await cache.keys()) {

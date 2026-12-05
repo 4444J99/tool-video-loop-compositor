@@ -333,6 +333,32 @@ def _css_refs(text: str) -> list[str]:
     return refs
 
 
+FONT_FACE_RE = re.compile(r"@font-face\s*\{[^}]*\}", re.I)
+FONT_SRC_RE = re.compile(r"(?:^|[;{\s])src\s*:([^;}]*)", re.I)
+META_URL_RE = re.compile(r"""\bnew\s+URL\s*\(\s*(["'`])([^"'`\n]{1,200})\1\s*,\s*import\s*\.\s*meta\s*\.\s*url\s*\)""")
+
+
+def _css_split(text: str) -> tuple[list[str], list[list[str]]]:
+    """``(plain references, font source groups)``: the ``src`` list of an ``@font-face`` is a set of alternatives of
+    which the browser downloads one, so each list is a group (the heaviest stands in for it, as for ``<picture>``)."""
+    text = re.sub(r"/\*.*?(?:\*/|$)", " ", text, flags=re.S)
+    groups: list[list[str]] = []
+    for face in FONT_FACE_RE.findall(text):
+        for src in FONT_SRC_RE.findall(face):
+            urls = _css_refs(src)
+            if urls:
+                groups.append(urls)
+    plain = FONT_FACE_RE.sub(" ", text)
+    return _css_refs(plain), groups
+
+
+def _heaviest(site: Path, group: list[str], base: str, own: tuple[str, ...]) -> tuple[str, bool] | None:
+    options = [r for r in (_local(u, base, own) for u in group) if r and _resolve(site, r)]
+    if not options:
+        return None
+    return max(options, key=lambda r: (site / _resolve(site, r)).stat().st_size), True
+
+
 def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script: str | None = None) -> list[str]:
     """Site files a script names. A module ``import`` specifier resolves against the importing script first; every
     other string (``fetch``, ``src`` assignments) resolves against the owning document ``base`` first, then the
@@ -341,6 +367,7 @@ def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script
     text = _strip_js_comments(text)
     explicit = {m.start(2) for m in LOADING_CALL_RE.finditer(text)}
     threads = {m.start(2) for m in WORKER_RE.finditer(text)}  # queued as their own context by first_load
+    meta = {m.start(2) for m in META_URL_RE.finditer(text)}  # new URL('x', import.meta.url): relative to this script
     for match in JS_STRING_RE.finditer(text):
         if match.start(2) in threads:
             continue
@@ -348,9 +375,9 @@ def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script
         if "${" in value or " " in value:
             continue
         suffix = posixpath.splitext(urlsplit(value).path)[1].lower()
-        if suffix in CLIP_MEDIA or (suffix not in SCRIPT_LOADABLE and match.start(2) not in explicit):
+        if suffix in CLIP_MEDIA or (suffix not in SCRIPT_LOADABLE and match.start(2) not in explicit | meta):
             continue
-        is_import = bool(IMPORT_BEFORE_RE.search(text[max(0, match.start() - 40):match.start()]))
+        is_import = match.start(2) in meta or bool(IMPORT_BEFORE_RE.search(text[max(0, match.start() - 40):match.start()]))
         order = (script, base, "index.html") if is_import else (base, script, "index.html")
         for anchor in dict.fromkeys(a for a in order if a):
             rel = _local(value, anchor, own)
@@ -415,7 +442,12 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
                     if options:
                         refs.append((max(options, key=lambda r: (site / _resolve(site, r)).stat().st_size), True))
                 for css in parser.inline_css:
-                    refs += [(r, True) for r in _html_refs(_css_refs(css), rel, parser.base, own)]
+                    plain, faces = _css_split(css)
+                    refs += [(r, True) for r in _html_refs(plain, rel, parser.base, own)]
+                    for face in faces:
+                        options = [r for u in face for r in _html_refs([u], rel, parser.base, own) if _resolve(site, r)]
+                        if options:
+                            refs.append((max(options, key=lambda r: (site / _resolve(site, r)).stat().st_size), True))
                 for js in parser.inline_js:
                     started += _discover(_strip_js_comments(js), site, rel, rel, own, workers)
                     refs += [(r, False) for r in _js_refs(js, site, rel, own)]
@@ -425,15 +457,19 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: froze
                 owner = rel  # the SVG is the document its scripts' requests resolve against
                 svg = _SvgRefs()
                 svg.feed(text)
-                svg_urls = svg.loads + [u for css in svg.css for u in _css_refs(css)]
+                split = [_css_split(css) for css in svg.css]
+                svg_urls = svg.loads + [u for plain, _ in split for u in plain]
                 refs = [(r, True) for r in (_local(u, rel, own) for u in svg_urls) if r]
+                refs += [h for h in (_heaviest(site, g, rel, own) for _, faces in split for g in faces) if h]
                 for js in svg.js:  # an inline SVG script runs when the SVG is embedded as a document
                     started += _discover(_strip_js_comments(js), site, rel, rel, own, workers)
                     refs += [(r, False) for r in _js_refs(js, site, rel, own)]
             elif suffix == ".svg":
                 pass  # image mode: no scripts run and no external resource loads
             elif suffix == ".css":
-                refs = [(r, True) for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
+                plain, faces = _css_split(text)
+                refs = [(r, True) for r in (_local(u, rel, own) for u in plain) if r]
+                refs += [h for h in (_heaviest(site, g, rel, own) for g in faces) if h]
             elif rel not in workers:
                 started += _discover(_strip_js_comments(text), site, owner, rel, own, workers)
                 refs = [(r, False) for r in _js_refs(text, site, owner, own, rel)]

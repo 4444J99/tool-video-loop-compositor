@@ -460,5 +460,18 @@ class ReviewRoundTests(unittest.TestCase):
         self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
 
 
+    def test_import_meta_url_resolves_against_the_module_not_the_document(self):
+        site = build({"assets/app.js": "fetch(new URL('data.json', import.meta.url));", "data.json": "{}",
+                      "assets/data.json": "x" * 100000},
+                     index='<!doctype html><script type="module" src="assets/app.js"></script>')
+        self.assertGreater(budget.first_load(site, "index.html", ("example.test",)).get("assets/data.json", 0), 99999)
+
+    def test_font_source_alternatives_count_as_one_download(self):
+        css = "@font-face{font-family:a;src:url(a.woff2) format('woff2'),url(b.woff) format('woff');}"
+        site = build({"style.css": css, "a.woff2": b"x" * 9000, "b.woff": b"y" * 9000, "app.js": ""})
+        files = budget.first_load(site, "index.html", ("example.test",))
+        self.assertEqual(sum(1 for name in files if name in ("a.woff2", "b.woff")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

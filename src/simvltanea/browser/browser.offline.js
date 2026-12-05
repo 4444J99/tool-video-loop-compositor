@@ -105,10 +105,20 @@ async function clipSha(cache, key) {
   return sha && /^[0-9a-f]{64}$/.test(sha) ? sha : null;
 }
 
-// A trace is kept only for a kept clip: cache-first for the page, network on a miss.
+// A trace is kept only for a kept clip. Online the network answers (and refreshes the kept copy), so a trace
+// regenerated under the same name is never replaced by stale bytes the index no longer lists; offline the kept
+// copy answers.
 async function trace(request, name) {
-  const kept = await caches.match(urlFor(name), {cacheName: BUILD.libraryCache});
-  return kept || fetch(request);
+  const library = await caches.open(BUILD.libraryCache), key = urlFor(name);
+  const kept = await library.match(key);
+  if (!kept) return fetch(request);
+  try {
+    const response = await fetch(request);
+    if (response.ok) await library.put(key, response.clone());
+    return response;
+  } catch (error) {
+    return kept;
+  }
 }
 
 // Keeps the trace index and the clip's trace; returns the trace's bytes (0 when there is none).

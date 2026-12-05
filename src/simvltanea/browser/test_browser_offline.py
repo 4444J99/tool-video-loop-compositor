@@ -165,6 +165,12 @@ class OfflineFilesTests(unittest.TestCase):
                        'await library.delete(urlFor(`library/flash-traces/${shas[index]}.v1.svft`))'):
             self.assertIn(needle, source)
 
+    def test_worker_serves_a_kept_trace_only_when_the_network_cannot(self):
+        source = WORKER_SOURCE.read_text(encoding='utf-8')
+        body = source[source.index('async function trace('):source.index('// Keeps the trace index')]
+        self.assertLess(body.index('await fetch(request)'), body.index('return kept'))
+        self.assertIn('library.put(key, response.clone())', body)
+
     def test_worker_keeps_a_trace_shared_by_clips_with_identical_bytes(self):
         source = WORKER_SOURCE.read_text(encoding='utf-8')
         evict = source[source.index('async function evict'):source.index('async function touchClip')]

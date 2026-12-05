@@ -114,7 +114,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `tests/test_cross_platform_paths.py`
   - `tests/test_platform_portability.py`
   - `src/simvltanea/browser/test_webkit_verifier.py`
-- **Only the owner:** Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), or add the ready-made `windows-2025` job from the guide to `.github/workflows/ci.yml` (the automation token cannot write workflow files). Until then Windows is proven only by tests that run unchanged on every system and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` workflow on every pull request.
+- **Only the owner:** Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), or copy `docs/ci/windows-ci.yml` to `.github/workflows/` (the automation token cannot write workflow files). Until then Windows is proven only by tests that run unchanged on every system and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` workflow on every pull request.
 
 <a id="tag-and-screen-album"></a>
 
@@ -744,7 +744,7 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 #### 8. Add the Windows job to CI
 
-- **Do:** Paste the ready-made `windows-2025` job from the Windows guide into `.github/workflows/ci.yml`; the automation token cannot write workflow files. The job then runs on every pull request.
+- **Do:** Copy `docs/ci/windows-ci.yml` to `.github/workflows/`; the automation token cannot write workflow files. The job then runs on every pull request.
 - **Receipt:** no receipt
 - **Recorded in:** [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md#windows-job)
 - **Closes:** in place of step 3 ([Run the Windows checks once and keep the receipt](#owner-windows-check)), the same asks
@@ -782,7 +782,7 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 | Item | What |
 | --- | --- |
-| Windows in CI | Paste the `windows-2025` job from [Windows and macOS](authoring/WINDOWS_AND_MAC.md#windows-job) into `.github/workflows/ci.yml`. The automation token cannot write workflow files. |
+| Windows in CI | Copy `docs/ci/windows-ci.yml` to `.github/workflows/`. The automation token cannot write workflow files. |
 | Mac app on real Photos | Run `simv-tests`, open the app, grant Photos access, import four clips and watch them play with sound. No window has been observed with real Photos access. |
 | Signing | Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` ([Mac app](../tools/mac-app/README.md#release-signing-and-notarisation)). |
 | Physical iPhone | Run the device check page (`check.html`) on an iPhone and record its receipt in [WebKit verification](authoring/WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page); this is all that keeps #89 open. |

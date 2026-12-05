@@ -1,0 +1,119 @@
+{
+  "schema": "simvltanea.site-budget/1",
+  "kinds": [
+    {
+      "name": "studio-watch",
+      "match": [
+        "watch.html"
+      ],
+      "max_bytes": 2846720,
+      "reason": "The Studio itself: studio.js, the engine, and the 1.2 MB public library manifest that the page reads before it can play."
+    },
+    {
+      "name": "studio-lab",
+      "match": [
+        "lab.html",
+        "workspace.html"
+      ],
+      "max_bytes": 399360,
+      "reason": "The Lab and the workspace: no library manifest, just the lab scripts."
+    },
+    {
+      "name": "studio-front",
+      "match": [
+        "index.html"
+      ],
+      "also_loads": [
+        "watch.html"
+      ],
+      "max_bytes": 2914304,
+      "reason": "The front page: its shell mounts Watch in an iframe as soon as it opens (the default view), so the first load is the shell, the Process timeline and the whole Watch page."
+    },
+    {
+      "name": "studio-check",
+      "match": [
+        "check.html"
+      ],
+      "max_bytes": 40960,
+      "reason": "The device check: a small shell that loads nothing of the Studio."
+    },
+    {
+      "name": "replay-original-library",
+      "match": [
+        "iterations/studio-*/original/*"
+      ],
+      "max_bytes": 2035712,
+      "reason": "The preserved original build of a Studio iteration that read the library manifest, kept as it shipped."
+    },
+    {
+      "name": "replay-original",
+      "match": [
+        "iterations/*/original/*"
+      ],
+      "max_bytes": 512000,
+      "reason": "The preserved original build of an iteration, kept as it shipped."
+    },
+    {
+      "name": "replay-library",
+      "match": [
+        "iterations/studio-*/index.html"
+      ],
+      "max_bytes": 2042880,
+      "reason": "Replays of the Studio iterations that read the library manifest, counting the framed original build."
+    },
+    {
+      "name": "replay-modular",
+      "match": [
+        "iterations/modular-*/index.html"
+      ],
+      "max_bytes": 2081792,
+      "reason": "Replays of the modular iterations: the wrapper counts the framed original build with its clip data."
+    },
+    {
+      "name": "replay-plan",
+      "match": [
+        "iterations/*"
+      ],
+      "max_bytes": 131072,
+      "reason": "Replays that play from a plan and provenance file (seamed slices, spatial audio, authored loops, viewport composition)."
+    },
+    {
+      "name": "catalog",
+      "match": [
+        "iterations.html"
+      ],
+      "max_bytes": 82944,
+      "reason": "The Iterations catalog: one page, one script, the catalog data and the version cards for tags and editions."
+    },
+    {
+      "name": "about",
+      "match": [
+        "about/index.html"
+      ],
+      "max_bytes": 2027520,
+      "reason": "The About page: plain-language text plus three captured screenshots, which are the page's content. Measured 1.6 MB, budget has 25% headroom."
+    },
+    {
+      "name": "page",
+      "match": [
+        "*"
+      ],
+      "max_bytes": 262144,
+      "reason": "Any other page (the 404 page and the text pages: about, versions, process): markup, one stylesheet and no media. 256 KiB is far above what text needs and far below one stray image; give a page its own kind above this one if it must be heavier."
+    }
+  ],
+  "hosts": {
+    "own": [
+      "loop-compositor-studio.pages.dev"
+    ],
+    "allowed": {
+      "www.w3.org": "XML namespace identifiers (SVG, Atom, XHTML); a namespace name is never fetched.",
+      "www.sitemaps.org": "The sitemap's XML namespace identifier; never fetched.",
+      "creativecommons.org": "Licence links in the Lab's attribution text; a link the visitor may follow, not a load.",
+      "commons.wikimedia.org": "Source and licence pages named in the Lab's attribution text; links, not loads.",
+      "upload.wikimedia.org": "The Lab's demo clips (lab_ui.js, and connect-src in the Lab's Content-Security-Policy), fetched only after the visitor presses a demo button.",
+      "github.com": "Source, issue and commit links in the About, Process and Iterations text; navigation the visitor may follow, never a load.",
+      "www.youtube.com": "A link in the Process timeline to a published video; navigation, never embedded or loaded."
+    }
+  }
+}

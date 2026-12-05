@@ -82,10 +82,9 @@ and #368). So the guard separates live `<video>` readback (`liveReads`, defaulti
 to `!isWebKit()`, i.e. `false` when `navigator.vendor === 'Apple Computer, Inc.'`)
 from its sampling paths. With `liveReads` on, it samples videos one of three ways:
 
-on #281, issue #284). Taking a `VideoFrame` from the element costs Safari the
-same copy (run 46811485000). 
-- **On the GPU**, in Safari and every other WebKit browser where `liveReads` is turned on explicitly (`navigator.vendor`
-  is `Apple Computer, Inc.`, which covers every browser on iPhone and iPad) with
+- **On the GPU**, in Safari and every other WebKit browser where `liveReads` is
+  turned on explicitly (`navigator.vendor` is `Apple Computer, Inc.`, which
+  covers every browser on iPhone and iPad) with
   WebGL 2. No `<video>` is drawn into a 2D canvas and no `VideoFrame` is taken.
   Each sample uploads every video on show whose time has moved into one WebGL
   texture (`texImage2D`, a copy that stays on the GPU), builds its mipmaps, and

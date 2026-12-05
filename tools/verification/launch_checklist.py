@@ -15,6 +15,7 @@ Commands::
     python3 -m tools.verification.launch_checklist --run      # also run every proof with pytest, ask by ask
     python3 -m tools.verification.launch_checklist --run --only own-library --json
     python3 -m tools.verification.launch_checklist --owner    # print the owner's runbook alone
+    python3 -m tools.verification.launch_checklist --refresh-issues  # refresh the checked-in issue snapshot
 
 ``--run`` prints one line per ask (``PASS``, ``FAIL`` or ``SKIP`` when pytest skipped every proof, for example
 without a browser) and exits 1 if any ask failed. The page itself never records a run, so rendering it is
@@ -30,10 +31,17 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PAGE = Path("docs/LAUNCH.md")
+ISSUE_SNAPSHOT = Path("config/issue-states.json")
+GITHUB_REPOSITORY = "4444J99/tool-video-loop-compositor"
+SNAPSHOT_MAX_AGE = timedelta(days=30)
 
 STATUSES = {
     "proven": "Proven by tests",
@@ -760,13 +768,9 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
 )
 
 IN_FLIGHT: tuple[tuple[str, str], ...] = (
-    ("#212", "When things go wrong: missing clips, slow networks and unsupported video handled plainly"),
-    ("#226", "Export: write MP4 (H.264 + AAC) so exported compositions open in QuickTime, Photos and on iPhone"),
-    ("#227", "Public site: security and cache headers, a 404 page, robots.txt and link previews"),
-    ("#228", "Docs: link every guide from the index and check every relative link and anchor"),
-    ("#229", "Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app"),
-    ("#230", "Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt"),
-    ("#231", "Device check page: a one-tap iPhone playback check that produces a receipt"),
+    ("#89", "Continuous playback awaiting the owner's device receipt"),
+    ("#71", "Owner decisions pending"),
+    ("#375", "Public-site page-weight and third-party budget"),
 )
 
 
@@ -1138,13 +1142,107 @@ def proof_problems(proof: str, root: Path = REPO_ROOT) -> list[str]:
     return []
 
 
-def in_flight_problems() -> list[str]:
-    """An ask is either proven (an ``Ask`` cites its issue) or still being built (``IN_FLIGHT``), never both."""
-    cited = {ref for ask in all_asks() for ref in ask.sources}
+class IssueReadError(RuntimeError):
+    """A redacted GitHub issue collection failure."""
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        raise IssueReadError(f"redirect-refused:{code}")
+
+
+class IssueReader:
+    """Read issue objects from the one configured GitHub REST host."""
+
+    def __init__(self, token: str | None = None):
+        self.token = token
+        self.opener = build_opener(_NoRedirect())
+
+    def issue(self, number: int) -> dict[str, Any]:
+        if number < 1:
+            raise ValueError("invalid issue number")
+        url = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/issues/{number}"
+        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+                   "User-Agent": "simvltanea-launch-checklist"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        try:
+            with self.opener.open(Request(url, headers=headers, method="GET"), timeout=30) as response:
+                payload = response.read(1024 * 1024 + 1)
+            if len(payload) > 1024 * 1024:
+                raise IssueReadError("response-too-large")
+            value = json.loads(payload)
+        except HTTPError as error:
+            raise IssueReadError(f"http:{error.code}") from None
+        except (URLError, OSError, ValueError, json.JSONDecodeError):
+            raise IssueReadError("unavailable-or-invalid-json") from None
+        if (not isinstance(value, dict) or value.get("number") != number or
+                value.get("state") not in ("open", "closed") or not isinstance(value.get("title"), str) or
+                "pull_request" in value):
+            raise IssueReadError("invalid-issue-object")
+        return value
+
+
+def issue_snapshot(reader: IssueReader, now: datetime | None = None) -> dict[str, Any]:
+    """Collect the issue state needed by the offline launch check."""
+    observed = now or datetime.now(timezone.utc)
+    if observed.tzinfo is None:
+        raise ValueError("snapshot time must include a timezone")
+    issues = []
+    for ref, _ in IN_FLIGHT:
+        number = int(ref[1:])
+        value = reader.issue(number)
+        issues.append({"number": number, "state": value["state"], "title": value["title"]})
+    return {"schema": "simvltanea.issue-states.v1", "repository": GITHUB_REPOSITORY,
+            "observed_at": observed.astimezone(timezone.utc).isoformat(), "issues": issues}
+
+
+def write_issue_snapshot(reader: IssueReader | None = None, root: Path = REPO_ROOT,
+                         now: datetime | None = None) -> None:
+    """Refresh the public state-only snapshot; credentials are never serialized."""
+    report = issue_snapshot(reader or IssueReader(os.environ.get("GITHUB_TOKEN")), now)
+    path = root / ISSUE_SNAPSHOT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+
+
+def load_issue_snapshot(root: Path = REPO_ROOT) -> tuple[dict[int, str], list[str], list[str]]:
+    """Return states, failures, and non-failing age warnings from the checked-in snapshot."""
+    path = root / ISSUE_SNAPSHOT
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if (value.get("schema") != "simvltanea.issue-states.v1" or
+                value.get("repository") != GITHUB_REPOSITORY or not isinstance(value.get("issues"), list)):
+            raise ValueError
+        observed = datetime.fromisoformat(value["observed_at"])
+        if observed.tzinfo is None:
+            raise ValueError
+        states = {row["number"]: row["state"] for row in value["issues"]
+                  if isinstance(row, dict) and isinstance(row.get("number"), int)
+                  and row.get("state") in ("open", "closed")}
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return {}, [f"{ISSUE_SNAPSHOT.as_posix()} is missing or invalid; run with --refresh-issues"], []
+    warnings = []
+    if datetime.now(timezone.utc) - observed.astimezone(timezone.utc) > SNAPSHOT_MAX_AGE:
+        warnings.append(f"{ISSUE_SNAPSHOT.as_posix()} is older than 30 days; refresh recommended")
+    return states, [], warnings
+
+
+def in_flight_problems(root: Path = REPO_ROOT) -> list[str]:
+    """An ask is either proven (an ``Ask`` cites its issue) or still being built (``IN_FLIGHT``), never both, where "cited" counts only asks whose status is `proven` (an owner-check ask may cite an issue that is still open)."""
+    cited = {ref for ask in all_asks() if ask.status == "proven" for ref in ask.sources}
     refs = [ref for ref, _ in IN_FLIGHT]
     found = [f"in flight: duplicate {ref}" for ref in sorted({r for r in refs if refs.count(r) > 1})]
     found += [f"in flight: {ref} is cited as the source of a proven ask; remove it from IN_FLIGHT"
               for ref in refs if ref in cited]
+    states, snapshot_errors, _ = load_issue_snapshot(root)
+    found += snapshot_errors
+    for ref in refs:
+        number = int(ref[1:])
+        if number not in states:
+            found.append(f"in flight: {ref} is absent from {ISSUE_SNAPSHOT.as_posix()}")
+        elif states[number] == "closed":
+            found.append(f"in flight: {ref} is closed in {ISSUE_SNAPSHOT.as_posix()}; remove it from IN_FLIGHT")
     return found
 
 
@@ -1164,7 +1262,7 @@ def problems(root: Path = REPO_ROOT) -> list[str]:
         for proof in ask.proofs:
             found += [f"{ask.key}: {problem}" for problem in proof_problems(proof, root)]
         found += [f"{ask.key}: guide {guide} does not exist" for guide in ask.guides if not (root / guide).is_file()]
-    found += in_flight_problems()
+    found += in_flight_problems(root)
     found += runbook_problems(root)
     page = root / PAGE
     if not page.is_file():
@@ -1194,13 +1292,15 @@ def run_proofs(asks: tuple[Ask, ...], root: Path = REPO_ROOT) -> list[dict]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", action="store_true", help="rewrite docs/LAUNCH.md from the checklist data")
+    parser.add_argument("--refresh-issues", action="store_true",
+                        help="refresh config/issue-states.json from the GitHub REST API")
     parser.add_argument("--run", action="store_true", help="run every proof with pytest, ask by ask")
     parser.add_argument("--only", action="append", default=[], metavar="KEY", help="with --run: only this ask")
     parser.add_argument("--json", action="store_true", help="with --run: print the results as JSON")
     parser.add_argument("--owner", action="store_true", help="print the owner's runbook alone and exit")
     args = parser.parse_args(argv)
     if args.owner:
-        if args.write or args.run or args.only or args.json:
+        if args.write or args.refresh_issues or args.run or args.only or args.json:
             print("--owner prints the runbook alone; it takes no other option", file=sys.stderr)
             return 2
         sys.stdout.write(render_runbook())
@@ -1210,8 +1310,17 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         print(f"unknown ask: {', '.join(unknown)}", file=sys.stderr)
         return 2
+    if args.refresh_issues:
+        try:
+            write_issue_snapshot()
+        except (IssueReadError, ValueError):
+            print("issue snapshot refresh failed", file=sys.stderr)
+            return 2
     if args.write:
         (REPO_ROOT / PAGE).write_text(render(), encoding="utf-8", newline="\n")
+    _, _, warnings = load_issue_snapshot()
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     found = problems()
     for problem in found:
         print(problem, file=sys.stderr)

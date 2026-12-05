@@ -158,6 +158,29 @@ class OfflineFilesTests(unittest.TestCase):
         register = (self.site / REGISTER_FILE).read_text(encoding='utf-8')
         self.assertIn("register('sw.js', {scope: './', updateViaCache: 'none'})", register)
 
+    def test_worker_keeps_a_played_clip_trace_and_drops_it_with_the_clip(self):
+        source = WORKER_SOURCE.read_text(encoding='utf-8')
+        for needle in ("const TRACE_INDEX = 'library/flash-traces.json';", 'async function keepTrace(sha)', 'TRACE_BYTES_HEADER',
+                       "event.respondWith(libraryManifest(request, TRACE_INDEX))", 'event.respondWith(trace(request, name))',
+                       'await library.delete(urlFor(`library/flash-traces/${shas[index]}.v1.svft`))'):
+            self.assertIn(needle, source)
+
+    def test_worker_backfills_a_clip_digest_and_evicts_after_adding_a_trace_to_a_kept_clip(self):
+        source = WORKER_SOURCE.read_text(encoding='utf-8')
+        kept = source[source.index('async function keepPlayedClip'):source.index("self.addEventListener('message'")]
+        head = kept[:kept.index('const response = await fetch')]
+        self.assertIn('crypto.subtle.digest', head)
+        self.assertIn('headers.set(CLIP_SHA_HEADER, sha)', head)
+        self.assertNotIn('kept.clone()', head)
+        self.assertIn('const stored = await cache.match(key)', head)
+        self.assertIn('await evict(cache)', head)
+
+    def test_studio_keeps_traces_of_videos_on_show_when_the_decoded_budget_is_exceeded(self):
+        source = (WORKER_SOURCE.parent / 'browser.studio.js').read_text(encoding='utf-8')
+        self.assertIn('activeMs', source)
+        self.assertIn('now - (flashTraces.used.get(oldest) ?? -Infinity) < flashTraces.activeMs) continue', source)
+        self.assertIn('flashTraces.used.set(sha256, performance.now())', source)
+
     def test_worker_template_and_studio_agree_on_the_clip_cache(self):
         source = WORKER_SOURCE.read_text(encoding='utf-8')
         self.assertEqual(source.count('__SIMVLTANEA_BUILD__'), 1)

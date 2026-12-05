@@ -16,12 +16,16 @@ flashing on the page is held to three flashes a second.
 """
 from __future__ import annotations
 
+import base64
 import json
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
 import simvltanea.browser.test_browser_studio as harness
 from simvltanea import subprocess_retry as retry
+from tools.media import flash_traces as ft
 
 SAFETY = Path(__file__).with_name('browser.safety.js')
 
@@ -1153,6 +1157,155 @@ class SafetyBrowserTests(unittest.TestCase):
         self.assertLessEqual(result['worstRed'], 6, result)
         self.assertLessEqual(result['worst'], 6, result)
         self.assertTrue(result['state']['measurable'])
+
+
+
+FFMPEG = unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg prerequisite')
+# White for 3 frames, black for 3 (10 Hz flashing) at 30 fps, and a steady mid grey.
+FLASHING = "nullsrc=s=64x48:r=30:d=3,geq=lum='if(lt(mod(N\\,6)\\,3)\\,255\\,0)':cb=128:cr=128"
+STEADY = 'color=c=0x808080:s=64x48:r=30:d=3'
+
+
+def fixture_clip(folder: Path, name: str, source: str) -> Path:
+    path = folder / f'{name}.webm'
+    retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', source, '-t', '3', '-r', '30',
+               '-c:v', 'libvpx', '-b:v', '1M', '-auto-alt-ref', '0', str(path)], check=True, timeout=120)
+    return path
+
+
+class TraceTests(unittest.TestCase):
+    """browser.safety.js reads a trace and looks up its frames exactly as tools/media/flash_traces.py does."""
+
+    def test_parse_and_lookup_match_the_python_tools(self):
+        pixels = bytes((index * 7) % 256 for index in range(16 * 12 * 3 * 5))
+        data = ft.pack_trace(16, 12, 30, pixels)
+        parsed = ft.parse_trace(data)
+        times = [0, -1, 0.0333, 1 / 30, 0.1, 0.1666, 4 / 30, 0.2, 9]
+        result = node_json(f"""
+          const bytes = Uint8Array.from(Buffer.from({json.dumps(base64.b64encode(data).decode())}, 'base64'));
+          const trace = S.parseTrace(bytes.buffer);
+          const damaged = [bytes.slice(0, -1), Uint8Array.from([...bytes, 0]), Uint8Array.from([88, ...bytes.slice(1)])];
+          const rgba = S.traceFrameRGBA(trace, 3);
+          console.log(JSON.stringify({{header: [trace.width, trace.height, trace.fps, trace.frames],
+            indices: {json.dumps(times)}.map(t => S.traceFrameIndex(trace, t)),
+            frame3: Array.from(rgba.filter((_, i) => i % 4 !== 3)), alpha: rgba.filter((_, i) => i % 4 === 3).every(v => v === 255),
+            refused: damaged.map(d => S.parseTrace(d) === null), version: S.TRACE_VERSION}}));
+        """)
+        self.assertEqual(result['header'], [16, 12, 30, 5])
+        self.assertEqual(result['indices'], [ft.frame_index(parsed, t) for t in times])
+        self.assertEqual(bytes(result['frame3']), ft.frame_pixels(parsed, 3))
+        self.assertTrue(result['alpha'])
+        self.assertEqual(result['refused'], [True, True, True])
+        self.assertEqual(result['version'], ft.TRACE_VERSION)
+
+
+@FFMPEG
+class TraceBrowserTests(unittest.TestCase):
+    """In headless Chrome, a guard measuring real clips from their traces decides as one reading them live."""
+
+    setUpClass = harness.StudioBrowserTests.__dict__['setUpClass']
+    tearDownClass = harness.StudioBrowserTests.__dict__['tearDownClass']
+    open = harness.StudioBrowserTests.open
+
+    RUN = """async ({clip, trace, mode}) => {
+      const bytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+      const host = document.createElement('div'), layer = document.createElement('div'), box = document.createElement('div');
+      const video = document.createElement('video');
+      Object.assign(host.style, {position: 'fixed', inset: '0', zIndex: '-1'});
+      box.className = 'loop'; Object.assign(box.style, {position: 'absolute', inset: '0'});
+      video.muted = true; video.loop = true; video.playsInline = true;
+      video.src = URL.createObjectURL(new Blob([bytes(clip)], {type: 'video/webm'}));
+      Object.assign(video.style, {width: '100%', height: '100%', objectFit: 'cover'});
+      box.append(video); layer.append(box); host.append(layer); document.body.append(host);
+      await video.play();
+      await new Promise(resolve => { const wait = () => video.readyState >= 2 ? resolve() : setTimeout(wait, 20); wait(); });
+      const parsed = SimvltaneaSafety.parseTrace(bytes(trace).buffer);
+      const draw = CanvasRenderingContext2D.prototype.drawImage; let reads = 0;
+      CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+        if (source instanceof HTMLVideoElement) reads++;
+        return draw.call(this, source, ...rest);
+      };
+      const options = {layers: [layer]};
+      if (mode === 'trace') options.traceFor = media => (media === video ? parsed : null);
+      if (mode === 'trace' || mode === 'untraced') options.liveReads = false;
+      if (mode === 'live') options.videoFrames = false;
+      const guard = new SimvltaneaSafety.StageGuard(host, options);
+      // Counted in media time, not wall time or frames: a loaded runner may render few frames a second, and
+      // what the guard must do is clamp within a second of the clip's own playing time (the video loops, so
+      // currentTime is unwrapped).
+      let clampedAt = null, clampedMedia = null, played = 0, last = video.currentTime; const began = performance.now();
+      const watch = setInterval(() => {
+        const now = video.currentTime; played += now >= last ? now - last : now + (video.duration - last); last = now;
+        if (clampedAt === null && guard.limiter.contrast < 1) { clampedAt = performance.now() - began; clampedMedia = played; }
+      }, 10);
+      // Headless Chrome renders almost no frames while nothing on the page changes (a few a second, which cannot
+      // see a 5 Hz flash): keep it painting as a browser showing a playing deck does.
+      const beat = document.createElement('div');
+      Object.assign(beat.style, {position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', zIndex: '-2'});
+      document.body.append(beat);
+      let beating = true, tickNo = 0;
+      const keepPainting = () => { if (!beating) return; beat.style.opacity = String(++tickNo % 2 ? 0.5 : 0.6); requestAnimationFrame(keepPainting); };
+      requestAnimationFrame(keepPainting);
+      guard.start();
+      // Long enough for 2.5 s of the clip to play, however slowly this machine plays it (at most 15 s).
+      while (played < 2.5 && performance.now() - began < 15000) await new Promise(resolve => setTimeout(resolve, 50));
+      const cut = guard.cutSeconds(0);
+      guard.stop(); clearInterval(watch); beating = false; beat.remove();
+      CanvasRenderingContext2D.prototype.drawImage = draw;
+      const state = guard.state(); host.remove(); URL.revokeObjectURL(video.src);
+      played = Math.round(played * 1000) / 1000;
+      return {state, reads, clampedAt, clampedMedia, played, cut, parsed: Boolean(parsed)};
+    }"""
+
+    def run_clip(self, name: str, source: str, mode: str) -> dict:
+        with tempfile.TemporaryDirectory() as folder:
+            clip = fixture_clip(Path(folder), name, source)
+            trace = ft.generate_trace(clip, 64, 48)
+            page = self.open()
+            return page.evaluate(self.RUN, {'clip': base64.b64encode(clip.read_bytes()).decode(),
+                                            'trace': base64.b64encode(trace).decode(), 'mode': mode})
+
+    def test_traces_and_live_reads_agree_on_a_flashing_and_a_steady_clip(self):
+        for name, source, flashing in (('flashing', FLASHING, True), ('steady', STEADY, False)):
+            decisions = {}
+            for mode in ('live', 'frames', 'trace'):
+                with self.subTest(clip=name, mode=mode):
+                    result = self.run_clip(name, source, mode)
+                    state = result['state']
+                    self.assertTrue(result['parsed'], result)
+                    self.assertTrue(state['measurable'], result)
+                    # Headless Chrome runs animation frames slowly, and a loaded runner plays slowly: count what
+                    # the clip played, not frames or wall time.
+                    self.assertGreaterEqual(result['played'], 2.5, result)
+                    self.assertGreater(state['samples'], 5, result)
+                    if mode == 'trace':
+                        # Measured from the trace alone: the video is never drawn into a canvas.
+                        self.assertEqual(result['reads'], 0, result)
+                        self.assertEqual(state['traces']['shown'], 1, result)
+                        self.assertEqual(state['traces']['untraced'], 0, result)
+                        self.assertGreater(state['traces']['framesDrawn'], 5 if flashing else 0, result)
+                        self.assertTrue(state['fullyMeasured'], result)
+                    decisions[mode] = (state['clamps'] > 0, state['peakTransitions'] >= 2, result['cut'] > 0)
+                    if flashing:
+                        self.assertGreater(state['clamps'], 0, result)
+                        self.assertIsNotNone(result['clampedAt'], result)
+                        self.assertLess(result['clampedMedia'], 1.0, result)    # greyed within a second of playing
+                    else:
+                        self.assertEqual(state['clamps'], 0, result)
+                        self.assertEqual(state['peakTransitions'], 0, result)
+                        self.assertEqual(result['cut'], 0, result)
+            # The same limiter decision whether the picture came from the video or from its trace.
+            self.assertEqual(len(set(decisions.values())), 1, (name, decisions))
+
+    def test_an_untraced_video_that_may_not_be_read_is_left_unread_and_cuts_are_softened(self):
+        result = self.run_clip('steady', STEADY, 'untraced')
+        state = result['state']
+        self.assertEqual(result['reads'], 0, result)
+        self.assertFalse(state['liveReads'], result)
+        self.assertEqual(state['traces']['untraced'], 1, result)
+        self.assertFalse(state['fullyMeasured'], result)
+        self.assertGreater(result['cut'], 0, result)    # cannot measure: every cut is softened
+        self.assertEqual(state['clamps'], 0, result)
 
 
 if __name__ == '__main__':

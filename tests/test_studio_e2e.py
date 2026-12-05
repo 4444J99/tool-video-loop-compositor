@@ -226,6 +226,11 @@ class StudioEndToEndTests(unittest.TestCase):
 
     def allowed(self) -> set[str]:
         files = {'', *STUDIO_FILES, 'library/manifest.json'}
+        # The viewer-safety flash traces the build staged (the index, empty when no clip could be traced).
+        files.update(path.relative_to(self.site).as_posix() for path in (self.site / 'library').glob('flash-traces*')
+                     if path.is_file())
+        files.update(path.relative_to(self.site).as_posix()
+                     for path in (self.site / 'library').glob('flash-traces/*') if path.is_file())
         for clip in self.manifest['clips']:
             files.add(f"library/{clip['file']}")
             files.add(f"library/{clip['variants']['boomerang']['file']}")

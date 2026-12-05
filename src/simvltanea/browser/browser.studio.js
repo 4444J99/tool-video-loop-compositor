@@ -1774,9 +1774,64 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const residentModels = new WeakMap(), residents = [];
   let ecologicalRequest = null, lastSpaceTime = -1;
   let previousLogicalIds = new Set(), currentLogicalIds = new Set();
+  /* Flash traces (library/flash-traces.json, built by tools/media/flash_traces.py): each library clip's
+   * picture, frame by frame, at 72 pixels on its long side, at the clip's own frame rate. The guard measures a traced clip from its trace
+   * and never reads its <video> back (reading videos back starves playback on macOS WebKit). Each trace is
+   * fetched once its clip has passed its own digest check, and is used only if its own digest matches the
+   * index; a clip without one is read live, or on WebKit left unread with its cuts softened. */
+  const flashTraces = {index: null, loaded: new Map(), pending: new Map(), evicted: new Set(), used: new Map(), bytes: 0, maxBytes: 64 * 1024 * 1024, activeMs: 5000};
+  // Decoded traces are held up to a byte budget, least recently used first out; a trace a video on show
+  // still draws from is wanted again by the next sample, so it is fetched back rather than lost for good.
+  // A trace drawn from within the last activeMs belongs to a video on show: it is never evicted, so a working
+  // set larger than the budget is held whole (bounded by what is on screen) instead of cycling fetch and evict.
+  function keepTrace(sha256, trace) {
+    const now = performance.now();
+    flashTraces.loaded.set(sha256, trace); flashTraces.evicted.delete(sha256); flashTraces.bytes += trace.pixels.length;
+    flashTraces.used.set(sha256, now);
+    for (const [oldest, held] of flashTraces.loaded) {
+      if (flashTraces.bytes <= flashTraces.maxBytes) break;
+      if (oldest === sha256 || now - (flashTraces.used.get(oldest) ?? -Infinity) < flashTraces.activeMs) continue;
+      flashTraces.loaded.delete(oldest); flashTraces.used.delete(oldest); flashTraces.evicted.add(oldest);
+      flashTraces.bytes -= held.pixels.length;
+    }
+  }
+  function traceIndex() {
+    if (!flashTraces.index) {
+      flashTraces.index = fetch('library/flash-traces.json', {redirect: 'error'})
+        .then(response => (response.ok ? response.json() : null))
+        .then(index => (index && index.schema === 'simvltanea.flash-traces/1' && index.version === root.SimvltaneaSafety?.TRACE_VERSION
+          && index.clips && typeof index.clips === 'object' ? index.clips : null))
+        .catch(() => null);
+    }
+    return flashTraces.index;
+  }
+  function wantTrace(sha256) {
+    if (!root.SimvltaneaSafety || !secureTraces() || !/^[0-9a-f]{64}$/.test(sha256 || '')) return;
+    if (flashTraces.loaded.has(sha256) || flashTraces.pending.has(sha256)) return;
+    const pending = traceIndex().then(async clips => {
+      const entry = clips && Object.prototype.hasOwnProperty.call(clips, sha256) ? clips[sha256] : null;
+      if (!entry || entry.file !== `flash-traces/${sha256}.v1.svft`) return;
+      const response = await fetch(`library/${entry.file}`, {redirect: 'error'});
+      if (!response.ok) return;
+      const buffer = await response.arrayBuffer();
+      if (hex(await crypto.subtle.digest('SHA-256', buffer)) !== entry.sha256) return;
+      const trace = root.SimvltaneaSafety.parseTrace(buffer);
+      if (trace && trace.width === entry.width && trace.height === entry.height && trace.frames === entry.frames) {
+        keepTrace(sha256, trace);
+      }
+    }).catch(() => {}).finally(() => flashTraces.pending.delete(sha256));
+    flashTraces.pending.set(sha256, pending);
+  }
+  const secureTraces = () => Boolean(root.isSecureContext && root.crypto && crypto.subtle);
+  const traceFor = media => {
+    const sha256 = media.dataset.sha256, held = flashTraces.loaded.get(sha256) || null;
+    if (held) { flashTraces.loaded.delete(sha256); flashTraces.loaded.set(sha256, held); flashTraces.used.set(sha256, performance.now()); }  // most recently used last
+    else if (flashTraces.evicted.has(sha256)) wantTrace(sha256);
+    return held;
+  };
   // Viewer safety: measures the composed picture, holds flashing under the threshold, softens cuts.
   const guard = root.SimvltaneaSafety ? new root.SimvltaneaSafety.StageGuard(ui.frame,
-    {layers: [stage, ui.preview], calm, onChange: () => renderSafety()}) : null;
+    {layers: [stage, ui.preview], calm, onChange: () => renderSafety(), traceFor}) : null;
   const live = root.compositionRuntime = new root.SimvltaneaLive.Session(stage, {
     crossfadeSec: 1.2, cutSeconds: requested => (guard ? guard.cutSeconds(requested) : requested),
     effects: filtersEnabled, reducedMotion: calm, effectSettings,
@@ -3348,6 +3403,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       {width: asset.width, height: asset.height, duration: asset.duration_seconds});
     if (checked.refusal) throw failure('codec', 'not playable here', checked.codec);
     if (controller.signal.aborted) return false;
+    wantTrace(sha256);
     Object.assign(item, {file, type: checked.type, suffix: 'mp4', size: buffer.byteLength, sha256,
       audioStream: audioStream(buffer), asset, ...checked.facts, quantized: checked.quantized});
     remember(item);
@@ -5694,7 +5750,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       compositionName: compositionTitle, compositionsSaved: shelf.list().map(record => record.name),
       startingPoints: [...cmp.start.querySelectorAll('a')].map(link => link.dataset.slug), startingState,
       sound: soundState(), volume: sound.volume, evolving, filters: filtersEnabled && filtersAvailable(), effectSettings, loopMode,
-      calm, safety: guard ? guard.state() : null, safetyNotice: Boolean(ui.safety && !ui.safety.hidden),
+      calm, safety: guard ? guard.state() : null, flashTraces: flashTraces.loaded.size, safetyNotice: Boolean(ui.safety && !ui.safety.hidden),
       ecosystem: ecosystem.snapshot(), refusals: lastRefusals.slice(), toast: ui.toast.textContent,
       toastShown: ui.toast.classList.contains('on'), phase: studio.dataset.phase || 'preview',
       layoutFile: layout.own ? {name: layout.own.name, kind: layout.own.info.kind, layout: layout.own.info.name} : null,

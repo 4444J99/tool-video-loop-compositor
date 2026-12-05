@@ -379,15 +379,55 @@
     }
   }
 
+  /* Flash traces (tools/media/flash_traces.py): every frame of a library clip, resampled to its fps and
+   * area-averaged to a picture whose long side is 72 pixels - the flash meter's own 72 x 54 grid - as
+   * 8-bit sRGB, keyed by the clip's SHA-256.
+   * The guard draws the trace frame a video is showing in place of the video, so no <video> is read back:
+   * on macOS WebKit reading videos back starved playback whichever way it was done (2D canvas, VideoFrame,
+   * WebGL; runs 46785097792, 47003260567, 46994284269). A file is a 16-byte little-endian header
+   * ('SVFT', version 1, 0, width u16, height u16, fps u16, frames u32) and frames x height x width x 3 bytes. */
+  const TRACE_VERSION = 1, TRACE_HEADER = 16;
+  function parseTrace(buffer) {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    if (bytes.length < TRACE_HEADER) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== 'SVFT' || bytes[4] !== TRACE_VERSION) return null;
+    const width = view.getUint16(6, true), height = view.getUint16(8, true), fps = view.getUint16(10, true);
+    const frames = view.getUint32(12, true);
+    if (!(width && height && fps && frames) || bytes.length !== TRACE_HEADER + frames * width * height * 3) return null;
+    return {width, height, fps, frames, pixels: bytes.subarray(TRACE_HEADER)};
+  }
+  // The frame on show at media time `seconds`: a video holds each frame until the next, so the lookup holds
+  // too (floor), clamped to the trace; tools/media/flash_traces.py frame_index is the same.
+  function traceFrameIndex(trace, seconds) {
+    if (!(seconds > 0)) return 0;
+    return Math.min(trace.frames - 1, Math.floor(seconds * trace.fps + 1e-6));
+  }
+  // One trace frame as RGBA, ready for putImageData.
+  function traceFrameRGBA(trace, index, into = new Uint8ClampedArray(trace.width * trace.height * 4)) {
+    const pixels = trace.width * trace.height, start = index * pixels * 3;
+    for (let i = 0; i < pixels; i++) {
+      into[i * 4] = trace.pixels[start + i * 3]; into[i * 4 + 1] = trace.pixels[start + i * 3 + 1];
+      into[i * 4 + 2] = trace.pixels[start + i * 3 + 2]; into[i * 4 + 3] = 255;
+    }
+    return into;
+  }
+  // WebKit (Safari, and every iOS browser): a video read back there starves playback, so never read one.
+  const isWebKit = () => Boolean(root.navigator && navigator.vendor === 'Apple Computer, Inc.');
+
   /* Browser side: sample what the layers show into a small canvas each animation frame, feed the
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
-   * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests). */
+   * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests).
+   * `traceFor(video)` returns the flash trace of the clip a video plays (or null): a traced video is drawn
+   * from its trace and never read. An untraced one is read live where `liveReads` allows it (by default
+   * everywhere but WebKit); where it does not, it is left out of the picture and every cut is softened while
+   * it is on show, as when the picture cannot be read. */
   // What a <video> plays: its resolved URL, or its stream or object.
   const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
 
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true, traceFor = null, liveReads = !isWebKit()} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -402,6 +442,9 @@
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
       this.framesPending = false;
+      this.traceFor = typeof traceFor === 'function' ? traceFor : null; this.liveReads = Boolean(liveReads);
+      // Per <video>: the trace drawn for it, the frame index on its small canvas, and that canvas.
+      this.traceTiles = new WeakMap(); this.tracedShown = 0; this.untracedShown = 0; this.traceFramesDrawn = 0;
     }
     start() {
       if (this.running || !this.measurable) return;
@@ -449,11 +492,20 @@
           }
         }
       }
-      if (this.videoFrames && !this.takeFrames(parts, now)) {
+      // Traced videos are drawn from their traces; only untraced ones may be read live.
+      const traced = new Map(), live = [];
+      this.tracedShown = 0; this.untracedShown = 0;
+      for (const part of parts) {
+        if (part.media.tagName !== 'VIDEO') { live.push(part); continue; }
+        const trace = this.traceFor?.(part.media) || null;
+        if (trace) { traced.set(part.media, this.traceTile(part.media, trace)); this.tracedShown++; }
+        else { this.untracedShown++; if (this.liveReads) live.push(part); }
+      }
+      if (this.videoFrames && !this.takeFrames(live, now)) {
         // A video on show gave no frame: never leave it unmeasured, read elements from now on.
         this.videoFrames = false; for (const media of [...this.frames.keys()]) this.forget(media);
       }
-      if (!this.videoFrames) this.readTiles(parts, sx, sy, now);
+      if (!this.videoFrames) this.readTiles(live, sx, sy, now);
       if (this.unreadable) throw new Error('A video frame cannot be read');
       // CSS z-index, then document order, is the order in which overlapping decks are painted.
       parts.sort((a, b) => (Number(a.boxStyle.zIndex) || 0) - (Number(b.boxStyle.zIndex) || 0) ||
@@ -461,14 +513,23 @@
       for (const part of parts) {
         const {media, style, alpha, clip, rect} = part;
         let source = media, natural = part.natural, crop = null;
-        if (media.tagName === 'VIDEO' && this.videoFrames) {
+        const tile = traced.get(media);
+        if (tile) {
+          // object-fit: cover on the video's own size, taken as fractions of the trace picture.
+          const scale = Math.max(rect.width / natural[0], rect.height / natural[1]);
+          const fw = rect.width / scale / natural[0], fh = rect.height / scale / natural[1];
+          const {width: tw, height: th} = tile.trace;
+          source = tile.canvas; crop = [(1 - fw) / 2 * tw, (1 - fh) / 2 * th, fw * tw, fh * th];
+        } else if (media.tagName === 'VIDEO' && !this.liveReads) {
+          continue;
+        } else if (media.tagName === 'VIDEO' && this.videoFrames) {
           source = this.frames.get(media)?.frame;
           if (!source) continue;
           natural = [source.displayWidth, source.displayHeight];
         } else if (media.tagName === 'VIDEO') {
-          const tile = this.tiles.get(media);
-          if (!tile) continue;
-          source = tile.canvas; crop = [0, 0, tile.w, tile.h];
+          const read = this.tiles.get(media);
+          if (!read) continue;
+          source = read.canvas; crop = [0, 0, read.w, read.h];
         }
         if (!crop) {
           // object-fit: cover crops the source to the element's aspect.
@@ -486,6 +547,22 @@
         context.restore();
       }
       return true;
+    }
+    // The trace frame a video shows now, on that video's small canvas (redrawn only when the frame changes).
+    traceTile(media, trace) {
+      let tile = this.traceTiles.get(media);
+      if (!tile || tile.trace !== trace) {
+        const canvas = document.createElement('canvas'); canvas.width = trace.width; canvas.height = trace.height;
+        tile = {trace, index: -1, canvas, context: canvas.getContext('2d', {willReadFrequently: true}),
+          image: new ImageData(trace.width, trace.height)};
+        this.traceTiles.set(media, tile);
+      }
+      const index = traceFrameIndex(trace, media.currentTime);
+      if (index !== tile.index) {
+        traceFrameRGBA(trace, index, tile.image.data);
+        tile.context.putImageData(tile.image, 0, 0); tile.index = index; this.traceFramesDrawn++;
+      }
+      return tile;
     }
     /* The frame path: every video on show is watched for presented frames; one that has presented a frame
      * since it was last taken, has none yet, or is paused at a time other than its frame's, is taken now.
@@ -603,20 +680,24 @@
         this.onChange?.(this.state());
       }
     }
+    // An untraced video that may not be read leaves the picture unmeasured: soften every cut while it shows.
+    get fullyMeasured() { return this.measurable && !(this.untracedShown > 0 && !this.liveReads); }
     cutSeconds(requested) {
-      return this.measurable ? this.limiter.cutSeconds(requested)
+      return this.fullyMeasured ? this.limiter.cutSeconds(requested)
         : Math.max(Number(requested) || 0, this.limiter.calm ? MODES.calm.cutSeconds : MODES.standard.cutSeconds);
     }
     state() {
       return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running,
-        videoSource: this.videoFrames ? 'frames' : 'elements'};
+        videoSource: this.videoFrames ? 'frames' : 'elements', liveReads: this.liveReads,
+        traces: {shown: this.tracedShown, untraced: this.untracedShown, framesDrawn: this.traceFramesDrawn},
+        fullyMeasured: this.fullyMeasured};
     }
   }
 
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
     WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, MODES,
     relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
-    FlashLimiter, StageGuard};
+    FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

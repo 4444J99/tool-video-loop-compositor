@@ -1,0 +1,200 @@
+"""Flash traces: generation from real clips, the file format, the frame lookup and the index round trip.
+
+Fixture clips are made by FFmpeg from lavfi sources: a picture that flashes black and white at 10 Hz and a
+steady grey. Their traces must reproduce what plays (full white and black frames on the 10 Hz grid, one
+grey throughout), round-trip through the index with every digest checked, and refuse damaged files.
+The browser side (the same parse and lookup in browser.safety.js, and the guard deciding from traces as
+it does from live reads) is tested in simvltanea.browser.test_browser_safety.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from simvltanea import subprocess_retry as retry
+from tools.media import flash_traces as ft
+
+FFMPEG = unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg prerequisite')
+
+
+def make_clip(path: Path, source: str, seconds: float = 2, size: str = '64x48', codec: str = 'libx264') -> Path:
+    extra = ['-pix_fmt', 'yuv420p'] if codec == 'libx264' else ['-b:v', '1M']
+    retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'{source}:s={size}:r=30:d={seconds}'
+                    if source.startswith('color') else source, '-t', str(seconds), '-r', '30', '-c:v', codec, *extra,
+                    str(path)], check=True, timeout=120)
+    return path
+
+
+# White for 3 frames, black for 3 (10 Hz flashing) at 30 fps.
+FLASHING = "nullsrc=s=64x48:r=30:d=2,geq=lum='if(lt(mod(N\\,6)\\,3)\\,255\\,0)':cb=128:cr=128"
+STEADY = 'color=c=0x808080'
+
+
+def mean(pixels: bytes) -> float:
+    return sum(pixels) / len(pixels)
+
+
+class FormatTests(unittest.TestCase):
+    def test_sizes_keep_the_aspect_with_the_meters_long_side(self):
+        self.assertEqual(ft.trace_size(1920, 1080), (72, 40))
+        self.assertEqual(ft.trace_size(1080, 1920), (40, 72))
+        self.assertEqual(ft.trace_size(64, 48), (72, 54))
+        self.assertEqual(ft.trace_size(4000, 10), (72, 1))
+        with self.assertRaises(ft.TraceError):
+            ft.trace_size(0, 10)
+
+    def test_a_trace_too_large_to_publish_is_refused(self):
+        frame = 72 * 54 * 3
+        with self.assertRaises(ft.TraceError):
+            ft.pack_trace(72, 54, 30, bytes(frame * (ft.MAX_TRACE_BYTES // frame + 1)))
+
+    def test_the_trace_rate_follows_the_source_cadence(self):
+        self.assertEqual([ft.trace_rate(r) for r in (None, 0, 24, 29.97, 30, 59.94, 60, 120, 240)],
+                         [30, 30, 30, 30, 30, 60, 60, 120, 120])
+
+    def test_pack_and_parse_round_trip_and_refuse_damage(self):
+        pixels = bytes(range(256)) * 9  # 2304 bytes: 4 frames of 16 x 12 x 3
+        data = ft.pack_trace(16, 12, 30, pixels)
+        self.assertEqual(data[:4], b'SVFT')
+        self.assertEqual(len(data), 16 + len(pixels))
+        parsed = ft.parse_trace(data)
+        self.assertEqual((parsed['width'], parsed['height'], parsed['fps'], parsed['frames']), (16, 12, 30, 4))
+
+        self.assertEqual(ft.frame_pixels(parsed, 3), pixels[3 * 576:])
+        for damaged in (data[:-1], data + b'\0', b'XVFT' + data[4:], data[:4] + b'\2' + data[5:], data[:10]):
+            with self.assertRaises(ft.TraceError):
+                ft.parse_trace(damaged)
+        with self.assertRaises(ft.TraceError):
+            ft.pack_trace(16, 12, 30, pixels[:-1])
+
+    def test_lookup_holds_each_frame_until_the_next_and_clamps(self):
+        trace = {'frames': 60, 'fps': 30}
+        self.assertEqual(ft.frame_index(trace, 0), 0)
+        self.assertEqual(ft.frame_index(trace, -1), 0)
+        self.assertEqual(ft.frame_index(trace, float('nan')), 0)
+        self.assertEqual(ft.frame_index(trace, 1 / 30 - 1e-4), 0)
+        self.assertEqual(ft.frame_index(trace, 1 / 30), 1)          # exact frame times land on that frame
+        self.assertEqual(ft.frame_index(trace, 10 / 30), 10)
+        self.assertEqual(ft.frame_index(trace, 1.999), 59)
+        self.assertEqual(ft.frame_index(trace, 99), 59)
+
+
+@FFMPEG
+class GenerationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temporary.name)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_a_flashing_clip_traces_to_whole_white_and_black_frames_on_its_grid(self):
+        clip = make_clip(self.folder / 'flash.mp4', FLASHING)
+        trace = ft.parse_trace(ft.generate_trace(clip, 64, 48))
+        self.assertEqual((trace['width'], trace['height'], trace['fps']), (72, 54, 30))
+        self.assertEqual(trace['frames'], 60)
+        levels = [mean(ft.frame_pixels(trace, index)) for index in range(trace['frames'])]
+        for index, level in enumerate(levels):
+            expected = 255 if index % 6 < 3 else 0
+            self.assertLess(abs(level - expected), 12, (index, level))
+        # The lookup at a playback time gives the frame the video shows then.
+        self.assertGreater(mean(ft.frame_pixels(trace, ft.frame_index(trace, 0.05))), 240)   # frame 1: white
+        self.assertLess(mean(ft.frame_pixels(trace, ft.frame_index(trace, 0.11))), 15)       # frame 3: black
+
+    def test_a_steady_clip_traces_to_one_grey_and_portrait_keeps_its_aspect(self):
+        clip = make_clip(self.folder / 'steady.mp4', STEADY, size='48x64')
+        trace = ft.parse_trace(ft.generate_trace(clip, 48, 64))
+        self.assertEqual((trace['width'], trace['height']), (54, 72))
+        levels = {round(mean(ft.frame_pixels(trace, index))) for index in range(trace['frames'])}
+        self.assertTrue(all(abs(level - 128) <= 3 for level in levels), levels)
+
+    def test_a_sixty_fps_flashing_clip_keeps_every_frame(self):
+        # White for 2 frames, black for 2 (15 Hz at 60 fps): a 30 fps trace would alias it away.
+        source = "nullsrc=s=64x48:r=60:d=1,geq=lum='if(lt(mod(N\\,4)\\,2)\\,255\\,0)':cb=128:cr=128"
+        clip = self.folder / 'fast.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', source, '-r', '60', '-c:v', 'libx264',
+                   '-pix_fmt', 'yuv420p', str(clip)], check=True, timeout=120)
+        trace = ft.parse_trace(ft.generate_trace(clip, 64, 48))
+        self.assertEqual((trace['fps'], trace['frames']), (60, 60))
+        levels = [mean(ft.frame_pixels(trace, index)) for index in range(trace['frames'])]
+        for index, level in enumerate(levels):
+            self.assertLess(abs(level - (255 if index % 4 < 2 else 0)), 20, (index, level))
+
+    def test_fine_detail_survives_the_reduction(self):
+        # One-pixel-wide vertical stripes flicker as a pattern: the trace keeps them as a contrasting picture.
+        source = "nullsrc=s=72x54:r=30:d=1,geq=lum='if(mod(X\\,2)\\,255\\,0)':cb=128:cr=128"
+        clip = self.folder / 'fine.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', source, '-c:v', 'libx264', '-crf', '10',
+                   '-pix_fmt', 'yuv420p', str(clip)], check=True, timeout=120)
+        trace = ft.parse_trace(ft.generate_trace(clip, 72, 54))
+        self.assertEqual((trace['width'], trace['height']), (72, 54))
+        row = ft.frame_pixels(trace, 0)[:72 * 3:3]
+        self.assertGreater(max(row) - min(row), 100)
+
+    def test_a_clip_ffmpeg_cannot_read_is_refused(self):
+        broken = self.folder / 'broken.mp4'
+        broken.write_bytes(b'not a video')
+        with self.assertRaises(ft.TraceError):
+            ft.generate_trace(broken, 64, 48)
+        with self.assertRaises(ft.TraceError):
+            ft.generate_trace(broken, 64, 48, ffmpeg=str(self.folder / 'no-such-ffmpeg'))
+
+    def library(self) -> tuple[Path, list[dict]]:
+        library = self.folder / 'library'
+        (library / 'clips').mkdir(parents=True)
+        clips = []
+        for name, source in (('flash', FLASHING), ('steady', STEADY)):
+            path = make_clip(library / 'clips' / f'{name}.mp4', source)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            clips.append({'id': digest[:12], 'file': f'clips/{name}.mp4', 'width': 64, 'height': 48})
+        variant = make_clip(library / 'clips' / 'steady.b.mp4', STEADY, seconds=1)
+        clips[1]['variants'] = {'boomerang': {'file': 'clips/steady.b.mp4', 'width': 64, 'height': 48,
+                                              'id': hashlib.sha256(variant.read_bytes()).hexdigest()[:12]}}
+        (library / 'manifest.json').write_text(json.dumps({'clips': clips}))
+        return library, clips
+
+    def test_the_index_round_trips_keyed_by_clip_digest_with_every_trace_checked(self):
+        library, clips = self.library()
+        index = ft.build_traces(library, jobs=2)
+        digests = {hashlib.sha256((library / path).read_bytes()).hexdigest()
+                   for path in ('clips/flash.mp4', 'clips/steady.mp4', 'clips/steady.b.mp4')}
+        self.assertEqual(set(index['clips']), digests)
+        self.assertEqual(index['schema'], 'simvltanea.flash-traces/1')
+        self.assertEqual(ft.read_index(library), index)
+        ids = {clip['id'] for clip in clips} | {clips[1]['variants']['boomerang']['id']}
+        self.assertEqual({digest[:12] for digest in index['clips']}, ids)   # keyed by the clips' own digests
+        for digest, entry in index['clips'].items():
+            self.assertEqual(entry['file'], f'flash-traces/{digest}.v1.svft')
+        # Building again gives the same bytes.
+        before = (library / ft.INDEX_NAME).read_bytes()
+        self.assertEqual(ft.build_traces(library), index)
+        self.assertEqual((library / ft.INDEX_NAME).read_bytes(), before)
+
+    def test_a_damaged_or_misnamed_trace_fails_the_index_check(self):
+        library, _ = self.library()
+        index = ft.build_traces(library)
+        digest, entry = next(iter(index['clips'].items()))
+        trace = library / entry['file']
+        original = trace.read_bytes()
+        trace.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        with self.assertRaises(ft.TraceError):
+            ft.read_index(library)
+        trace.write_bytes(original)
+        other = dict(index, clips={('0' * 64): entry})
+        (library / ft.INDEX_NAME).write_text(json.dumps(other))
+        with self.assertRaises(ft.TraceError):
+            ft.read_index(library)
+
+    def test_the_command_line_traces_a_library_folder(self):
+        library, _ = self.library()
+        self.assertEqual(ft.main([str(library), '--jobs', '1']), 0)
+        self.assertEqual(len(ft.read_index(library)['clips']), 3)
+        self.assertEqual(ft.main([str(self.folder / 'missing')]), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

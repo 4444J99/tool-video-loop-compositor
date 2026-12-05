@@ -316,7 +316,7 @@ class SiteBudgetTests(unittest.TestCase):
         files = budget.first_load(site, "index.html", ("example.test",))
         self.assertIn("c.png", files)
         self.assertNotIn("b.png", files)
-        self.assertEqual(files["a.png"], 100)  # still loaded as the plain src fallback
+        self.assertNotIn("a.png", files)  # the explicit 1x candidate replaces the src fallback
 
     def test_base_href_moves_the_directory_references_resolve_from(self):
         site = build({"assets/pic.png": b"x" * 700, "assets/app.css": "p{background:url(pic.png)}"},
@@ -471,6 +471,17 @@ class ReviewRoundTests(unittest.TestCase):
         site = build({"style.css": css, "a.woff2": b"x" * 9000, "b.woff": b"y" * 9000, "app.js": ""})
         files = budget.first_load(site, "index.html", ("example.test",))
         self.assertEqual(sum(1 for name in files if name in ("a.woff2", "b.woff")), 1)
+
+
+    def test_an_explicit_1x_srcset_candidate_replaces_the_src_fallback(self):
+        page = PAGE + '<img src="fallback.png" srcset="selected.png 1x">'
+        _, (rows, failures) = self.weight({"fallback.png": b"x" * 30000, "selected.png": b"y" * 100}, page)
+        self.assertFalse(any("exceeds" in f for f in failures), failures)
+
+    def test_a_loading_reference_under_a_foreign_base_is_checked(self):
+        page = '<!doctype html><base href="https://www.w3.org/"><img src="big.png">'
+        failures = budget.check(build({"big.png": b"x" * 10}, index=page), CONFIG)[1]
+        self.assertTrue(any("www.w3.org" in f for f in failures), failures)
 
 
 if __name__ == "__main__":

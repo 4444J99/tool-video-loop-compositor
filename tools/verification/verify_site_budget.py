@@ -113,9 +113,9 @@ class _Refs(HTMLParser):
                 self.loads.append(a["href"])
         elif tag in ("img", "source", "iframe", "embed", "track", "input"):
             if tag != "input" or a.get("type", "").lower() == "image":
-                width_set = tag in ("img", "source") and re.search(r"\d\s*w\s*(?:,|$)", a.get("srcset", ""))
+                width_set = tag in ("img", "source") and re.search(r"(?:\d\s*w|(?<![\d.])1(?:\.0+)?\s*x)\s*(?:,|$)", a.get("srcset", ""))
                 if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media):
-                    self._load(a["src"], tag)  # a width-descriptor srcset replaces src, so src is not downloaded
+                    self._load(a["src"], tag)  # a width descriptor or an explicit 1x candidate replaces src, so src is not downloaded
         elif tag in ("video", "audio"):
             self._deferred_media = a.get("preload", "").lower() == "none" and "autoplay" not in a  # autoplay overrides the hint
             if a.get("src") and not self._deferred_media:
@@ -564,8 +564,12 @@ def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
             urls += [u for js in svg.js for u in _js_loads(js)]
         else:
             urls = _css_refs(text)
+        base_host = _host_of(parser.base) if suffix == ".html" and parser.base else ""
         for url in urls:
             host = _host_of(url)
+            relative = not re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", url.strip(), re.I) and url.strip() and not url.strip().startswith("#")
+            if relative and base_host:  # a relative load under a foreign <base> is fetched from that host
+                host = base_host
             if host and not _is_own(host, own) and host_allowed(host, config):  # other hosts are reported as references
                 found.append((path.relative_to(site).as_posix(), host))
     return found

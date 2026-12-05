@@ -10,7 +10,7 @@ from simvltanea import subprocess_retry as retry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHANGELOG = "CHANGELOG.md"
-MERGED_PR = re.compile(r"\(#(\d+)\)\s*$")
+MERGED_PR = re.compile(r"(?:\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b)")
 CHANGELOG_PR = re.compile(r"https://github\.com/[^\s)]+/pull/(\d+)")
 
 
@@ -35,21 +35,21 @@ def check(root: Path = REPO_ROOT) -> tuple[str, list[int]]:
     path = root / CHANGELOG
     if not path.is_file():
         return "ok", sorted({
-            int(match.group(1))
+            int(match.group(1) or match.group(2))
             for subject in history.stdout.splitlines()
             if (match := MERGED_PR.search(subject))
         })
     recorded = {int(number) for number in CHANGELOG_PR.findall(path.read_text(encoding="utf-8"))}
     merged = {
-        int(match.group(1))
+        int(match.group(1) or match.group(2))
         for subject in history.stdout.splitlines()
         if (match := MERGED_PR.search(subject))
     }
     return "ok", sorted(merged - recorded)
 
 
-def main() -> int:
-    status, missing = check()
+def main(root: Path = REPO_ROOT) -> int:
+    status, missing = check(root)
     if status != "ok":
         print(f"changelog check {status}")
         return 0

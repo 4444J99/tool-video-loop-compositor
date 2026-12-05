@@ -4,6 +4,8 @@ from __future__ import annotations
 import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from simvltanea import subprocess_retry as retry
@@ -28,7 +30,11 @@ class ChangelogFreshnessTests(unittest.TestCase):
 
     def test_missing_number_fails(self):
         (self.root / vc.CHANGELOG).write_text("# Changelog\n", encoding="utf-8")
-        self.assertEqual(vc.check(self.root), ("ok", [430]))
+        stderr = StringIO()
+        with redirect_stderr(stderr):
+            result = vc.main(self.root)
+        self.assertEqual(result, 1)
+        self.assertIn("missing merged pull request(s): #430", stderr.getvalue())
 
     def test_skipped_number_passes(self):
         (self.root / vc.CHANGELOG).write_text(
@@ -36,7 +42,19 @@ class ChangelogFreshnessTests(unittest.TestCase):
             "[#430](https://github.com/example/project/pull/430).\n",
             encoding="utf-8",
         )
-        self.assertEqual(vc.check(self.root), ("ok", []))
+        stdout = StringIO()
+        with redirect_stdout(stdout):
+            result = vc.main(self.root)
+        self.assertEqual(result, 0)
+        self.assertIn("changelog ok", stdout.getvalue())
+
+    def test_merge_commit_number_is_checked(self):
+        self.git("commit", "--allow-empty", "-qm", "Merge pull request #431 from example/topic")
+        (self.root / vc.CHANGELOG).write_text(
+            "# Changelog\n\n[#430](https://github.com/example/project/pull/430)\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(vc.check(self.root), ("ok", [431]))
 
     def test_shallow_clone_skips_with_a_clear_message(self):
         clone = self.root.parent / f"{self.root.name}-shallow"

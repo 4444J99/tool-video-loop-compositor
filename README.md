@@ -293,7 +293,8 @@ or if `CHANGELOG.md` has no section for it, or a newer section sits above it. An
 copy reports the version it was installed with, so reinstall (`python3 -m pip install -e .`)
 after a bump. The changelog check compares its links with the repository's first-parent merge
 history, so a release cannot omit a merged pull request; it skips clearly in a shallow clone whose
-history is incomplete.
+history is incomplete. Every pull request must add its own number to a release entry, or explicitly
+list itself as skipped, in the same change.
 
 Generate the synthetic Artifact 001 family:
 

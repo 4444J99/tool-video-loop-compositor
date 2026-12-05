@@ -341,5 +341,62 @@ class SiteBudgetTests(unittest.TestCase):
             self.assertEqual(budget.main(["--site-dir", str(site / "missing"), "--config", str(config)]), 1)
 
 
+class ReviewRoundTests(unittest.TestCase):
+    """Findings from the cross-vendor review of the first-load scan."""
+
+    def weight(self, extra, index=PAGE, config=CONFIG):
+        site = build(extra, index)
+        return site, budget.check(site, config)
+
+    def test_width_srcset_ignores_the_fallback_src(self):
+        page = PAGE + '<img src="big.png" srcset="small.png 100w" sizes="100px" alt="">'
+        site, (rows, failures) = self.weight({"big.png": b"x" * 30000, "small.png": b"x" * 10}, page)
+        self.assertEqual(failures, [])
+        files = budget.first_load(site, "index.html", ("example.test",))
+        self.assertIn("small.png", files)
+        self.assertNotIn("big.png", files)
+
+    def test_inline_svg_script_request_counts(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>fetch("big.json")</script></svg>'
+        page = PAGE + '<object data="art.svg"></object>'
+        _, (rows, failures) = self.weight({"art.svg": svg, "big.json": b"x" * 30000}, page)
+        self.assertTrue(any("exceeds" in f for f in failures), failures)
+
+    def test_regex_literal_does_not_hide_a_fetch(self):
+        script = "const re = /\\/\\//; fetch('big.json');"
+        _, (rows, failures) = self.weight({"app.js": script, "big.json": b"x" * 30000})
+        self.assertTrue(any("exceeds" in f for f in failures), failures)
+
+    def test_inline_worker_resolves_requests_against_itself(self):
+        page = PAGE + "<script>new Worker('assets/worker.js')</script>"
+        extra = {"assets/worker.js": "fetch('data.json')", "assets/data.json": b"x" * 30000}
+        _, (rows, failures) = self.weight(extra, page)
+        self.assertTrue(any("exceeds" in f for f in failures), failures)
+
+    def test_shared_script_counts_both_contexts(self):
+        page = PAGE + '<script src="assets/shared.js"></script><script>new Worker("assets/shared.js")</script>'
+        extra = {"assets/shared.js": "fetch('data.json')", "assets/data.json": b"x" * 30000}
+        _, (rows, failures) = self.weight(extra, page)
+        self.assertTrue(any("exceeds" in f for f in failures), failures)
+
+    def test_worker_cache_list_is_skipped_whatever_the_order(self):
+        big = ["a.css", "b.css"]
+        sw = "const LIST = ['big.png'];"
+        for first, second in (("sw.js", "reg.js"), ("reg.js", "sw.js")):
+            page = f'<script src="{first}"></script><script src="{second}"></script>'
+            site, (rows, failures) = self.weight({"sw.js": sw, "reg.js": "navigator.serviceWorker.register('sw.js')",
+                                                  "big.png": b"x" * 30000}, page)
+            self.assertNotIn("big.png", budget.first_load(site, "index.html", ("example.test",)), first)
+
+    def test_inline_script_load_from_allowed_host_fails(self):
+        page = PAGE + "<script>fetch('https://www.w3.org/data.json')</script>"
+        failures = budget.check(build(index=page), CONFIG)[1]
+        self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
+
+    def test_static_import_from_allowed_host_fails(self):
+        failures = budget.check(build({"app.js": "import 'https://www.w3.org/lib.js'; export * from 'https://www.w3.org/b.js';"}), CONFIG)[1]
+        self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -277,16 +277,22 @@ acts and is not counted; links are not loads; contents of an inert `<template>` 
 not loads; an explicit `fetch(...)`, `import(...)` or `.src =` names a load whatever
 its extension; the offline worker is counted but the cache list inside it is not
 followed, and only a script that another script registers with
-`serviceWorker.register('...')` counts as the worker. The same command runs in CI
+`serviceWorker.register('...')` counts as the worker, whatever order the page lists
+the two files in. The same command runs in CI
 (`macOS WebKit playback` workflow) right after the site build.
 
 A reference to any host other than the site's own (`loop-compositor-studio.pages.dev`
 and its deployment subdomains) fails: web fonts, CDNs, analytics, embeds, an
 `@import` or a protocol-relative `//host/...` URL. A host that is only named, never
-loaded at first load (an XML namespace, an attribution link, a demo clip fetched
-after a button press) is listed under `hosts.allowed` with the reason. That
+loaded at first load (an XML namespace, an attribution link) is listed under
+`hosts.allowed` with the reason. That
 allowance is for names and links only: a `<script>`, stylesheet, image, frame,
-media element, SVG image or CSS `url()` that loads from an allowed host fails too.
+media element, SVG image, CSS `url()`, or a literal handed to `fetch`, `import`,
+`Worker` or `.src =` (including static `import ... from` and `export ... from`
+specifiers) that loads from an allowed host fails too, even when it would run only
+after a button press: the gate cannot tell when a script runs. A request built at run
+time (a template literal such as `fetch(`data/${name}.json`)`) names no file the gate
+can see, so it is not counted; keep such data out of the first load or name the file.
 HTML character references are decoded before hosts are read, and a site with no HTML
 page fails instead of passing.
 

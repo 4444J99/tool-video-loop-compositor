@@ -55,6 +55,7 @@ LOADING_CALL_RE = re.compile(
 LOADING_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest", "modulepreload", "preload", "mask-icon"}
 URL_RE = re.compile(r"""(?<![A-Za-z0-9_])https?://[^\s"'<>`)\\,;]+""", re.IGNORECASE)
 PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?(//[^\s/"'<>`)\\?#,;]+)""")
+STATIC_IMPORT_RE = re.compile(r"""(?:^|[;}\s])(?:import|export)\b[^;"'`]*?\bfrom\s*(["'`])([^"'`\n]{1,200})\1|(?:^|[;}\s])import\s*(["'`])([^"'`\n]{1,200})\3""")
 IMPORT_BEFORE_RE = re.compile(r"""(?:\bfrom|\bimport|\bimport\s*\()\s*\(?\s*$""")
 CSS_REF_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""")
 JS_STRING_RE = re.compile(r"""(["'`])((?:(?!\1)[^\n\\]){1,200})\1""")
@@ -99,8 +100,9 @@ class _Refs(HTMLParser):
                 self.loads.append(a["href"])
         elif tag in ("img", "source", "iframe", "embed", "track", "input"):
             if tag != "input" or a.get("type", "").lower() == "image":
-                if a.get("src") and not (tag in ("source", "track") and self._deferred_media):
-                    self.loads.append(a["src"])
+                width_set = tag in ("img", "source") and re.search(r"\d\s*w\s*(?:,|$)", a.get("srcset", ""))
+                if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media):
+                    self.loads.append(a["src"])  # a width-descriptor srcset replaces src, so src is not downloaded
         elif tag in ("video", "audio"):
             self._deferred_media = a.get("preload", "").lower() == "none"
             if a.get("src") and not self._deferred_media:
@@ -137,7 +139,9 @@ class _SvgRefs(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.loads: list[str] = []
         self.css: list[str] = []
+        self.js: list[str] = []
         self._in_style = False
+        self._in_script = False
 
     def handle_starttag(self, tag, attrs):
         a = {k.lower(): (v or "") for k, v in attrs}
@@ -150,14 +154,25 @@ class _SvgRefs(HTMLParser):
         if a.get("style"):
             self.css.append(a["style"])
         self._in_style = tag == "style"
+        self._in_script = tag == "script" and not a.get("href") and not a.get("xlink:href")
 
     def handle_endtag(self, tag):
         if tag == "style":
             self._in_style = False
+        elif tag == "script":
+            self._in_script = False
 
     def handle_data(self, data):
         if self._in_style:
             self.css.append(data)
+        elif self._in_script:
+            self.js.append(data)
+
+
+def _regex_allowed(text: str, i: int) -> bool:
+    """A ``/`` after an operator, an opening bracket or the start of the text begins a regex literal, not a division."""
+    before = text[:i].rstrip()
+    return not before or before[-1] in "=(,:;!&|?{}[+-*%<>~^" or before.endswith(("return", "typeof"))
 
 
 def _strip_js_comments(text: str) -> str:
@@ -171,6 +186,18 @@ def _strip_js_comments(text: str) -> str:
             j = i + 1
             while j < n and text[j] != c and not (c != "`" and text[j] == "\n"):
                 j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif c == "/" and not text.startswith(("//", "/*"), i) and _regex_allowed(text, i):
+            j, in_class = i + 1, False  # a regex literal: copy it through so its slashes are not read as a comment
+            while j < n and text[j] != "\n" and (in_class or text[j] != "/"):
+                if text[j] == "\\":
+                    j += 1
+                elif text[j] == "[":
+                    in_class = True
+                elif text[j] == "]":
+                    in_class = False
+                j += 1
             out.append(text[i:j + 1])
             i = j + 1
         elif text.startswith("//", i) and (i == 0 or text[i - 1] != ":"):
@@ -310,7 +337,18 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, int]:
+def _discover(code: str, site: Path, owner: str, rel: str, own: tuple[str, ...], workers: set[str], threads: set[str]) -> None:
+    """Record the scripts ``code`` registers as the offline worker or starts as a thread (``new Worker``)."""
+    for pattern, found in ((REGISTER_RE, workers), (WORKER_RE, threads)):
+        for match in pattern.finditer(code):
+            for anchor in (owner, rel):
+                started = _local(match.group(2), anchor, own)
+                if started and (site / started).is_file():
+                    found.add(started)
+                    break
+
+
+def first_load(site: Path, page: str, own: tuple[str, ...] = (), _workers: frozenset[str] = frozenset()) -> dict[str, int]:
     """Map each file the page loads before interaction (the page included) to its size in bytes.
 
     ``own`` lists the hosts whose absolute URLs name staged files. Strings in a script resolve against the document
@@ -318,14 +356,15 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
     """
     files: dict[str, int] = {}
     queue = [(page, page)]
-    visited: set[tuple[str, str]] = set()  # a shared script is traversed once per owning document
-    workers: set[str] = set()  # scripts another script registers as the offline worker
+    visited: set[tuple[str, str, bool]] = set()  # a shared script is traversed once per owning document and context
+    workers: set[str] = set(_workers)  # scripts another script registers as the offline worker
     thread_scripts: set[str] = set()  # scripts started with ``new Worker(...)``: their requests resolve against themselves
     while queue:
         rel, owner = queue.pop()
-        if (rel, owner) in visited:
+        key = (rel, owner, rel in thread_scripts)  # a script run as a worker resolves requests against itself
+        if key in visited:
             continue
-        visited.add((rel, owner))
+        visited.add(key)
         files[rel] = (site / rel).stat().st_size
         suffix = posixpath.splitext(rel)[1].lower()
         refs: list[str] = []
@@ -339,6 +378,7 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
                 for css in parser.inline_css:
                     refs += _html_refs(_css_refs(css), rel, parser.base, own)
                 for js in parser.inline_js:
+                    _discover(_strip_js_comments(js), site, rel, rel, own, workers, thread_scripts)
                     refs += _js_refs(js, site, rel, own)
             elif suffix == ".svg":
                 # An SVG document loads its own images, stylesheets and scripts when it is embedded.
@@ -346,17 +386,12 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
                 svg.feed(text)
                 svg_urls = svg.loads + [u for css in svg.css for u in _css_refs(css)]
                 refs = [r for r in (_local(u, rel, own) for u in svg_urls) if r]
+                for js in svg.js:  # an inline SVG script runs when the SVG is embedded as a document
+                    refs += _js_refs(js, site, rel, own)
             elif suffix == ".css":
                 refs = [r for r in (_local(u, rel, own) for u in _css_refs(text)) if r]
             elif rel not in workers:
-                code = _strip_js_comments(text)
-                for pattern, found in ((REGISTER_RE, workers), (WORKER_RE, thread_scripts)):
-                    for match in pattern.finditer(code):
-                        for anchor in (owner, rel):
-                            started = _local(match.group(2), anchor, own)
-                            if started and (site / started).is_file():
-                                found.add(started)
-                                break
+                _discover(_strip_js_comments(text), site, owner, rel, own, workers, thread_scripts)
                 if rel in thread_scripts:
                     owner = rel
                 refs = _js_refs(text, site, owner, own, rel)
@@ -364,6 +399,9 @@ def first_load(site: Path, page: str, own: tuple[str, ...] = ()) -> dict[str, in
             resolved = _resolve(site, ref)
             if resolved:
                 queue.append((resolved, owner))
+    if workers - set(_workers):
+        # A worker file queued before the script that registers it was expanded: walk again knowing the workers.
+        return first_load(site, page, own, frozenset(workers))
     return files
 
 
@@ -411,6 +449,14 @@ def external_references(site: Path, config: dict) -> list[tuple[str, int, str]]:
     return found
 
 
+def _js_loads(text: str) -> list[str]:
+    """Literals a script hands to a loading call, plus its static ``import``/``export ... from`` specifiers."""
+    code = _strip_js_comments(text)
+    urls = [m.group(2) for m in LOADING_CALL_RE.finditer(code)]
+    urls += [m.group(2) or m.group(4) for m in STATIC_IMPORT_RE.finditer(code)]
+    return urls
+
+
 def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
     """``(file, host)`` for every reference that loads at first load from a host other than the site's own.
 
@@ -425,15 +471,17 @@ def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
             continue
         text = _read(path)
         if suffix in (".js", ".mjs"):  # a literal handed straight to fetch/import/Worker/.src is a request
-            urls = [m.group(2) for m in LOADING_CALL_RE.finditer(_strip_js_comments(text))]
+            urls = _js_loads(text)
         elif suffix == ".html":
             parser = _Refs()
             parser.feed(text)
             urls = parser.loads + [u for css in parser.inline_css for u in _css_refs(css)]
+            urls += [u for js in parser.inline_js for u in _js_loads(js)]
         elif suffix == ".svg":
             svg = _SvgRefs()
             svg.feed(text)
             urls = svg.loads + [u for css in svg.css for u in _css_refs(css)]
+            urls += [u for js in svg.js for u in _js_loads(js)]
         else:
             urls = _css_refs(text)
         for url in urls:

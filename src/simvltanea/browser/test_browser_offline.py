@@ -169,7 +169,14 @@ class OfflineFilesTests(unittest.TestCase):
         source = WORKER_SOURCE.read_text(encoding='utf-8')
         body = source[source.index('async function trace('):source.index('// Keeps the trace index')]
         self.assertLess(body.index('await fetch(request)'), body.index('return kept'))
-        self.assertIn('library.put(key, response.clone())', body)
+        self.assertIn('library.put(key, new Response(body,', body)
+        # A regenerated trace of another size is recounted on every clip that names it, then eviction runs.
+        self.assertIn('serial(() => recountTrace(sha, body.size))', body)
+        recount = source[source.index('async function recountTrace'):source.index('// Keeps the trace index')]
+        for needle in ('clipSha(cache, key) !== sha', 'headers.set(TRACE_BYTES_HEADER, String(bytes))', 'await evict(cache)'):
+            self.assertIn(needle, recount)
+        keep = source[source.index('async function keepAccounted'):source.index('self.addEventListener(\'message\'')]
+        self.assertIn('library.delete(urlFor(`library/flash-traces/${sha}.v1.svft`))', keep)
 
     def test_worker_keeps_a_trace_shared_by_clips_with_identical_bytes(self):
         source = WORKER_SOURCE.read_text(encoding='utf-8')

@@ -114,11 +114,30 @@ async function trace(request, name) {
   if (!kept) return fetch(request);
   try {
     const response = await fetch(request);
-    if (response.ok) await library.put(key, response.clone());
+    if (response.ok) {
+      const body = await response.clone().blob();
+      await library.put(key, new Response(body, {headers: {'content-type': 'application/octet-stream'}}));
+      const sha = (/flash-traces\/([0-9a-f]{64})\.v1\.svft$/.exec(name) || [])[1];
+      if (sha && body.size) serial(() => recountTrace(sha, body.size)).catch(() => {});
+    }
     return response;
   } catch (error) {
     return kept;
   }
+}
+
+// A trace regenerated under the same name may differ in size: every clip that names it counts the new size.
+async function recountTrace(sha, bytes) {
+  const cache = await caches.open(BUILD.clipCache);
+  for (const key of await cache.keys()) {
+    if (await clipSha(cache, key) !== sha) continue;
+    const kept = await cache.match(key);
+    if (Number(kept.headers.get(TRACE_BYTES_HEADER)) === bytes) continue;
+    const headers = new Headers(kept.headers);
+    headers.set(TRACE_BYTES_HEADER, String(bytes));
+    await cache.put(key, new Response(await kept.blob(), {headers}));
+  }
+  await evict(cache);
 }
 
 // Keeps the trace index and the clip's trace; returns the trace's bytes (0 when there is none).
@@ -200,7 +219,7 @@ async function keepPlayedClip(name) {
       await cache.put(key, new Response(bytes, {headers}));
     }
     const current = await cache.match(key);
-    if (!current.headers.get(TRACE_BYTES_HEADER)) await noteTrace(cache, key, await keepTrace(sha).catch(() => 0));
+    if (!current.headers.get(TRACE_BYTES_HEADER)) await keepAccounted(cache, key, sha);
     await evict(cache);
     return;
   }
@@ -211,8 +230,20 @@ async function keepPlayedClip(name) {
   const sha = hex(await crypto.subtle.digest('SHA-256', await body.arrayBuffer()));
   await cache.put(key, new Response(body, {headers: {'content-type': 'video/mp4', [SIZE_HEADER]: String(body.size),
     [CLIP_SHA_HEADER]: sha}}));
-  await noteTrace(cache, key, await keepTrace(sha).catch(() => 0));
+  await keepAccounted(cache, key, sha);
   await evict(cache);
+}
+
+// Keeps the trace and records its bytes; if the record cannot be written the trace is dropped, never left uncounted.
+async function keepAccounted(cache, key, sha) {
+  const bytes = await keepTrace(sha).catch(() => 0);
+  if (!bytes) return;
+  try {
+    await noteTrace(cache, key, bytes);
+  } catch (error) {
+    const library = await caches.open(BUILD.libraryCache);
+    await library.delete(urlFor(`library/flash-traces/${sha}.v1.svft`)).catch(() => {});
+  }
 }
 
 self.addEventListener('message', event => {

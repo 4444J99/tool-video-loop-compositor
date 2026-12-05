@@ -486,6 +486,17 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in output.iterdir()), sorted(STUDIO_FILES))
 
 
+class FlashTraceRetryTests(unittest.TestCase):
+    def test_a_trace_request_that_failed_is_asked_for_again_after_a_pause(self):
+        source = STUDIO_JS.read_text(encoding='utf-8')
+        want = source[source.index('function wantTrace'):source.index('const secureTraces')]
+        for needle in ('if (!response.ok) { flashTraces.failed.set(sha256', 'if (!clips) { flashTraces.failed.set(sha256',
+                       '.catch(() => { flashTraces.failed.set(sha256', 'flashTraces.failed.delete(sha256)'):
+            self.assertIn(needle, want)
+        look = source[source.index('const traceFor'):source.index('// Viewer safety: measures')]
+        self.assertIn('flashTraces.failed.has(sha256) && performance.now() - flashTraces.failed.get(sha256) >= flashTraces.retryMs', look)
+
+
 class QuantizationTests(unittest.TestCase):
     """quantizeDuration under Node, checked against Python-declared and probed durations."""
 

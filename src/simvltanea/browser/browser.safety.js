@@ -568,9 +568,10 @@
     // The trace frame a video shows now, on that video's small canvas (redrawn only when the frame changes).
     traceTile(media, trace) {
       let tile = this.traceTiles.get(media);
-      if (!tile || tile.trace !== trace) {
+      if (!tile || tile.source.deref() !== trace) {
         const canvas = document.createElement('canvas'); canvas.width = trace.width; canvas.height = trace.height;
-        tile = {trace, index: -1, canvas, context: canvas.getContext('2d', {willReadFrequently: true}),
+        // Only the dimensions and a weak reference are kept: the decoded pixels belong to the trace cache, which can release them.
+        tile = {trace: {width: trace.width, height: trace.height}, source: new WeakRef(trace), index: -1, canvas, context: canvas.getContext('2d', {willReadFrequently: true}),
           image: new ImageData(trace.width, trace.height)};
         this.traceTiles.set(media, tile);
       }

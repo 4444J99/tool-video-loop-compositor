@@ -797,10 +797,6 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 These asks have their own open issues; each records its proof when it closes.
 
-- [#212](https://github.com/4444J99/tool-video-loop-compositor/issues/212): When things go wrong: missing clips, slow networks and unsupported video handled plainly
-- [#226](https://github.com/4444J99/tool-video-loop-compositor/issues/226): Export: write MP4 (H.264 + AAC) so exported compositions open in QuickTime, Photos and on iPhone
-- [#227](https://github.com/4444J99/tool-video-loop-compositor/issues/227): Public site: security and cache headers, a 404 page, robots.txt and link previews
-- [#228](https://github.com/4444J99/tool-video-loop-compositor/issues/228): Docs: link every guide from the index and check every relative link and anchor
-- [#229](https://github.com/4444J99/tool-video-loop-compositor/issues/229): Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app
-- [#230](https://github.com/4444J99/tool-video-loop-compositor/issues/230): Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt
-- [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
+- [#89](https://github.com/4444J99/tool-video-loop-compositor/issues/89): Continuous playback awaiting the owner's device receipt
+- [#71](https://github.com/4444J99/tool-video-loop-compositor/issues/71): Owner decisions pending
+- [#375](https://github.com/4444J99/tool-video-loop-compositor/issues/375): Public-site page-weight and third-party budget

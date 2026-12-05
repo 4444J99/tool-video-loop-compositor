@@ -469,6 +469,15 @@ class ReviewRoundTests(unittest.TestCase):
         files = budget.first_load(build({"fallback.html": "x" * 30000}, page), "index.html", ("example.test",))
         self.assertNotIn("fallback.html", files)
 
+    def test_media_source_alternatives_count_as_one_download(self):
+        page = PAGE + '<audio preload="auto"><source src="a.mp3"><source src="a.ogg"></audio>'
+        extra = {"a.mp3": b"x" * 9000, "a.ogg": b"y" * 9000}
+        files = budget.first_load(build(extra, page), "index.html", ("example.test",))
+        self.assertEqual(sum(1 for n in files if n in ("a.mp3", "a.ogg")), 1)
+        foreign = PAGE + '<audio preload="auto"><source src="a.mp3"><source src="https://www.w3.org/a.ogg"></audio>'
+        failures = budget.check(build(extra, foreign), CONFIG)[1]
+        self.assertTrue(any("loads from host www.w3.org" in f for f in failures), failures)
+
     def test_every_srcset_candidate_is_checked_for_foreign_hosts(self):
         page = PAGE + '<img srcset="https://www.w3.org/image.png 1x, bg.png 2x" alt="">'
         failures = budget.check(build(index=page), CONFIG)[1]

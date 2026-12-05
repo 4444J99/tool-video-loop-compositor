@@ -77,6 +77,7 @@ class _Refs(HTMLParser):
         self.groups: list[list[str]] = []  # <picture> alternatives: the browser loads one candidate per group
         self.images: list[str] = []  # URLs loaded as images (<img>, srcset, poster): an SVG there runs in image mode
         self._picture: list[str] | None = None
+        self._media: list[str] | None = None  # <source> alternatives of the open <video>/<audio>: the browser plays one
         self.candidates: list[str] = []  # every srcset candidate: a display density may download any of them (host checks)
 
     def handle_starttag(self, tag, attrs):
@@ -123,6 +124,7 @@ class _Refs(HTMLParser):
                     self._load(a["src"], tag)  # a width descriptor or an explicit 1x candidate replaces src, so src is not downloaded
         elif tag in ("video", "audio"):
             self._deferred_media = a.get("preload", "").lower() == "none" and "autoplay" not in a  # autoplay overrides the hint
+            self._media = [] if not a.get("src") else None
             if a.get("src") and not self._deferred_media:
                 self.loads.append(a["src"])
             if a.get("poster"):
@@ -140,6 +142,9 @@ class _Refs(HTMLParser):
 
     def _load(self, url: str, tag: str) -> None:
         """An image candidate inside a ``<picture>`` is one alternative of its group; anything else is a load."""
+        if tag == "source" and self._media is not None:
+            self._media.append(url)
+            return
         if tag in ("img", "source", "input", "link"):
             self.images.append(url)
         (self._picture if self._picture is not None and tag in ("img", "source") else self.loads).append(url)
@@ -152,6 +157,9 @@ class _Refs(HTMLParser):
             self._text_into = None
         elif tag in ("video", "audio"):
             self._deferred_media = False
+            if self._media:
+                self.groups.append(self._media)
+            self._media = None
         elif tag == "picture" and self._picture is not None:
             self.groups.append(self._picture)
             self._picture = None

@@ -42,7 +42,7 @@ def tag_snapshot() -> dict:
     reviewed = {}
     if TAG_SNAPSHOT.exists():
         reviewed = {item["name"]: item.get("description") for item in
-                    json.loads(TAG_SNAPSHOT.read_text()).get("tags", [])}
+                    json.loads(TAG_SNAPSHOT.read_text(encoding="utf-8")).get("tags", [])}
     for name in sorted(local_tags()):
         revision = _git("rev-list", "-n", "1", name).strip()
         committed = _git("show", "-s", "--format=%cI", revision).strip()
@@ -77,14 +77,14 @@ def refresh_tag_snapshot() -> None:
     for item in snapshot["tags"]:
         if not item.get("description"):
             item["description"] = DESCRIPTION_PLACEHOLDER
-    TAG_SNAPSHOT.write_text(json.dumps(snapshot, indent=2) + "\n")
+    TAG_SNAPSHOT.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
 
 
 def source_records() -> tuple[list[dict], list[dict]]:
-    snapshot = json.loads(TAG_SNAPSHOT.read_text())
+    snapshot = json.loads(TAG_SNAPSHOT.read_text(encoding="utf-8"))
     require_tag_descriptions(snapshot)
     tags = snapshot["tags"]
-    editions = json.loads(REGISTRY.read_text())["editions"]
+    editions = json.loads(REGISTRY.read_text(encoding="utf-8"))["editions"]
     tag_records = []
     for tag in tags:
         tag_records.append(dict(
@@ -135,7 +135,7 @@ def render_markdown(records: list[dict]) -> str:
 
 def verify_inputs() -> list[str]:
     errors = []
-    snapshot = json.loads(TAG_SNAPSHOT.read_text())
+    snapshot = json.loads(TAG_SNAPSHOT.read_text(encoding="utf-8"))
     actual = tag_snapshot()
     if actual != snapshot:
         expected_names = {item["name"] for item in snapshot["tags"]}
@@ -149,20 +149,20 @@ def generate(check: bool = False) -> None:
     tags, editions = source_records()
     python = render_python(tags, editions)
     if not check:
-        GENERATED.write_text(python)
-    elif GENERATED.read_text() != python:
+        GENERATED.write_text(python, encoding="utf-8")
+    elif GENERATED.read_text(encoding="utf-8") != python:
         raise SystemExit("generated browser version data is stale")
     from simvltanea.browser import build_iterations
     records = build_iterations(tags, editions)
     markdown = render_markdown(records)
     if check:
-        if MARKDOWN.read_text() != markdown:
+        if MARKDOWN.read_text(encoding="utf-8") != markdown:
             raise SystemExit("VERSIONS.md is stale")
         problems = verify_inputs()
         if problems:
             raise SystemExit("; ".join(problems))
     else:
-        MARKDOWN.write_text(markdown)
+        MARKDOWN.write_text(markdown, encoding="utf-8")
 
 
 def main() -> None:

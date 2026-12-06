@@ -49,7 +49,8 @@ CLIP_MEDIA = {".mp4", ".webm", ".mp3", ".ogg", ".m4a", ".wav"}
 # file list is not followed. A script is the worker only when another script registers it by name.
 REGISTER_RE = re.compile(r"""serviceWorker\s*\.\s*register\s*\(\s*(["'`])([^"'`\n]{1,200})\1""")
 # Explicit loading operations: the argument is a request whatever its extension.
-WORKER_RE = re.compile(r"""\bnew\s+(?:Shared)?Worker\s*\(\s*(["'`])([^"'`\n]{1,200})\1""")
+WORKER_RE = re.compile(
+    r"""\bnew\s+(?:Shared)?Worker\s*\(\s*(?:(["'`])([^"'`\n]{1,200})\1|new\s+URL\s*\(\s*(["'`])([^"'`\n]{1,200})\3\s*,\s*import\s*\.\s*meta\s*\.\s*url\s*\))""")
 LOADING_CALL_RE = re.compile(
     r"""(?:\bfetch\s*\(|\bimportScripts\s*\(|\bnew\s+(?:Shared)?Worker\s*\(|\bimport\s*\(|\.src\s*=(?!=))\s*(["'`])([^"'`\n]{1,200})\1""")
 LOADING_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "manifest", "modulepreload", "preload", "mask-icon"}
@@ -57,7 +58,7 @@ URL_RE = re.compile(r"""(?<![A-Za-z0-9_])https?://[^\s"'<>`)\\,;]+""", re.IGNORE
 PROTOCOL_RELATIVE_RE = re.compile(r"""(?:url\(\s*|@import\s+|["'`=])\s*["']?(//[^\s/"'<>`)\\?#,;]+)""")
 STATIC_IMPORT_RE = re.compile(r"""(?:^|[;}\s])(?:import|export)\b[^;"'`]*?\bfrom\s*(["'`])([^"'`\n]{1,200})\1|(?:^|[;}\s])import\s*(["'`])([^"'`\n]{1,200})\3""")
 IMPORT_BEFORE_RE = re.compile(r"""(?:\bfrom|\bimport|\bimport\s*\()\s*\(?\s*$""")
-CSS_REF_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""")
+CSS_REF_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 JS_STRING_RE = re.compile(r"""(["'`])((?:(?!\1)[^\n\\]){1,200})\1""")
 SVG_LOADING = {"image", "use", "feimage", "script", "mpath"}  # elements whose href loads; <a href> only navigates
 
@@ -77,6 +78,7 @@ class _Refs(HTMLParser):
         self.groups: list[list[str]] = []  # <picture> alternatives: the browser loads one candidate per group
         self.images: list[str] = []  # URLs loaded as images (<img>, srcset, poster): an SVG there runs in image mode
         self._picture: list[str] | None = None
+        self._media_src = False  # the open <video>/<audio> names its own src
         self._media: list[str] | None = None  # <source> alternatives of the open <video>/<audio>: the browser plays one
         self.candidates: list[str] = []  # every srcset candidate: a display density may download any of them (host checks)
 
@@ -105,10 +107,15 @@ class _Refs(HTMLParser):
         svg_ref = a.get("href") or a.get("xlink:href")
         if tag in ("image", "use", "feimage") and svg_ref:  # inline SVG loads these like an <img>
             self.loads.append(svg_ref)
+            if tag in ("image", "feimage"):  # an SVG used as an image loads no external resources
+                self.images.append(svg_ref)
+        script_type = a.get("type", "").lower().split(";")[0].strip()
         if tag == "script":
-            if a.get("src") or svg_ref:
+            executable = script_type in ("", "text/javascript", "application/javascript", "module", "text/ecmascript",
+                                         "application/ecmascript")
+            if (a.get("src") or svg_ref) and executable:  # a data block (JSON, importmap, template) never fetches its src
                 self.loads.append(a.get("src") or svg_ref)
-            elif a.get("type", "").lower() in ("", "text/javascript", "module"):
+            elif executable:
                 self._text_into = self.inline_js
         elif tag == "style":
             self._text_into = self.inline_css
@@ -125,6 +132,7 @@ class _Refs(HTMLParser):
         elif tag in ("video", "audio"):
             self._deferred_media = a.get("preload", "").lower() == "none" and "autoplay" not in a  # autoplay overrides the hint
             self._media = [] if not a.get("src") else None
+            self._media_src = bool(a.get("src"))
             if a.get("src") and not self._deferred_media:
                 self.loads.append(a["src"])
             if a.get("poster"):
@@ -142,6 +150,8 @@ class _Refs(HTMLParser):
 
     def _load(self, url: str, tag: str) -> None:
         """An image candidate inside a ``<picture>`` is one alternative of its group; anything else is a load."""
+        if tag == "source" and self._media_src:  # the parent's src wins: nested sources are never requested
+            return
         if tag == "source" and self._media is not None:
             self._media.append(url)
             return
@@ -157,6 +167,7 @@ class _Refs(HTMLParser):
             self._text_into = None
         elif tag in ("video", "audio"):
             self._deferred_media = False
+            self._media_src = False
             if self._media:
                 self.groups.append(self._media)
             self._media = None
@@ -289,7 +300,7 @@ def _local(ref: str, base: str, own: tuple[str, ...] = ()) -> str | None:
     ref = ref.strip()
     parts = urlsplit(ref)
     if parts.scheme in ("http", "https", "") and parts.netloc and _is_own((parts.hostname or "").lower(), own):
-        return _local(parts.path, base) if parts.path else None
+        return _local(parts.path or "/", base)
     if not ref or ref.startswith(("#", "data:", "blob:", "javascript:", "mailto:")) or re.match(r"^(?:[a-z][a-z0-9+.-]*:)?//", ref, re.I):
         return None
     if re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I):
@@ -299,6 +310,8 @@ def _local(ref: str, base: str, own: tuple[str, ...] = ()) -> str | None:
         return None
     joined = path.lstrip("/") if path.startswith("/") else posixpath.join(posixpath.dirname(base), path)
     resolved = posixpath.normpath(joined)
+    if resolved == ".":  # the site root is its index page
+        return "index.html"
     return None if resolved.startswith("..") else resolved
 
 
@@ -380,7 +393,7 @@ def _js_refs(text: str, site: Path, base: str, own: tuple[str, ...] = (), script
     found = []
     text = _strip_js_comments(text)
     explicit = {m.start(2) for m in LOADING_CALL_RE.finditer(text)}
-    threads = {m.start(2) for m in WORKER_RE.finditer(text)}  # queued as their own context by first_load
+    threads = {m.start(g) for m in WORKER_RE.finditer(text) for g in (2, 4) if m.group(g)}  # queued as their own context by first_load
     meta = {m.start(2) for m in META_URL_RE.finditer(text)}  # new URL('x', import.meta.url): relative to this script
     for match in JS_STRING_RE.finditer(text):
         if match.start(2) in threads:
@@ -410,8 +423,9 @@ def _discover(code: str, site: Path, owner: str, rel: str, own: tuple[str, ...],
     threads: list[str] = []
     for pattern, found in ((REGISTER_RE, workers), (WORKER_RE, threads)):
         for match in pattern.finditer(code):
-            for anchor in (owner, rel):
-                path = _local(match.group(2), anchor, own)
+            url_form = pattern is WORKER_RE and match.group(4) is not None  # relative to the script itself
+            for anchor in ((rel, owner) if url_form else (owner, rel)):
+                path = _local(match.group(4) if url_form else match.group(2), anchor, own)
                 if path and (site / path).is_file():
                     found.add(path) if isinstance(found, set) else found.append(path)
                     break
@@ -550,6 +564,42 @@ def _js_loads(text: str) -> list[str]:
     return urls
 
 
+def _image_only_svgs(site: Path, own: tuple[str, ...]) -> set[str]:
+    """SVG files that are referenced as images (``<img>``, srcset, CSS) and never embedded as a document."""
+    as_image: set[str] = set()
+    as_document: set[str] = set()
+    for path in sorted(site.rglob("*")):
+        suffix = path.suffix.lower()
+        if not path.is_file() or suffix not in (".html", ".css", ".svg", ".js", ".mjs"):
+            continue
+        rel = path.relative_to(site).as_posix()
+        text = _read(path)
+        images: list[str] = []
+        documents: list[str] = []
+        if suffix == ".html":
+            parser = _Refs()
+            parser.feed(text)
+            images = parser.images + [u for g in parser.groups for u in g] + parser.candidates
+            images += [u for css in parser.inline_css for u in _css_refs(css)]
+            documents = [u for u in parser.loads if u not in parser.images]
+            documents += [u for js in parser.inline_js for u in _js_loads(js)]
+        elif suffix == ".css":
+            images = _css_refs(text)
+        elif suffix in (".js", ".mjs"):
+            documents = _js_loads(text)
+        else:
+            svg = _SvgRefs()
+            svg.feed(text)
+            documents = svg.loads
+            images = [u for css in svg.css for u in _css_refs(css)]
+        for urls, bucket in ((images, as_image), (documents, as_document)):
+            for url in urls:
+                target = _local(url, rel, own)
+                if target and target.lower().endswith(".svg"):
+                    bucket.add(target)
+    return as_image - as_document
+
+
 def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
     """``(file, host)`` for every reference that loads at first load from a host other than the site's own.
 
@@ -558,9 +608,12 @@ def loading_references(site: Path, config: dict) -> list[tuple[str, str]]:
     """
     own = tuple(config["hosts"]["own"])
     found = []
+    image_only = _image_only_svgs(site, own)
     for path in sorted(site.rglob("*")):
         suffix = path.suffix.lower()
         if not path.is_file() or suffix not in (".html", ".css", ".svg", ".js", ".mjs"):
+            continue
+        if path.relative_to(site).as_posix() in image_only:  # image mode: an SVG used only as an image loads nothing
             continue
         text = _read(path)
         if suffix in (".js", ".mjs"):  # a literal handed straight to fetch/import/Worker/.src is a request

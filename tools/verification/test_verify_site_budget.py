@@ -506,6 +506,54 @@ class ReviewRoundTests(unittest.TestCase):
         failures = budget.check(build({"big.png": b"x" * 10}, index=page), CONFIG)[1]
         self.assertTrue(any("www.w3.org" in f for f in failures), failures)
 
+    def _closure(self, extra, index):
+        site = build(extra, index)
+        return site, budget.first_load(site, "index.html", ("example.test",))
+
+    def test_uppercase_css_url_is_still_counted(self):
+        _, files = self._closure({"big.png": b"x" * 100000}, PAGE + "<style>body{background-image:URL(big.png)}</style>")
+        self.assertIn("big.png", files)
+        page = PAGE + "<style>body{background:URL(https://www.w3.org/big.png)}</style>"
+        self.assertTrue(any("www.w3.org" in f for f in budget.check(build(index=page), CONFIG)[1]))
+
+    def test_data_block_script_src_is_not_a_load(self):
+        page = '<!doctype html><script type="application/json" src="payload.json"></script>'
+        _, files = self._closure({"payload.json": "x" * 100000}, page)
+        self.assertNotIn("payload.json", files)
+        page = '<!doctype html><script type="application/json" src="https://www.w3.org/p.json"></script>'
+        self.assertEqual(budget.check(build(index=page), CONFIG)[1], [])
+
+    def test_nested_media_source_is_ignored_when_the_parent_has_src(self):
+        page = '<!doctype html><audio src="a.mp3" preload="auto"><source src="b.ogg"></audio>'
+        _, files = self._closure({"a.mp3": "x" * 10, "b.ogg": "y" * 100000}, page)
+        self.assertNotIn("b.ogg", files)
+
+    def test_own_host_url_without_a_path_is_the_site_root(self):
+        site = build({"deep/page.html": '<!doctype html><iframe src="https://example.test"></iframe>'}, PAGE)
+        files = budget.first_load(site, "deep/page.html", ("example.test",))
+        self.assertIn("index.html", files)
+        self.assertIn("style.css", files)
+
+    def test_worker_built_from_import_meta_url_resolves_requests_against_the_worker(self):
+        extra = {"assets/app.js": "new Worker(new URL('./worker.js', import.meta.url), {type: 'module'});",
+                 "assets/worker.js": "fetch('data.json');", "data.json": "{}", "assets/data.json": "x" * 100000}
+        _, files = self._closure(extra, '<!doctype html><script type="module" src="assets/app.js"></script>')
+        self.assertIn("assets/data.json", files)
+        self.assertNotIn("data.json", files)
+
+    def test_svg_used_only_as_an_image_is_not_a_loading_host_failure(self):
+        art = '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://www.w3.org/big.png"/></svg>'
+        site = build({"art.svg": art}, '<!doctype html><img src="art.svg" alt="">')
+        self.assertEqual(budget.loading_references(site, CONFIG), [])
+        site = build({"art.svg": art}, '<!doctype html><object data="art.svg"></object>')
+        self.assertTrue(budget.loading_references(site, CONFIG))
+
+    def test_inline_svg_image_reference_is_an_image(self):
+        page = '<!doctype html><svg><image href="art.svg"/></svg>'
+        extra = {"art.svg": '<svg><image href="deep.png"/></svg>', "deep.png": b"x" * 100000}
+        _, files = self._closure(extra, page)
+        self.assertNotIn("deep.png", files)
+
 
 if __name__ == "__main__":
     unittest.main()

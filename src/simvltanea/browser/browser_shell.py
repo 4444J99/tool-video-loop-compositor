@@ -112,12 +112,14 @@ def _iteration_cards(items) -> str:
                         f'<div class="caption-tools"><button class="copy-link copy-caption" type="button">Copy caption</button>'
                         '<span class="copy-status caption-status" role="status" aria-live="polite"></span></div>') \
             if caption else ''
+        heading = (f'<h2><a class="version-title" href="versions/{escape(item["slug"], quote=True)}/">{title}</a></h2>'
+                   if item.get('url') else f'<h2>{title}</h2>')
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1">'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{how_to}{open_link}'
+            f'{heading}<p>{escape(item["description"])}</p>{how_to}{open_link}'
             f'{caption_html}'
             + (f'<small class="source">'
                f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'
@@ -127,6 +129,53 @@ def _iteration_cards(items) -> str:
             '<span class="copy-status" role="status" aria-live="polite"></span></div>'
             '</li>')
     return '\n'.join(cards)
+
+
+VERSION_STYLE = """
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#101114;color:#eee;font:16px system-ui}
+body>header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 22px;border-bottom:1px solid #34363c;background:#191b20}
+.brand{letter-spacing:.12em;font-size:12px}nav{display:flex;gap:12px}a{color:#b3e2be}nav a{text-decoration:none;color:#b9bcc5}
+a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800px;margin:auto;padding:56px 24px 72px}
+.eyebrow{color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}h1{font-size:clamp(32px,7vw,56px);line-height:1.05;letter-spacing:-.04em;margin:10px 0 18px}
+.description{font-size:19px;line-height:1.65;color:#c8cad0}.open-version{display:inline-block;margin:14px 0 28px;padding:14px 18px;border:1px solid #78987f;border-radius:7px;background:#202c25;font-weight:700;text-decoration:none}
+.source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
+.neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
+@media(max-width:560px){body>header{align-items:flex-start;flex-direction:column}main{padding:38px 18px}.neighbours{grid-template-columns:1fr}.next{text-align:left}}
+"""
+
+
+def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
+    """Standalone pages for every playable catalog record, with chronological neighbours."""
+    playable = [item for item in records if item.get('url')]
+    result = {}
+    labels = {'replay': 'Early engine', 'studio': 'Studio', 'lab': 'Modular Lab',
+              'deployment': 'Preserved website'}
+    for index, item in enumerate(playable):
+        title, slug = escape(item['title']), escape(item['slug'], quote=True)
+        previous = playable[index - 1] if index else None
+        following = playable[index + 1] if index + 1 < len(playable) else None
+        neighbour = lambda record, relation: ('' if record is None else
+            f'<a class="{relation}" rel="{relation}" href="../{escape(record["slug"], quote=True)}/">'
+            f'{"← Previous" if relation == "prev" else "Next →"}<br><strong>{escape(record["title"])}</strong></a>')
+        source = f'{REPOSITORY}/tree/{item["revision"]}'
+        open_url = item['url'] if '://' in item['url'] else '../../' + item['url']
+        body = (
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
+            f'<title>{title} · SIMVLTANEA version</title><style>{VERSION_STYLE}</style></head><body>'
+            '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
+            '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html" aria-current="page">Iterations</a></nav></header>'
+            f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
+            f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>'
+            f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'
+            f'<p class="source">Pinned source: <a href="{source}"><code>{item["revision"]}</code></a></p>'
+            '<!-- version-still: reserved for a future still image -->'
+            '<!-- version-controls: reserved for a future controls guide -->'
+            f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
+            f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main></body></html>')
+        result[f'versions/{item["slug"]}/index.html'] = body.encode()
+    return result
 
 
 # The catalog's own description for link previews: what the page lists, in the words of its introduction.

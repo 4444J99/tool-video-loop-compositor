@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+from html import escape
 import http.server
 import json
 import os
@@ -106,7 +107,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
-                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'previews/'))}
+                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'versions/', 'previews/'))}
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
@@ -114,6 +115,15 @@ class BuildStudioSiteTests(unittest.TestCase):
         for item in catalog:
             if item.get('url', '').startswith('iterations/'):
                 self.assertIn(item['url'] + 'index.html', files)
+            if item.get('url'):
+                page_name = f'versions/{item["slug"]}/index.html'
+                self.assertIn(page_name, files)
+                page = (self.output / page_name).read_text(encoding='utf-8')
+                self.assertIn(f'<p class="description">{escape(item["description"])}</p>', page)
+                self.assertIn(f'/tree/{item["revision"]}', page)
+                self.assertIn(f'../../iterations.html#v-{item["slug"]}', page)
+                expected_open = item['url'] if '://' in item['url'] else '../../' + item['url']
+                self.assertIn(f'class="open-version" href="{expected_open}"', page)
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)
         self.assertIn('3 library clips', result.stdout)

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
+from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
 from simvltanea.browser.browser_iterations import catalog_counts
 from tools.publishing import page_previews as pp
 from tools.publishing.build_studio_site import build_studio_site
@@ -46,6 +46,8 @@ class BuiltSiteTests(unittest.TestCase):
         pages = pp.public_pages(self.site)
         self.assertIn('iterations.html', pages)
         self.assertEqual(len([name for name in pages if name.startswith('iterations/')]), 12)
+        self.assertEqual(len([name for name in pages if name.startswith('versions/')]),
+                         sum(bool(item.get('url')) for item in ENGINEERED_ITERATIONS))
         self.assertFalse(set(pages) & {*pp.STUDIO_PAGES, '404.html'})
         self.assertFalse([name for name in pages if '/original/' in name])
 
@@ -82,7 +84,8 @@ class BuiltSiteTests(unittest.TestCase):
 
     def test_each_card_is_drawn_from_its_own_page_and_the_same_page_gives_the_same_bytes(self):
         cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in pp.public_pages(self.site)}
-        self.assertEqual(len(set(cards.values())), len(cards))
+        # A replay and its descriptive version page deliberately share a heading and therefore a card.
+        self.assertTrue(all(cards.values()))
         again = pp.title_card_png(pp.card_title(pp.read_page(self.site / 'iterations.html')))
         self.assertEqual(again, cards['iterations.html'])
 

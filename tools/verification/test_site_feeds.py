@@ -52,6 +52,11 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(len(set(ids)), len(ids))
         for item in ENGINEERED_ITERATIONS:
             self.assertIn(f'tag:{sf.TAG_AUTHORITY},{item["date"]}:version/{item["slug"]}', ids)
+            entry = next(entry for entry in entries
+                         if entry.findtext(ATOM + 'id').endswith('/' + item['slug']))
+            expected = (PUBLIC_SITE_URL + f'versions/{item["slug"]}/' if item.get('url') else
+                        PUBLIC_SITE_URL + f'iterations.html#v-{item["slug"]}')
+            self.assertEqual(entry.find(ATOM + 'link').get('href'), expected)
         stamps = [entry.findtext(ATOM + 'updated') for entry in entries]
         self.assertEqual(stamps, sorted(stamps, reverse=True))
         self.assertEqual(root.findtext(ATOM + 'updated'), stamps[0])

@@ -37,6 +37,7 @@ def gates(live_url: str | None = None) -> tuple[Gate, ...]:
     module = lambda name, *args: (py, "-m", name, *args)
     # The budget command is optional until it lands; the gate is skipped while the file is absent.
     budget = REPO_ROOT / "tools/verification/verify_site_budget.py"
+    rendered = REPO_ROOT / "tools/verification/verify_rendered_budget.py"
     return (
         Gate("version", module("tools.verification.verify_version")),
         Gate("changelog", module("tools.verification.verify_changelog")),
@@ -49,6 +50,8 @@ def gates(live_url: str | None = None) -> tuple[Gate, ...]:
         Gate("site-manifest", module("tools.verification.verify_site_manifest", str(SITE))),
         Gate("site-budget", module("tools.verification.verify_site_budget", "--site-dir", str(SITE)), False,
              lambda: budget.is_file(), "no standalone site-budget gate is present"),
+        Gate("rendered-budget", module("tools.verification.verify_rendered_budget", "--site-dir", str(SITE)), False,
+             lambda: rendered.is_file(), "no rendered-page budget gate is present"),
         Gate("feeds-sitemap", module("tools.verification.verify_studio_feeds", "--site-dir", str(SITE))),
         Gate("live-site", module("tools.verification.verify_live_site", "--pages", "--live", "--url", live_url or ""),
              False, lambda: live_url is not None, "--live URL was not supplied"),

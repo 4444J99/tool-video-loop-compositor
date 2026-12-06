@@ -48,7 +48,7 @@ class ProcessTimeline(HTMLParser):
             self._field = 'title'
         elif self._entry is not None and tag == 'p' and attrs.get('class') != 'links':
             self._field = 'account'
-        elif self._entry is not None and tag == 'a':
+        elif self._entry is not None and tag == 'a' and attrs.get('class') != 'permanent-link':
             self._entry['links'].append([attrs['href'], ''])
             self._field = 'link'
 
@@ -184,7 +184,7 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         process = next(attrs for tag, attrs in page.elements
                        if tag == 'section' and attrs.get('id') == 'process')
         self.assertNotIn('hidden', process)
-        self.assertEqual(PROCESS_HTML.count('<li><time datetime='),
+        self.assertEqual(PROCESS_HTML.count('<li class="process-event"'),
                          len(load_timeline()))
         for identifier in ('THRD-001', 'THRD-002', 'THRD-007', 'HNDF-001',
                            'HNDF-002', 'RCPT-001'):
@@ -258,7 +258,8 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         cards = [attrs for tag, attrs in page.elements
                  if tag == 'li' and attrs.get('class') == 'iteration']
         buttons = [attrs for tag, attrs in page.elements
-                   if tag == 'button' and attrs.get('class') == 'copy-link']
+                   if tag == 'button' and attrs.get('class') == 'copy-link' and
+                   attrs.get('data-permalink', '').find('/iterations.html#') != -1]
         statuses = [attrs for tag, attrs in page.elements
                     if tag == 'span' and attrs.get('class') == 'copy-status']
         expected_ids = {f"v-{item['slug']}" for item in ENGINEERED_ITERATIONS}
@@ -276,6 +277,24 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         # The link handler must not pick up the caption's status or fallback textarea.
         self.assertIn("card.querySelector('.permalink-tools .copy-status')", SHELL_JS)
         self.assertIn("card.querySelector('.permalink-fallback:not(.caption-fallback)')", SHELL_JS)
+
+    def test_every_process_event_has_matching_ids_and_accessible_share_controls(self):
+        entries = load_timeline()
+        for markup in (SHELL_HTML, PROCESS_HTML):
+            page = PageElements(markup)
+            events = [attrs for tag, attrs in page.elements
+                      if tag == 'li' and attrs.get('class') == 'process-event']
+            buttons = [attrs for tag, attrs in page.elements
+                       if tag == 'button' and attrs.get('data-permalink', '').find('/process.html#') != -1]
+            self.assertEqual([event['id'] for event in events], [entry['slug'] for entry in entries])
+            self.assertTrue(all(event.get('tabindex') == '-1' for event in events))
+            self.assertEqual([button['data-permalink'] for button in buttons], [
+                f"https://loop-compositor-studio.pages.dev/process.html#{entry['slug']}"
+                for entry in entries])
+            self.assertTrue(all(button.get('aria-label', '').startswith('Copy permanent link to ')
+                                for button in buttons))
+        self.assertIn("contains('process-event')", SHELL_JS)
+        self.assertIn("prefers-reduced-motion: reduce", SHELL_JS)
 
     def test_direct_catalog_is_visible_without_javascript(self):
         page = PageElements(ITERATIONS_HTML)

@@ -467,3 +467,42 @@ class TestSbomGeneration:
         for bad in ("not json", '{"files": {"a": {"sha256": "zz"}}}', '{"files": []}', '{"nofiles": 1}'):
             with pytest.raises(release_sbom.SbomError):
                 release_sbom.site_assets(bad, "0" * 64)
+
+
+def wheel_with_record(algorithm: str, size: str | None = None, body: bytes = b"") -> bytes:
+    info = "simvltanea-0.1.0.dist-info"
+    files = {"simvltanea/__init__.py": body, f"{info}/METADATA": metadata(), f"{info}/WHEEL": b"Wheel-Version: 1.0\n",
+             f"{info}/licenses/LICENSE": LICENSE}
+    rows = []
+    for name, data in files.items():
+        try:
+            digest = base64.urlsafe_b64encode(hashlib.new(algorithm, data).digest()).rstrip(b"=").decode()
+        except (TypeError, ValueError):  # shake digests need a length; unknown names have none
+            digest = "AAAA"
+        rows.append(f"{name},{algorithm}={digest},{len(data) if size is None or name != 'simvltanea/__init__.py' else size}")
+    files[f"{info}/RECORD"] = ("\n".join(rows + [f"{info}/RECORD,,"]) + "\n").encode()
+    return zipped(list(files.items()))
+
+
+@pytest.mark.parametrize("algorithm", ["shake_128", "shake_256", "md5", "sha1", "sha224", "nonsense"])
+def test_a_record_digest_that_is_not_sha256_or_stronger_is_named(tmp_path, algorithm):
+    _, problems = replaced(tmp_path, "wheel", wheel_with_record(algorithm))
+    assert any(f"uses RECORD digest {algorithm!r}" in p and "sha256" in p for p in problems), problems
+    assert not any("Traceback" in p or "TypeError" in p for p in problems)
+
+
+@pytest.mark.parametrize("algorithm", ["sha256", "sha384", "sha512"])
+def test_sha256_or_stronger_record_digests_are_accepted(tmp_path, algorithm):
+    _, problems = replaced(tmp_path, "wheel", wheel_with_record(algorithm))
+    assert not any("RECORD" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("size", ["", " ", "x", "-1", "1.0"])
+def test_a_record_row_without_a_usable_size_is_refused(tmp_path, size):
+    _, problems = replaced(tmp_path, "wheel", wheel_with_record("sha256", size=size))
+    assert any("has no size in RECORD" in p for p in problems), problems
+
+
+def test_a_record_row_with_the_wrong_size_still_does_not_match(tmp_path):
+    _, problems = replaced(tmp_path, "wheel", wheel_with_record("sha256", size="99"))
+    assert any("does not match its RECORD entry" in p for p in problems), problems

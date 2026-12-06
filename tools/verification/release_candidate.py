@@ -42,6 +42,9 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 # Path segments and name prefixes that are never part of a public deliverable.
 FORBIDDEN_SEGMENTS = frozenset({".git", ".github", "var", "__pycache__", "node_modules"})
 FORBIDDEN_PREFIXES = (".env",)
+# The wheel specification allows sha256 or stronger in RECORD; md5 and sha1 are forbidden, and the
+# variable-length shake digests cannot be compared without a length.
+RECORD_ALGORITHMS = ("sha256", "sha384", "sha512")
 
 
 def sha256_file(path: Path) -> str:
@@ -192,13 +195,15 @@ def _wheel_contents(root: Path, dist_info: Path) -> list[str]:
             problems.append(f"wheel: {name} is not listed with a digest in RECORD")
             continue
         algorithm, _, expected = row[1].partition("=")
-        data = (root / name).read_bytes()
-        try:
-            actual = base64.urlsafe_b64encode(hashlib.new(algorithm, data).digest()).rstrip(b"=").decode()
-        except ValueError:
-            problems.append(f"wheel: {name} uses an unknown RECORD digest {algorithm!r}")
+        if algorithm not in RECORD_ALGORITHMS:
+            problems.append(f"wheel: {name} uses RECORD digest {algorithm!r}; only {', '.join(RECORD_ALGORITHMS)} are allowed")
             continue
-        if actual != expected or (row[2] and row[2] != str(len(data))):
+        if not row[2].isascii() or not row[2].isdigit():
+            problems.append(f"wheel: {name} has no size in RECORD")
+            continue
+        data = (root / name).read_bytes()
+        actual = base64.urlsafe_b64encode(hashlib.new(algorithm, data).digest()).rstrip(b"=").decode()
+        if actual != expected or row[2] != str(len(data)):
             problems.append(f"wheel: {name} does not match its RECORD entry")
     for name in sorted(set(listed) - files - {f"{dist_info.name}/RECORD"}):
         problems.append(f"wheel: RECORD lists {name} but the wheel does not contain it")

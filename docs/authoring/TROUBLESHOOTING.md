@@ -318,6 +318,138 @@ Printed by `proxy` (printed as `<clip>: not a readable video (...)` on stderr).
 
 **Likely cause and exact fix — Windows.** Open it in a media player; if it does not play, copy the original again.
 
+## `proxy-probe-output`
+
+Message: ffprobe returned unreadable output
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** ffprobe ran but printed something that is not its JSON report, so the clip cannot be described.
+
+**Likely cause and exact fix — macOS.** Run `ffprobe -v error -show_streams <clip>` yourself; if it prints garbage or nothing, copy the original again, or reinstall FFmpeg and run `independent-loop-compositor doctor`.
+
+**Likely cause and exact fix — Windows.** Run `ffprobe -v error -show_streams <clip>` yourself; if it prints garbage or nothing, copy the original again, or reinstall FFmpeg and run `independent-loop-compositor doctor`.
+
+## `proxy-no-duration`
+
+Message: no positive duration
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The file has no video stream or container length greater than zero, so there is nothing to proxy.
+
+**Likely cause and exact fix — macOS.** Open the clip in a media player; if it is empty or cut short, copy the original again.
+
+**Likely cause and exact fix — Windows.** Open the clip in a media player; if it is empty or cut short, copy the original again.
+
+## `proxy-permission`
+
+Message: cannot read file: permission denied
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The operating system will not let this user read the clip.
+
+**Likely cause and exact fix — macOS.** Make the file readable (macOS: `chmod u+r <clip>`; Windows: right-click, Properties, Security) or copy it into a folder you own.
+
+**Likely cause and exact fix — Windows.** Make the file readable (macOS: `chmod u+r <clip>`; Windows: right-click, Properties, Security) or copy it into a folder you own.
+
+## `proxy-no-video`
+
+Message: no video stream
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The file holds only audio, or only a cover picture, so it cannot become a video proxy.
+
+**Likely cause and exact fix — macOS.** Leave it out of the input folder, or give a real video file.
+
+**Likely cause and exact fix — Windows.** Leave it out of the input folder, or give a real video file.
+
+## `proxy-no-frame-size`
+
+Message: video stream has no frame size
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** ffprobe reports a video stream without a width and height.
+
+**Likely cause and exact fix — macOS.** Re-export the clip from its source (a normal H.264 or HEVC MP4/MOV) and try again.
+
+**Likely cause and exact fix — Windows.** Re-export the clip from its source (a normal H.264 or HEVC MP4/MOV) and try again.
+
+## `proxy-rotation`
+
+Message: refused: rotation {angle} is not a multiple of 90 degrees
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The clip carries a rotation tag that is not 0, 90, 180 or 270 degrees; the proxy refuses to guess.
+
+**Likely cause and exact fix — macOS.** Re-export the clip upright from its source, then run the same command again.
+
+**Likely cause and exact fix — Windows.** Re-export the clip upright from its source, then run the same command again.
+
+## `proxy-bit-depth`
+
+Message: refused: {depth}-bit input ({pix_fmt}); HDR/10-bit tone-mapping is out of scope, export an 8-bit SDR copy first
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The clip is 10-bit or deeper and the tool does not tone-map.
+
+**Likely cause and exact fix — macOS.** Export an 8-bit SDR copy from your editor or phone settings, then run the same command on it.
+
+**Likely cause and exact fix — Windows.** Export an 8-bit SDR copy from your editor or phone settings, then run the same command on it.
+
+## `proxy-hdr`
+
+Message: refused: HDR transfer {transfer}; tone-mapping is out of scope
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The clip uses an HDR transfer curve and the tool does not tone-map.
+
+**Likely cause and exact fix — macOS.** Export an SDR (Rec.709) copy and use that instead.
+
+**Likely cause and exact fix — Windows.** Export an SDR (Rec.709) copy and use that instead.
+
+## `proxy-gamut`
+
+Message: refused: BT.2020 wide-gamut input; gamut mapping is out of scope
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The clip uses the BT.2020 wide gamut and the tool does not map gamut.
+
+**Likely cause and exact fix — macOS.** Export a Rec.709 SDR copy and use that instead.
+
+**Likely cause and exact fix — Windows.** Export a Rec.709 SDR copy and use that instead.
+
+## `proxy-validation`
+
+Message: output failed validation: {problems}
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** The proxy was encoded but did not match the source (size, duration or streams), so it was thrown away.
+
+**Likely cause and exact fix — macOS.** Run the same command again; if it repeats, copy the original again or convert it with another tool first.
+
+**Likely cause and exact fix — Windows.** Run the same command again; if it repeats, copy the original again or convert it with another tool first.
+
+## `proxy-overwritten`
+
+Message: {name} appeared in --out during encoding; not overwritten
+
+Printed by `proxy` (printed as `<clip>: ...` on stderr).
+
+**Meaning.** Something else created the same output name while this clip was encoding, and `--force` was not given.
+
+**Likely cause and exact fix — macOS.** Wait for the other process to finish, then run again; add `--force` only if replacing the file is intended.
+
+**Likely cause and exact fix — Windows.** Wait for the other process to finish, then run again; add `--force` only if replacing the file is intended.
+
 ## `manifest-refused`
 
 Message: refused: {detail}

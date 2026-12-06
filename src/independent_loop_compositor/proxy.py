@@ -370,7 +370,7 @@ def ffprobe_json(path: Path) -> dict[str, Any]:
     try:
         return json.loads(completed.stdout)
     except json.JSONDecodeError:
-        raise ClipError("ffprobe returned unreadable output") from None
+        raise ClipError(message("proxy-probe-output")) from None
 
 
 def stream_rotation(stream: dict[str, Any]) -> float:
@@ -396,23 +396,23 @@ def video_duration(stream: dict[str, Any], container: dict[str, Any]) -> float:
             continue
         if seconds > 0:
             return seconds
-    raise ClipError("no positive duration")
+    raise ClipError(message("proxy-no-duration"))
 
 
 def probe_source(path: Path, depths: dict[str, int]) -> Source:
     if not os.access(path, os.R_OK):
-        raise ClipError("cannot read file: permission denied")
+        raise ClipError(message("proxy-permission"))
     data = ffprobe_json(path)
     streams = data.get("streams", [])
     video = [stream for stream in streams if stream.get("codec_type") == "video"
              and not (stream.get("disposition") or {}).get("attached_pic")]
     if not video:
-        raise ClipError("no video stream")
+        raise ClipError(message("proxy-no-video"))
     stream = video[0]
     try:
         width, height = int(stream["width"]), int(stream["height"])
     except (KeyError, TypeError, ValueError):
-        raise ClipError("video stream has no frame size") from None
+        raise ClipError(message("proxy-no-frame-size")) from None
     pix_fmt = stream.get("pix_fmt") or "unknown"
     try:
         aspect = Fraction(str(stream.get("sample_aspect_ratio", "1:1")).replace(":", "/"))
@@ -420,7 +420,7 @@ def probe_source(path: Path, depths: dict[str, int]) -> Source:
         aspect = Fraction(1)
     raw_rotation = stream_rotation(stream)
     if abs(raw_rotation - round(raw_rotation / 90) * 90) > 0.01:
-        raise ClipError(f"refused: rotation {raw_rotation:g} is not a multiple of 90 degrees")
+        raise ClipError(message("proxy-rotation", angle=f"{raw_rotation:g}"))
     rotation = int(round(raw_rotation))
     return Source(
         codec=stream.get("codec_name") or "unknown", width=width, height=height, pix_fmt=pix_fmt,
@@ -438,12 +438,11 @@ def probe_source(path: Path, depths: dict[str, int]) -> Source:
 
 def refusal(source: Source) -> str | None:
     if source.bit_depth > 8:
-        return (f"refused: {source.bit_depth}-bit input ({source.pix_fmt}); HDR/10-bit tone-mapping is "
-                "out of scope, export an 8-bit SDR copy first")
+        return message("proxy-bit-depth", depth=source.bit_depth, pix_fmt=source.pix_fmt)
     if source.color_transfer in HDR_TRANSFERS:
-        return f"refused: HDR transfer {source.color_transfer}; tone-mapping is out of scope"
+        return message("proxy-hdr", transfer=source.color_transfer)
     if source.color_primaries in WIDE_GAMUT or source.color_space in WIDE_GAMUT:
-        return "refused: BT.2020 wide-gamut input; gamut mapping is out of scope"
+        return message("proxy-gamut")
     return None
 
 
@@ -619,9 +618,9 @@ def convert(clip: Clip, out: Path, settings: Settings, size: tuple[int, int], fo
             raise ClipError(message("proxy-encoder", status=completed.returncode) + (f": {detail}" if detail else ""))
         problems, duration = validate_output(temporary, source, size, settings)
         if problems:
-            raise ClipError("output failed validation: " + "; ".join(problems))
+            raise ClipError(message("proxy-validation", problems="; ".join(problems)))
         if final.exists() and not force:
-            raise ClipError(f"{clip.output_name} appeared in --out during encoding; not overwritten")
+            raise ClipError(message("proxy-overwritten", name=clip.output_name))
         os.replace(temporary, final)
     finally:
         temporary.unlink(missing_ok=True)

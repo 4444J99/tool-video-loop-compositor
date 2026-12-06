@@ -1,3 +1,4 @@
+from pathlib import Path
 import subprocess
 import sys
 
@@ -66,3 +67,11 @@ def test_a_new_unregistered_error_in_a_covered_tool_is_reported() -> None:
 def test_registered_text_and_non_text_exits_are_not_reported() -> None:
     clean = 'raise SystemExit(message("play-exists"))\nraise SystemExit(3)\nprint("ok")\n'
     assert check.unregistered(clean, "play_state") == []
+
+
+def test_an_unregistered_clip_error_is_reported_even_when_printed_via_dot_message() -> None:
+    proxy = Path(check.SOURCES["proxy"]).read_text(encoding="utf-8")
+    assert check.code_problems({**{t: p.read_text(encoding="utf-8") for t, p in check.SOURCES.items()},
+                                "proxy": proxy + '\nraise ClipError("a brand new per-clip failure")\n'}) != []
+    assert check.unregistered('raise ClipError("a brand new per-clip failure")', "proxy")
+    assert check.unregistered('raise ClipError(message("proxy-no-video"))', "proxy") == []

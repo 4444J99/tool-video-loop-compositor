@@ -37,7 +37,7 @@ def unregistered(text: str, tool: str) -> list[str]:
     for node in ast.walk(ast.parse(text)):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args):
             continue
-        if node.func.id == "SystemExit":
+        if node.func.id in ("SystemExit", "ClipError"):
             first = node.args[0]
         elif node.func.id == "print" and any(k.arg == "file" and ast.unparse(k.value) == "sys.stderr"
                                              for k in node.keywords):

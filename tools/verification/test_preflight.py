@@ -1,6 +1,8 @@
 """Go-live preflight verdict and privacy-safe receipt tests."""
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -84,6 +86,19 @@ class PreflightTests(unittest.TestCase):
             self.assertIn("exited with status 3", results[0]["reason"])
             self.assertNotIn("boom", results[0]["reason"])
 
+    def test_gate_that_cannot_start_removes_a_stale_log(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(preflight, "LOG_DIR", Path(folder)):
+            stale = Path(folder) / "broken.log"
+            stale.write_text("output from an earlier run\n", encoding="utf-8")
+
+            def cannot_start(*args, **kwargs):
+                raise OSError("executable is unavailable")
+
+            results = preflight.run((preflight.Gate("broken", ("missing",)),),
+                                    runner=cannot_start, clock=lambda: 1.0)
+            self.assertFalse(stale.exists())
+            self.assertEqual(results[0]["reason"], "could not run (OSError)")
+
     def test_list_works_from_a_checkout_without_pythonpath(self):
         environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
         done = retry.run(["python3", "-S", "-c", "import sys; sys.path.insert(0, '.'); "
@@ -91,6 +106,13 @@ class PreflightTests(unittest.TestCase):
                          capture_output=True, text=True, env=environment, cwd=preflight.REPO_ROOT)
         self.assertNotIn("ModuleNotFoundError", done.stderr)
 
+    def test_changelog_gate_imports_from_a_checkout_without_pythonpath_or_install(self):
+        environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+        done = retry.run(["python3", "-S", "-c", "import sys; sys.path.insert(0, '.'); "
+                          "from tools.verification import verify_changelog"],
+                         capture_output=True, text=True, env=environment, cwd=preflight.REPO_ROOT)
+        self.assertNotIn("ModuleNotFoundError", done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class StudioFeedsTests(unittest.TestCase):
@@ -99,6 +121,31 @@ class StudioFeedsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             self.assertTrue(verify_studio_feeds.problems(Path(folder)))
             self.assertEqual(verify_studio_feeds.main(["--site-dir", str(Path(folder) / "absent")]), 1)
+
+    def test_real_studio_build_has_valid_feeds_sitemap_and_previews(self):
+        from tools.publishing.build_studio_site import build_studio_site
+        from tools.verification import verify_studio_feeds
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            library = root / "library"
+            (library / "clips").mkdir(parents=True)
+            clips = []
+            for index in range(3):
+                data = b"\x00\x00\x00\x18ftypisom" + f"fixture clip {index}".encode()
+                clip_id = hashlib.sha256(data).hexdigest()[:12]
+                relative = f"clips/{clip_id}.mp4"
+                (library / relative).write_bytes(data)
+                clips.append({"id": clip_id, "file": relative, "width": 480, "height": 270,
+                              "orientation": "landscape", "duration_seconds": 2,
+                              "bytes": len(data), "tags": {}})
+            (library / "manifest.json").write_text(
+                json.dumps({"schema": "simvltanea.public-demo/1", "clips": clips}), encoding="utf-8")
+            site = root / "site"
+            build_studio_site(site, library=library, commit="a" * 40)
+            output = io.StringIO()
+            with mock.patch("sys.stdout", output):
+                self.assertEqual(verify_studio_feeds.main(["--site-dir", str(site)]), 0)
+            self.assertIn("studio feeds ok", output.getvalue())
 
 
 if __name__ == "__main__":

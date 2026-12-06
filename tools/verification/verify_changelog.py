@@ -6,9 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tools.paths import REPO_ROOT  # first: it puts src/ on sys.path for a checkout without an install
 from simvltanea import subprocess_retry as retry
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 CHANGELOG = "CHANGELOG.md"
 MERGED_PR = re.compile(r"(?:\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b)")
 CHANGELOG_PR = re.compile(r"https://github\.com/[^\s)]+/pull/(\d+)")

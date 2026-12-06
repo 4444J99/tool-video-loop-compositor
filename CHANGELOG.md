@@ -169,7 +169,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Tooling
 
-- One go-live preflight command runs every launch gate, reports `GO` or `NO-GO`, and writes a privacy-safe receipt ([#437](https://github.com/4444J99/tool-video-loop-compositor/issues/437)). Its feeds gate checks the Studio build (`verify_studio_feeds`); `--only` runs never write a go-live verdict; failing gates keep their output in `var/proofs/preflight/logs`
+- One go-live preflight command runs every launch gate, reports `GO` or `NO-GO`, and writes a privacy-safe receipt ([#450](https://github.com/4444J99/tool-video-loop-compositor/pull/450)). Its feeds gate checks the Studio build (`verify_studio_feeds`); `--only` runs never write a go-live verdict; failing gates keep their output in `var/proofs/preflight/logs`. The gates run from an uninstalled checkout, stale failure logs are discarded, and a real built-site fixture covers feed verification ([#454](https://github.com/4444J99/tool-video-loop-compositor/pull/458))
 
 - The retained portrait study's archive provenance is corrected ([#11](https://github.com/4444J99/tool-video-loop-compositor/pull/11))
 - Repository naming, structure and Markdown governance are enforced, and file names inside `src/` are checked ([#17](https://github.com/4444J99/tool-video-loop-compositor/pull/17), [#69](https://github.com/4444J99/tool-video-loop-compositor/pull/69))

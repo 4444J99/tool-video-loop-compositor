@@ -80,6 +80,9 @@ def run(selected: Sequence[Gate], *, runner=retry.run, clock=time.monotonic) -> 
             results.append({"name": gate.name, "status": "skipped", "reason": gate.unavailable_reason,
                             "required": gate.required, "duration_seconds": round(clock() - started, 3)})
             continue
+        # A launch failure may happen before a child process can produce output. Remove
+        # an earlier run's log so main() never presents that stale output as current.
+        (LOG_DIR / f"{gate.name}.log").unlink(missing_ok=True)
         if gate.name == "site-build":
             shutil.rmtree(SITE, ignore_errors=True)
         try:

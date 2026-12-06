@@ -264,7 +264,7 @@ Edition configuration only; no replay was built.
 
 **edition**
 
-This edition uses one video as visual material and a still image to guide changes in the panel arrangement. It cuts the video into angular pieces across three panels.
+This edition animates a set of still images into motion and uses them as visual material, with one more still image to guide changes in the panel arrangement. It cuts the moving pieces into angular shapes across three panels.
 
 Source: `ballerina`
 

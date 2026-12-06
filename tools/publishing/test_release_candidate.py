@@ -15,22 +15,10 @@ import pytest
 from tools.paths import VAR_DIR
 from tools.publishing import release_candidate as rc
 from tools.verification.release_candidate import MANIFEST_NAME, verify_candidate
+from tools.verification.test_release_candidate import build_sdist, build_wheel
 
 COMMIT = "a" * 40
-VERSION = "1.2.3"
-
-
-def write_sdist(path: Path) -> None:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        files = {"PKG-INFO": b"Name: pkg\nVersion: 1.2.3\n",
-                 "pyproject.toml": b"[tool.setuptools.packages.find]\nwhere=['src']\n[tool.setuptools.package-data]\n",
-                 "src/simvltanea/__init__.py": b""}
-        for name, body in files.items():
-            info = tarfile.TarInfo("pkg-1.2.3/" + name)
-            info.size = len(body)
-            archive.addfile(info, io.BytesIO(body))
-    path.write_bytes(gzip.compress(buffer.getvalue(), mtime=0))
+VERSION = "0.1.0"
 
 
 class FakeRunner:
@@ -49,13 +37,9 @@ class FakeRunner:
         if "--outdir" in command:
             dist = Path(command[command.index("--outdir") + 1])
             if "--sdist" in command:
-                write_sdist(dist / "pkg-1.2.3.tar.gz")
+                (dist / "simvltanea-0.1.0.tar.gz").write_bytes(build_sdist())
             else:
-                with zipfile.ZipFile(dist / "pkg-1.2.3-py3-none-any.whl", "w") as archive:
-                    archive.writestr("pkg/__init__.py", "")
-                    archive.writestr("pkg-1.2.3.dist-info/METADATA", "Name: pkg\nVersion: 1.2.3\n")
-                    archive.writestr("pkg-1.2.3.dist-info/WHEEL", "Wheel-Version: 1.0\n")
-                    archive.writestr("pkg-1.2.3.dist-info/RECORD", "")
+                (dist / "simvltanea-0.1.0-py3-none-any.whl").write_bytes(build_wheel())
         if "build_studio_site" in text:
             site = Path(command[command.index("--output") + 1])
             site.mkdir(parents=True)

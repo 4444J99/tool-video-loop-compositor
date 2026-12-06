@@ -11,6 +11,8 @@ recorded gate must have passed. The check reads files only; it never networks, b
 from __future__ import annotations
 
 import argparse
+import base64
+import csv
 import hashlib
 import json
 import re
@@ -23,6 +25,7 @@ from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
 from tools.paths import REPO_ROOT  # first project import: it makes src/ available
+from tools.verification.verify_distribution_metadata import MetadataError, read_sdist, read_wheel, verify as verify_metadata
 from tools.verification.verify_installed_wheel import inspect_sdist
 from tools.verification.verify_privacy import check as check_privacy
 from tools.verification.verify_site_budget import check as check_site_budget, config_path, load_config
@@ -108,6 +111,8 @@ def _extract_zip(archive_path: Path, destination: Path, label: str) -> list[str]
                     with archive.open(member) as source, target.open("xb") as output:
                         while chunk := source.read(1024 * 1024):
                             output.write(chunk)
+    except FileExistsError:
+        problems.append(f"{label}: a member conflicts with another member's path (file versus directory)")
     except (OSError, EOFError, zipfile.BadZipFile, RuntimeError) as error:
         problems.append(f"{label}: not a readable zip archive ({type(error).__name__})")
     return problems
@@ -143,6 +148,8 @@ def _extract_sdist(archive_path: Path, destination: Path) -> list[str]:
                     with source, target.open("xb") as output:
                         while chunk := source.read(1024 * 1024):
                             output.write(chunk)
+    except FileExistsError:
+        problems.append("sdist: a member conflicts with another member's path (file versus directory)")
     except (OSError, EOFError, tarfile.TarError) as error:
         problems.append(f"sdist: not a readable .tar.gz archive ({type(error).__name__})")
     return problems
@@ -160,6 +167,40 @@ def _metadata_version(root: Path, pattern: str | None, filename: str, label: str
     except OSError as error:
         return None, [f"{label}: cannot read package metadata ({type(error).__name__})"]
     return version, ([] if version else [f"{label}: package metadata has no Version"])
+
+
+def _wheel_contents(root: Path, dist_info: Path) -> list[str]:
+    """Every installed file must be listed in RECORD with its recorded digest and size."""
+    problems: list[str] = []
+    record = dist_info / "RECORD"
+    try:
+        rows = list(csv.reader(record.read_text(encoding="utf-8").splitlines())) if record.is_file() else []
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return ["wheel: RECORD is not readable"]
+    listed = {row[0]: row for row in rows if row}
+    files = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+    package_files = [name for name in files if not name.startswith(dist_info.name + "/")]
+    if not package_files:
+        problems.append("wheel: contains no installed package files, only dist-info")
+    for name in sorted(files):
+        if name == f"{dist_info.name}/RECORD":
+            continue
+        row = listed.get(name)
+        if row is None or len(row) < 3 or not row[1]:
+            problems.append(f"wheel: {name} is not listed with a digest in RECORD")
+            continue
+        algorithm, _, expected = row[1].partition("=")
+        data = (root / name).read_bytes()
+        try:
+            actual = base64.urlsafe_b64encode(hashlib.new(algorithm, data).digest()).rstrip(b"=").decode()
+        except ValueError:
+            problems.append(f"wheel: {name} uses an unknown RECORD digest {algorithm!r}")
+            continue
+        if actual != expected or (row[2] and row[2] != str(len(data))):
+            problems.append(f"wheel: {name} does not match its RECORD entry")
+    for name in sorted(set(listed) - files - {f"{dist_info.name}/RECORD"}):
+        problems.append(f"wheel: RECORD lists {name} but the wheel does not contain it")
+    return problems
 
 
 def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]:
@@ -180,6 +221,11 @@ def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]
             for required in ("WHEEL", "RECORD"):
                 if not (dist_info[0] / required).is_file():
                     problems.append(f"wheel: missing {dist_info[0].name}/{required}")
+            problems += _wheel_contents(wheel_root, dist_info[0])
+        try:
+            verify_metadata(read_wheel(paths["wheel"]), read_sdist(paths["sdist"]))
+        except (MetadataError, OSError, KeyError, EOFError, zipfile.BadZipFile, tarfile.TarError) as error:
+            problems.append(f"distribution metadata: {error}")
         roots = [path for path in sdist_root.iterdir() if path.is_dir()]
         if len(roots) != 1:
             problems.append(f"sdist: expected exactly one top-level directory, found {len(roots)}")

@@ -165,7 +165,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
             f'<title>{title} · SIMVLTANEA version</title><style>{VERSION_STYLE}</style></head><body>'
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
-            '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html" aria-current="page">Iterations</a></nav></header>'
+            '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
             f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>'
             f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'

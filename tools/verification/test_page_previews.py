@@ -84,8 +84,17 @@ class BuiltSiteTests(unittest.TestCase):
 
     def test_each_card_is_drawn_from_its_own_page_and_the_same_page_gives_the_same_bytes(self):
         cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in pp.public_pages(self.site)}
-        # A replay and its descriptive version page deliberately share a heading and therefore a card.
+        # Every page has its own card, except that a replay and its descriptive version page deliberately
+        # share a heading and therefore a card; nothing else may share one.
         self.assertTrue(all(cards.values()))
+        by_card = {}
+        for name, card in cards.items():
+            by_card.setdefault(card, []).append(name)
+        for names in by_card.values():
+            if len(names) > 1:
+                slugs = {name.split('/')[1] for name in names}
+                self.assertEqual(len(slugs), 1, names)
+                self.assertEqual(sorted(name.split('/')[0] for name in names), ['iterations', 'versions'], names)
         for name, card in cards.items():
             expected = pp.title_card_png(pp.card_title(pp.read_page(self.site / name)))
             self.assertEqual(card, expected, name)

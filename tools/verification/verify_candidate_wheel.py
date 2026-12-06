@@ -25,7 +25,6 @@ import tempfile
 import time
 import tomllib
 from typing import Callable, Sequence
-import venv
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -47,6 +46,13 @@ _NETWORK_AND_PIP_VARS = (
     "PIP_FIND_LINKS",
     "PIP_TRUSTED_HOST",
     "PIP_CONFIG_FILE",
+    "PIP_TARGET",
+    "PIP_PREFIX",
+    "PIP_USER",
+    "PIP_ROOT",
+    "PIP_REQUIRE_VIRTUALENV",
+    "PIP_PYTHON",
+    "PIP_NO_BUILD_ISOLATION",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -115,6 +121,7 @@ print(json.dumps({
 }))
 '''
 
+EnvBuilder = Callable[[Path, float, dict[str, str]], None]
 Runner = Callable[[Sequence[str], Path, dict[str, str], float], "subprocess.CompletedProcess[str]"]
 
 
@@ -262,6 +269,47 @@ def _default_runner(command: Sequence[str], cwd: Path, env: dict[str, str], time
     )
 
 
+def _as_text(value: object) -> str:
+    """Return captured subprocess output as text; ``TimeoutExpired`` carries bytes."""
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    return value if isinstance(value, str) else ""
+
+
+def _default_env_builder(env_dir: Path, timeout: float, env: dict[str, str]) -> None:
+    """Create a pip-enabled virtual environment in a subprocess bounded by ``timeout``."""
+    completed = subprocess.run(
+        [sys.executable, "-I", "-m", "venv", "--copies", str(env_dir)],
+        env=env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise WheelSmokeError(
+            "environment",
+            f"virtual environment creation exited with status {completed.returncode}",
+            _combined_output(completed),
+        )
+
+
+def _create_environment(env_dir: Path, deadline: float, step_limit: float, builder: EnvBuilder) -> None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise WheelSmokeError("environment", "timed out before starting step")
+    timeout = min(step_limit, remaining)
+    try:
+        builder(env_dir, timeout, offline_environment())
+    except subprocess.TimeoutExpired as error:
+        output = "\n".join(part for part in (_as_text(error.stdout), _as_text(error.stderr)) if part.strip())
+        raise WheelSmokeError("environment", f"timed out after {timeout:.2f}s", output) from error
+    except OSError as error:
+        raise WheelSmokeError("environment", f"could not create virtual environment: {error}") from error
+
+
 def _combined_output(completed: "subprocess.CompletedProcess[str]") -> str:
     parts = [part for part in (completed.stdout, completed.stderr) if isinstance(part, str) and part.strip()]
     return "\n".join(parts)
@@ -284,8 +332,8 @@ def _run_step(
     try:
         completed = runner(command, cwd, env, timeout)
     except subprocess.TimeoutExpired as error:
-        stdout = error.stdout if isinstance(error.stdout, str) else ""
-        stderr = error.stderr if isinstance(error.stderr, str) else ""
+        stdout = _as_text(error.stdout)
+        stderr = _as_text(error.stderr)
         output = "\n".join(part for part in (stdout, stderr) if part.strip())
         raise WheelSmokeError(step, f"timed out after {timeout:.2f}s", output) from error
     except OSError as error:
@@ -305,6 +353,7 @@ def smoke_test_wheel(
     failure_log: Path | None = None,
     checkout: Path | None = REPO_ROOT,
     runner: Runner | None = None,
+    env_builder: EnvBuilder | None = None,
 ) -> dict:
     """Install ``wheel`` offline into a clean venv outside ``checkout`` and exercise the CLI."""
     try:
@@ -330,7 +379,7 @@ def smoke_test_wheel(
             fixture_copy = workspace / resolved_fixture.name
             shutil.copyfile(resolved_fixture, fixture_copy)
 
-            venv.EnvBuilder(with_pip=True, system_site_packages=False).create(env_dir)
+            _create_environment(env_dir, deadline, effective_step_limit, env_builder or _default_env_builder)
             scripts_dir = env_dir / ("Scripts" if os.name == "nt" else "bin")
             python = scripts_dir / ("python.exe" if os.name == "nt" else "python")
             console = scripts_dir / (f"{PROGRAM}.exe" if os.name == "nt" else PROGRAM)

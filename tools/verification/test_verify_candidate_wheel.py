@@ -294,6 +294,67 @@ def test_checkout_src_import_is_refused(tmp_path):
     assert failure_log.is_file()
 
 
+def _instant_env_builder(env_dir, timeout, env):
+    (env_dir / ("Scripts" if os.name == "nt" else "bin")).mkdir(parents=True)
+
+
+def test_offline_environment_strips_pip_destination_overrides(monkeypatch):
+    for name in ("PIP_TARGET", "PIP_PREFIX", "PIP_USER", "PIP_ROOT"):
+        monkeypatch.setenv(name, "/somewhere/else")
+    env = vcw.offline_environment()
+    for name in ("PIP_TARGET", "PIP_PREFIX", "PIP_USER", "PIP_ROOT"):
+        assert name not in env
+
+
+def test_timeout_output_bytes_are_decoded_into_the_failure_report(tmp_path):
+    wheel = build_installable_wheel(tmp_path / "dist", version="0.1.0")
+
+    def hang_with_bytes(command, cwd, env, timeout):
+        raise subprocess.TimeoutExpired(command, timeout, output=b"flushed diagnostic \xff", stderr=b"stderr bytes")
+
+    with pytest.raises(vcw.WheelSmokeError) as exc_info:
+        vcw.smoke_test_wheel(
+            wheel, expected_version="0.1.0", timeout=5, runner=hang_with_bytes, env_builder=_instant_env_builder
+        )
+    assert exc_info.value.step == "install"
+    assert "flushed diagnostic" in exc_info.value.report
+    assert "stderr bytes" in exc_info.value.report
+
+
+def test_environment_creation_is_bounded_by_the_total_timeout(tmp_path):
+    wheel = build_installable_wheel(tmp_path / "dist", version="0.1.0")
+    seen: list[float] = []
+
+    def stalled_builder(env_dir, timeout, env):
+        seen.append(timeout)
+        raise subprocess.TimeoutExpired(["venv"], timeout, output=b"ensurepip stalled")
+
+    failure_log = tmp_path / "env-timeout.log"
+    with pytest.raises(vcw.WheelSmokeError) as exc_info:
+        vcw.smoke_test_wheel(
+            wheel, expected_version="0.1.0", timeout=3, failure_log=failure_log, env_builder=stalled_builder
+        )
+    assert exc_info.value.step == "environment"
+    assert seen and 0 < seen[0] <= 3
+    assert "timed out" in exc_info.value.report
+    assert "ensurepip stalled" in exc_info.value.report
+    assert failure_log.is_file()
+
+
+def test_default_env_builder_runs_a_bounded_subprocess(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(vcw.subprocess, "run", fake_run)
+    with pytest.raises(subprocess.TimeoutExpired):
+        vcw._default_env_builder(tmp_path / "v", 1.25, {})
+    assert calls[0][1]["timeout"] == 1.25
+    assert calls[0][0][-4:-2] == ["-m", "venv"]
+
+
 def test_bounded_timeout_refuses_hanging_command_and_invalid_values(tmp_path):
     wheel = build_installable_wheel(tmp_path / "dist", version="0.1.0")
     failure_log = tmp_path / "logs/timeout.log"
@@ -318,6 +379,7 @@ def test_bounded_timeout_refuses_hanging_command_and_invalid_values(tmp_path):
             timeout=2.5,
             failure_log=failure_log,
             runner=slow_runner,
+            env_builder=_instant_env_builder,
         )
     assert seen_timeouts and all(0 < t <= 2.5 for t in seen_timeouts)
     assert exc_info.value.step == "entry-point" or exc_info.value.step == "install"
@@ -347,6 +409,7 @@ def test_bounded_timeout_in_real_runner_during_step(tmp_path):
             timeout=1.5,
             failure_log=failure_log,
             runner=timeout_on_version,
+            env_builder=_instant_env_builder,
         )
     assert exc_info.value.step == "version"
     assert "timed out" in exc_info.value.report

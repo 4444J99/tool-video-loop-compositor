@@ -30,7 +30,7 @@ ARCHIVED_ITERATIONS = (
     dict(slug="modular-preload", title="Modular Lab — prepared successors", date="2026-11-07",
          committed_at="2026-11-07T23:08:22Z", kind="lab",
          revision="e564080feeb37b478b23f29e42022dca48889c73",
-         description="The next Lab iteration: prepare the next source before the outgoing clip finishes. It moved source loading ahead of the succession boundary to avoid waiting after a clip ends."),
+         description="The next Lab version prepares a new video before the current one finishes. This reduces the wait between videos."),
     dict(slug="modular-integrated", title="Modular Lab — reconciled", date="2026-11-08",
          committed_at="2026-11-08T20:58:20Z", kind="lab",
          revision="d6b61b72fc197455837c0fd824a9bfd0dcfafb55",
@@ -41,7 +41,7 @@ EARLY_ITERATIONS = (
     dict(slug="authored-loops", title="Authored independent loops", date="2026-09-10",
          committed_at="2026-09-10T15:59:51Z", kind="replay",
          revision="65510a93c3b9842b6a6b428964681d5a0aacead4",
-         description="The first recovered N-loop browser engine, with independent clocks and paired orientation layouts. It established distinct loop identities that survive orientation changes without restart."),
+         description="The first recovered browser engine for any number of loops, with a separate clock for each video and layouts for both screen orientations. Videos keep their places when the screen turns instead of restarting."),
     dict(slug="seamed-slices", title="Seamed slice field", date="2026-09-10",
          committed_at="2026-09-10T23:58:12Z", kind="replay",
          revision="7577a9ce36052d7f0d966206a02d06eff216f68f",
@@ -49,11 +49,11 @@ EARLY_ITERATIONS = (
     dict(slug="spatial-audio", title="Spatial audio v1.1", date="2026-09-13",
          committed_at="2026-09-13T15:22:22Z", kind="replay",
          revision="c638a25d5c863f28b13188a50799ecbc3d723dc7",
-         description="The opt-in audio engine, replayed with sound from the selected public video clips. It extended the silent schema with synchronized soundtrack and spatial loop-mix routing."),
+         description="The first version where visitors can turn on sound for selected public videos. It added a synchronized soundtrack and the option to place each loop’s sound across the speakers."),
     dict(slug="viewport-composition", title="Viewport composition", date="2026-10-25",
          committed_at="2026-10-25T03:26:01Z", kind="replay",
          revision="192ccf23728b1ac8b3848539a27520228f63c9f1",
-         description="The October browser renderer with recoverable playback and multi-panel viewport composition. It added playback recovery while retaining simultaneous multi-panel placement."),
+         description="The October browser player can recover when a video stops unexpectedly. It continues to show several videos together in their assigned panels."),
 )
 
 DEPLOYED_ITERATIONS = (

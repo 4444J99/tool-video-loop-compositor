@@ -2,9 +2,10 @@
 
 The `macOS WebKit playback` workflow runs on pull requests and pushes to `main`.
 It uses `macos-15`, Node 22, and an isolated `playwright@1.65.0` installation with
-<<<<<<< HEAD
-its own WebKit browser. Missing public media or an indeterminate probe fails the
-job. There is no Linux, Chromium, synthetic-media, or mathematical fallback.
+its own WebKit browser. Missing public media, native audio support, or an
+indeterminate probe fails the job. A positively unavailable native video backend
+is recorded by the separate capability probe below; an unmeasured backend still
+fails. There is no Linux, Chromium, synthetic-media, or mathematical fallback.
 
 ## Hosted-runner playback availability
 
@@ -38,16 +39,6 @@ proven. Only a receipt whose capability status is `available` and whose seeded,
 fresh, controls, native-audio, and requested diagnostic verdicts pass constitutes
 playback evidence. The workflow file was intentionally not changed: the issue's
 token does not authorize workflow edits.
-||||||| e3ea6c2
-its own WebKit browser. Missing browser support, public media, or native audio
-support fails the job. There is no Linux, Chromium, synthetic-media, or
-mathematical fallback.
-=======
-its own WebKit browser. Missing public media or native audio support fails the
-job. A positively unavailable native video backend is recorded under the narrow
-incident rule below; an unmeasured backend still fails. There is no Linux,
-Chromium, synthetic-media, or mathematical fallback.
->>>>>>> origin/main
 
 The ordinary `build_studio_site` command stages the checked-out Studio and its
 pinned public library, validating the manifest and media hashes. The proof

@@ -1464,10 +1464,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-<<<<<<< HEAD
-module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
-||||||| e3ea6c2
-module.exports = {analyse, classifyResourceErrors, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
-=======
-module.exports = {analyse, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
->>>>>>> origin/main
+module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};

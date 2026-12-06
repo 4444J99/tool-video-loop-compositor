@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package a verified staged site into a rollback-ready deployment archive.
 
-``python3 -m tools.publishing.package_deployment [--site-dir DIR] [--output-dir DIR]``
+``python3 -m tools.publishing.package_deployment [--site-dir DIR | --candidate DIR] [--output-dir DIR]``
 
 Writes two files: a deterministic zip of the public site bytes and a rollback
 manifest (``*.rollback.json``) naming the source commit, version, site-manifest
@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -110,37 +111,67 @@ def inside(path: Path, parents: tuple[Path, ...]) -> bool:
     return False
 
 
-def package_deployment(site_dir: Path, output_dir: Path, *, state=git_state, version: str | None = None,
+def package_deployment(site_dir: Path | None, output_dir: Path, *, candidate: Path | None = None,
+                       state=git_state, version: str | None = None,
                        roots: tuple[Path, ...] | None = None, verify: bool = True) -> dict:
     """Create the archive and rollback manifest; return the rollback manifest document."""
     from tools.verification.verify_deployment_package import verify_deployment_package
 
-    site_dir, output_dir = Path(site_dir), Path(output_dir)
+    from tools.verification.release_candidate import MANIFEST_NAME, verify_candidate
+
+    output_dir = Path(output_dir)
     roots = roots if roots is not None else (PACKAGES_DIR, PROOFS_DIR)
     if not inside(output_dir, roots):
         raise DeploymentPackageError('output must stay under the configured packages or proofs directory')
-    if site_dir.is_symlink() or not site_dir.is_dir():
-        raise DeploymentPackageError(f'{site_dir}: the staged site is missing')
-    problems = verify_site_manifest(site_dir)
-    if problems:
-        raise DeploymentPackageError('the staged site is not verified: ' + '; '.join(problems[:5]))
-
-    manifest_path = site_dir / MANIFEST_FILE
-    manifest = read_site_manifest(site_dir)
-    commit = manifest['commit']
-    head, dirty = state()
-    if dirty:
-        raise DeploymentPackageError('the working tree is dirty: ' + ', '.join(dirty[:5]))
-    if head != commit:
-        raise DeploymentPackageError(f'the site was built from {commit[:12]}, not the checked-out {head[:12]}')
-
-    names = sorted(manifest['files']) + [MANIFEST_FILE]
-    for name in names:
-        reason = forbidden_name(name)
-        if reason:
-            raise DeploymentPackageError(reason)
-
-    version = version or project_version()
+    if candidate is not None and site_dir is not None:
+        raise DeploymentPackageError('choose either a candidate or a staged site, not both')
+    candidate_record = None
+    source_archive = None
+    if candidate is not None:
+        candidate = Path(candidate)
+        problems = verify_candidate(candidate)
+        if problems:
+            raise DeploymentPackageError('the release candidate is not verified: ' + '; '.join(problems[:5]))
+        candidate_manifest = candidate / MANIFEST_NAME
+        candidate_record = json.loads(candidate_manifest.read_text(encoding='utf-8'))
+        public_site = next(row for row in candidate_record['deliverables'] if row['kind'] == 'public-site')
+        source_archive = candidate / public_site['name']
+        commit = candidate_record['source_commit']
+        if version is not None and version != candidate_record['version']:
+            raise DeploymentPackageError('the requested version differs from the release candidate')
+        version = candidate_record['version']
+        # Candidate verification has safely extracted and deep-verified this archive.  Read its
+        # carried site manifest only from another scratch extraction, never into the output tree.
+        with tempfile.TemporaryDirectory(prefix='deployment-candidate-') as scratch:
+            with zipfile.ZipFile(source_archive) as archive:
+                archive.extract(MANIFEST_FILE, scratch)
+            manifest_path = Path(scratch) / MANIFEST_FILE
+            manifest_digest = sha256_file(manifest_path)
+            names = []
+    else:
+        if site_dir is None:
+            raise DeploymentPackageError('a staged site or release candidate is required')
+        site_dir = Path(site_dir)
+        if site_dir.is_symlink() or not site_dir.is_dir():
+            raise DeploymentPackageError(f'{site_dir}: the staged site is missing')
+        problems = verify_site_manifest(site_dir)
+        if problems:
+            raise DeploymentPackageError('the staged site is not verified: ' + '; '.join(problems[:5]))
+        manifest_path = site_dir / MANIFEST_FILE
+        manifest = read_site_manifest(site_dir)
+        commit = manifest['commit']
+        head, dirty = state()
+        if dirty:
+            raise DeploymentPackageError('the working tree is dirty: ' + ', '.join(dirty[:5]))
+        if head != commit:
+            raise DeploymentPackageError(f'the site was built from {commit[:12]}, not the checked-out {head[:12]}')
+        names = sorted(manifest['files']) + [MANIFEST_FILE]
+        for name in names:
+            reason = forbidden_name(name)
+            if reason:
+                raise DeploymentPackageError(reason)
+        version = version or project_version()
+        manifest_digest = sha256_file(manifest_path)
     base = package_name(commit, version)
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_path = output_dir / f'{base}.zip'
@@ -150,30 +181,40 @@ def package_deployment(site_dir: Path, output_dir: Path, *, state=git_state, ver
             held = json.loads(rollback_path.read_text(encoding='utf-8'))['site_manifest_sha256']
         except (OSError, ValueError, KeyError):
             held = None
-        if held != sha256_file(manifest_path):
+        if held != manifest_digest:
             raise DeploymentPackageError(
                 f'{archive_path.name} already holds a different site for this commit and version; '
                 'refusing to overwrite a rollback package (move it aside or bump the version)')
     with tempfile.NamedTemporaryFile(dir=output_dir, prefix='.deployment-', suffix='.zip', delete=False) as handle:
         partial = Path(handle.name)
     try:
-        build_archive(site_dir, names, partial)
+        if source_archive is not None:
+            shutil.copyfile(source_archive, partial)
+        else:
+            build_archive(site_dir, names, partial)
         record = {
             'schema': SCHEMA,
             'source_commit': commit,
             'version': version,
-            'site_manifest_sha256': sha256_file(manifest_path),
-            'file_count': len(names),
+            'site_manifest_sha256': manifest_digest,
+            'file_count': 0,
             'archive': archive_path.name,
             'archive_bytes': partial.stat().st_size,
             'archive_sha256': sha256_file(partial),
         }
+        with zipfile.ZipFile(partial) as packaged:
+            record['file_count'] = len(packaged.infolist())
+        if candidate_record is not None:
+            record.update(candidate_manifest_sha256=sha256_file(candidate / MANIFEST_NAME),
+                          candidate_source_commit=candidate_record['source_commit'],
+                          candidate_public_site_sha256=sha256_file(source_archive))
         rollback_text = json.dumps(record, sort_keys=True, indent=2) + '\n'
         rollback_partial = output_dir / f'.{rollback_path.name}.partial'
         rollback_partial.write_text(rollback_text, encoding='utf-8')
         try:
             if verify:
-                errors = verify_deployment_package(partial, rollback_partial, expected_archive_name=archive_path.name)
+                errors = verify_deployment_package(partial, rollback_partial, expected_archive_name=archive_path.name,
+                                                   candidate=candidate)
                 if errors:
                     raise DeploymentPackageError('the archive did not verify: ' + '; '.join(errors[:5]))
             partial.replace(archive_path)
@@ -187,11 +228,14 @@ def package_deployment(site_dir: Path, output_dir: Path, *, state=git_state, ver
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--site-dir', type=Path, default=DEFAULT_SITE_DIR, help='Verified staged site.')
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument('--site-dir', type=Path, help='Verified staged site (default when no candidate is given).')
+    inputs.add_argument('--candidate', type=Path, help='Verified release-candidate directory.')
     parser.add_argument('--output-dir', type=Path, default=PACKAGES_DIR, help='Directory under packages/ or proofs/.')
     args = parser.parse_args(argv)
     try:
-        record = package_deployment(args.site_dir, args.output_dir)
+        record = package_deployment(args.site_dir or (None if args.candidate else DEFAULT_SITE_DIR), args.output_dir,
+                                    candidate=args.candidate)
     except DeploymentPackageError as error:
         print(f'deployment package refused: {error}', file=sys.stderr)
         return 1

@@ -6,7 +6,23 @@ build-backend = "setuptools.build_meta"
 name = "simvltanea"
 version = "0.1.0"
 description = "Independent Loop Compositor: simultaneous audiovisual composition and rendering"
+readme = {file = "README.md", content-type = "text/markdown"}
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Anthony James Padavano"}]
 requires-python = ">=3.12"
+keywords = ["audiovisual", "compositor", "video", "video-loops"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Operating System :: OS Independent",
+  "Topic :: Multimedia :: Video",
+]
+
+[project.urls]
+Repository = "https://github.com/4444J99/simvltanea"
+Documentation = "https://github.com/4444J99/simvltanea/blob/main/README.md"
+"Live Site" = "https://loop-compositor-studio.pages.dev/"
 
 [project.scripts]
 independent-loop-compositor = "independent_loop_compositor.cli:main"

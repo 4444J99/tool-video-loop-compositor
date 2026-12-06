@@ -389,6 +389,14 @@ class CandidateBindingTests(ReceiptVerificationTests):
         self.edit(candidate={"version": "1.0.0"})
         self.assertTrue(any("malformed receipt: the candidate record" in p for p in self.verify()))
 
+    def test_deliverable_rows_with_a_missing_or_odd_kind_are_refused_not_crashed(self):
+        self.bound()
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        for bad in ({"name": "x", "sha256": "a" * 64, "bytes": 1}, {"kind": 5}, "text", None):
+            document["candidate"]["deliverables"][0] = bad
+            self.path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertTrue(any("malformed receipt: the candidate record" in p for p in self.verify()))
+
     def test_candidate_cannot_be_combined_with_only(self):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
             preflight.main(["--only", "version", "--candidate", str(self.candidate)])

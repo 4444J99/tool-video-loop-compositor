@@ -106,6 +106,13 @@ class PreflightTests(unittest.TestCase):
                          capture_output=True, text=True, env=environment, cwd=preflight.REPO_ROOT)
         self.assertNotIn("ModuleNotFoundError", done.stderr)
 
+    def test_changelog_gate_imports_from_a_checkout_without_pythonpath_or_install(self):
+        environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+        done = retry.run(["python3", "-S", "-c", "import sys; sys.path.insert(0, '.'); "
+                          "from tools.verification import verify_changelog"],
+                         capture_output=True, text=True, env=environment, cwd=preflight.REPO_ROOT)
+        self.assertNotIn("ModuleNotFoundError", done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class StudioFeedsTests(unittest.TestCase):

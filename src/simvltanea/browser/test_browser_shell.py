@@ -10,6 +10,7 @@ import unittest
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS
 from .browser_studio import studio_files
+from tools.publishing.process_timeline import load_timeline
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 PROCESS_DOCUMENT = REPOSITORY_ROOT / 'docs' / 'PROCESS.md'
@@ -72,12 +73,12 @@ class ProcessTimeline(HTMLParser):
 def markdown_process_entries():
     """Read the published Markdown chronology in the same logical shape as HTML."""
     document = PROCESS_DOCUMENT.read_text()
-    sections = re.findall(r'^## (\d{4}-\d{2}-\d{2}) — (.+)\n\n(.+)$',
+    sections = re.findall(r'^## (\d{4}-\d{2}-\d{2}) — (.+)\n\n(.+)\n\nEvidence: (.+)$',
                           document, flags=re.MULTILINE)
     entries = []
-    for stamp, title, paragraph in sections:
+    for stamp, title, paragraph, evidence in sections:
         links = []
-        for label, target in re.findall(r'\[([^]]+)]\(([^)]+)\)', paragraph):
+        for label, target in re.findall(r'\[([^]]+)]\(([^)]+)\)', evidence):
             if not target.startswith('http'):
                 target = str((PROCESS_DOCUMENT.parent / target).resolve().relative_to(
                     REPOSITORY_ROOT))
@@ -183,7 +184,8 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         process = next(attrs for tag, attrs in page.elements
                        if tag == 'section' and attrs.get('id') == 'process')
         self.assertNotIn('hidden', process)
-        self.assertEqual(PROCESS_HTML.count('<li><time datetime='), 8)
+        self.assertEqual(PROCESS_HTML.count('<li><time datetime='),
+                         len(load_timeline()))
         for identifier in ('THRD-001', 'THRD-002', 'THRD-007', 'HNDF-001',
                            'HNDF-002', 'RCPT-001'):
             self.assertIn(identifier, PROCESS_HTML)
@@ -239,6 +241,17 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                              sum(not item.get('url') for item in ENGINEERED_ITERATIONS))
             self.assertNotIn('simvl-live', markup)
             self.assertNotIn('edition-porn', markup)
+
+    def test_archived_replays_have_collapsed_how_to_guides(self):
+        for markup in (SHELL_HTML, ITERATIONS_HTML):
+            page = PageElements(markup)
+            guides = [attrs for tag, attrs in page.elements
+                      if tag == 'details' and attrs.get('class') == 'iteration-help']
+            self.assertEqual(len(guides), 12)
+            self.assertTrue(all('open' not in guide for guide in guides))
+            self.assertEqual(markup.count('<summary>How to use it</summary>'), 12)
+            self.assertIn('Click the replay field or focus it and press Space', markup)
+            self.assertIn('SOURCE controls choose which clips are allowed', markup)
 
     def test_every_catalog_card_has_a_stable_permalink_and_accessible_copy_control(self):
         page = PageElements(ITERATIONS_HTML)

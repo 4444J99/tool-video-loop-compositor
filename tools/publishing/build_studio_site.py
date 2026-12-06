@@ -28,6 +28,7 @@ from urllib.request import Request, urlopen
 from tools.paths import REPO_ROOT, SITE_DIR
 from simvltanea import subprocess_retry as retry
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offline_site, stage_studio
+from simvltanea.browser import version_page_files
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files
 from tools.publishing.page_previews import write_page_previews
@@ -126,6 +127,10 @@ def assemble_release(output: Path, library: Path, commit: str, flash_traces: str
         count = stage_library_site(studio, library, release)
         trace_release(release / 'library', clips, flash_traces, ffmpeg)
         for name, body in historical.items():
+            destination = release / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(body)
+        for name, body in version_page_files().items():
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)

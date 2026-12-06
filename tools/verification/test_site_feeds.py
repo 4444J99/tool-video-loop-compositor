@@ -52,6 +52,11 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(len(set(ids)), len(ids))
         for item in ENGINEERED_ITERATIONS:
             self.assertIn(f'tag:{sf.TAG_AUTHORITY},{item["date"]}:version/{item["slug"]}', ids)
+            entry = next(entry for entry in entries
+                         if entry.findtext(ATOM + 'id').endswith('/' + item['slug']))
+            expected = (PUBLIC_SITE_URL + f'versions/{item["slug"]}/' if item.get('url') else
+                        PUBLIC_SITE_URL + f'iterations.html#v-{item["slug"]}')
+            self.assertEqual(entry.find(ATOM + 'link').get('href'), expected)
         stamps = [entry.findtext(ATOM + 'updated') for entry in entries]
         self.assertEqual(stamps, sorted(stamps, reverse=True))
         self.assertEqual(root.findtext(ATOM + 'updated'), stamps[0])
@@ -110,6 +115,18 @@ class FeedTests(unittest.TestCase):
         self.assertNotIn(PUBLIC_SITE_URL + 'hidden.html', urls)
         self.assertNotIn(PUBLIC_SITE_URL + 'index.html', urls)
         self.assertEqual(len(set(urls)), len(urls))
+
+    def test_the_sitemap_lists_every_version_page(self):
+        from simvltanea.browser import version_page_files
+        for name, data in version_page_files().items():
+            (self.site / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.site / name).write_bytes(data)
+        _, sitemap = self.write()
+        urls = {loc.text for loc in ElementTree.fromstring(sitemap).iter('{http://www.sitemaps.org/schemas/sitemap/0.9}loc')}
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        self.assertTrue(playable)
+        for item in playable:
+            self.assertIn(PUBLIC_SITE_URL + f'versions/{item["slug"]}/', urls)
 
     def test_an_existing_feed_is_not_replaced(self):
         (self.site / 'feed.xml').write_text('mine')

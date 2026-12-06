@@ -1091,6 +1091,8 @@ function applySlice(node) {
         incoming.url = URL.createObjectURL(item.file);
         incoming.sourceEpoch++; incoming.loopSeek = null; incoming.residentIdentity = null; incoming.residentSource = null;
         incoming.progress?.assign(incoming.url, performance.now());
+        // The clip's digest, by which the viewer-safety guard finds its flash trace (none: read or softened).
+        if (item && item.sha256) incoming.media.dataset.sha256 = item.sha256; else delete incoming.media.dataset.sha256;
         incoming.media.src = incoming.url; incoming.media.load();
         node.box.style.display = '';
         this.applyLayout();
@@ -1267,7 +1269,7 @@ function applySlice(node) {
         // load() starts the native cancellation of the blob read, and the runner can receive that failure before this
         // function returns. Stamp the retirement before the cancel can begin so a cancelled read always follows it.
         const retiringAt = performance.now();
-        deck.media.pause(); deck.media.removeAttribute('src'); deck.media.load();
+        deck.media.pause(); deck.media.removeAttribute('src'); delete deck.media.dataset.sha256; deck.media.load();
         if (this.proof) this.record('resource-retired', deck.media.dataset.loopId, {role: 'deck', url: deck.url,
           currentSrc: deck.media.currentSrc, readyState: deck.media.readyState, paused: deck.media.paused,
           wall: retiringAt});

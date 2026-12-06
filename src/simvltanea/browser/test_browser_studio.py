@@ -486,6 +486,17 @@ class StageStudioTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in output.iterdir()), sorted(STUDIO_FILES))
 
 
+class FlashTraceRetryTests(unittest.TestCase):
+    def test_a_trace_request_that_failed_is_asked_for_again_after_a_pause(self):
+        source = STUDIO_JS.read_text(encoding='utf-8')
+        want = source[source.index('function wantTrace'):source.index('const secureTraces')]
+        for needle in ('if (!response.ok) { flashTraces.failed.set(sha256', 'if (!clips) { flashTraces.failed.set(sha256',
+                       '.catch(() => { flashTraces.failed.set(sha256', 'flashTraces.failed.delete(sha256)'):
+            self.assertIn(needle, want)
+        look = source[source.index('const traceFor'):source.index('// Viewer safety: measures')]
+        self.assertIn('flashTraces.failed.has(sha256) && performance.now() - flashTraces.failed.get(sha256) >= flashTraces.retryMs', look)
+
+
 class QuantizationTests(unittest.TestCase):
     """quantizeDuration under Node, checked against Python-declared and probed durations."""
 
@@ -2458,10 +2469,13 @@ class StudioLibraryTests(unittest.TestCase):
         self.assertEqual(len(requested), len(set(requested)), 'a clip was fetched twice')
         self.assertEqual(set(requested), set(expected['ids']) | set(prefetch))
         self.assertLess(len(set(requested)), LIBRARY_CLIPS)
-        staged = {f'{self.origin}/good/{name}' for name in ('', *STUDIO_FILES, 'library/manifest.json')}
+        # The flash-trace index beside the manifest is asked for once (this fixture library has none).
+        staged = {f'{self.origin}/good/{name}' for name in ('', *STUDIO_FILES, 'library/manifest.json',
+                                                            'library/flash-traces.json')}
         others = [url for url in page.requests if not (url.split('?')[0] in staged or '/good/library/clips/' in url
                                                        or url.startswith(('blob:', 'data:')))]
         self.assertEqual(others, [])
+        self.assertLessEqual(sum(url.endswith('/library/flash-traces.json') for url in page.requests), 1)
         looks = {(tuple(self.by_id[i]['tags']['palette']), self.by_id[i]['tags']['shot']) for i in expected['ids']}
         self.assertEqual(len(looks), min(len(expected['ids']), 6))
         if len(expected['ids']) >= 2:

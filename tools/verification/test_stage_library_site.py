@@ -57,7 +57,9 @@ class StageLibrarySiteTests(unittest.TestCase):
         self.assertEqual(stage_library_site(self.studio, self.library, self.site), 3)
         names = sorted(str(path.relative_to(self.site)) for path in self.site.rglob('*') if path.is_file())
         clips = sorted(f"library/{clip['file']}" for clip in self.manifest['clips'])
-        self.assertEqual(names, sorted([*STUDIO_FILES, 'library/manifest.json', *clips]))
+        # The flash-trace index is staged empty; build_studio_site fills it (tools.media.flash_traces).
+        self.assertEqual(names, sorted([*STUDIO_FILES, 'library/manifest.json', 'library/flash-traces.json', *clips]))
+        self.assertEqual(json.loads((self.site / 'library/flash-traces.json').read_text())['clips'], {})
         for name in STUDIO_FILES:
             self.assertEqual((self.site / name).read_bytes(), (self.studio / name).read_bytes())
         self.assertEqual((self.site / 'library' / 'manifest.json').read_bytes(),

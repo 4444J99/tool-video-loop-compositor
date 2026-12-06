@@ -46,10 +46,15 @@ jobs:
           node "$RUNNER_TEMP/studio-webkit/node_modules/playwright/cli.js" install webkit 2>&1 | tee var/proofs/macos-webkit/browser-install.log
 
       - name: Stage checked-out Studio and pinned public library
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           set -euo pipefail
-          python3 -m tools.publishing.build_studio_site --output var/site/macos-webkit 2>&1 | tee var/proofs/macos-webkit/build.log
+          # FFmpeg for the flash traces the viewer-safety guard measures from (the runner image has none).
+          python3 -m venv "$RUNNER_TEMP/trace-py"
+          "$RUNNER_TEMP/trace-py/bin/pip" install --only-binary=:all: imageio-ffmpeg==0.8.2 2>&1 | tee var/proofs/macos-webkit/ffmpeg-install.log
+          FFMPEG="$("$RUNNER_TEMP/trace-py/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
+          "$FFMPEG" -version | head -1 | tee -a var/proofs/macos-webkit/ffmpeg-install.log
+          python3 -m tools.publishing.build_studio_site --output var/site/macos-webkit --flash-traces required --ffmpeg "$FFMPEG" 2>&1 | tee var/proofs/macos-webkit/build.log
 
       - name: Hold the staged site to its page-weight and host budget
         timeout-minutes: 2

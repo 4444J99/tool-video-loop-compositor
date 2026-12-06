@@ -131,7 +131,9 @@ def _iteration_cards(items) -> str:
             f'<span>{labels[item["kind"]]}</span></div>'
             f'<h2>{title}</h2><p>{escape(item["description"])}</p>{open_link}'
             f'{caption_html}'
-            + (f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
+            + (f'<small class="source">'
+               f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'
+               f'<code title="{revision}">{revision[:7]}</code></small>'
                if item.get('source_id') else '') +
             f'<div class="permalink-tools"><button class="copy-link" type="button" data-permalink="{escape(permalink, quote=True)}">Copy link</button>'
             '<span class="copy-status" role="status" aria-live="polite"></span></div>'

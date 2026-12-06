@@ -63,7 +63,7 @@
         "public": false,
         "committed_at": "2026-10-02T15:00:19Z",
         "revision": "f6f24d188c3b5a786c68dd50ab4e299669e4972b",
-        "description": "This configured edition selects Live Photo motion assets and supports bounded previews. Its source configuration remains private, so it is not eligible for the public catalog."
+        "description": "This edition selects motion from Live Photos and limits the length of previews. Its private source settings keep it out of the public catalog."
       }
     },
     {
@@ -115,7 +115,7 @@
         "public": true,
         "committed_at": "2026-09-10T17:00:31Z",
         "revision": "362d58855578546b8a97959156b6d197d0bed6de",
-        "description": "This edition introduced a configurable field of three to six independent loops. It preserves loop identity while switching between paired portrait and landscape layouts."
+        "description": "This edition introduced a configurable display of three to six videos playing on independent clocks. Each video keeps its place when the display switches between portrait and landscape."
       }
     },
     {
@@ -124,12 +124,12 @@
       "status": "video-ready",
       "work_title": "SIMVLTANEA Seamed Slice Field",
       "family": "simultaneous_field",
-      "note": "Minimum-2 slice field: each source never reveals its full frame \u2014 every panel shows a deterministic random crop of a larger video; opposing videos' connecting sides blur/merge/morph via seam.",
+      "note": "Minimum-2 slice field: each source never reveals its full frame — every panel shows a deterministic random crop of a larger video; opposing videos' connecting sides blur/merge/morph via seam.",
       "composition": {
         "work_title": "SIMVLTANEA Seamed Slice Field",
         "family": "simultaneous_field",
         "arrangement_model_role": "Each N=2..6 panel crops a larger source via deterministic sha256-counter slice (width 1/2, height 2/3) per selection period; full-frame reveal is forbidden.",
-        "panel_arrangement_role": "Panels are arranged via authored N=2..6 pairs with a blur/feather/morph seam bridging connecting sides \u2014 every added slice repeats the same slice+seam rule.",
+        "panel_arrangement_role": "Panels are arranged via authored N=2..6 pairs with a blur/feather/morph seam bridging connecting sides — every added slice repeats the same slice+seam rule.",
         "language": [
           "seamed slice",
           "never full frame",
@@ -179,7 +179,7 @@
         "public": true,
         "committed_at": "2026-09-10T23:58:12Z",
         "revision": "7577a9ce36052d7f0d966206a02d06eff216f68f",
-        "description": "This edition added deterministic cropped slices for fields of two to six panels. Feathered seams join adjacent slices while preventing any source from revealing its full frame."
+        "description": "This edition added repeatable cropped views for displays of two to six panels. Soft joins connect neighboring views without showing any source video in full."
       }
     },
     {
@@ -412,7 +412,7 @@
         "public": true,
         "committed_at": "2026-09-10T15:59:51Z",
         "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
-        "description": "This structural-recomposition edition introduced a fracture map rather than a simple three-panel slice. Its authored grid can break, slip, and repeat material across panels."
+        "description": "This edition introduced an irregular grid instead of three simple slices. The grid can split, shift, and repeat visual material across panels."
       }
     },
     {
@@ -676,7 +676,7 @@
         "public": true,
         "committed_at": "2026-09-10T15:59:51Z",
         "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
-        "description": "This structural-recomposition edition uses one visual source as material and another as its panel-reconfiguration score. Its authored composition applies cubist slicing across the three panels."
+        "description": "This edition uses one video as visual material and a still image to guide changes in the panel arrangement. It cuts the video into angular pieces across three panels."
       }
     },
     {
@@ -814,7 +814,7 @@
         "public": true,
         "committed_at": "2026-09-10T15:59:51Z",
         "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
-        "description": "This structural-recomposition edition uses serial portrait light as its arrangement model. It applies the shared three-panel recomposition rule without a separate whole-image score."
+        "description": "This edition arranges a sequence of portrait-format light studies. It uses the shared three-panel arrangement without a separate full-image guide."
       }
     },
     {
@@ -1034,7 +1034,7 @@
         "public": false,
         "committed_at": "2026-09-10T15:59:51Z",
         "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
-        "description": "This edition is withheld from public export pending explicit content and privacy review. The catalog discloses no source configuration or private notes."
+        "description": "This edition remains private until its content and privacy receive explicit review. The public catalog reveals neither its source settings nor its private notes."
       }
     },
     {
@@ -1265,7 +1265,7 @@
         "public": true,
         "committed_at": "2026-09-10T15:59:51Z",
         "revision": "65510a93c3b9842b6a6b428964681d5a0aacead4",
-        "description": "This signal-damage edition introduced compression artifacts, feedback color, and temporal misfires as visual material. Its configuration is video-ready and retains the shared three-panel engine."
+        "description": "This edition treats compression artifacts, color feedback, and mistimed frames as visual material. It is ready for video output and uses the shared three-panel system."
       }
     }
   ]

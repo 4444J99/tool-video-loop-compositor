@@ -41,9 +41,13 @@ class VersionCatalogTest(unittest.TestCase):
         self.assertIn("stale", problems[0])
 
     def test_refresh_records_new_tags_with_a_placeholder_the_checks_reject(self):
+        self.assertEqual(
+            DESCRIPTION_PLACEHOLDER,
+            "DESCRIPTION REQUIRED: replace with one or two reviewed sentences.",
+        )
         candidate = {"schema": "simvltanea.git-tags/1", "repository": "example", "tags": [
             {"name": "new-tag", "revision": "a" * 40, "committed_at": "2026-12-01T00:00:00Z",
-             "message": "subject", "description": None},
+             "message": "subject", "title": None, "description": None},
         ]}
         with tempfile.TemporaryDirectory() as directory:
             snapshot = Path(directory) / "version-tags.json"
@@ -55,6 +59,32 @@ class VersionCatalogTest(unittest.TestCase):
                 self.assertEqual(written["description"], DESCRIPTION_PLACEHOLDER)
                 with self.assertRaisesRegex(SystemExit, "new-tag"):
                     require_tag_descriptions(json.loads(snapshot.read_text()))
+
+    def test_tag_visitor_text_is_complete_plain_and_distinct(self):
+        source = json.loads((REPO_ROOT / "config/version-tags.json").read_text())
+        require_tag_descriptions(source)
+        tags = source["tags"]
+        self.assertTrue(all(item["title"] != item["name"] for item in tags))
+        self.assertEqual(len({item["description"] for item in tags}), len(tags))
+
+    def test_tag_visitor_text_rejects_each_unreviewed_form(self):
+        base = {"name": "archive/example", "revision": "a" * 40,
+                "committed_at": "2026-01-01T00:00:00Z", "message": "subject",
+                "title": "Example milestone", "description": "A clear description."}
+        cases = (
+            ("title", ""), ("title", base["name"]), ("description", ""),
+            ("title", "archive/other"),
+            ("description", DESCRIPTION_PLACEHOLDER),
+            ("description", "One. Two. Three."),
+            ("description", "Internal housekeeping removed ambient Git settings."),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                item = dict(base, **{field: value})
+                with self.assertRaises(SystemExit):
+                    require_tag_descriptions({"tags": [item]})
+        with self.assertRaisesRegex(SystemExit, "unique"):
+            require_tag_descriptions({"tags": [base, dict(base, name="archive/other")]})
 
     def test_withheld_editions_are_redacted_but_catalogued(self):
         registry = json.loads((REPO_ROOT / "editions/registry.json").read_text())["editions"]
@@ -113,6 +143,10 @@ class VersionCatalogTest(unittest.TestCase):
             self.assertLessEqual(len(sentences), 4)
             self.assertNotIn("Compared with the preceding catalog entry", item["description"])
 
+        ballerina = registry["ballerina"]["public_catalog"]["description"]
+        self.assertIn("a still image to guide", ballerina)
+        self.assertNotIn("a second video", ballerina)
+
     def test_public_edition_provenance_matches_source_history(self):
         expected = {
             "simvltanea-inaugural": ("2026-09-10T17:00:31Z", "362d58855578546b8a97959156b6d197d0bed6de"),
@@ -131,12 +165,17 @@ class VersionCatalogTest(unittest.TestCase):
 
     def test_tag_aliases_state_that_they_have_no_implementation_change(self):
         tags = [item for item in ENGINEERED_ITERATIONS if item["kind"] == "tag"]
-        by_revision = {}
+        duplicate_revisions = {tag["revision"] for tag in tags
+                               if sum(other["revision"] == tag["revision"] for other in tags) > 1}
         for tag in tags:
-            if tag["revision"] in by_revision:
-                self.assertIn("alias", tag["description"])
+            if "/lane/" in tag["source_id"]:
+                self.assertIn(tag["revision"], duplicate_revisions)
                 self.assertIn("no implementation change", tag["description"])
-            by_revision[tag["revision"]] = tag
+
+    def test_authored_loops_does_not_claim_unlimited_track_support(self):
+        authored = next(item for item in ENGINEERED_ITERATIONS if item["slug"] == "authored-loops")
+        self.assertIn("multiple independent loops", authored["description"])
+        self.assertNotIn("any number of loops", authored["description"])
 
     def test_tag_summaries_do_not_repeat_tag_metadata_or_commit_subjects(self):
         snapshot = json.loads((REPO_ROOT / "config/version-tags.json").read_text())["tags"]
@@ -147,6 +186,12 @@ class VersionCatalogTest(unittest.TestCase):
     def test_markdown_is_rendered_from_the_browser_catalog(self):
         expected = render_markdown(list(ENGINEERED_ITERATIONS))
         self.assertEqual((REPO_ROOT / "VERSIONS.md").read_text(), expected)
+
+    def test_tag_names_remain_visible_beside_the_human_titles(self):
+        from simvltanea.browser.browser_shell import ITERATIONS_HTML
+        for tag in json.loads((REPO_ROOT / "config/version-tags.json").read_text())["tags"]:
+            self.assertIn(tag["title"], ITERATIONS_HTML)
+            self.assertIn(f'Tag {tag["name"]} · revision', ITERATIONS_HTML)
 
     def test_every_version_has_a_unique_slug_derived_permanent_link(self):
         slugs = [item["slug"] for item in ENGINEERED_ITERATIONS]

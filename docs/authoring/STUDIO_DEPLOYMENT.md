@@ -33,9 +33,11 @@ duplicate release archives:
 
 ```bash
 python3 -m tools.verification.reproducible_release --receipt /tmp/reproducible-release.json
+# Or also prove a built sdist matches the receipt's sdist SHA-256:
+python3 -m tools.verification.reproducible_release --receipt /tmp/reproducible-release.json --check-sdist dist/*.tar.gz
 ```
 
-Setuptools writes its transient staging mtime into the sdist, so the raw sdist is not reproducible. Every sdist the pipeline builds is passed through `python -m tools.publishing.deterministic_sdist` (build epoch 2000-01-01 UTC), which rewrites timestamps only; the reproducibility check builds the same way and compares those files unchanged. Remove that step and the check fails with the differing member and field.
+Setuptools writes its transient staging mtime into the sdist, so the raw sdist is not reproducible. In `.github/workflows/package.yml`, `python -m tools.publishing.deterministic_sdist` stamps the uploaded sdist (`$PACKAGE_DIR/sdist/*.tar.gz`, build epoch 2000-01-01 UTC), rewriting timestamps only; `tools/verification/reproducible_release.py` calls the same `stamp_sdist` helper on its two clean builds and compares them unchanged. Package Verification then passes `--check-sdist "$PACKAGE_DIR"/sdist/*.tar.gz` to `tools.verification.reproducible_release`, verifying that the uploaded sdist is byte-identical to the `sdist` SHA-256 recorded in the receipt. Removing `stamp_sdist` from `tools/verification/reproducible_release.py` makes the two clean builds diverge, and removing `deterministic_sdist` from `.github/workflows/package.yml` makes the uploaded sdist diverge from the receipt build; in either case, the check fails with the differing member and field.
 
 The build is deterministic: files are staged in a fixed order, nothing in the
 output carries a build timestamp or an absolute path, and the only version stamp

@@ -27,7 +27,27 @@ def load_timeline(path: Path = SOURCE) -> list[dict]:
     return data["entries"]
 
 
-def validate(entries: list[dict]) -> None:
+def _validate_versions(entries: list[dict], catalog: list[dict]) -> None:
+    by_slug = {item["slug"]: item for item in catalog if item.get("url")}
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        if "versions" not in entry:
+            continue
+        slugs = entry["versions"]
+        if not isinstance(slugs, list) or not slugs or not all(isinstance(slug, str) for slug in slugs):
+            raise ValueError(f"entry {index} versions must be a non-empty list of slugs")
+        end = _window_end(entries, index)
+        for slug in slugs:
+            if slug not in by_slug:
+                raise ValueError(f"entry {index} cites an unknown version: {slug}")
+            if slug in seen:
+                raise ValueError(f"entry {index} cites a version already cited elsewhere: {slug}")
+            seen.add(slug)
+            if not entry["date"] <= by_slug[slug]["date"] < end:
+                raise ValueError(f"entry {index} cites a version outside its date window: {slug}")
+
+
+def validate(entries: list[dict], catalog: list[dict] | None = None) -> None:
     previous: date | None = None
     for index, entry in enumerate(entries):
         try:
@@ -50,6 +70,7 @@ def validate(entries: list[dict]) -> None:
                 raise ValueError(f"entry {index} has a malformed pull-request link: {url}")
             if "://" not in url and not (REPO_ROOT / url).is_file():
                 raise ValueError(f"entry {index} evidence file does not exist: {url}")
+    _validate_versions(entries, _catalog() if catalog is None else catalog)
 
 
 def _catalog() -> list[dict]:
@@ -68,24 +89,34 @@ def _catalog() -> list[dict]:
     return records
 
 
-def catalog_links(entries: list[dict], catalog: list[dict] | None = None) -> list[list[dict]]:
-    """Compute playable catalog links in each date window, giving each version to one entry.
+def _window_end(entries: list[dict], index: int) -> str:
+    start = entries[index]["date"]
+    return next((later["date"] for later in entries[index + 1:] if later["date"] > start), "9999-12-31")
 
-    A window runs from an entry's date up to the next strictly later date. Entries that share a
-    date split nothing: the first of them carries the window's versions and the others carry none,
-    so no version is cited under an entry on the same day that it is not about.
+
+def catalog_links(entries: list[dict], catalog: list[dict] | None = None) -> list[list[dict]]:
+    """Compute playable catalog links for each entry, giving each version to one entry.
+
+    An entry may name its own versions in ``versions`` (catalog slugs); it then carries exactly
+    those. Any other version falls back to the date window: from an entry's date up to the next
+    strictly later date. Of the entries that share a date, only the first without ``versions``
+    carries the window's unnamed versions, so no version is cited under an entry it is not about.
     """
     catalog = _catalog() if catalog is None else catalog
+    by_slug = {item["slug"]: item for item in catalog if item.get("url")}
+    named = {slug for entry in entries for slug in entry.get("versions", ())}
     result: list[list[dict]] = []
     for index, entry in enumerate(entries):
+        if "versions" in entry:
+            result.append([by_slug[slug] for slug in entry["versions"] if slug in by_slug])
+            continue
         start = entry["date"]
-        if any(earlier["date"] == start for earlier in entries[:index]):
+        if any(earlier["date"] == start and "versions" not in earlier for earlier in entries[:index]):
             result.append([])
             continue
-        end = next((later["date"] for later in entries[index + 1:]
-                    if later["date"] > start), "9999-12-31")
+        end = _window_end(entries, index)
         result.append([item for item in catalog
-                       if item.get("url") and start <= item["date"] < end])
+                       if item.get("url") and start <= item["date"] < end and item["slug"] not in named])
     return result
 
 

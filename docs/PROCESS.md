@@ -65,37 +65,37 @@ Evidence: [PR #51](https://github.com/4444J99/tool-video-loop-compositor/pull/51
 
 The public demo grew from a staged clip set into continuous playback with deliberate succession and recovery. PR #88 joined the Studio, library, and playback ecology while retaining reviewed, reproducible public media; the public demo guide and playback record preserve those boundaries.
 
-Evidence: [PR #88](https://github.com/4444J99/tool-video-loop-compositor/pull/88) · [public demo guide](authoring/PUBLIC_DEMO.md) · [playback record](authoring/STUDIO_PLAYBACK.md) · [Modular Lab — original](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-lab) · [Continuous ecosystem Studio](https://loop-compositor-studio.pages.dev/iterations.html#v-continuous-studio) · [Modular Lab — continuous playback](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-continuous) · [Clip presence filters](https://loop-compositor-studio.pages.dev/iterations.html#v-presence-filters) · [Adjustable clip filters](https://loop-compositor-studio.pages.dev/iterations.html#v-adjustable-filters) · [Modular Lab — prepared successors](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-preload) · [Effects Lab](https://loop-compositor-studio.pages.dev/iterations.html#v-effects-lab)
+Evidence: [PR #88](https://github.com/4444J99/tool-video-loop-compositor/pull/88) · [public demo guide](authoring/PUBLIC_DEMO.md) · [playback record](authoring/STUDIO_PLAYBACK.md) · [Continuous ecosystem Studio](https://loop-compositor-studio.pages.dev/iterations.html#v-continuous-studio) · [Clip presence filters](https://loop-compositor-studio.pages.dev/iterations.html#v-presence-filters) · [Adjustable clip filters](https://loop-compositor-studio.pages.dev/iterations.html#v-adjustable-filters) · [Effects Lab](https://loop-compositor-studio.pages.dev/iterations.html#v-effects-lab)
 
 ## 2026-11-07 — The Modular Lab exposes the playback instrument
 
 The separate Modular Lab exposed controls for ordering, relationships, timing, framing, sound, reveal, continuous playback, and prepared successors.
 
-Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md)
+Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md) · [Modular Lab — original](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-lab) · [Modular Lab — continuous playback](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-continuous) · [Modular Lab — prepared successors](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-preload)
 
 ## 2026-11-08 — Direct arrangement editing replaces slider-only control
 
 The first direct timeline editor changed effect arrangement from indirect sliders to timeline manipulation, then integrated adjustable clip filters and source restoration.
 
-Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md) · [Arrangement editor](https://loop-compositor-studio.pages.dev/iterations.html#v-arrangement-editor) · [Integrated clip-filter editor](https://loop-compositor-studio.pages.dev/iterations.html#v-integrated-filters) · [Spatial panel workspace](https://loop-compositor-studio.pages.dev/iterations.html#v-panel-workspace) · [Parallel composition workspace](https://loop-compositor-studio.pages.dev/iterations.html#v-parallel-workspace) · [Modular Lab — reconciled](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-integrated)
+Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md) · [Arrangement editor](https://loop-compositor-studio.pages.dev/iterations.html#v-arrangement-editor) · [Integrated clip-filter editor](https://loop-compositor-studio.pages.dev/iterations.html#v-integrated-filters)
 
 ## 2026-11-08 — The editor becomes a spatial panel workspace
 
 Visible panels, per-panel clip queues, and spatial assignment extended the timeline editor into a panel workspace.
 
-Evidence: [versions catalog](../VERSIONS.md)
+Evidence: [versions catalog](../VERSIONS.md) · [Spatial panel workspace](https://loop-compositor-studio.pages.dev/iterations.html#v-panel-workspace)
 
 ## 2026-11-08 — Manual composition gets a parallel workspace
 
 Compose became its own environment alongside the generative Studio, separating manual composition from generative playback.
 
-Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md)
+Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md) · [Parallel composition workspace](https://loop-compositor-studio.pages.dev/iterations.html#v-parallel-workspace)
 
 ## 2026-11-08 — The two Lab histories are reconciled
 
 The preserved modular instrument combined continuous playback and prepared-successor changes in one implementation.
 
-Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md)
+Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md) · [Modular Lab — reconciled](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-integrated)
 
 ## 2026-12-01 — Launch work turns features into a public path
 

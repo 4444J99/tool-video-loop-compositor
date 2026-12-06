@@ -78,6 +78,18 @@ def compare_archives(first: Path, second: Path) -> None:
     raise ReproducibilityError("archive container bytes differ after identical canonical members")
 
 
+def verify_shipped_sdist(reproducible_sdist: Path, shipped_sdist: Path) -> None:
+    """Prove an already-built sdist is byte-identical to the reproducible sdist."""
+    if not shipped_sdist.is_file():
+        raise ReproducibilityError(f"shipped sdist not found: {shipped_sdist}")
+    try:
+        compare_archives(reproducible_sdist, shipped_sdist)
+    except ReproducibilityError as error:
+        raise ReproducibilityError(
+            f"shipped sdist {shipped_sdist.name} differs from reproducible build: {error}"
+        ) from error
+
+
 def _export(root: Path, destination: Path) -> str:
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
     data = subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=root, check=True, capture_output=True).stdout
@@ -119,7 +131,11 @@ build_archive(root / 'site', names, out / 'public-site.zip')
     return {"wheel": wheels[0], "sdist": sdists[0], "public_site": dist / "public-site.zip"}
 
 
-def verify(root: Path = REPO_ROOT) -> dict[str, object]:
+def verify(root: Path = REPO_ROOT, *, shipped_sdist: Path | None = None) -> dict[str, object]:
+    if shipped_sdist is not None:
+        shipped_sdist = Path(shipped_sdist)
+        if not shipped_sdist.is_file():
+            raise ReproducibilityError(f"shipped sdist not found: {shipped_sdist}")
     with tempfile.TemporaryDirectory(prefix="reproducible-release-") as temporary:
         base = Path(temporary)
         products = []
@@ -135,15 +151,22 @@ def verify(root: Path = REPO_ROOT) -> dict[str, object]:
         for kind in ("wheel", "sdist", "public_site"):
             compare_archives(products[0][kind], products[1][kind])
             hashes[kind] = digest(products[0][kind])
+        if shipped_sdist is not None:
+            verify_shipped_sdist(products[0]["sdist"], shipped_sdist)
         return {"schema": SCHEMA, "head": heads[0], "source_date_epoch": BUILD_EPOCH, "sha256": hashes}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--receipt", type=Path, help="Also write the compact JSON receipt outside the checkout.")
+    parser.add_argument(
+        "--check-sdist",
+        type=Path,
+        help="Also verify that this built sdist is byte-identical to the reproducible sdist.",
+    )
     args = parser.parse_args(argv)
     try:
-        receipt = verify()
+        receipt = verify(shipped_sdist=args.check_sdist)
         text = json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n"
         if args.receipt:
             try:

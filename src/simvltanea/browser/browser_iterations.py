@@ -5,6 +5,53 @@ from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 PUBLIC_ITERATIONS_URL = "https://loop-compositor-studio.pages.dev/iterations.html"
 CAPTION_CHARACTER_LIMIT = 280
 
+# Pairwise summaries are kept separately from the standalone descriptions so a
+# change in catalog ordering cannot silently make a comparison describe the
+# wrong predecessor.  Each statement is supported by the pinned source named on
+# the record; archived replays additionally point at their replay manifest.
+PLAYABLE_CHANGES = {
+    "seamed-slices": "Added deterministic partial-frame crops, feathered joins and seam controls to the independent-loop field.",
+    "spatial-audio": "Added an optional synchronized soundtrack and spatial sound for individual loops.",
+    "viewport-composition": "Added explicit source viewports and recovery when browser video playback stops unexpectedly.",
+    "studio-authored": "Moved the engine into a Studio where visitors choose loops before playing authored portrait and landscape layouts.",
+    "studio-strips": "Expanded the Studio to one through twelve full-bleed strips while keeping authored layouts as an alternative.",
+    "studio-instant": "Replaced the setup-first Studio with a minimal interface that begins playback immediately.",
+    "studio-library": "Replaced local-only clip selection with clips selected from a published manifest.",
+    "modular-lab": "Introduced a separate instrument with controls for ordering, relationships, timing, framing, sound and reveal.",
+    "continuous-studio": "Changed from a control-rack experiment to a Studio with persistent decks, overlapping arrivals and finite clip lives.",
+    "modular-continuous": "Returned to the modular instrument and added energy, prominence and loop-boundary playback controls.",
+    "presence-filters": "Moved those continuous-playback ideas into per-clip audiovisual presence and filter state.",
+    "adjustable-filters": "Made the previously fixed image and audio filter processing adjustable in the interface.",
+    "modular-preload": "Returned to the modular instrument and prepared each successor video before the current one finishes.",
+    "effects-lab": "Introduced an effects experiment with separate timing paths for picture and sound.",
+    "arrangement-editor": "Replaced the Effects Lab's slider-only arrangement controls with direct timeline editing.",
+    "integrated-filters": "Added the earlier adjustable clip filters and source restoration to the editing workspace.",
+    "panel-workspace": "Added visible panels, a separate clip queue for each panel and spatial assignment.",
+    "parallel-workspace": "Separated manual composition into its own workspace alongside the generative Studio.",
+    "modular-integrated": "Returned to the modular instrument and combined continuous playback with prepared successors.",
+}
+
+
+def verify_playable_progression(records):
+    """Require one evidenced, unique delta per chronological transition."""
+    playable = [item for item in records if item.get("url")]
+    stamps = [item["committed_at"] for item in playable]
+    if stamps != sorted(stamps):
+        raise ValueError("playable versions must be in canonical chronological order")
+    if playable and playable[0].get("changed_from_previous"):
+        raise ValueError("first playable version cannot have a previous-version delta")
+    deltas = []
+    for item in playable[1:]:
+        delta = item.get("changed_from_previous", "").strip()
+        if not delta:
+            raise ValueError(f'{item["slug"]}: changed_from_previous is required')
+        if not item.get("change_evidence"):
+            raise ValueError(f'{item["slug"]}: change evidence is required')
+        deltas.append(delta)
+    if len(deltas) != len(set(deltas)):
+        raise ValueError("playable changed_from_previous values must be distinct")
+    return tuple(playable)
+
 
 def caption_description(record):
     """Choose catalog prose for a caption, shortening only at a sentence boundary."""
@@ -134,8 +181,23 @@ def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
         + [dict(item, source_id=item["slug"]) for item in DEPLOYED_ITERATIONS]
         + list(tags) + list(editions),
         key=lambda item: (item["committed_at"], item["kind"], item["title"])))
-    return [dict(item, caption=version_caption(item)) if item.get("url") else item
-            for item in records]
+    playable_index = 0
+    built = []
+    for item in records:
+        if not item.get("url"):
+            built.append(item)
+            continue
+        enriched = dict(item, caption=version_caption(item))
+        if playable_index:
+            enriched["changed_from_previous"] = PLAYABLE_CHANGES[item["slug"]]
+            enriched["change_evidence"] = (
+                f'archive/engineered-iterations/{item["slug"]}/manifest.json'
+                if item["kind"] in ("studio", "lab") else
+                f'https://github.com/4444J99/tool-video-loop-compositor/tree/{item["revision"]}')
+        built.append(enriched)
+        playable_index += 1
+    verify_playable_progression(built)
+    return built
 
 
 ENGINEERED_ITERATIONS = tuple(build_iterations())

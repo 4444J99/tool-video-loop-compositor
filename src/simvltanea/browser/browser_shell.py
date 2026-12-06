@@ -33,6 +33,7 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
 .iteration:target,.iteration.permalink-focus,.process-event:target,.process-event.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
+.change{padding:12px;border-left:3px solid #78987f;background:#151a17}.change strong{display:block;margin-bottom:5px;color:#d6f7dc}
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
 .iteration-help summary{font-weight:600}.iteration-help ul{margin:2px 0 12px;padding-left:20px}
 .iteration-help li{line-height:1.45;margin:7px 0;overflow-wrap:anywhere}
@@ -129,7 +130,9 @@ def _iteration_cards(items) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}<p>{escape(item["description"])}</p>{how_to}{open_link}'
+            f'{heading}<p>{escape(item["description"])}</p>'
+            + (f'<p class="change"><strong>What changed</strong>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p>' if item.get('url') else '')
+            + f'{how_to}{open_link}'
             f'{caption_html}'
             + (f'<small class="source">'
                f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'
@@ -148,6 +151,7 @@ body>header{display:flex;align-items:center;justify-content:space-between;gap:16
 a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800px;margin:auto;padding:56px 24px 72px}
 .eyebrow{color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}h1{font-size:clamp(32px,7vw,56px);line-height:1.05;letter-spacing:-.04em;margin:10px 0 18px}
 .description{font-size:19px;line-height:1.65;color:#c8cad0}.open-version{display:inline-block;margin:14px 0 28px;padding:14px 18px;border:1px solid #78987f;border-radius:7px;background:#202c25;font-weight:700;text-decoration:none}
+.change{margin:28px 0;padding:18px;border-left:3px solid #78987f;background:#151a17;line-height:1.6}.change h2{margin:0 0 8px;font-size:19px;color:#d6f7dc}.change p{margin:0;color:#c8cad0}
 .source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
 .neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
 @media(max-width:560px){body>header{align-items:flex-start;flex-direction:column}main{padding:38px 18px}.neighbours{grid-template-columns:1fr}.next{text-align:left}}
@@ -178,6 +182,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
             f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>'
+            f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'
             f'<p class="source">Pinned source: <a href="{source}"><code>{item["revision"]}</code></a></p>'
             '<!-- version-still: reserved for a future still image -->'

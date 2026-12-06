@@ -1,5 +1,6 @@
 """Persistent navigation and a directly reachable historical catalog."""
 import json
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -8,7 +9,8 @@ from simvltanea import subprocess_retry as retry
 import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
-from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS
+from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
+                            version_page_files)
 from .browser_studio import studio_files
 from tools.publishing.process_timeline import load_timeline
 
@@ -231,6 +233,27 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                  if tag == 'a' and attrs.get('class') == 'version-title']
         self.assertEqual(set(links), {f'versions/{item["slug"]}/'
                                      for item in ENGINEERED_ITERATIONS if item.get('url')})
+
+    def test_playable_cards_show_the_canonical_transition(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        self.assertEqual(ITERATIONS_HTML.count('<strong>What changed</strong>'), len(playable))
+        self.assertIn('First playable version in this chronology.', ITERATIONS_HTML)
+        for item in playable[1:]:
+            self.assertIn(escape(item['changed_from_previous']), ITERATIONS_HTML)
+
+    def test_version_pages_show_transitions_and_nonwrapping_chronological_neighbours(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        pages = version_page_files()
+        for index, item in enumerate(playable):
+            markup = pages[f'versions/{item["slug"]}/index.html'].decode()
+            self.assertIn('<h2 id="change-title">What changed</h2>', markup)
+            self.assertIn(escape(item.get('changed_from_previous') or
+                                 'First playable version in this chronology.'), markup)
+            previous = re.findall(r'class="prev" rel="prev" href="\.\./([^/]+)/"', markup)
+            following = re.findall(r'class="next" rel="next" href="\.\./([^/]+)/"', markup)
+            self.assertEqual(previous, [] if index == 0 else [playable[index - 1]['slug']])
+            self.assertEqual(following, [] if index + 1 == len(playable)
+                             else [playable[index + 1]['slug']])
 
     def test_catalog_groups_playable_editions_and_collapsed_milestones(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):

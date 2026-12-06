@@ -7,7 +7,8 @@ from unittest import mock
 
 
 from simvltanea.browser import ENGINEERED_ITERATIONS
-from simvltanea.browser.browser_iterations import catalog_counts, catalog_groups
+from simvltanea.browser.browser_iterations import (catalog_counts, catalog_groups,
+                                                   verify_playable_progression)
 from tools.paths import REPO_ROOT
 from tools.publishing.version_catalog import (DESCRIPTION_PLACEHOLDER, require_tag_descriptions, generate, iteration_slugs, refresh_tag_snapshot,
                                               render_markdown, verify_inputs)
@@ -217,6 +218,28 @@ class VersionCatalogTest(unittest.TestCase):
             self.assertLessEqual(item["description"].count("."), 4, item["title"])
             self.assertNotIn("current admitted public clip library", item["description"])
             self.assertNotIn("preserved at its original deployment URL", item["description"])
+
+    def test_playable_transitions_are_complete_distinct_and_evidenced(self):
+        playable = list(verify_playable_progression(ENGINEERED_ITERATIONS))
+        self.assertNotIn("changed_from_previous", playable[0])
+        self.assertTrue(all(item["changed_from_previous"].strip() for item in playable[1:]))
+        self.assertEqual(len({item["changed_from_previous"] for item in playable[1:]}),
+                         len(playable) - 1)
+        self.assertTrue(all(item["change_evidence"] for item in playable[1:]))
+
+    def test_playable_transition_verifier_rejects_missing_repeated_and_out_of_order(self):
+        playable = [dict(item) for item in ENGINEERED_ITERATIONS if item.get("url")]
+        missing = [dict(item) for item in playable]
+        missing[1]["changed_from_previous"] = ""
+        with self.assertRaisesRegex(ValueError, "required"):
+            verify_playable_progression(missing)
+        repeated = [dict(item) for item in playable]
+        repeated[2]["changed_from_previous"] = repeated[1]["changed_from_previous"]
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            verify_playable_progression(repeated)
+        out_of_order = [playable[1], playable[0], *playable[2:]]
+        with self.assertRaisesRegex(ValueError, "chronological"):
+            verify_playable_progression(out_of_order)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,11 @@ class ProcessTimelineTests(unittest.TestCase):
         rendered = timeline.render_markdown(self.entries)
         for slug in expected:
             self.assertIn(f'<a id="{slug}"></a>', rendered)
+        # MD022: every heading needs a blank line above it, including after anchors.
+        lines = rendered.split("\n")
+        for i, line in enumerate(lines):
+            if line.startswith("## "):
+                self.assertEqual(lines[i - 1], "", line)
 
     def test_duplicate_and_invalid_slugs_are_rejected(self):
         changed = copy.deepcopy(self.entries)

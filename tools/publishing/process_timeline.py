@@ -145,7 +145,7 @@ def render_markdown(entries: list[dict]) -> str:
         "SIMVLTANEA was made through recovery, separation, testing, and publication. This is a curated chronology: each entry selects the records that explain a change and links back to evidence. Archived conversations are summarized by identifier rather than reproduced. The archive contains no substitute for review of the linked artifact.", ""]
     versions = catalog_links(entries)
     for entry, playable in zip(entries, versions):
-        lines += [f'<a id="{entry["slug"]}"></a>', f"## {entry['date']} — {entry['title']}", "", entry["body"], ""]
+        lines += [f'<a id="{entry["slug"]}"></a>', "", f"## {entry['date']} — {entry['title']}", "", entry["body"], ""]
         links = [f"[{link['label']}]({_md_url(link['url'])})" for link in entry["evidence"]]
         links += [f"[{item['title']}](https://loop-compositor-studio.pages.dev/iterations.html#v-{item['slug']})"
                   for item in playable]

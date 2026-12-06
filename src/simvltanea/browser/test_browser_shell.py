@@ -170,6 +170,19 @@ s.go('#iterations');assert.deepEqual(s.messages,[compose]);
 assert.equal(s.value('frames.size'),1);
 """)
 
+    def test_catalog_filter_matches_text_kind_and_date_and_keeps_fragment_visible(self):
+        self.run_node(r"""
+const s=makeShell('iterations');
+const playable={id:'v-authored-loops',dataset:{search:'authored loops 2026-09-05 replay',kind:'playable',year:'2026'}};
+const edition={id:'v-first-edition',dataset:{search:'first edition 2025-03-04',kind:'edition',year:'2025'}};
+const filters={search:'authored',kind:'playable',year:'2026'};
+assert.equal(s.value('catalogMatches')(playable,filters),true);
+assert.equal(s.value('catalogMatches')(edition,filters),false);
+const none={search:'missing name',kind:'all',year:'all'};
+assert.equal([playable,edition].filter(card=>s.value('catalogMatches')(card,none)).length,0);
+assert.equal(s.value('catalogMatches')(edition,none,'v-first-edition'),true);
+""")
+
     def test_process_is_a_direct_route_and_navigation_view(self):
         self.run_node(r"""
 const s=makeShell('process');
@@ -284,6 +297,28 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                        if tag == 'section' and attrs.get('id') == 'iterations')
         self.assertEqual(body['data-default-view'], 'iterations')
         self.assertNotIn('hidden', catalog)
+        self.assertEqual(ITERATIONS_HTML.count('class="iteration"'),
+                         len(ENGINEERED_ITERATIONS))
+
+    def test_catalog_filter_controls_and_derived_card_metadata_are_published(self):
+        page = PageElements(ITERATIONS_HTML)
+        controls = {attrs.get('id'): (tag, attrs) for tag, attrs in page.elements
+                    if attrs.get('id', '').startswith('catalog-')}
+        self.assertEqual(controls['catalog-filters'][0], 'form')
+        self.assertEqual(controls['catalog-filters'][1]['role'], 'search')
+        self.assertEqual(controls['catalog-search'][1]['type'], 'search')
+        self.assertEqual(controls['catalog-results'][1]['aria-live'], 'polite')
+        self.assertIn('catalog-empty', controls)
+        cards = [attrs for tag, attrs in page.elements
+                 if tag == 'li' and 'iteration' in attrs.get('class', '').split()]
+        by_id = {card['id']: card for card in cards}
+        for item in ENGINEERED_ITERATIONS:
+            card = by_id['v-' + item['slug']]
+            expected_kind = ('playable' if item.get('url') else
+                             'edition' if item['kind'] == 'edition' else 'milestone')
+            self.assertEqual(card['data-kind'], expected_kind)
+            self.assertEqual(card['data-year'], item['date'][:4])
+            self.assertIn(item['title'].casefold(), card['data-search'])
 
     def test_catalog_and_original_build_history_are_both_published(self):
         files = studio_files()

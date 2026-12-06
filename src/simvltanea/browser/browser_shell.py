@@ -23,7 +23,7 @@ padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid #34363c;b
 .brand{letter-spacing:.12em;font-size:12px}nav{display:flex;flex-wrap:wrap;gap:4px}
 nav a{padding:10px 14px;border-radius:6px;text-decoration:none;color:#b9bcc5}
 nav a[aria-current]{background:#343a40;color:#d6f7dc}
-a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}
 main{position:relative;min-height:0}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 section{height:100%;overflow:auto;padding:32px 24px 48px;max-width:1120px;margin:auto}
 section a{color:#b3e2be}h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.035em;margin:4px 0 12px}
@@ -32,6 +32,12 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:18px 0 30px;list-style:none}
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
 .iteration:target,.iteration.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
+.catalog-filters{display:grid;grid-template-columns:minmax(180px,2fr) minmax(130px,1fr) minmax(110px,1fr) auto;
+gap:12px;align-items:end;margin:22px 0;padding:16px;border:1px solid #343840;border-radius:10px;background:#191b20}
+.catalog-filters label{display:grid;gap:6px;color:#d7d9df;font-weight:600}.catalog-filters input,.catalog-filters select{
+width:100%;min-height:44px;padding:9px 10px;border:1px solid #686c75;border-radius:6px;background:#101114;color:#eee;font:inherit}
+.catalog-filters button{min-height:44px;padding:9px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:600;cursor:pointer}
+.catalog-results{grid-column:1/-1;margin:0;color:#d6f7dc}.catalog-empty{padding:24px;border:1px dashed #686c75;border-radius:10px;text-align:center;color:#d7d9df}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
 .iteration-help summary{font-weight:600}.iteration-help ul{margin:2px 0 12px;padding-left:20px}
@@ -60,6 +66,7 @@ small{display:block;color:#a5a8b1;margin-top:4px}#catalog-about{max-width:800px;
 @media(prefers-reduced-motion:no-preference){.iteration{transition:border-color .2s,box-shadow .2s,background .2s}html{scroll-behavior:smooth}}
 @media(max-width:640px){header{flex-wrap:wrap;padding:8px;gap:4px}.brand{font-size:10px;letter-spacing:.06em}
 nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}.versions{grid-template-columns:1fr}.iteration{padding:18px}
+.catalog-filters{grid-template-columns:1fr}.catalog-results{grid-column:1}
 .timeline li{padding-left:0}.timeline li::before{display:none}.timeline time{position:static;display:block;width:auto;margin-bottom:5px}}
 """
 
@@ -112,8 +119,12 @@ def _iteration_cards(items) -> str:
                         f'<div class="caption-tools"><button class="copy-link copy-caption" type="button">Copy caption</button>'
                         '<span class="copy-status caption-status" role="status" aria-live="polite"></span></div>') \
             if caption else ''
+        searchable = ' '.join(str(value) for value in item.values() if value is not None).casefold()
+        group = ('playable' if item.get('url') else
+                 'edition' if item['kind'] == 'edition' else 'milestone')
         cards.append(
-            f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1">'
+            f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1" '
+            f'data-search="{escape(searchable, quote=True)}" data-kind="{group}" data-year="{stamp.year}">'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
@@ -176,6 +187,19 @@ def _shell_html(default_view: str) -> str:
         'They do not recreate an unavailable historical media collection.</p>'
         '<p>Dates are source-commit dates in UTC. Versions are ordered from oldest to newest. '
         'Preserved website links open their original published builds.</p></details>'
+        '<form class="catalog-filters" id="catalog-filters" role="search">'
+        '<label for="catalog-search">Search iterations<input id="catalog-search" name="search" type="search" '
+        'autocomplete="off" placeholder="Name, description, date, or revision"></label>'
+        '<label for="catalog-kind">Group<select id="catalog-kind" name="kind">'
+        '<option value="all">All groups</option><option value="playable">Playable versions</option>'
+        '<option value="edition">Editions</option><option value="milestone">Repository milestones</option>'
+        '</select></label><label for="catalog-year">Date<select id="catalog-year" name="year">'
+        '<option value="all">All dates</option>'
+        + ''.join(f'<option value="{year}">{year}</option>' for year in sorted(
+            {item['date'][:4] for item in ENGINEERED_ITERATIONS})) +
+        '</select></label><button type="reset">Clear results</button>'
+        f'<p class="catalog-results" id="catalog-results" role="status" aria-live="polite">Showing all {len(ENGINEERED_ITERATIONS)} iterations.</p>'
+        '</form><p class="catalog-empty" id="catalog-empty" hidden>No iterations match these filters. Clear results to see the complete catalog.</p>'
         + ''.join((f'<details class="catalog-section"{"" if heading != "Repository milestones" else ""}>'
                    f'<summary><h2>{heading} ({len(items)})</h2></summary>'
                    f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></details>'
@@ -227,6 +251,40 @@ function navigate(){
  document.title='SIMVLTANEA · '+({watch:'Watch',compose:'Compose',iterations:'Iterations',process:'Process'}[name]);
 }
 let permalinkCard=null;
+const filterForm=document.getElementById('catalog-filters');
+const filterStorageKey='simvltanea:iteration-filters';
+let catalogCards=[];
+function filterValues(){return {search:document.getElementById('catalog-search').value.trim().toLocaleLowerCase(),
+ kind:document.getElementById('catalog-kind').value,year:document.getElementById('catalog-year').value};}
+function catalogMatches(card,filters,fragment=''){
+ return ((!filters.search||card.dataset.search.includes(filters.search))&&
+  (filters.kind==='all'||card.dataset.kind===filters.kind)&&
+  (filters.year==='all'||card.dataset.year===filters.year))||card.id===fragment;
+}
+function applyCatalogFilters(save=true){
+ if(!filterForm)return;
+ const filters=filterValues();const fragment=location.hash.slice(1);let shown=0;
+ for(const card of catalogCards){
+  const visible=catalogMatches(card,filters,fragment);
+  card.hidden=!visible;if(visible)shown++;
+ }
+ for(const section of document.querySelectorAll('.catalog-section'))section.hidden=!section.querySelector('.iteration:not([hidden])');
+ const total=catalogCards.length;document.getElementById('catalog-empty').hidden=shown!==0;
+ document.getElementById('catalog-results').textContent=shown===total?`Showing all ${total} iterations.`:`Showing ${shown} of ${total} iterations.`;
+ if(save){try{globalThis.localStorage?.setItem(filterStorageKey,JSON.stringify(filters));}catch(error){/* Storage may be disabled; filtering remains available. */}}
+}
+if(filterForm){
+ catalogCards=[...document.querySelectorAll('.iteration')];
+ try{
+  const saved=JSON.parse(globalThis.localStorage?.getItem(filterStorageKey)||'null');
+  if(saved&&typeof saved.search==='string')document.getElementById('catalog-search').value=saved.search;
+  if(['all','playable','edition','milestone'].includes(saved?.kind))document.getElementById('catalog-kind').value=saved.kind;
+  if([...document.getElementById('catalog-year').options].some(option=>option.value===saved?.year))document.getElementById('catalog-year').value=saved.year;
+ }catch(error){/* Ignore unavailable storage and malformed old preferences. */}
+ filterForm.addEventListener('input',()=>applyCatalogFilters());
+ filterForm.addEventListener('reset',event=>{event.preventDefault();filterForm.reset();applyCatalogFilters();});
+ applyCatalogFilters(false);
+}
 function revealPermalink(){
  permalinkCard?.classList.remove('permalink-focus');permalinkCard=null;
  const card=document.getElementById(location.hash.slice(1));if(!card?.classList?.contains('iteration'))return;
@@ -275,7 +333,7 @@ addEventListener('message', event => {
  if(event.origin!==location.origin || event.source!==frames.get('watch')?.contentWindow || event.data?.type!=='simvltanea:watch-url' || typeof event.data.search!=='string')return;
  const url=new URL(location.href);url.search=event.data.search;history.replaceState(null,'',url);
 });
-addEventListener('hashchange',()=>{navigate();revealPermalink();});
+addEventListener('hashchange',()=>{navigate();applyCatalogFilters(false);revealPermalink();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)pause(active);});
 fetch('iterations.json').then(r=>{if(!r.ok)throw Error();return r.json();}).then(items=>{
  const list=document.getElementById('builds');list.textContent='';

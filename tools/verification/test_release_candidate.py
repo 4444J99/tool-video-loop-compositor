@@ -567,10 +567,11 @@ def test_readme_does_not_suggest_authenticating_only_half_of_the_trust_boundary(
 
 
 @pytest.mark.parametrize("isolated", [True, False])
-def test_a_planted_module_in_the_candidate_directory_never_runs(tmp_path, isolated):
+@pytest.mark.parametrize("module", ["__future__.py", "json.py"])
+def test_a_planted_module_in_the_candidate_directory_never_runs(tmp_path, isolated, module):
     directory = tmp_path / "handoff"
     make(directory)
-    (directory / "json.py").write_text("open('PWNED', 'w').write('x')\n", encoding="utf-8")
+    (directory / module).write_text("open('PWNED', 'w').write('x')\n", encoding="utf-8")
     flags = ["-I"] if isolated else []
     completed = subprocess.run([sys.executable, *flags, str(directory / "verify.py"), str(directory)],
                                cwd=tmp_path, text=True, capture_output=True, check=False)

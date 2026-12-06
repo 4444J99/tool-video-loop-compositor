@@ -4,8 +4,6 @@
 This file is copied byte-for-byte into release candidates as ``verify.py``.  Keep
 it free of repository imports: an offline recipient only needs Python 3.12.
 """
-from __future__ import annotations
-
 import os
 import sys
 

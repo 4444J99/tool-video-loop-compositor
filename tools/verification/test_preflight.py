@@ -348,6 +348,12 @@ class CandidateBindingTests(ReceiptVerificationTests):
         self.assertNotIn(str(self.root), json.dumps(document))
         self.assertEqual(self.verify(), [])
 
+    def test_rebuilding_the_fixture_gives_the_same_bytes_whatever_the_clock(self):
+        before = (self.candidate / "s.zip").read_bytes()
+        with mock.patch("time.localtime", side_effect=AssertionError("fixtures must not read the clock")):
+            self.make_candidate()
+        self.assertEqual((self.candidate / "s.zip").read_bytes(), before)
+
     def test_a_bound_receipt_needs_its_candidate(self):
         self.bound()
         self.assertTrue(any("--candidate DIR" in p for p in self.check()))

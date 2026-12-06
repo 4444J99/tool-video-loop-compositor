@@ -77,7 +77,8 @@ def build_site(commit: str = COMMIT, files: dict[str, bytes] | None = None, mani
         name: {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()} for name, body in site_files.items()}}).encode()
     site = io.BytesIO()
     with zipfile.ZipFile(site, "w") as archive:
-        for name, body in site_files.items(): archive.writestr(name, body)
+        for name, body in site_files.items():
+            archive.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), body)  # fixed time: same input, same bytes
     return site.getvalue()
 
 

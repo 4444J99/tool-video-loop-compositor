@@ -35,6 +35,8 @@ duplicate release archives:
 python3 -m tools.verification.reproducible_release --receipt /tmp/reproducible-release.json
 ```
 
+Setuptools writes its transient staging mtime into the sdist, so the raw sdist is not reproducible. Every sdist the pipeline builds is passed through `python -m tools.publishing.deterministic_sdist` (build epoch 2000-01-01 UTC), which rewrites timestamps only; the reproducibility check builds the same way and compares those files unchanged. Remove that step and the check fails with the differing member and field.
+
 The build is deterministic: files are staged in a fixed order, nothing in the
 output carries a build timestamp or an absolute path, and the only version stamp
 is the source commit recorded in `build.json`. Building the same commit twice

@@ -8,7 +8,6 @@ they use no network and leave no duplicate release trees in the checkout.
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import io
 import json
@@ -21,8 +20,8 @@ import tempfile
 import zipfile
 
 from tools.paths import REPO_ROOT
+from tools.publishing.deterministic_sdist import BUILD_EPOCH, stamp_sdist
 
-BUILD_EPOCH = 946684800
 SCHEMA = "simvltanea.reproducible-release/1"
 
 
@@ -87,28 +86,6 @@ def _export(root: Path, destination: Path) -> str:
     return head
 
 
-def _stamp_sdist(path: Path) -> None:
-    """Apply the declared build epoch to tar and gzip timestamps.
-
-    Setuptools currently copies the transient staging directory's fractional
-    mtime into the sdist root even when SOURCE_DATE_EPOCH is set.  Timestamp is
-    the only field changed here; names, order, modes, ownership and bytes remain
-    available to the strict archive comparison.
-    """
-    entries = []
-    with tarfile.open(path, "r:gz") as archive:
-        for info in archive.getmembers():
-            body = archive.extractfile(info) if info.isfile() else None
-            entries.append((info, body.read() if body else None))
-    with path.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=BUILD_EPOCH) as compressed:
-        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as archive:
-            for info, body in entries:
-                info.mtime = BUILD_EPOCH
-                for field in ("mtime", "atime", "ctime"):
-                    info.pax_headers.pop(field, None)
-                archive.addfile(info, io.BytesIO(body) if body is not None else None)
-
-
 def _build(source: Path, output: Path, head: str) -> dict[str, Path]:
     env = os.environ.copy()
     env.update(SOURCE_DATE_EPOCH=str(BUILD_EPOCH), PYTHONHASHSEED="0", GITHUB_SHA=head,
@@ -122,8 +99,8 @@ def _build(source: Path, output: Path, head: str) -> dict[str, Path]:
     for kind in ("--sdist", "--wheel"):
         subprocess.run([sys.executable, "-m", "build", "--no-isolation", kind, "--outdir", str(dist)],
                        cwd=source, env=env, check=True, stdout=subprocess.DEVNULL)
-    built_sdist = next(dist.glob("*.tar.gz"))
-    _stamp_sdist(built_sdist)
+    # Same shared release step the pipeline runs on its sdist; compared unchanged below.
+    stamp_sdist(next(dist.glob("*.tar.gz")), BUILD_EPOCH)
     script = r'''
 from pathlib import Path
 from tools.verification.verify_studio_accessibility import write_fixture_library

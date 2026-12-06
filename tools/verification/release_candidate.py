@@ -87,6 +87,9 @@ def verify_candidate(directory: Path) -> list[str]:
             continue
         seen.add(name)
         kinds.append(str(row.get("kind")))
+        if "/" in name or "\\" in name or name in (".", "..") or "\0" in name:
+            problems.append(f"deliverable name {name!r} is not a plain file name inside the candidate")
+            continue
         reason = forbidden_name(name)
         if reason:
             problems.append(reason)

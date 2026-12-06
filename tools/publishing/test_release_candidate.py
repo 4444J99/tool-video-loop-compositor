@@ -185,3 +185,12 @@ def test_a_library_is_passed_to_the_site_build(out, tmp_path):
     assert site_call[site_call.index("--library") + 1] == str(library)
     with pytest.raises(rc.CandidateError, match="library directory is missing"):
         build(out / "other", library=tmp_path / "absent")
+
+
+def test_a_relative_library_is_resolved_before_children_run_elsewhere(out, tmp_path, monkeypatch):
+    (tmp_path / "lib").mkdir()
+    monkeypatch.chdir(tmp_path)
+    runner = FakeRunner()
+    build(out, runner, library=Path("lib"))
+    site_call = next(call for call in runner.calls if "build_studio_site" in " ".join(call))
+    assert site_call[site_call.index("--library") + 1] == str((tmp_path / "lib").resolve())

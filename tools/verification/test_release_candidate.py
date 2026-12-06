@@ -48,7 +48,10 @@ def test_a_consistent_candidate_verifies(tmp_path, capsys):
     (lambda d, doc: doc["gates"][0].update(status="fail") or write(d, doc), "did not pass"),
     (lambda d, doc: doc.update(limitations=[]) or write(d, doc), "no limitations"),
     (lambda d, doc: (doc["deliverables"].pop(), write(d, doc)), "exactly one public-site|unrecorded"),
-    (lambda d, doc: doc["deliverables"][0].update(name="var/x.whl") or write(d, doc), "not a public deliverable"),
+    (lambda d, doc: doc["deliverables"][0].update(name="../p.whl") or write(d, doc), "plain file name"),
+    (lambda d, doc: doc["deliverables"][0].update(name=str(d / "p-1.0.0.tar.gz")) or write(d, doc), "plain file name"),
+    (lambda d, doc: doc["deliverables"][0].update(name="sub\\x.whl") or write(d, doc), "plain file name"),
+    (lambda d, doc: doc["deliverables"][0].update(name="var/x.whl") or write(d, doc), "plain file name"),
     (lambda d, doc: doc.update(schema="other") or write(d, doc), "schema"),
 ])
 def test_each_inconsistency_is_named(tmp_path, mutate, message, capsys):

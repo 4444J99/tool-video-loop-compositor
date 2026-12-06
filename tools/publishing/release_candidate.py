@@ -153,7 +153,9 @@ def build_candidate(output_dir: Path = DEFAULT_OUTPUT_DIR, *, library: Path | No
                              "(move it aside, or bump the version or commit)")
     if partial.exists() or partial.is_symlink():
         raise CandidateError(f"{partial.name} is left over from an interrupted run; remove it and run again")
-    if library is not None and not Path(library).is_dir():
+    if library is not None:
+        library = Path(library).resolve()  # children run in other directories
+    if library is not None and not library.is_dir():
         raise CandidateError(f"{library}: the library directory is missing")
     output_dir.mkdir(parents=True, exist_ok=True)
     failures = output_dir / "failures"

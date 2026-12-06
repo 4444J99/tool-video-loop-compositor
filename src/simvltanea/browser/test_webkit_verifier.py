@@ -378,14 +378,14 @@ class PlaybackProbeOrchestrationTests(unittest.TestCase):
         self.assertIn('text/html', verdicts[1])
         self.assertIsNone(verdicts[2])
 
-    def test_available_runs_the_checks_unavailable_stops_green_and_error_fails(self):
+    def test_available_runs_the_checks_unavailable_stops_red_and_error_fails(self):
         gates = run_node(
             "const {capabilityGate: gate} = require(process.argv[1]); let failure = null;"
             "try { gate({status: 'error', reason: 'inconclusive'}); } catch (error) { failure = error.message; }"
             "process.stdout.write(JSON.stringify({available: gate({status: 'available'}),"
             "unavailable: gate({status: 'unavailable'}), failure}));")
         self.assertEqual(gates['available'], {'proceed': True})
-        self.assertEqual(gates['unavailable'], {'proceed': False, 'outcome': 'UNAVAILABLE', 'pass': True})
+        self.assertEqual(gates['unavailable'], {'proceed': False, 'outcome': 'UNAVAILABLE', 'pass': False})
         self.assertIn('inconclusive', gates['failure'])
 
     def test_main_runs_the_sustained_phases_only_after_the_gate_says_proceed(self):
@@ -393,6 +393,10 @@ class PlaybackProbeOrchestrationTests(unittest.TestCase):
         main = source[source.index('async function main()'):]
         gate = main.index('capabilityGate(receipt.playbackCapability)')
         self.assertIn('if (!gate.proceed)', main[gate:gate + 80])
+        stop = main[gate:main.index("receipt.seeded = await sustained(")]
+        self.assertIn('audioProof(', stop)
+        self.assertIn('applyUnavailableInfrastructure(', stop)
+        self.assertNotIn('pass: true', stop)
         self.assertLess(gate, main.index("receipt.seeded = await sustained("))
         self.assertLess(main.index("receipt.seeded = await sustained("), main.index('receipt.controls'))
 

@@ -10,12 +10,13 @@ fails. There is no Linux, Chromium, synthetic-media, or mathematical fallback.
 ## Hosted-runner playback availability
 
 Beginning 2026-12-03 at 12:10 UTC, every `main` run through
-`e3ea6c24ffbc3a8bb0e9d9b7dc54583c3bf07155` failed after the hosted `macos-15`
-Playwright WebKit process opened the Studio but did not produce decoded video
-progress. The failure was not evidence of a two-second Studio stall: on those
-runners the media backend could not present the pinned H.264 MP4 at all. The
-available receipts do not distinguish a missing codec from an unavailable GPU,
-so this document does not claim which runner component is absent.
+`e3ea6c24ffbc3a8bb0e9d9b7dc54583c3bf07155` failed on the hosted `macos-15`
+Playwright WebKit runner without producing decoded video progress. The cause is
+recorded in the incident section below (`StageGuard` readback starving the decoder);
+a standalone staged MP4 can still play on those runners, as the probe's `available`
+result in run `47465555210` shows. The receipts do not distinguish a missing codec
+from an unavailable GPU, so this document does not claim which runner component is
+absent when the probe does report `unavailable`.
 
 The verifier now performs a separate capability probe before it opens the
 Studio. A muted, standalone `<video>` loads the first hash-verified staged MP4
@@ -29,13 +30,14 @@ ordinary sustained sessions run unchanged, and every real playback stall keeps
 the existing assertion. An explicit codec rejection, or ten seconds with no
 decoded callback and no media-clock movement, records `outcome: UNAVAILABLE`,
 writes every probe observation to `playback-capability.json`, prints an
-`UNAVAILABLE` message, and does not misreport the environment as a Studio
-failure. A missing manifest, malformed media response, probe exception, or
+`UNAVAILABLE` message, runs the native-audio proof, and does not misreport the
+environment as a Studio failure. A missing manifest, malformed media response, probe exception, or
 ambiguous result still fails closed.
 
-An `UNAVAILABLE` result is a green infrastructure classification, **not** proof
+An `UNAVAILABLE` result is an infrastructure classification, **not** proof
 of Safari/WebKit playback and not permission to mark a launch checklist item as
-proven. Only a receipt whose capability status is `available` and whose seeded,
+proven. It stays red: `receipt.pass` is `false`, the job fails, and the independent
+native-audio render still runs and is recorded. Only a receipt whose capability status is `available` and whose seeded,
 fresh, controls, native-audio, and requested diagnostic verdicts pass constitutes
 playback evidence. The workflow file was intentionally not changed: the issue's
 token does not authorize workflow edits.

@@ -111,8 +111,8 @@ function unavailableInfrastructure(result) {
     /waitForFunction: Timeout [\s\S]* at ready/.test(result.failure || '');
 }
 
-function applyUnavailableInfrastructure(receipt, audio, {heldDiagnostic = false, seekDiagnostic = false} = {}) {
-  const message = 'Every attempted resident was rejected with MEDIA_ERR_SRC_NOT_SUPPORTED in both baseline sessions.';
+function applyUnavailableInfrastructure(receipt, audio, {heldDiagnostic = false, seekDiagnostic = false,
+  message = 'Every attempted resident was rejected with MEDIA_ERR_SRC_NOT_SUPPORTED in both baseline sessions.'} = {}) {
   receipt.audio = audio;
   // Never pass a zero-video run: native audio may still run and pass, while the
   // overall playback proof remains red when no video was decoded.
@@ -210,11 +210,12 @@ async function playbackCapability(webkit, device, base) {
   } finally { if (browser) await browser.close(); }
 }
 
-// What main does with the probe's verdict: only a conclusive 'unavailable' ends the run early, and that
-// result is a green infrastructure note that carries no playback evidence; 'available' runs every
-// sustained, controls and audio check; anything else fails the run.
+// What main does with the probe's verdict: only a conclusive 'unavailable' ends the run early. That result
+// is an infrastructure classification that stays RED (a zero-video run never passes, as the incident rule
+// says) and still proves native audio; 'available' runs every sustained, controls and audio check;
+// anything else fails the run.
 function capabilityGate(capability) {
-  if (capability.status === 'unavailable') return {proceed: false, outcome: 'UNAVAILABLE', pass: true};
+  if (capability.status === 'unavailable') return {proceed: false, outcome: 'UNAVAILABLE', pass: false};
   if (capability.status === 'available') return {proceed: true};
   throw new Error(`Playback capability probe failed: ${capability.reason}`);
 }
@@ -1388,9 +1389,12 @@ async function main() {
     const gate = capabilityGate(receipt.playbackCapability);
     if (!gate.proceed) {
       receipt.outcome = gate.outcome;
+      // Native audio is independent of video decoding and must still be proven; the run stays red.
+      applyUnavailableInfrastructure(receipt, await audioProof(webkit, out), {heldDiagnostic, seekDiagnostic,
+        message: `The standalone staged MP4 could not be played: ${receipt.playbackCapability.reason}`});
       receipt.pass = gate.pass;
       console.log(`UNAVAILABLE: macOS WebKit runner cannot play the standalone staged MP4: ${receipt.playbackCapability.reason}. ` +
-        'Sustained playback was not evaluated; no Studio stall was reclassified.');
+        'Sustained playback was not evaluated; no Studio stall was reclassified; the run stays red.');
       return;
     }
     receipt.seeded = await sustained(webkit, device, base, out, 'seeded', '?seed=528316659&proof=1');

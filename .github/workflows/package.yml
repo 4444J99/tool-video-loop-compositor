@@ -68,6 +68,11 @@ jobs:
           python -m build --sdist --outdir "$PACKAGE_DIR/sdist" .
           python -m tools.verification.verify_installed_wheel --sdist "$PACKAGE_DIR"/sdist/*.tar.gz
 
+      - name: Verify reproducible release archives
+        run: |
+          python -m pip install --quiet build 'setuptools>=68'
+          python -m tools.verification.reproducible_release --receipt "$RUNNER_TEMP/reproducible-release.json"
+
       - name: Preserve wheel, sdist and measured verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

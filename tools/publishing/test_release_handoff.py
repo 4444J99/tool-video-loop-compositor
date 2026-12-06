@@ -37,12 +37,17 @@ CHANGELOG = """# Changelog
 
 - Older ([#0](https://example.test/pull/0))
 """
-SITE = "b" * 64
-MANIFEST = "c" * 64
 
 
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def stage(folder: Path) -> tuple[str, str]:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "index.html").write_text("<p>studio</p>", encoding="utf-8")
+    (folder / "manifest.json").write_text("{}", encoding="utf-8")
+    return preflight.site_digest(folder), hashlib.sha256(b"{}").hexdigest()
 
 
 def receipt() -> dict:
@@ -57,9 +62,12 @@ def receipt() -> dict:
 
 class HandoffTests(unittest.TestCase):
     def setUp(self):
+        global SITE, MANIFEST
         self._temp = tempfile.TemporaryDirectory()
         self.addCleanup(self._temp.cleanup)
         self.root = Path(self._temp.name)
+        self.site = self.root / "var/site/preflight"
+        SITE, MANIFEST = stage(self.site)
         (self.root / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
         (self.root / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
         self.path = self.root / "receipt.json"
@@ -70,6 +78,7 @@ class HandoffTests(unittest.TestCase):
 
     def build(self, **kwargs):
         kwargs.setdefault("dirty", [])
+        kwargs.setdefault("site", self.site)
         return handoff.build(self.path, root=self.root, commit=kwargs.pop("commit", COMMIT), **kwargs)
 
     def refused(self, fragment, **kwargs):
@@ -137,8 +146,8 @@ Optional gates not run (they prove nothing):
             self.assertNotIn(claim, sheet.lower())
 
     def test_links_resolve_from_where_the_sheet_is_written(self):
-        default = handoff.build(self.path, root=self.root, commit=COMMIT, dirty=[], output_dir=self.root / "var/handoff")
-        custom = handoff.build(self.path, root=self.root, commit=COMMIT, dirty=[], output_dir=self.root / "var/a/b/c")
+        default = handoff.build(self.path, root=self.root, commit=COMMIT, dirty=[], site=self.site, output_dir=self.root / "var/handoff")
+        custom = handoff.build(self.path, root=self.root, commit=COMMIT, dirty=[], site=self.site, output_dir=self.root / "var/a/b/c")
         self.assertEqual(len(handoff.GUIDES), 3)
         for sheet, base in ((default, "../.."), (custom, "../../../..")):
             for _, target in handoff.GUIDES:
@@ -154,15 +163,15 @@ Optional gates not run (they prove nothing):
 
     def test_the_verify_command_names_the_receipt_that_was_used(self):
         other = self.root / "var/other.json"
-        other.parent.mkdir()
+        other.parent.mkdir(exist_ok=True)
         other.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
-        self.assertIn("--verify-receipt var/other.json\n", handoff.build(other, root=self.root, commit=COMMIT, dirty=[]))
+        self.assertIn("--verify-receipt var/other.json\n", handoff.build(other, root=self.root, commit=COMMIT, dirty=[], site=self.site))
 
     def test_a_receipt_path_with_spaces_is_shell_quoted(self):
         spaced = self.root / "var/receipt copy.json"
         spaced.parent.mkdir(exist_ok=True)
         spaced.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
-        sheet = handoff.build(spaced, root=self.root, commit=COMMIT, dirty=[])
+        sheet = handoff.build(spaced, root=self.root, commit=COMMIT, dirty=[], site=self.site)
         self.assertIn("--verify-receipt 'var/receipt copy.json'\n", sheet)
 
     def test_uncommitted_changes_since_the_receipt_are_refused(self):
@@ -176,7 +185,7 @@ Optional gates not run (they prove nothing):
             outside = Path(elsewhere) / "r.json"
             outside.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
             with self.assertRaises(handoff.Refused):
-                handoff.build(outside, root=self.root, commit=COMMIT, dirty=[])
+                handoff.build(outside, root=self.root, commit=COMMIT, dirty=[], site=self.site)
 
     def test_a_rollback_artifact_in_the_receipt_is_named(self):
         self.mutate(lambda d: d.update(rollback={"name": "site-1.2.2.zip", "sha256": "d" * 64}))
@@ -212,6 +221,17 @@ Optional gates not run (they prove nothing):
         self.refused("no entries")
         (self.root / "CHANGELOG.md").write_text(CHANGELOG + "\n## [1.2.3] - 2026-12-02\n- b\n", encoding="utf-8")
         self.refused("more than one section")
+
+    def test_an_edited_or_missing_staged_site_is_refused(self):
+        (self.site / "index.html").write_text("<p>edited</p>", encoding="utf-8")
+        self.refused("staged site on disk")
+        (self.site / "index.html").write_text("<p>studio</p>", encoding="utf-8")
+        self.build()
+        (self.site / "manifest.json").write_text('{"a": 1}', encoding="utf-8")
+        self.refused("differs")
+        (self.site / "manifest.json").unlink()
+        self.refused("missing or differs")
+        self.refused("missing or differs", site=self.root / "absent")
 
     def test_receipt_that_is_not_go_is_refused(self):
         for edit, fragment in (

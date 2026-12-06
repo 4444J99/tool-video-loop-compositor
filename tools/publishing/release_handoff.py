@@ -199,7 +199,7 @@ def render(document: dict, *, version: str, released: str, body: Sequence[str],
 
 def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_ROOT,
           commit: str | None = None, output_dir: Path = OUTPUT_DIR,
-          dirty: Sequence[str] | None = None) -> str:
+          dirty: Sequence[str] | None = None, site: Path = preflight.SITE) -> str:
     """The sheet for this receipt, or raise Refused naming every way the inputs do not match."""
     try:
         document = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
@@ -233,6 +233,14 @@ def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_R
     problems = check_receipt(document, version=version, commit=commit, config_digests=digests)
     if problems:
         raise Refused("; ".join(problems))
+    manifest = Path(site) / "manifest.json"
+    staged = {"site": preflight.site_digest(Path(site)),
+              "build_manifest": hashlib.sha256(manifest.read_bytes()).hexdigest() if manifest.is_file() else None}
+    for name, current in staged.items():
+        if current is None or current != document.get("inputs", {}).get(name):
+            # The staged site is git-ignored, so only its digest shows an edit or rebuild after the run.
+            raise Refused(f"the staged {name.replace('_', ' ')} on disk is missing or differs from the one "
+                          "the receipt tested; re-run preflight")
     try:
         receipt_ref = Path(receipt_path).resolve().relative_to(root.resolve()).as_posix()
     except ValueError:

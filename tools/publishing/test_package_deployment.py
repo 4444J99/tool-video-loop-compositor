@@ -1,0 +1,114 @@
+"""Deployment packaging refuses unverified or dirty sites and is byte-deterministic."""
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from tools.publishing.package_deployment import DeploymentPackageError, package_deployment
+from tools.verification.verify_deployment_package import verify_deployment_package
+from tools.verification.verify_site_manifest import MANIFEST_FILE
+
+COMMIT = 'a' * 40
+
+
+class PackageDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='deploy-package-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.site = self.root / 'site'
+        self.out = self.root / 'packages'
+        self.write('index.html', b'<html>ok</html>')
+        self.write('library/clips/one.mp4', b'clip bytes')
+        self.write_manifest()
+
+    def write(self, name, data):
+        path = self.site / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def write_manifest(self, commit=COMMIT):
+        files = {}
+        for path in sorted(self.site.rglob('*')):
+            name = path.relative_to(self.site).as_posix()
+            if path.is_file() and not path.is_symlink() and name != MANIFEST_FILE:
+                data = path.read_bytes()
+                files[name] = {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        (self.site / MANIFEST_FILE).write_text(
+            json.dumps({'commit': commit, 'files': files}, sort_keys=True, indent=2) + '\n')
+
+    def package(self, out=None, state=lambda: (COMMIT, [])):
+        return package_deployment(self.site, out or self.out, state=state, version='1.2.3', roots=(self.root,))
+
+    def test_round_trip_reproduces_the_site_manifest_exactly(self):
+        record = self.package()
+        self.assertEqual(record['source_commit'], COMMIT)
+        self.assertEqual(record['version'], '1.2.3')
+        self.assertEqual(record['file_count'], 3)
+        archive = self.out / record['archive']
+        restored = self.root / 'restored'
+        self.assertEqual(verify_deployment_package(archive, self.out / record['archive'].replace('.zip', '.rollback.json'),
+                                                   restore=restored), [])
+        self.assertEqual((restored / MANIFEST_FILE).read_bytes(), (self.site / MANIFEST_FILE).read_bytes())
+        self.assertEqual(hashlib.sha256((self.site / MANIFEST_FILE).read_bytes()).hexdigest(),
+                         record['site_manifest_sha256'])
+        for name in ('index.html', 'library/clips/one.mp4'):
+            self.assertEqual((restored / name).read_bytes(), (self.site / name).read_bytes())
+
+    def test_output_is_deterministic_across_runs_and_mtimes(self):
+        first = self.package(self.out / 'a')
+        for path in self.site.rglob('*'):
+            path.touch()
+        second = self.package(self.out / 'b')
+        self.assertEqual(first['archive_sha256'], second['archive_sha256'])
+        self.assertEqual((self.out / 'a' / first['archive']).read_bytes(), (self.out / 'b' / second['archive']).read_bytes())
+        with zipfile.ZipFile(self.out / 'a' / first['archive']) as archive:
+            names = [i.filename for i in archive.infolist()]
+            self.assertEqual(names, sorted(names))
+            self.assertTrue(all(i.date_time == (1980, 1, 1, 0, 0, 0) for i in archive.infolist()))
+
+    def test_refuses_a_dirty_tree(self):
+        with self.assertRaisesRegex(DeploymentPackageError, 'dirty'):
+            self.package(state=lambda: (COMMIT, ['src/x.py']))
+        self.assertFalse(self.out.exists() and any(self.out.iterdir()))
+
+    def test_refuses_a_site_built_from_another_commit(self):
+        with self.assertRaisesRegex(DeploymentPackageError, 'built from'):
+            self.package(state=lambda: ('b' * 40, []))
+
+    def test_refuses_an_unverified_site(self):
+        self.write('index.html', b'changed after the manifest')
+        with self.assertRaisesRegex(DeploymentPackageError, 'not verified'):
+            self.package()
+        self.write('extra.html', b'unlisted')
+        with self.assertRaisesRegex(DeploymentPackageError, 'not verified'):
+            self.package()
+
+    def test_refuses_a_site_without_a_manifest(self):
+        (self.site / MANIFEST_FILE).unlink()
+        with self.assertRaisesRegex(DeploymentPackageError, 'not verified'):
+            self.package()
+
+    def test_refuses_non_public_paths(self):
+        self.write('var/work/clip.mov', b'private')
+        self.write_manifest()
+        with self.assertRaisesRegex(DeploymentPackageError, 'public built asset'):
+            self.package()
+
+    def test_refuses_symlinks_in_the_site(self):
+        (self.site / 'link.html').symlink_to(self.site / 'index.html')
+        with self.assertRaisesRegex(DeploymentPackageError, 'not verified'):
+            self.package()
+
+    def test_output_must_stay_under_the_configured_roles(self):
+        with self.assertRaisesRegex(DeploymentPackageError, 'packages or proofs'):
+            package_deployment(self.site, Path('/tmp/elsewhere'), state=lambda: (COMMIT, []),
+                               version='1', roots=(self.out,))
+
+
+if __name__ == '__main__':
+    unittest.main()

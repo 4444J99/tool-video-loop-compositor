@@ -411,3 +411,40 @@ deployment library URL and manifest SHA-256 in `build_studio_site.py`. That make
 subsequent Git deployments fetch the same verified forward and boomerang assets.
 Keep the pinned deployment available. Until that explicit pin change, the
 default Git build continues using the earlier forward-only library.
+
+## Rollback archive
+
+After a site build passes `python3 -m tools.verification.verify_site_manifest`,
+keep a restorable copy of exactly the public bytes you launch:
+
+```
+python3 -m tools.publishing.package_deployment
+```
+
+This reads `var/site/deploy`, refuses a site whose manifest does not verify, a
+dirty working tree, or a site built from a commit other than the checked-out
+one, and writes into `var/packages/`:
+
+- `simvltanea-site-<version>-<commit12>.zip`: public built assets only, sorted,
+  with fixed timestamps and modes, so the same site gives the same bytes.
+- `simvltanea-site-<version>-<commit12>.rollback.json`: schema
+  `simvltanea.deployment-package/1` with the source commit, version, site
+  manifest SHA-256, file count, archive size and archive SHA-256.
+
+It re-extracts and verifies the archive before reporting success. It never
+deploys or uploads anything. Keep both files together (outside the repository
+history) for every launch.
+
+### Restore and live check (manual; the tool performs no deployment)
+
+1. Verify the pair and restore into a new, empty directory:
+   `python3 -m tools.verification.verify_deployment_package ARCHIVE.zip ARCHIVE.rollback.json --restore var/site/restore`.
+   Verification rejects a changed archive, traversal or absolute paths, links,
+   duplicate or extra files, and a site manifest that differs from the rollback
+   manifest.
+2. Confirm the restored tree: `python3 -m tools.verification.verify_site_manifest var/site/restore`.
+3. Publish `var/site/restore` through the same Cloudflare Pages route you use
+   for a launch, by hand.
+4. Run the live check against the deployed address:
+   `python3 -m tools.verification.verify_live_site --url URL --mirror var/site/live-check`, and confirm
+   `/manifest.json` there carries the rollback manifest's `source_commit`.

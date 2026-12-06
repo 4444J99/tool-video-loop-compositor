@@ -12,6 +12,8 @@ The first recovered N-loop browser engine, with independent clocks and paired or
 
 Source: `authored-loops`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-authored-loops)
+
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/authored-loops/)
 
 ### 2026-09-10 — Seamed slice field
@@ -21,6 +23,8 @@ Source: `authored-loops`
 The early slice experiment: cropped windows and the original seam-processing controls. It added deterministic partial-frame crops and feathered joins to the independent-loop field.
 
 Source: `seamed-slices`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-seamed-slices)
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/seamed-slices/)
 
@@ -32,6 +36,8 @@ The opt-in audio engine, replayed with sound from the selected public video clip
 
 Source: `spatial-audio`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-spatial-audio)
+
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/spatial-audio/)
 
 ### 2026-10-25 — Viewport composition
@@ -41,6 +47,8 @@ Source: `spatial-audio`
 The October browser renderer with recoverable playback and multi-panel viewport composition. It added playback recovery while retaining simultaneous multi-panel placement.
 
 Source: `viewport-composition`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-viewport-composition)
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/viewport-composition/)
 
@@ -52,6 +60,8 @@ The first browser Studio: choose independent loops, then play the authored portr
 
 Source: `studio-authored`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-authored)
+
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/studio-authored/)
 
 ### 2026-11-06 — Full-bleed strips Studio
@@ -61,6 +71,8 @@ Source: `studio-authored`
 The original 1–12-panel strips interface, with its crop curve and authored-layout alternative. It expanded the panel range to twelve while retaining authored arrangements as an alternative.
 
 Source: `studio-strips`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-strips)
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/studio-strips/)
 
@@ -72,6 +84,8 @@ The first minimal, immediate-play interface. This replay loads public video clip
 
 Source: `studio-instant`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-instant)
+
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/studio-instant/)
 
 ### 2026-11-06 — Public-library Studio
@@ -81,6 +95,8 @@ Source: `studio-instant`
 The first Studio that could draw its compositions from a published clip library. It changed the Studio from local imports to selecting clips from a published manifest.
 
 Source: `studio-library`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-library)
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/studio-library/)
 
@@ -92,6 +108,8 @@ The separate instrument with a rack of controls for ordering, relationships, tim
 
 Source: `modular-lab`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-lab)
+
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/modular-lab/)
 
 ### 2026-11-07 — Continuous ecosystem Studio
@@ -101,6 +119,8 @@ Source: `modular-lab`
 Persistent video decks, overlapping arrivals, finite clip lives and competing sound. It changed playback from discrete replacement to a continuous population of clips.
 
 Source: `continuous-studio`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-continuous-studio)
 
 [Open the playable replay](https://c1054351.loop-compositor-studio.pages.dev/)
 
@@ -112,6 +132,8 @@ The Lab's continuous-playback foundation, including energy, prominence and loop-
 
 Source: `modular-continuous`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-continuous)
+
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/modular-continuous/)
 
 ### 2026-11-07 — Clip presence filters
@@ -121,6 +143,8 @@ Source: `modular-continuous`
 The first per-clip audiovisual presence and filter implementation. It added independent presence and filter state to each clip.
 
 Source: `presence-filters`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-presence-filters)
 
 [Open the playable replay](https://33af4610.loop-compositor-studio.pages.dev/)
 
@@ -132,6 +156,8 @@ The version that exposed synchronized image and audio filter adjustments. It mad
 
 Source: `adjustable-filters`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-adjustable-filters)
+
 [Open the playable replay](https://0fe8f773.loop-compositor-studio.pages.dev/)
 
 ### 2026-11-07 — Modular Lab — prepared successors
@@ -141,6 +167,8 @@ Source: `adjustable-filters`
 The next Lab iteration: prepare the next source before the outgoing clip finishes. It moved source loading ahead of the succession boundary to avoid waiting after a clip ends.
 
 Source: `modular-preload`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-preload)
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/modular-preload/)
 
@@ -152,6 +180,8 @@ The original effects experiment with independent picture and sound timing. It ad
 
 Source: `effects-lab`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-effects-lab)
+
 [Open the playable replay](https://3d678bfa.loop-compositor-studio.pages.dev/lab.html)
 
 ### 2026-11-08 — Arrangement editor
@@ -161,6 +191,8 @@ Source: `effects-lab`
 The first direct timeline editor, replacing the slider-only Effects Lab. It changed effect arrangement from indirect sliders to timeline manipulation.
 
 Source: `arrangement-editor`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-arrangement-editor)
 
 [Open the playable replay](https://16d63a9f.loop-compositor-studio.pages.dev/lab.html)
 
@@ -172,6 +204,8 @@ The editing workspace combined with adjustable clip filters and source restorati
 
 Source: `integrated-filters`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-integrated-filters)
+
 [Open the playable replay](https://6061fab7.loop-compositor-studio.pages.dev/lab.html)
 
 ### 2026-11-08 — Spatial panel workspace
@@ -181,6 +215,8 @@ Source: `integrated-filters`
 The editor with visible panels, per-panel clip queues and spatial assignment. It added spatial assignment and separate source queues to the timeline editor.
 
 Source: `panel-workspace`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-panel-workspace)
 
 [Open the playable replay](https://fafae868.loop-compositor-studio.pages.dev/lab.html)
 
@@ -192,6 +228,8 @@ Compose becomes its own environment alongside the generative Studio. It separate
 
 Source: `parallel-workspace`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-parallel-workspace)
+
 [Open the playable replay](https://bf6d702a.loop-compositor-studio.pages.dev/workspace.html)
 
 ### 2026-11-08 — Modular Lab — reconciled
@@ -201,6 +239,8 @@ Source: `parallel-workspace`
 The preserved modular instrument after the two engineering histories were integrated. It combined the continuous-playback and prepared-successor changes in one implementation.
 
 Source: `modular-integrated`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-modular-integrated)
 
 [Open the playable replay](https://loop-compositor-studio.pages.dev/iterations/modular-integrated/)
 
@@ -214,6 +254,8 @@ This structural-recomposition edition introduced a fracture map rather than a si
 
 Source: `accidents`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-edition-accidents)
+
 **Not playable here**
 
 Edition configuration only; no replay was built.
@@ -225,6 +267,8 @@ Edition configuration only; no replay was built.
 This structural-recomposition edition uses one visual source as material and another as its panel-reconfiguration score. Its authored composition applies cubist slicing across the three panels.
 
 Source: `ballerina`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-edition-ballerina)
 
 **Not playable here**
 
@@ -238,6 +282,8 @@ This signal-damage edition introduced compression artifacts, feedback color, and
 
 Source: `glitche`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-edition-glitche)
+
 **Not playable here**
 
 Edition configuration only; no replay was built.
@@ -250,6 +296,8 @@ This structural-recomposition edition uses serial portrait light as its arrangem
 
 Source: `noonlight`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-edition-noonlight)
+
 **Not playable here**
 
 Edition configuration only; no replay was built.
@@ -259,6 +307,8 @@ Edition configuration only; no replay was built.
 **edition**
 
 This edition is withheld from the public catalog. No public replay was built.
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-withheld-edition-2)
 
 **Not playable here**
 
@@ -272,6 +322,8 @@ This edition introduced a configurable field of three to six independent loops. 
 
 Source: `simvltanea-inaugural`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-edition-simvltanea-inaugural)
+
 **Not playable here**
 
 Edition configuration only; no replay was built.
@@ -284,6 +336,8 @@ This edition added deterministic cropped slices for fields of two to six panels.
 
 Source: `simvltanea-slice`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-edition-simvltanea-slice)
+
 **Not playable here**
 
 Edition configuration only; no replay was built.
@@ -293,6 +347,8 @@ Edition configuration only; no replay was built.
 **edition**
 
 This edition is withheld from the public catalog. No public replay was built.
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-withheld-edition-1)
 
 **Not playable here**
 
@@ -308,6 +364,8 @@ This state preserved wheel build inputs for clean-consumer verification. It adde
 
 Source: `archive/2026-10-13/work/verify/installed-wheel`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-df1cc69e5488)
+
 **Not playable here**
 
 Repository record only; no replay was built.
@@ -319,6 +377,8 @@ Repository record only; no replay was built.
 This state reconciled the draft repository profile with the integrated layout. It co-located verification with the layout rules it checks.
 
 Source: `archive/2026-10-13/work/heal/repository-profile`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-3e92d9605b8d)
 
 **Not playable here**
 
@@ -332,6 +392,8 @@ This state derived generated plan-index roles from the repository layout boundar
 
 Source: `archive/2026-10-13/work/heal/current-projections`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-d5eafb7c08c6)
+
 **Not playable here**
 
 Repository record only; no replay was built.
@@ -343,6 +405,8 @@ Repository record only; no replay was built.
 This state isolated archive verification from ambient Git state and made snapshot access read-only. It added checks covering snapshot identity, timeout handling, cleanup, and media decoding.
 
 Source: `archive/2026-10-13/work/heal/media-atom-reconstruction`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-e80ebe8cf0ae)
 
 **Not playable here**
 
@@ -356,6 +420,8 @@ This state isolated archive verification from ambient Git configuration and impo
 
 Source: `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-166e6a90ce59)
+
 **Not playable here**
 
 Repository record only; no replay was built.
@@ -367,6 +433,8 @@ Repository record only; no replay was built.
 This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state.
 
 Source: `archive/2026-10-13/lane/evolve`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-6679526fef3e)
 
 **Not playable here**
 
@@ -380,6 +448,8 @@ This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postm
 
 Source: `archive/2026-10-13/lane/expand`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-1835042ca2e1)
+
 **Not playable here**
 
 Repository record only; no replay was built.
@@ -391,6 +461,8 @@ Repository record only; no replay was built.
 This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state.
 
 Source: `archive/2026-10-13/lane/heal`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-599d7659ef5d)
 
 **Not playable here**
 
@@ -404,6 +476,8 @@ This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postm
 
 Source: `archive/2026-10-13/lane/verify`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-989a8a08d7f4)
+
 **Not playable here**
 
 Repository record only; no replay was built.
@@ -415,6 +489,8 @@ Repository record only; no replay was built.
 This state aligned the shared-engine adapter filename with repository naming policy. It kept the consumer integration on the repository-approved path.
 
 Source: `archive/2026-10-13/agent7-shared-engine-consumer`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-d3d4f34e6bb7)
 
 **Not playable here**
 
@@ -428,6 +504,8 @@ This state retained displaced preview generations instead of discarding them. It
 
 Source: `archive/2026-10-13/fix/preview-post-merge-acceptance`
 
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-949d606a09f8)
+
 **Not playable here**
 
 Repository record only; no replay was built.
@@ -439,6 +517,8 @@ Repository record only; no replay was built.
 This state exposed the functional loop-compositor identity through new public APIs. It retained compatibility entry points for existing SIMVLTANEA consumers.
 
 Source: `archive/2026-10-13/refactor/ace-functional-identities-20261013`
+
+[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-tag-c73f379735cd)
 
 **Not playable here**
 

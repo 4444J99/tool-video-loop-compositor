@@ -472,7 +472,7 @@ function fakePage(S, colourAt, {count = 4} = {}) {
   }
   const layer = {querySelectorAll: () => boxes};
   const target = {getBoundingClientRect: () => rect(0, 0, 720, 540), style: {setProperty() {}, removeProperty() {}}};
-  return {videos, guard: options => new S.StageGuard(target, {layers: [layer], videoFrames: false, ...options})};
+  return {videos, target, guard: options => new S.StageGuard(target, {layers: [layer], videoFrames: false, ...options})};
 }
 '''
 
@@ -495,6 +495,32 @@ for (let frame = 0; frame < 180; frame++) {
 process.stdout.write(JSON.stringify(guard.state()));''')
         self.assertEqual(out['samples'], 180, out)
         self.assertGreaterEqual(out['clamps'], 1, out)
+
+    def test_zero_size_stage_keeps_webkit_cuts_soft_until_visible(self):
+        out = node_json(FAKE_PAGE + r'''
+const webkitPage = fakePage(S, () => [0, 0, 0]);
+let webkitRect = {left: 0, top: 0, width: 0, height: 0};
+webkitPage.target.getBoundingClientRect = () => webkitRect;
+const webkitGuard = webkitPage.guard({liveReads: false});
+webkitGuard.draw(0);
+const hiddenWebkit = {fullyMeasured: webkitGuard.fullyMeasured,
+  cut: webkitGuard.cutSeconds(.2), unread: webkitGuard.unreadVideosShown};
+
+const livePage = fakePage(S, () => [0, 0, 0]);
+livePage.target.getBoundingClientRect = () => ({left: 0, top: 0, width: 0, height: 0});
+const liveGuard = livePage.guard({liveReads: true});
+liveGuard.draw(0);
+const hiddenLive = {fullyMeasured: liveGuard.fullyMeasured, unread: liveGuard.unreadVideosShown};
+
+// Once layout has a size, only videos that can actually paint are counted.
+webkitPage.videos[0].videoWidth = 0;
+webkitRect = {left: 0, top: 0, width: 720, height: 540};
+webkitGuard.draw(1);
+const visibleWebkit = {fullyMeasured: webkitGuard.fullyMeasured, unread: webkitGuard.unreadVideosShown};
+process.stdout.write(JSON.stringify({hiddenWebkit, hiddenLive, visibleWebkit}));''')
+        self.assertEqual(out['hiddenWebkit'], {'fullyMeasured': False, 'cut': 1, 'unread': 4})
+        self.assertEqual(out['hiddenLive'], {'fullyMeasured': True, 'unread': 0})
+        self.assertEqual(out['visibleWebkit'], {'fullyMeasured': False, 'unread': 3})
 
     def test_four_videos_flashing_in_step_at_15_hz_are_limited(self):
         # #280: two reads a sample of four videos read each one every fourth frame, a 15 Hz flash's own period,

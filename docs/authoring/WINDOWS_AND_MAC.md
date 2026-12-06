@@ -1,5 +1,7 @@
 # Windows and macOS
 
+See [Command-line troubleshooting](TROUBLESHOOTING.md) for every doctor and media-tool message and its exact fix.
+
 The project is developed on macOS and is meant to work on Windows too. This page
 says what runs where, how to install FFmpeg, how to run the Python tools from
 PowerShell, and how to get clips from a phone onto a Windows PC.
@@ -18,9 +20,10 @@ unchanged on Windows, macOS and Linux (see [Checks on every system](#checks-on-e
 - `tests/test_platform_portability.py` reads the sources for patterns that break
   on Windows, such as text files opened without an encoding.
 
-Linux CI runs all three on every pull request. The Windows job below has not been
-added to the repository's workflows yet, so on Windows these checks run only when
-someone runs them there. [One command](#run-the-checks-on-a-windows-pc-with-one-command)
+Linux CI runs all three on every pull request. The ready-made Windows workflow
+below is checked at `docs/ci/windows-ci.yml`, but has not been copied to the
+repository's workflows yet, so on Windows these checks run only when someone
+runs them there. [One command](#run-the-checks-on-a-windows-pc-with-one-command)
 runs them on a Windows PC and writes a receipt. If a command fails on Windows,
 please open an issue with the full error message.
 
@@ -164,8 +167,10 @@ carry none. No personal clip is read and nothing is uploaded.
 
 ### Windows job
 
-This GitHub Actions job runs the checks on a Windows runner. It is not in
-`.github/workflows` yet; an owner can add it to `ci.yml` as a second job:
+This GitHub Actions job runs the checks on a Windows runner. It is also available
+as the complete, ready-to-copy workflow `docs/ci/windows-ci.yml`. An owner can
+copy that file to `.github/workflows/windows-ci.yml` without editing it. The job
+below is checked against the job in that file, so the two cannot drift:
 
 ```yaml
   windows-playback:
@@ -201,6 +206,10 @@ checkout is usually under `D:\a\` and temporary folders under `C:\Users\`, so
 the path checks there also cover a project and its clips on different drives. The
 same three files run on macOS by adding the last step to the existing `macOS
 WebKit playback` job, with `python3` in place of `python`.
+
+The native Swift test suite has its own complete, checked workflow at
+`docs/ci/mac-swift-ci.yml`. Copy it to `.github/workflows/mac-swift-ci.yml` to
+run `cd tools/mac-app && swift run --build-system native simv-tests` on macOS.
 
 ## Run the checks on a Windows PC with one command
 

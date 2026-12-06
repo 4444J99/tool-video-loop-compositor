@@ -21,6 +21,8 @@ python3 -m tools.verification.verify_repository_structure
 - Tests and feature guides live beside their owning source; `tests/` preserves
   the historical unittest discovery entry point.
 - `examples/` contains safe configuration templates.
+- `constraints/` holds `verification.txt`, the exact versions of the verification dependencies
+  (`tools/verification/sync_constraints.py` checks it against `pyproject.toml`).
 - `fixtures/` contains small, tracked regression inputs. Artifact 001's pinned
   baseline is under `fixtures/artifact-001/`.
 - `docs/`, `archive/`, and `evidence/` remain separate because active guidance,

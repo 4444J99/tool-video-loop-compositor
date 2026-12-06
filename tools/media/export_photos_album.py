@@ -55,6 +55,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Callable
 
+from tools import paths as _paths  # noqa: F401  (puts src/ on sys.path before the engine import)
+from independent_loop_compositor.diagnostics import message
 from tools.media.private_root import resolve_private_root
 from tools.media.video_geometry import display_size, first_stream, run_ffprobe, stream_rotation
 
@@ -68,10 +70,7 @@ IMAGE_EXT = {".heic", ".jpg", ".jpeg", ".png"}  # candidates for the primary sti
 ID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/L0/\d+")  # use fullmatch
 APPLESCRIPT_ERROR_RE = re.compile(r"\((-\d+)\)")
 RECEIPT_SCHEMA = "live-photo-export/v1"
-NEEDS_MACOS_MESSAGE = ("Photos export needs macOS (it drives Photos.app through osascript); on Windows, copy the "
-                       "clips from your phone or from an iCloud Photos web download into a folder and point the "
-                       "proxy, import_folder and render tools at that folder instead "
-                       "(see docs/authoring/WINDOWS_AND_MAC.md).")
+NEEDS_MACOS_MESSAGE = message("export-platform")
 MAX_VISIBLE_PANELS = 12  # the most loops one Studio field shows (the strips family runs 1..12)
 EXIT_FAILURES, EXIT_STOPPED, EXIT_METERED, EXIT_LOCKED, EXIT_IO_ERROR, EXIT_INTERRUPTED = 1, 2, 3, 4, 5, 130
 
@@ -367,7 +366,7 @@ def export_one(settings: ExportSettings, photos_id: str) -> tuple[str, str, str]
         return "fail", uuid, failure_detail(proc)
     files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
     if not any(p.suffix.lower() in VIDEO_EXT for p in files):
-        return "fail", uuid, f"no paired video exported ({len(files)} files)"
+        return "fail", uuid, message("export-no-pair", count=len(files))
 
     original_count = len(files)
     renamed, mov = rename_exported(folder, uuid, files)
@@ -395,18 +394,18 @@ def load_ids(settings: ExportSettings, album: str, refresh: bool) -> list[str]:
     if cache.exists() and not refresh:
         ids = json.loads(cache.read_text(encoding="utf-8"))
         if not isinstance(ids, list) or not all(isinstance(i, str) and ID_RE.fullmatch(i) for i in ids):
-            raise SystemExit("album-ids.json is not a list of Photos media item ids; re-run with --refresh-ids.")
+            raise SystemExit(message("export-ids-file"))
         return list(dict.fromkeys(ids))
     command = osascript_command(IDS_SCRIPT_LINES, album, launcher=settings.launcher)
     try:
         proc = subprocess.run(command, capture_output=True, text=True, timeout=IDS_TIMEOUT_SECONDS + 300)
     except subprocess.TimeoutExpired:
-        raise SystemExit("could not read album ids: timed out") from None
+        raise SystemExit(message("export-ids-timeout")) from None
     if proc.returncode != 0:
-        raise SystemExit(f"could not read album ids ({failure_detail(proc)})")
+        raise SystemExit(message("export-ids", detail=failure_detail(proc)))
     ids = list(dict.fromkeys(line.strip() for line in proc.stdout.splitlines() if ID_RE.fullmatch(line.strip())))
     if not ids:
-        raise SystemExit("album returned no ids (check the exact album name and Photos automation permission)")
+        raise SystemExit(message("export-empty"))
     root.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(ids), encoding="utf-8")
     return ids
@@ -472,8 +471,8 @@ def run_round(settings: ExportSettings, pending: list[str], workers: int, round_
             if total % 25 == 0 or status == "fail":
                 rate = counts["ok"] / max(time.monotonic() - started, 1)
                 eta = ((len(pending) - total) / rate / 3600) if rate else float("inf")
-                print(f"round {round_no}: ok={counts['ok']} skipped={counts['skip']} failed={counts['fail']} "
-                      f"of {len(pending)} | {rate * 60:.1f}/min | ETA {eta:.1f} h", flush=True)
+                print(message("export-progress", round=round_no, ok=counts["ok"], skipped=counts["skip"], failed=counts["fail"],
+                              total=len(pending), rate=f"{rate * 60:.1f}", eta=f"{eta:.1f}"), flush=True)
     except BaseException:
         pool.shutdown(wait=True, cancel_futures=True)
         cancelled = sum(1 for future in futures if future.cancelled())
@@ -515,7 +514,7 @@ def preflight(launcher: tuple[str, ...]) -> None:
     if not launcher and sys.platform != "darwin":
         raise SystemExit(NEEDS_MACOS_MESSAGE)
     if shutil.which("ffprobe") is None:
-        raise SystemExit("ffprobe is required to verify exported clips; install FFmpeg first.")
+        raise SystemExit(message("export-ffprobe"))
 
 
 def acquire_lock(root: pathlib.Path):
@@ -584,15 +583,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     for name in ("workers", "rounds"):
         if getattr(args, name) < 1:
-            raise SystemExit(f"--{name} must be at least 1")
+            raise SystemExit(message("export-min", name=name))
     if args.stop_after < 0:
-        raise SystemExit("--stop-after must be >= 0")
+        raise SystemExit(message("export-stop-after"))
     if min(args.offset, args.limit, args.timeout) < 0 or args.timeout == 0:
-        raise SystemExit("--offset and --limit must be >= 0 and --timeout must be positive")
+        raise SystemExit(message("export-range"))
     if args.visible and not 1 <= args.visible <= MAX_VISIBLE_PANELS:
-        raise SystemExit(f"--visible must be between 1 and {MAX_VISIBLE_PANELS} (the most panels a field shows)")
+        raise SystemExit(message("export-visible-range", max_visible=MAX_VISIBLE_PANELS))
     if args.visible and args.limit:
-        raise SystemExit("--visible and --limit cannot be combined: --visible already bounds the request")
+        raise SystemExit(message("export-visible-limit"))
     launcher = tuple(shlex.split(args.launcher))
     try:
         return export(args, launcher)
@@ -600,8 +599,7 @@ def main(argv: list[str] | None = None) -> int:
         print("interrupted: re-run the same command to resume; finished items are kept.", flush=True)
         return EXIT_INTERRUPTED
     except OSError as exc:  # the message and filename can hold private paths: print the type only
-        print(f"local file error ({type(exc).__name__}); check permissions and free space under --root.",
-              file=sys.stderr, flush=True)
+        print(message("export-io", error=type(exc).__name__), file=sys.stderr, flush=True)
         return EXIT_IO_ERROR
 
 

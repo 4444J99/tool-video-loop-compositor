@@ -60,6 +60,9 @@ def _digest(stream, budget: list[int]) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+MAX_HEADER_FIELD = 4096
+
+
 def zip_members(path: Path) -> tuple[list[str], dict[str, dict], dict]:
     """(member order, name -> facts, archive facts) for a zip, streamed and bounded."""
     budget = [MAX_TOTAL_BYTES]
@@ -85,11 +88,34 @@ def zip_members(path: Path) -> tuple[list[str], dict[str, dict], dict]:
         raise CompareError(f"not a readable zip archive ({type(error).__name__})") from error
 
 
+def _gzip_header(path: Path) -> bytes:
+    """The gzip header including its optional extra, name and comment fields (bounded)."""
+    with path.open("rb") as handle:
+        fixed = handle.read(10)
+        if len(fixed) < 10 or fixed[:2] != b"\x1f\x8b":
+            return fixed
+        flags, header = fixed[3], bytearray(fixed)
+        if flags & 4:  # FEXTRA
+            length = handle.read(2)
+            header += length
+            header += handle.read(int.from_bytes(length, "little")) if len(length) == 2 else b""
+        for flag in (8, 16):  # FNAME, FCOMMENT: zero-terminated, bounded
+            if flags & flag:
+                for _ in range(MAX_HEADER_FIELD):
+                    byte = handle.read(1)
+                    header += byte
+                    if byte in (b"", b"\0"):
+                        break
+        if flags & 2:  # FHCRC
+            header += handle.read(2)
+    return bytes(header)
+
+
 def tar_members(path: Path) -> tuple[list[str], dict[str, dict], dict]:
     """(member order, name -> facts, archive facts) for a tar.gz, streamed and bounded."""
     budget = [MAX_TOTAL_BYTES]
     try:
-        header = path.open("rb").read(10)
+        header = _gzip_header(path)
         members: dict[str, dict] = {}
         order: list[str] = []
         with tarfile.open(path, "r|gz") as archive:

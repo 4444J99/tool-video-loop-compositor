@@ -328,3 +328,20 @@ def test_a_non_string_deliverable_name_is_refused_not_a_traceback(tmp_path, caps
     path.write_text(json.dumps(document), encoding="utf-8")
     code, out, err = run(old, new, capsys)
     assert code == 2 and "Traceback" not in err and err.strip()
+
+
+def _named_sdist(name: str) -> bytes:
+    import io as _io
+    raw = gzip.decompress(build_sdist())
+    buffer = _io.BytesIO()
+    with gzip.GzipFile(filename=name, mode="wb", fileobj=buffer, mtime=0) as handle:
+        handle.write(raw)
+    return buffer.getvalue()
+
+
+def test_gzip_original_filename_difference_is_reported(tmp_path, capsys):
+    old = candidate(tmp_path / "a", sdist=_named_sdist("old.tar"))
+    new = candidate(tmp_path / "b", sdist=_named_sdist("new.tar"))
+    code, out, _ = run(old, new, capsys)
+    assert code == 1
+    assert "sdist: archive gzip-header differs" in out

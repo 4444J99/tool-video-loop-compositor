@@ -301,6 +301,130 @@ class ReceiptVerificationTests(unittest.TestCase):
             preflight.main(["--max-age-hours", "2"])
 
 
+class CandidateBindingTests(ReceiptVerificationTests):
+    """A receipt written with a candidate proves that exact candidate, byte for byte."""
+
+    def setUp(self):
+        super().setUp()
+        self.candidate = self.root / "cand"
+        self.make_candidate()
+
+    def make_candidate(self, commit=None, version="1.0.0"):
+        import shutil
+        shutil.rmtree(self.candidate, ignore_errors=True)
+        self.candidate.mkdir()
+        commit = commit or self.SHA
+        rows = []
+        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip")):
+            body = name.encode()
+            (self.candidate / name).write_bytes(body)
+            rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
+                         "version": version, "source_commit": commit})
+        manifest = {"schema": preflight.release_candidate.SCHEMA, "version": version, "source_commit": commit,
+                    "deliverables": rows, "gates": [{"name": "v", "command": ["x"], "status": "pass"}],
+                    "limitations": ["none"]}
+        self.write_manifest(manifest)
+
+    def write_manifest(self, manifest):
+        (self.candidate / "release-candidate.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    def bound(self, **kwargs):
+        record, problems = preflight.candidate_record(self.candidate)
+        self.assertEqual(problems, [])
+        return self.write(candidate=record, candidate_after=record, **kwargs)
+
+    def verify(self):
+        return self.check(candidate=self.candidate)
+
+    def test_a_bound_receipt_records_the_candidate_and_verifies(self):
+        document = self.bound()
+        self.assertEqual(document["schema"], preflight.SCHEMA_CANDIDATE)
+        record = document["candidate"]
+        self.assertEqual((record["version"], record["source_commit"]), ("1.0.0", self.SHA))
+        self.assertEqual([row["kind"] for row in record["deliverables"]], ["public-site", "sdist", "wheel"])
+        self.assertNotIn(str(self.root), json.dumps(document))
+        self.assertEqual(self.verify(), [])
+
+    def test_a_bound_receipt_needs_its_candidate(self):
+        self.bound()
+        self.assertTrue(any("--candidate DIR" in p for p in self.check()))
+
+    def test_an_unbound_receipt_cannot_vouch_for_a_candidate(self):
+        self.write()
+        problems = self.verify()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not bound", problems[0])
+        self.assertEqual(self.check(), [])
+
+    def test_each_way_the_candidate_can_differ_is_refused(self):
+        self.bound()
+        (self.candidate / "p.whl").write_bytes(b"edited")
+        self.assertTrue(self.verify())
+        self.make_candidate()
+        self.assertEqual(self.verify(), [])
+        (self.candidate / "s.zip").unlink()
+        self.assertTrue(any("not a valid release candidate" in p for p in self.verify()))
+        import shutil
+        shutil.rmtree(self.candidate)
+        self.assertTrue(any("not a valid release candidate" in p for p in self.verify()))
+        self.make_candidate(version="2.0.0")
+        self.assertTrue(any("version" in p and "manifest differs" in " ".join(self.verify()) for p in self.verify()))
+        self.make_candidate(commit="b" * 40)
+        self.assertTrue(any("built from commit" in p for p in self.verify()))
+
+    def test_a_rebuilt_candidate_with_the_same_content_but_another_manifest_is_refused(self):
+        self.bound()
+        manifest = json.loads((self.candidate / "release-candidate.json").read_text(encoding="utf-8"))
+        manifest["limitations"] = ["changed"]
+        self.write_manifest(manifest)
+        self.assertTrue(any("manifest differs" in p for p in self.verify()))
+
+    def test_a_candidate_that_changed_during_the_run_is_never_go(self):
+        record, _ = preflight.candidate_record(self.candidate)
+        document = self.write(candidate=record, candidate_after=dict(record, version="9.9.9"))
+        self.assertEqual(document["verdict"], "NO-GO")
+
+    def test_a_malformed_candidate_record_is_refused(self):
+        self.bound()
+        self.edit(candidate={"version": "1.0.0"})
+        self.assertTrue(any("malformed receipt: the candidate record" in p for p in self.verify()))
+
+    def test_deliverable_rows_with_a_missing_or_odd_kind_are_refused_not_crashed(self):
+        self.bound()
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        for bad in ({"name": "x", "sha256": "a" * 64, "bytes": 1}, {"kind": 5}, "text", None):
+            document["candidate"]["deliverables"][0] = bad
+            self.path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertTrue(any("malformed receipt: the candidate record" in p for p in self.verify()))
+
+    def test_candidate_cannot_be_combined_with_only(self):
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
+            preflight.main(["--only", "version", "--candidate", str(self.candidate)])
+
+    def test_main_refuses_an_inconsistent_candidate_and_writes_no_receipt(self):
+        (self.candidate / "p.whl").write_bytes(b"edited")
+        with mock.patch.object(preflight, "run", side_effect=AssertionError("no gates")), \
+                mock.patch.object(preflight, "RECEIPT", self.path), mock.patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(preflight.main(["--candidate", str(self.candidate)]), 1)
+        self.assertIn("REFUSED: candidate", out.getvalue())
+        self.assertFalse(self.path.exists())
+
+    def test_main_refuses_a_candidate_from_another_commit(self):
+        self.make_candidate(commit="d" * 40)
+        with mock.patch.object(preflight, "run", side_effect=AssertionError("no gates")), \
+                mock.patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(preflight.main(["--candidate", str(self.candidate)]), 1)
+        self.assertIn("different commit", out.getvalue())
+
+    def test_the_command_verifies_the_pair(self):
+        self.bound()
+        with mock.patch.object(preflight, "SITE", self.site), mock.patch.object(preflight, "gates", return_value=self.gates), \
+                mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(preflight.main(["--verify-receipt", str(self.path), "--candidate", str(self.candidate)]), 0)
+            (self.candidate / "p.whl").write_bytes(b"edited")
+            self.assertEqual(preflight.main(["--verify-receipt", str(self.path), "--candidate", str(self.candidate)]), 1)
+
+
 class StudioFeedsTests(unittest.TestCase):
     def test_a_site_without_a_sitemap_fails_and_a_missing_folder_fails(self):
         from tools.verification import verify_studio_feeds

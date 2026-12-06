@@ -121,6 +121,8 @@ CHANGELOG.md section `[1.2.3]`:
 | manifest.json of the staged site | `{MANIFEST}` |
 | pyproject.toml | `{digest(PYPROJECT)}` |
 
+No release candidate is bound to this receipt (it predates candidate binding); re-run `python3 -m tools.verification.preflight --candidate DIR` to bind one.
+
 ## Automated gates completed
 
 {REQUIRED}
@@ -267,6 +269,65 @@ Optional gates not run (they prove nothing):
         self.assertEqual(handoff.main(["--receipt", str(self.path), "--output", str(outside)]), 1)
         self.assertFalse(outside.exists())
         self.assertTrue(handoff.OUTPUT_DIR.resolve().is_relative_to(VAR_DIR))
+
+class BoundCandidateTests(unittest.TestCase):
+    """A preflight/3 receipt makes the handoff use, and re-check, the candidate it is bound to."""
+
+    write, refused = HandoffTests.write, HandoffTests.refused
+
+    def setUp(self):
+        HandoffTests.setUp(self)
+        self.candidate = self.root / "cand"
+        self.make_candidate()
+        record, problems = preflight.candidate_record(self.candidate)
+        assert not problems
+        self.record = record
+        document = receipt()
+        document["schema"] = preflight.SCHEMA_CANDIDATE
+        document["candidate"] = record
+        self.write(document)
+
+    def make_candidate(self, version="1.2.3"):
+        import shutil
+        shutil.rmtree(self.candidate, ignore_errors=True)
+        self.candidate.mkdir()
+        rows = []
+        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip")):
+            (self.candidate / name).write_bytes(name.encode())
+            rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(name.encode()).hexdigest(),
+                         "bytes": len(name), "version": version, "source_commit": COMMIT})
+        (self.candidate / "release-candidate.json").write_text(json.dumps(
+            {"schema": "simvltanea.release-candidate/1", "version": version, "source_commit": COMMIT,
+             "deliverables": rows, "gates": [{"name": "v", "command": ["x"], "status": "pass"}],
+             "limitations": ["none"]}), encoding="utf-8")
+
+    def build(self, **kwargs):
+        kwargs.setdefault("candidate", self.candidate)
+        return HandoffTests.build(self, **kwargs)
+
+    def test_the_sheet_lists_the_bound_deliverables_and_the_candidate_check(self):
+        sheet = self.build(candidate=self.candidate)
+        for row in self.record["deliverables"]:
+            self.assertIn(f"| {row['kind']} | {row['name']} | `{row['sha256']}` |", sheet)
+        self.assertIn(self.record["manifest_sha256"], sheet)
+        self.assertIn("--candidate DIR", sheet)
+        self.assertNotIn(str(self.candidate), sheet)
+        self.assertNotIn(str(self.candidate), json.dumps(self.record))
+
+    def test_a_bound_receipt_without_its_candidate_is_refused(self):
+        self.refused("pass --candidate DIR", candidate=None)
+
+    def test_an_edited_or_different_candidate_is_refused(self):
+        (self.candidate / "p.whl").write_bytes(b"edited")
+        self.refused("not a valid release candidate", candidate=self.candidate)
+        self.make_candidate(version="9.9.9")
+        self.refused("differ", candidate=self.candidate)
+
+    def test_an_unbound_receipt_cannot_vouch_for_a_candidate_and_says_so_otherwise(self):
+        self.write(receipt())
+        self.refused("not bound to a release candidate", candidate=self.candidate)
+        self.assertIn("No release candidate is bound", self.build(candidate=None))
+
 
 
 if __name__ == "__main__":

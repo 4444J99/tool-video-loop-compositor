@@ -335,6 +335,18 @@ a failed step leaves no candidate (its output goes to `failures/`), and a dirty 
 or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Check a directory again
 with `python3 -m tools.verification.release_candidate DIR`.
 
+To make the go/no-go proof cover that exact candidate, run
+`python3 -m tools.verification.preflight --candidate DIR`. It verifies the candidate first (and refuses to
+write a receipt for an inconsistent one or one built from another commit), then records the candidate
+manifest digest, version, source commit and the wheel, sdist and public-site digests in the GO receipt
+(schema `simvltanea.preflight/3`; no path or host). One offline command proves the two still match byte for
+byte: `python3 -m tools.verification.preflight --verify-receipt var/proofs/preflight/receipt.json --candidate DIR`.
+It refuses a missing, edited, different-version or different-commit candidate. A `preflight/2` receipt stays
+valid without `--candidate` but is refused with a message to re-run if you ask it to vouch for a candidate,
+and a `/3` receipt is refused unless `--candidate` is given. `--only` still never produces GO.
+`release_handoff --candidate DIR` then takes the artifact digests from the bound record. Nothing here tags,
+uploads or deploys.
+
 Generate the synthetic Artifact 001 family:
 
 ```bash

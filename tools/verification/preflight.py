@@ -55,6 +55,7 @@ def gates(live_url: str | None = None) -> tuple[Gate, ...]:
         Gate("archive-citations", module("tools.verification.verify_archive_citations")),
         Gate("launch-checklist", module("tools.verification.launch_checklist")),
         Gate("site-build", module("tools.publishing.build_studio_site", "--output", str(SITE))),
+        Gate("iteration-playback", module("tools.verification.verify_iteration_playback", "--site", str(SITE))),
         # After the build: it must scan the site built in this run, not a missing or stale folder.
         Gate("privacy", module("tools.verification.verify_privacy", "--site", str(SITE))),
         Gate("site-manifest", module("tools.verification.verify_site_manifest", str(SITE))),

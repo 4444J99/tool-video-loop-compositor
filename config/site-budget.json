@@ -80,6 +80,14 @@
       "reason": "Replays that play from a plan and provenance file (seamed slices, spatial audio, authored loops, viewport composition)."
     },
     {
+      "name": "version",
+      "match": [
+        "versions/*"
+      ],
+      "max_bytes": 32768,
+      "reason": "A standalone version description, navigation and source link; no script, fonts or media."
+    },
+    {
       "name": "catalog",
       "match": [
         "iterations.html"

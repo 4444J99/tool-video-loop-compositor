@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import functools
 import hashlib
+from html import escape
 import http.server
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -106,7 +108,13 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
+<<<<<<< HEAD
                       if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'previews/', 'visual-proof/versions/'))}
+||||||| f236de2
+                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'previews/'))}
+=======
+                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'versions/', 'previews/'))}
+>>>>>>> origin/main
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
@@ -114,9 +122,65 @@ class BuildStudioSiteTests(unittest.TestCase):
         for item in catalog:
             if item.get('url', '').startswith('iterations/'):
                 self.assertIn(item['url'] + 'index.html', files)
+            if item.get('url'):
+                page_name = f'versions/{item["slug"]}/index.html'
+                self.assertIn(page_name, files)
+                page = (self.output / page_name).read_text(encoding='utf-8')
+                self.assertIn(f'<p class="description">{escape(item["description"])}</p>', page)
+                self.assertIn(f'/tree/{item["revision"]}', page)
+                self.assertIn(f'../../iterations.html#v-{item["slug"]}', page)
+                expected_open = item['url'] if '://' in item['url'] else '../../' + item['url']
+                self.assertIn(f'class="open-version" href="{expected_open}"', page)
+        self.assert_version_page_links_resolve()
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)
         self.assertIn('3 library clips', result.stdout)
+
+    def assert_version_page_links_resolve(self):
+        """Every relative link on every built version page reaches a file in the built tree (and its fragment)."""
+        class Collector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.hrefs, self.ids = [], set()
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if attrs.get('href'):
+                    self.hrefs.append(attrs['href'])
+                if attrs.get('id'):
+                    self.ids.add(attrs['id'])
+
+        def parse(path):
+            collector = Collector()
+            collector.feed(path.read_text(encoding='utf-8'))
+            return collector
+
+        pages = sorted((self.output / 'versions').glob('*/index.html'))
+        self.assertTrue(pages)
+        for page in pages:
+            self.assertNotIn('aria-current', page.read_text(encoding='utf-8'), page.name)  # no nav link is this page
+            for href in parse(page).hrefs:
+                if '://' in href:
+                    continue
+                target, _, fragment = href.partition('#')
+                resolved = (page.parent / target).resolve() if target else page
+                if resolved.is_dir():
+                    resolved = resolved / 'index.html'
+                self.assertTrue(resolved.is_file(), f'{page.relative_to(self.output)}: broken link {href}')
+                self.assertTrue(resolved.is_relative_to(self.output.resolve()), href)
+                if fragment and resolved.suffix == '.html':
+                    # The catalog page builds its anchors in script; accept the id in the page or its data.
+                    text = resolved.read_text(encoding='utf-8')
+                    self.assertTrue(fragment in parse(resolved).ids or fragment.removeprefix('v-') in text,
+                                    f'{page.relative_to(self.output)}: no anchor {href}')
+
+    def test_a_broken_version_page_link_is_caught(self):
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = next((self.output / 'versions').glob('*/index.html'))
+        page.write_text(page.read_text(encoding='utf-8').replace('../../watch.html', '../../gone.html'), encoding='utf-8')
+        with self.assertRaises(AssertionError):
+            self.assert_version_page_links_resolve()
 
     def test_build_record_names_the_source_commit(self):
         # check.html reads build.json and puts the commit in its receipt (issue 231).

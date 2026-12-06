@@ -52,7 +52,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 simvltanea = ["py.typed", "layout.toml"]
 independent_loop_compositor = ["py.typed"]
-"simvltanea.browser" = ["*.js", "shared_engine_pin.json"]
+"simvltanea.browser" = ["*.js", "shared_engine_pin.json", "version_controls.json"]
 "simvltanea.lab" = ["app/*.css", "app/*.html", "app/*.js"]
 
 [tool.simvltanea]

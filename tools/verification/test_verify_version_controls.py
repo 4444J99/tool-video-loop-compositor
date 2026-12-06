@@ -15,6 +15,14 @@ class VersionControlsTest(unittest.TestCase):
         self.addCleanup(Path(temp.name).unlink)
         return Path(temp.name)
 
+    def test_controls_ship_inside_the_package_so_an_installed_wheel_can_import_the_browser(self):
+        import tomllib
+        import simvltanea.browser.browser_shell as shell
+        self.assertEqual(CONFIG, Path(shell.__file__).resolve().parent / "version_controls.json")
+        self.assertTrue(CONFIG.is_file())
+        pyproject = tomllib.loads((CONFIG.parents[3] / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn("version_controls.json", pyproject["tool"]["setuptools"]["package-data"]["simvltanea.browser"])
+
     def test_repository_config_is_valid(self):
         self.assertEqual(len(load_and_verify()), 20)
 

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = ROOT / "config/version-controls.json"
+CONFIG = ROOT / "src/simvltanea/browser/version_controls.json"
 ARCHIVE = ROOT / "archive/engineered-iterations"
 EARLY = {p.name for p in (ARCHIVE / "early").iterdir() if p.is_dir()}
 ARCHIVED = ({p.name for p in ARCHIVE.iterdir() if p.is_dir() and p.name != "early"}

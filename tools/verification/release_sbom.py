@@ -343,6 +343,12 @@ def _verify(data: bytes, version: str, commit: str, packages: list[str], assets:
                 recorded_pins = {c.get("name"): c.get("version") for c in by_kind[kind]}
                 expected_pins = {canonicalize_name(r["name"]): r["version"] for r in rows}
                 problems += _compare(f"{kind} dependency", sorted(map(str, recorded_pins)), sorted(expected_pins))
+                if kind == KIND_DIRECT:
+                    ranges = {c.get("name"): _props(c).get("simvltanea:declared-range") for c in by_kind[kind]}
+                    for row in rows:
+                        name = canonicalize_name(row["name"])
+                        if name in ranges and ranges[name] != row["range"]:
+                            problems.append(f"sbom: {name} declares range {ranges[name]!r} but the sdist's pyproject.toml declares {row['range']!r}")
                 for name, pin in sorted(expected_pins.items()):
                     if name in recorded_pins and recorded_pins[name] != pin:
                         problems.append(f"sbom: {name} is pinned {recorded_pins[name]!r} but the sdist's constraints pin {pin!r}")

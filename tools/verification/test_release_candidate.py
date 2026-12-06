@@ -387,6 +387,16 @@ def test_resolved_pins_are_compared_with_the_sdists_constraints(tmp_path):
     assert any("pytest is pinned '8.0.0' but the sdist's constraints pin '9.2.0'" in p for p in problems), problems
 
 
+def test_declared_ranges_are_compared_with_the_sdists_pyproject(tmp_path):
+    def rewrite(d):
+        for c in d["components"]:
+            for prop in c["properties"]:
+                if prop["name"] == "simvltanea:declared-range":
+                    prop["value"] = "==0.0.0"
+    problems = replaced_sbom(tmp_path, edited(rewrite))
+    assert any("declares range '==0.0.0' but the sdist's pyproject.toml declares" in p for p in problems), problems
+
+
 @pytest.mark.parametrize("mutate", [
     lambda d: d["components"][0].update(properties=None),
     lambda d: d["metadata"]["component"].update(properties=None),

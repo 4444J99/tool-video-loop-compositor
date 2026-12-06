@@ -27,7 +27,7 @@ from urllib.request import Request, urlopen
 from tools.paths import REPO_ROOT, SITE_DIR
 from simvltanea import subprocess_retry as retry
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offline_site, stage_studio
-from simvltanea.browser.browser_shell import version_page_files
+from simvltanea.browser import version_page_files
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files
 from tools.publishing.page_previews import write_page_previews

@@ -86,6 +86,9 @@ class BuiltSiteTests(unittest.TestCase):
         cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in pp.public_pages(self.site)}
         # A replay and its descriptive version page deliberately share a heading and therefore a card.
         self.assertTrue(all(cards.values()))
+        for name, card in cards.items():
+            expected = pp.title_card_png(pp.card_title(pp.read_page(self.site / name)))
+            self.assertEqual(card, expected, name)
         again = pp.title_card_png(pp.card_title(pp.read_page(self.site / 'iterations.html')))
         self.assertEqual(again, cards['iterations.html'])
 

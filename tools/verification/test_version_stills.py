@@ -12,7 +12,7 @@ class VersionStillTests(unittest.TestCase):
     def test_every_local_replay_has_one_valid_bounded_png_and_unique_alt(self):
         records = vs.records()
         self.assertEqual(len(records), 12)
-        alt = json.loads((vs.OUTPUT / 'alt.json').read_text(encoding='utf-8'))
+        alt = json.loads(vs.ALT_FILE.read_text(encoding='utf-8'))
         self.assertEqual(set(alt), {item['slug'] for item in records})
         self.assertEqual(len(set(alt.values())), len(alt))
         for item in records:
@@ -21,7 +21,7 @@ class VersionStillTests(unittest.TestCase):
             self.assertNotIn('screenshot', text.lower())
             # The reviewed sentence records both population and arrangement rather than
             # making a historical claim not supported by the catalog description.
-            self.assertIn('Three', text)
+            self.assertIn('Several', text)
             self.assertRegex(text.lower(), r'(side[- ]by[- ]side|layout|strips|lab|studio|panels)')
             data = (vs.OUTPUT / f"{item['slug']}.png").read_bytes()
             self.assertEqual(vs.png_size(data), (vs.WIDTH, vs.HEIGHT))

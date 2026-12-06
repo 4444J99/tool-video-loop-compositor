@@ -47,5 +47,5 @@ them twice and compares.
 
 `python3 -m tools.publishing.version_stills` builds all twelve local replays with
 FFmpeg-generated media, fixes playback at a repeatable instant, and captures only
-the 480x270 replay player. `versions/alt.json` supplies the reviewed, unique alt
+the 480x270 replay player. `src/simvltanea/browser/version_still_alt.json` (packaged with the browser) supplies the reviewed, unique alt
 text used by the Iterations cards. Each PNG is limited to 180,000 bytes.

@@ -14,8 +14,8 @@ ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_
 _controls_data = json.loads(
     (Path(__file__).resolve().parent / 'version_controls.json').read_text(encoding='utf-8'))
 VERSION_CONTROLS = {entry['slug']: entry for entry in _controls_data['versions']}
-VERSION_STILL_ALT = json.loads((Path(__file__).resolve().parents[3] / 'evidence' / 'visual-proof' /
-                                'versions' / 'alt.json').read_text(encoding='utf-8'))
+VERSION_STILL_ALT = json.loads(
+    (Path(__file__).resolve().parent / 'version_still_alt.json').read_text(encoding='utf-8'))
 
 STYLE = """
 *{box-sizing:border-box}html,body{height:100%;margin:0;background:#101114;color:#eee;font:14px system-ui}

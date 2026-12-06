@@ -19,10 +19,10 @@ from tools.publishing.build_studio_site import assemble_release
 from tools.publishing.launch_captures import (CaptureError, make_library, png_size,
                                                serve)
 from tools.verification.verify_library_playback import Unprepared, browser_executable
-from simvltanea.browser import ARCHIVED_ITERATIONS, silent_launch
-from simvltanea.browser.browser_iterations import EARLY_ITERATIONS
+from simvltanea.browser import ARCHIVED_ITERATIONS, EARLY_ITERATIONS, silent_launch
 
 OUTPUT = LAYOUT.path('evidence') / 'visual-proof' / 'versions'
+ALT_FILE = REPO_ROOT / 'src' / 'simvltanea' / 'browser' / 'version_still_alt.json'  # packaged with the browser
 WORK = WORK_DIR / 'version-stills'
 WIDTH, HEIGHT = 480, 270
 MAX_BYTES = 180_000
@@ -31,18 +31,18 @@ MAX_BYTES = 180_000
 # not unavailable historical media.  The distinguishing phrase in each sentence is
 # also present in that replay's catalog description.
 ALT_TEXT = {
-    'authored-loops': 'Three independent video loops appear side by side in the authored landscape layout.',
-    'seamed-slices': 'Three cropped video loops appear as side-by-side seamed slices.',
-    'spatial-audio': 'Three synchronized video loops appear side by side in the spatial-audio replay.',
-    'viewport-composition': 'Three video loops appear side by side in their assigned viewport panels.',
-    'studio-authored': 'Three public-library loops appear in the authored Studio layout.',
-    'studio-strips': 'Three public-library loops appear as full-bleed vertical strips.',
-    'studio-instant': 'Three public-library loops appear in the minimal immediate-play Studio.',
-    'studio-library': 'Three public-library loops appear side by side in the library Studio.',
-    'modular-lab': 'Three public-library loops appear in the modular Lab instrument.',
-    'modular-continuous': 'Three public-library loops appear in the Lab continuous-playback layout.',
-    'modular-preload': 'Three public-library loops appear in the Lab prepared-successor layout.',
-    'modular-integrated': 'Three public-library loops appear in the integrated modular Lab layout.',
+    'authored-loops': 'Several independent video loops appear side by side in the authored landscape layout.',
+    'seamed-slices': 'Several cropped video loops appear as side-by-side seamed slices.',
+    'spatial-audio': 'Several synchronized video loops appear side by side in the spatial-audio replay.',
+    'viewport-composition': 'Several video loops appear side by side in their assigned viewport panels.',
+    'studio-authored': 'Several public-library loops appear in the authored Studio layout.',
+    'studio-strips': 'Several public-library loops appear as full-bleed vertical strips.',
+    'studio-instant': 'Several public-library loops appear in the minimal immediate-play Studio.',
+    'studio-library': 'Several public-library loops appear side by side in the library Studio.',
+    'modular-lab': 'Several public-library loops appear in the modular Lab instrument.',
+    'modular-continuous': 'Several public-library loops appear in the Lab continuous-playback layout.',
+    'modular-preload': 'Several public-library loops appear in the Lab prepared-successor layout.',
+    'modular-integrated': 'Several public-library loops appear in the integrated modular Lab layout.',
 }
 
 
@@ -123,7 +123,7 @@ def make_stills(output: Path, work: Path = WORK) -> list[Path]:
         with tempfile.NamedTemporaryFile(dir=output, suffix='.png', delete=False) as handle:
             handle.write(pictures[item['slug']]); temporary = Path(handle.name)
         temporary.replace(destination); written.append(destination)
-    (output / 'alt.json').write_text(json.dumps(ALT_TEXT, indent=2, ensure_ascii=False, sort_keys=True) + '\n')
+    ALT_FILE.write_text(json.dumps(ALT_TEXT, indent=2, ensure_ascii=False, sort_keys=True) + '\n')
     return written
 
 

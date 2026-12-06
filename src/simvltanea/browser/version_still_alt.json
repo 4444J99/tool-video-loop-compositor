@@ -1,0 +1,14 @@
+{
+  "authored-loops": "Several independent video loops appear side by side in the authored landscape layout.",
+  "modular-continuous": "Several public-library loops appear in the Lab continuous-playback layout.",
+  "modular-integrated": "Several public-library loops appear in the integrated modular Lab layout.",
+  "modular-lab": "Several public-library loops appear in the modular Lab instrument.",
+  "modular-preload": "Several public-library loops appear in the Lab prepared-successor layout.",
+  "seamed-slices": "Several cropped video loops appear as side-by-side seamed slices.",
+  "spatial-audio": "Several synchronized video loops appear side by side in the spatial-audio replay.",
+  "studio-authored": "Several public-library loops appear in the authored Studio layout.",
+  "studio-instant": "Several public-library loops appear in the minimal immediate-play Studio.",
+  "studio-library": "Several public-library loops appear side by side in the library Studio.",
+  "studio-strips": "Several public-library loops appear as full-bleed vertical strips.",
+  "viewport-composition": "Several video loops appear side by side in their assigned viewport panels."
+}

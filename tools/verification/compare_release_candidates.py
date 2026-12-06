@@ -249,6 +249,21 @@ class _BoundedStream:
         return data
 
 
+NON_ARCHIVE_KINDS = ("verifier", "instructions")
+
+
+def _zip_entry_count(path: Path) -> int | None:
+    """Entries the ZIP end-of-central-directory record declares, read before ``ZipFile`` builds them all."""
+    size = path.stat().st_size
+    with path.open("rb") as handle:
+        handle.seek(max(0, size - 65557))
+        tail = handle.read()
+    at = tail.rfind(b"PK\x05\x06")
+    if at < 0 or len(tail) < at + 22:
+        return None
+    return int.from_bytes(tail[at + 10:at + 12], "little")
+
+
 def precheck(directory: Path) -> None:
     """Refuse an archive over the bounds from its headers alone, before anything unpacks it.
 
@@ -277,6 +292,9 @@ def precheck(directory: Path) -> None:
                         if count > MAX_MEMBERS or size > MAX_MEMBER_BYTES or total > MAX_TOTAL_BYTES:
                             raise CompareError(f"{kind} is larger than the comparison bound")
             else:
+                declared = _zip_entry_count(path)
+                if declared is not None and declared > MAX_MEMBERS:
+                    raise CompareError(f"{kind} is larger than the comparison bound")
                 with zipfile.ZipFile(path) as archive:
                     for info in archive.infolist():
                         count, total = count + 1, total + info.file_size
@@ -313,6 +331,8 @@ def compare(old_dir: Path, new_dir: Path) -> list[str]:
         lines.append(f"{kind}: bytes differ (sha256 {before['sha256'][:SHORT]} -> {after['sha256'][:SHORT]}, "
                      f"size {before['bytes']} -> {after['bytes']})")
         old_path, new_path = old_dir / before["name"], new_dir / after["name"]
+        if kind in NON_ARCHIVE_KINDS:
+            continue  # the byte-difference line above is the whole report; contents are never printed
         if kind == "sbom":
             found = compare_sbom(old_path.read_bytes(), new_path.read_bytes())
         else:

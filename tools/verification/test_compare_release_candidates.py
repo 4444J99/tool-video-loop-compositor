@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tools.verification import compare_release_candidates as cmp
-from tools.verification import release_sbom
+from tools.verification import offline_release_candidate, release_sbom
 from tools.verification.release_candidate import MANIFEST_NAME, SCHEMA, verify_candidate
 from tools.verification.test_release_candidate import (COMMIT, CONSTRAINTS, PYPROJECT, build_sdist, build_site,
                                                        build_wheel)
@@ -22,7 +22,7 @@ INFO = "simvltanea-0.1.0.dist-info"
 
 def candidate(directory: Path, *, wheel: bytes | None = None, sdist: bytes | None = None, site_files: dict | None = None,
               version: str = "0.1.0", commit: str = COMMIT, site: bytes | None = None, gates: list | None = None,
-              pyproject: str = PYPROJECT) -> Path:
+              pyproject: str = PYPROJECT, instructions: bytes = b"# Verify\n") -> Path:
     directory.mkdir(parents=True)
     wheel = wheel if wheel is not None else build_wheel(version=version)
     sdist = sdist if sdist is not None else build_sdist(version=version, extra={"pyproject.toml": pyproject.encode()})
@@ -36,11 +36,14 @@ def candidate(directory: Path, *, wheel: bytes | None = None, sdist: bytes | Non
                                    packages=packages, assets=assets)
     rows = []
     for kind, name, body in (("wheel", f"p-{version}-py3-none-any.whl", wheel), ("sdist", f"p-{version}.tar.gz", sdist),
-                             ("public-site", f"site-{version}.zip", site), ("sbom", f"p-{version}.cdx.json", sbom)):
+                             ("public-site", f"site-{version}.zip", site), ("sbom", f"p-{version}.cdx.json", sbom),
+                             ("verifier", "verify.py", Path(offline_release_candidate.__file__).read_bytes()),
+                             ("instructions", "VERIFY.md", instructions)):
         (directory / name).write_bytes(body)
         rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
                      "version": version, "source_commit": commit})
-    document = {"schema": SCHEMA, "version": version, "source_commit": commit, "deliverables": rows,
+    document = {"schema": SCHEMA, "version": version, "source_commit": commit, "source_date_epoch": 0,
+                "determinism": "fixed inputs", "deliverables": rows,
                 "gates": gates or [{"name": "version", "command": ["python3"], "status": "pass"}],
                 "limitations": ["nothing is released"]}
     (directory / MANIFEST_NAME).write_text(json.dumps(document), encoding="utf-8")
@@ -419,3 +422,27 @@ def test_corrupt_deflate_data_while_skipping_is_left_to_the_verifier(tmp_path):
     (directory / cmp.MANIFEST_NAME).write_text(json.dumps(
         {"deliverables": [{"kind": "sdist", "name": "s.tar.gz"}]}), encoding="utf-8")
     cmp.precheck(directory)  # no zlib.error traceback
+
+
+def test_changed_verifier_instructions_are_reported_without_content(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", instructions=b"# Verify differently\n")
+    code, out, err = run(old, new, capsys)
+    assert code == 1 and err == ""
+    assert "- instructions: bytes differ" in out
+    assert "differently" not in out
+
+
+def test_zip_entry_count_is_bounded_before_the_directory_is_parsed(tmp_path, monkeypatch):
+    path = tmp_path / "many.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for index in range(5):
+            archive.writestr(f"m{index}", b"")
+    assert cmp._zip_entry_count(path) == 5
+    monkeypatch.setattr(cmp, "MAX_MEMBERS", 1)
+    old = candidate(tmp_path / "a")
+    site = next(old.glob("site-*.zip"))
+    site.write_bytes(path.read_bytes())
+    monkeypatch.setattr(cmp, "verify_candidate", lambda d: pytest.fail("verifier must not run"))
+    with pytest.raises(cmp.CompareError):
+        cmp.precheck(old)

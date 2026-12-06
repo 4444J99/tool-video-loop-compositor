@@ -431,8 +431,22 @@ default Git build continues using the earlier forward-only library.
 
 ## Rollback archive
 
-After a site build passes `python3 -m tools.verification.verify_site_manifest`,
-keep a restorable copy of exactly the public bytes you launch:
+When launching a canonical release candidate, make its already-built public-site
+zip the rollback archive directly:
+
+```sh
+python3 -m tools.publishing.package_deployment --candidate var/packages/release-candidates/CANDIDATE
+```
+
+The command verifies the complete candidate, safely inspects the site zip, and
+copies those exact zip bytes; it never rebuilds the site. The receipt binds the
+candidate manifest digest, candidate source commit, and candidate public-site
+digest. Verification of this pair must name the same candidate with
+`--candidate CANDIDATE`, preventing a receipt from another candidate from being
+substituted.
+
+The earlier staged-directory workflow remains available after a site build
+passes `python3 -m tools.verification.verify_site_manifest`:
 
 ```sh
 python3 -m tools.publishing.package_deployment
@@ -454,8 +468,9 @@ history) for every launch.
 
 ### Restore and live check (manual; the tool performs no deployment)
 
-1. Verify the pair and restore into a new, empty directory:
-   `python3 -m tools.verification.verify_deployment_package ARCHIVE.zip ARCHIVE.rollback.json --restore var/site/restore`.
+1. Verify the pair and restore into a new, empty directory (include
+   `--candidate CANDIDATE` for a candidate-bound receipt):
+   `python3 -m tools.verification.verify_deployment_package ARCHIVE.zip ARCHIVE.rollback.json --candidate CANDIDATE --restore var/site/restore`.
    Verification rejects a changed archive, traversal or absolute paths, links,
    duplicate or extra files, and a site manifest that differs from the rollback
    manifest.

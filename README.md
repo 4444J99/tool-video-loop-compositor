@@ -368,6 +368,13 @@ and a `/3` receipt is refused unless `--candidate` is given. `--only` still neve
 `release_handoff --candidate DIR` then takes the artifact digests from the bound record. Nothing here tags,
 uploads or deploys.
 
+After the owner creates the local release tag, and before uploading any artifact or pushing the tag, bind it
+back to the candidate with `python3 -m tools.verification.verify_release_tag DIR vX.Y.Z`. This read-only check
+accepts lightweight and annotated tags, peels either to the candidate's full source commit, and requires the
+tag name, tagged project version, and newest clean changelog release section to agree with the candidate. A
+missing, moved, wrong-version, or stale tag is refused with a one-line command-oriented remedy. The check
+never creates, moves, signs, fetches, pushes, or publishes a tag.
+
 Generate the synthetic Artifact 001 family:
 
 ```bash

@@ -82,7 +82,7 @@ class VerifyDeploymentPackageTests(unittest.TestCase):
         self.assertTrue(any('zz-extra.html' in e for e in self.errors()))
 
     def test_traversal_and_absolute_names_are_rejected(self):
-        for bad in ('../escape.html', '/abs.html', 'a/../../b.html', 'win\\x.html'):
+        for bad in ('../escape.html', '/abs.html', 'a/../../b.html', 'win\\x.html', 'C:/escape.txt', 'C:escape.txt', 'a:b.html'):
             with self.subTest(bad=bad):
                 def mutate(entries, bad=bad):
                     info = zipfile.ZipInfo(bad, (1980, 1, 1, 0, 0, 0))

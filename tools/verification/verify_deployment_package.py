@@ -33,7 +33,8 @@ KEYS = ('schema', 'source_commit', 'version', 'site_manifest_sha256', 'file_coun
 def unsafe_entry(info: zipfile.ZipInfo) -> str | None:
     name = info.filename
     path = PurePosixPath(name)
-    if not name or '\\' in name or '\0' in name or path.is_absolute() or '..' in path.parts or '.' in path.parts:
+    if (not name or '\\' in name or '\0' in name or ':' in name or path.is_absolute()
+            or '..' in path.parts or '.' in path.parts):
         return f'{name!r} is not a safe relative path'
     if path.as_posix() != name or name.endswith('/'):
         return f'{name!r} is not a plain file path'
@@ -96,6 +97,8 @@ def verify_deployment_package(archive: Path, rollback: Path, *, expected_archive
         tree = Path(scratch) / 'site'
         for info in infos:
             target = tree / info.filename
+            if not target.resolve().is_relative_to(tree.resolve()):
+                return errors + [f'{archive}: {info.filename!r} would extract outside the restore tree']
             target.parent.mkdir(parents=True, exist_ok=True)
             with zipped.open(info) as source, target.open('wb') as out:
                 shutil.copyfileobj(source, out)

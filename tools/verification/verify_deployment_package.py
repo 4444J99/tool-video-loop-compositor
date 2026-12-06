@@ -66,6 +66,8 @@ def verify_deployment_package(archive: Path, rollback: Path, *, expected_archive
     bound = [key for key in candidate_keys if key in record]
     if bound and len(bound) != len(candidate_keys):
         return [f'{rollback}: incomplete release-candidate binding']
+    if candidate is not None and not bound:
+        return [f'{rollback}: is not bound to a release candidate, so the supplied candidate cannot be checked']
     if bound:
         if record['candidate_source_commit'] != record['source_commit']:
             return [f'{rollback}: candidate source commit differs from deployment source commit']

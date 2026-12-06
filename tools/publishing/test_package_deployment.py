@@ -161,6 +161,16 @@ class PackageDeploymentTests(unittest.TestCase):
         errors = verify_deployment_package(archive, receipt, candidate=other)
         self.assertTrue(any('candidate manifest digest' in error for error in errors), errors)
 
+    def test_unbound_receipt_is_rejected_when_a_candidate_is_supplied(self):
+        record = self.package()
+        archive = self.out / record['archive']
+        receipt = self.out / record['archive'].replace('.zip', '.rollback.json')
+        self.assertEqual(verify_deployment_package(archive, receipt), [])
+        candidate = self.root / 'candidate'
+        make_candidate(candidate)
+        errors = verify_deployment_package(archive, receipt, candidate=candidate)
+        self.assertTrue(any('not bound to a release candidate' in error for error in errors), errors)
+
 
 if __name__ == '__main__':
     unittest.main()

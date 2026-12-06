@@ -301,13 +301,18 @@ class BoundCandidateTests(unittest.TestCase):
         rows = []
         bodies = {"p.whl": rc.build_wheel(version=version), "p.tar.gz": rc.build_sdist(version=version),
                   "s.zip": rc.build_site(commit=COMMIT), "p.cdx.json": rc.build_sbom(version=version, commit=COMMIT)}
-        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip"), ("sbom", "p.cdx.json")):
+        from tools.verification import offline_release_candidate
+        bodies["verify.py"] = Path(offline_release_candidate.__file__).read_bytes()
+        bodies["VERIFY.md"] = b"# Verify\n"
+        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip"), ("sbom", "p.cdx.json"),
+                           ("verifier", "verify.py"), ("instructions", "VERIFY.md")):
             body = bodies[name]
             (self.candidate / name).write_bytes(body)
             rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(),
                          "bytes": len(body), "version": version, "source_commit": COMMIT})
         (self.candidate / "release-candidate.json").write_text(json.dumps(
-            {"schema": "simvltanea.release-candidate/1", "version": version, "source_commit": COMMIT,
+            {"schema": "simvltanea.release-candidate/2", "version": version, "source_commit": COMMIT,
+             "source_date_epoch": 0, "determinism": "fixed inputs",
              "deliverables": rows, "gates": [{"name": "v", "command": ["x"], "status": "pass"}],
              "limitations": ["none"]}), encoding="utf-8")
 

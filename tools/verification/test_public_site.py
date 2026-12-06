@@ -77,6 +77,34 @@ class PrivatePathScanTests(unittest.TestCase):
     def test_binary_media_suffixes_are_not_scanned_as_text(self):
         self.assertEqual(self.scan("clip.mp4", "/Volumes/Archive/clip"), [])
 
+    def test_iterations_copy_controls_have_names_and_live_statuses(self):
+        from html.parser import HTMLParser
+        from simvltanea.browser.browser_shell import ITERATIONS_HTML
+
+        class Controls(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.buttons = []
+                self.statuses = []
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "button" and attrs.get("class") == "copy-link":
+                    self.buttons.append(attrs)
+                if tag == "span" and attrs.get("class") == "copy-status":
+                    self.statuses.append(attrs)
+
+        controls = Controls()
+        controls.feed(ITERATIONS_HTML)
+        self.assertTrue(controls.buttons)
+        self.assertEqual(len(controls.buttons), len(controls.statuses))
+        self.assertTrue(all(button.get("type") == "button" and
+                            button.get("data-permalink", "").startswith("https://")
+                            for button in controls.buttons))
+        self.assertTrue(all(status.get("role") == "status" and
+                            status.get("aria-live") == "polite"
+                            for status in controls.statuses))
+
 
 class OfflineStudioTests(unittest.TestCase):
     """A site carrying the Studio's offline worker is refused when the worker's cache name is not its content's."""

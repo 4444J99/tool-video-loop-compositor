@@ -77,6 +77,21 @@ for (const [index, decoded, callbacks] of [[87, .6, 101], [88, .7, 102]]) {
 Object.freeze(result.requestFailures);
 '''
 
+UNLOCK_CANCELLED_BLOB = r'''
+// Issue 408: the speaker gesture binds the deck to the audio graph and WebKit cancels the deck's blob read. The deck
+// freezes for more than the 1 s recovery window, then advances; its own source keeps playing.
+const unlockUrl = 'blob:http://127.0.0.1/unlock';
+result.requestFailures = [Object.freeze({wall: 12100, phase: 'sound-unlock', url: unlockUrl, method: 'GET',
+  resourceType: 'other', failure: {errorText: 'cancelled'}})];
+for (let index = 87; index <= 101; index++) {
+  const frozen = index < 100;
+  result.samples[index].decks = [{id: 'loop-1', deck: 0, active: true, populated: true, src: unlockUrl,
+    currentSrc: unlockUrl, decoded: frozen ? 2 : 2 + (index - 99) / 10, callbacks: frozen ? 57 : 57 + (index - 99) * 4,
+    nativeError: null}];
+}
+Object.freeze(result.requestFailures);
+'''
+
 DEFERRED_STANDBY_BLOB = r"""
 // A hidden standby finishes loading (ready 4), its read is cancelled, and it only decodes once promoted later.
 const standbyUrl = 'blob:http://127.0.0.1/standby-deferred';
@@ -616,6 +631,64 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(recovered[0]['url'], 'blob:http://127.0.0.1/recovered')
         self.assertEqual([frame['decoded'] for frame in recovered[0]['frames']], [.6, .7])
         self.assertEqual([frame['callbacks'] for frame in recovered[0]['frames']], [101, 102])
+
+    def test_cancelled_read_at_sound_unlock_is_cleared_by_the_same_source_playing_on(self):
+        summary = classify_resources(UNLOCK_CANCELLED_BLOB)
+        errors = summary['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], summary)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
+        self.assertGreater(errors['recoveredReads'][0]['frames'][0]['wall'], 13100)
+
+    def test_sound_unlock_window_is_not_a_general_extension_of_the_recovery_deadline(self):
+        # The same late recovery in any other phase is refused: only the unlock gesture's own cancel gets the long window.
+        for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock'):
+            with self.subTest(phase=phase):
+                errors = classify_resources(UNLOCK_CANCELLED_BLOB +
+                    f"result.requestFailures = [{{...result.requestFailures[0], phase: '{phase}'}}];")['resourceErrors']
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+                self.assertEqual(errors['recoveredReads'], [])
+
+    def test_sound_unlock_cancel_still_needs_the_same_source_to_play_cleanly(self):
+        for mutation in (
+            # never plays: the deck stays frozen, or no observation of the source follows
+            'for (let index = 100; index <= 101; index++) { result.samples[index].decks[0].decoded = 2; result.samples[index].decks[0].callbacks = 57; }',
+            'for (let index = 87; index <= 101; index++) delete result.samples[index].decks;',
+            # plays too late for the unlock window
+            'for (let index = 100; index <= 101; index++) { result.samples[index].wall = 18000 + index; }',
+            # a different source, deck or slot
+            "for (let index = 100; index <= 101; index++) result.samples[index].decks[0].currentSrc = 'blob:wrong';",
+            "for (let index = 100; index <= 101; index++) result.samples[index].decks[0].src = 'blob:wrong';",
+            # the two proof frames come from different decks or slots, so neither identity advances on its own
+            "result.samples[100].decks[0].id = 'loop-2'; result.samples[101].decks[0].id = 'loop-3';",
+            'result.samples[100].decks[0].deck = 1; result.samples[101].decks[0].deck = 2;',
+            # a native decode error on the source, before or during the proof
+            "result.samples[95].decks[0].nativeError = {code: 3, message: 'decode failure'};",
+            "result.samples[100].decks[0].nativeError = {code: 3, message: 'decode failure'};",
+            # retired before it played on
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: unlockUrl, wall: 13500, readyState: 0, paused: true});",
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: unlockUrl, wall: null, readyState: 0, paused: true});",
+            # not a cancel, or not the unlock gesture's read
+            "result.requestFailures = [{...result.requestFailures[0], failure: {errorText: 'network failed'}}];",
+            "result.requestFailures = [{...result.requestFailures[0], failure: {errorText: 'The operation couldn’t be completed. (WebKitBlobResource error 1.)'}}];",
+            "result.requestFailures = [{...result.requestFailures[0], method: 'POST'}];",
+            "result.requestFailures = [{...result.requestFailures[0], resourceType: 'fetch'}];",
+            "result.requestFailures = [{...result.requestFailures[0], url: 'http://127.0.0.1/library/clip.mp4'}];",
+            'result.requestFailures = [{...result.requestFailures[0], wall: null}];',
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(UNLOCK_CANCELLED_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+
+    def test_sound_unlock_recovery_does_not_hide_console_or_http_errors(self):
+        for mutation in (
+            "result.consoleErrors.push({wall: 12100, url: unlockUrl, message: 'Failed to load resource: The operation couldn’t be completed. (WebKitBlobResource error 1.)'});",
+            "result.httpErrors.push({wall: 12100, url: unlockUrl, status: 404});",
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(UNLOCK_CANCELLED_BLOB + mutation)['resourceErrors']
+                self.assertTrue(errors['unexpected'] or mutation.startswith('result.httpErrors'), errors)
 
     def test_cancelled_read_of_loaded_standby_is_cleared_by_its_own_later_decode(self):
         summary = classify_resources(DEFERRED_STANDBY_BLOB)

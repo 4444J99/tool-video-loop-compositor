@@ -35,6 +35,7 @@ jobs:
           from tools.paths import LAYOUT
           print(f"packages={LAYOUT.relative('packages')}/installed-wheel")
           print(f"proofs={LAYOUT.relative('proofs')}/installed-wheel")
+          print(f"proofs_sdist={LAYOUT.relative('proofs')}/installed-sdist")
           PY
 
       - name: Preserve source inputs without generated or personal media
@@ -59,13 +60,36 @@ jobs:
           python -m pip wheel --no-deps --wheel-dir "$PACKAGE_DIR" .
           python -m tools.verification.verify_installed_wheel --wheel "$PACKAGE_DIR"/*.whl
 
-      - name: Preserve wheel and measured verification evidence
+      - name: Build sdist and verify isolated consumer
+        env:
+          PACKAGE_DIR: ${{ steps.layout.outputs.packages }}
+        run: |
+          python -m pip install --quiet build 'setuptools>=77'
+          SOURCE_DATE_EPOCH=946684800 PYTHONHASHSEED=0 python -m build --no-isolation --sdist --outdir "$PACKAGE_DIR/sdist" .
+          python -m tools.publishing.deterministic_sdist "$PACKAGE_DIR"/sdist/*.tar.gz
+          python -m tools.verification.verify_installed_wheel --sdist "$PACKAGE_DIR"/sdist/*.tar.gz
+
+      - name: Verify reproducible release archives
+        env:
+          PACKAGE_DIR: ${{ steps.layout.outputs.packages }}
+        run: |
+          python -m tools.verification.reproducible_release \
+            --receipt "$RUNNER_TEMP/reproducible-release.json" \
+            --check-sdist "$PACKAGE_DIR"/sdist/*.tar.gz
+
+      - name: Gate published distribution metadata
+        env:
+          PACKAGE_DIR: ${{ steps.layout.outputs.packages }}
+        run: python -m tools.verification.verify_distribution_metadata --dist-dir "$PACKAGE_DIR"
+
+      - name: Preserve wheel, sdist and measured verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: installed-wheel-${{ github.sha }}
+          name: installed-package-${{ github.sha }}
           path: |
             ${{ steps.layout.outputs.packages }}/
             ${{ steps.layout.outputs.proofs }}/run-*/receipt.json
+            ${{ steps.layout.outputs.proofs_sdist }}/run-*/receipt.json
           if-no-files-found: error
           retention-days: 7

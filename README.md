@@ -245,7 +245,14 @@ run one gate.
 
 ```bash
 python3 -m tools.verification.preflight
+python3 -m tools.verification.preflight --verify-receipt --max-age-hours 24
 ```
+
+The receipt names the tested commit, whether the tree was dirty, UTC start and end times, the gates run
+and each result, and digests of the staged site, its build manifest and the configuration files.
+`--verify-receipt` (offline, runs no gates) refuses a receipt for a different commit, a dirty or edited
+input, a failed, skipped or missing required gate, a malformed or old-schema receipt, and, with
+`--max-age-hours`, a stale one. It does not mean owner-only device checks ran.
 
 Physical locations and placement policy use a [configurable layout](docs/governance/LAYOUT.md).
 Authoring templates refer to logical paths such as `@samples/inaugural`.
@@ -311,6 +318,61 @@ after a bump. The changelog check compares its links with the repository's first
 history, so a release cannot omit a merged pull request; it skips clearly in a shallow clone whose
 history is incomplete. Every pull request must add its own number to a release entry, or explicitly
 list itself as skipped, in the same change.
+
+After a preflight run, `python3 -m tools.publishing.release_handoff` writes `var/handoff/release-X.Y.Z.md`:
+a local sheet of the version, commit, artifact hashes, passed gates, the owner's unproved checks and the
+commands to verify again. It refuses a receipt for another version or commit, or a changelog without that
+release section, and it never tags, deploys or decides to release.
+
+To build the distributable bundle in one step, run `python3 -m tools.publishing.release_candidate`
+(add `--library DIR` to stage an already admitted library instead of the pinned public one). It exports the
+committed tree, builds the wheel and sdist, stages the public site, runs the version, changelog, privacy,
+site-manifest, static-budget and rendered-budget checks, and writes
+`var/packages/release-candidates/release-X.Y.Z-<commit>/` holding the four deliverables (wheel, sdist, public-site zip and a CycloneDX SBOM) and
+`release-candidate.json` (SHA-256, byte size, version and source commit of each, the exact gate commands,
+and the limitations). The directory is assembled aside and renamed into place only when every step passed;
+a failed step leaves no candidate (its output goes to `failures/`), and a dirty tree, an existing candidate
+or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Each candidate also
+contains deterministic `VERIFY.md` instructions and a standard-library-only `verify.py`, both recorded in
+the manifest. An offline recipient can copy the directory anywhere and run `python3 -I verify.py` inside it (or
+`python3 -I /path/to/verify.py /path/to/candidate`; `-I` stops Python importing modules from the candidate directory) with Python 3.12; it checks the manifest schema, exact file
+set, sizes and SHA-256 values without executing or extracting deliverables, and prints the version, commit and
+limitations. `VERIFY.md` documents the trust boundary: before running anything, the recipient must
+authenticate `verify.py` (or the whole directory) out of band and compare the manifest with an authenticated
+copy. Authenticating only one of the script or manifest is insufficient because replacing the other can
+either execute malicious code or make altered deliverables appear valid. The deeper authoritative repository check remains
+`python3 -m tools.verification.release_candidate DIR`.
+
+The SBOM (`simvltanea-sbom-X.Y.Z-<commit>.cdx.json`, CycloneDX 1.5 JSON) is an inventory, nothing more. It
+names the project, version and source commit; the verification dependencies, direct from `pyproject.toml`
+(with the declared range) and resolved from `constraints/verification.txt`, each an exact pin; the Python
+packages the wheel ships; and every public site asset with its SHA-256. It carries no clock, host, absolute
+path or random id (the serial number is derived from the version and commit), so two builds of one commit
+give identical bytes, and building fails on any unpinned dependency or one that does not satisfy
+`pyproject.toml`. The sdist carries `constraints/verification.txt` (via `MANIFEST.in`) so verification can compare every direct and resolved pin. Candidate verification reads the SBOM against the candidate's own wheel, site and sdist
+and rejects a missing, edited, reordered or mismatched one. It is not a vulnerability report: it makes no
+network lookup and no claim about known flaws or licences, the verification pins are not run-time
+dependencies of the wheel (it declares none), and the interpreter, build tools and operating system are not
+listed.
+
+To make the go/no-go proof cover that exact candidate, run
+`python3 -m tools.verification.preflight --candidate DIR`. It verifies the candidate first (and refuses to
+write a receipt for an inconsistent one or one built from another commit), then records the candidate
+manifest digest, version, source commit and the wheel, sdist and public-site digests in the GO receipt
+(schema `simvltanea.preflight/3`; no path or host). One offline command proves the two still match byte for
+byte: `python3 -m tools.verification.preflight --verify-receipt var/proofs/preflight/receipt.json --candidate DIR`.
+It refuses a missing, edited, different-version or different-commit candidate. A `preflight/2` receipt stays
+valid without `--candidate` but is refused with a message to re-run if you ask it to vouch for a candidate,
+and a `/3` receipt is refused unless `--candidate` is given. `--only` still never produces GO.
+`release_handoff --candidate DIR` then takes the artifact digests from the bound record. Nothing here tags,
+uploads or deploys.
+
+After the owner creates the local release tag, and before uploading any artifact or pushing the tag, bind it
+back to the candidate with `python3 -m tools.verification.verify_release_tag DIR vX.Y.Z`. This read-only check
+accepts lightweight and annotated tags, peels either to the candidate's full source commit, and requires the
+tag name, tagged project version, and newest clean changelog release section to agree with the candidate. A
+missing, moved, wrong-version, or stale tag is refused with a one-line command-oriented remedy. The check
+never creates, moves, signs, fetches, pushes, or publishes a tag.
 
 Generate the synthetic Artifact 001 family:
 

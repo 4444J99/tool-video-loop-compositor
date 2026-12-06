@@ -223,6 +223,44 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                 self.assertEqual(len(history), 1)
                 self.assertNotIn('open', history[0])
 
+    def test_catalog_groups_playable_editions_and_collapsed_milestones(self):
+        for markup in (SHELL_HTML, ITERATIONS_HTML):
+            page = PageElements(markup)
+            headings = [attrs for tag, attrs in page.elements
+                        if tag == 'div' and attrs.get('class') == 'catalog-section']
+            milestones = [attrs for tag, attrs in page.elements
+                          if tag == 'details' and attrs.get('class') == 'catalog-section']
+            self.assertEqual(len(headings), 2)
+            self.assertEqual(len(milestones), 1)
+            self.assertNotIn('open', milestones[0])
+            unavailable = [attrs for tag, attrs in page.elements
+                           if tag == 'strong' and attrs.get('class') == 'not-playable']
+            self.assertEqual(len(unavailable),
+                             sum(not item.get('url') for item in ENGINEERED_ITERATIONS))
+            self.assertNotIn('simvl-live', markup)
+            self.assertNotIn('edition-porn', markup)
+
+    def test_every_catalog_card_has_a_stable_permalink_and_accessible_copy_control(self):
+        page = PageElements(ITERATIONS_HTML)
+        cards = [attrs for tag, attrs in page.elements
+                 if tag == 'li' and attrs.get('class') == 'iteration']
+        buttons = [attrs for tag, attrs in page.elements
+                   if tag == 'button' and attrs.get('class') == 'copy-link']
+        statuses = [attrs for tag, attrs in page.elements
+                    if tag == 'span' and attrs.get('class') == 'copy-status']
+        expected_ids = {f"v-{item['slug']}" for item in ENGINEERED_ITERATIONS}
+        self.assertEqual({card['id'] for card in cards}, expected_ids)
+        self.assertEqual(len(cards), len(expected_ids), 'card fragment ids must be unique')
+        self.assertTrue(all(card.get('tabindex') == '-1' for card in cards))
+        self.assertEqual({button['data-permalink'] for button in buttons}, {
+            f'https://loop-compositor-studio.pages.dev/iterations.html#{identifier}'
+            for identifier in expected_ids})
+        self.assertEqual(len(statuses), len(cards))
+        self.assertTrue(all(status.get('role') == 'status' and
+                            status.get('aria-live') == 'polite' for status in statuses))
+        self.assertIn('prefers-reduced-motion', ITERATIONS_HTML)
+        self.assertIn('The link is selected; copy it manually.', SHELL_JS)
+
     def test_direct_catalog_is_visible_without_javascript(self):
         page = PageElements(ITERATIONS_HTML)
         body = next(attrs for tag, attrs in page.elements if tag == 'body')

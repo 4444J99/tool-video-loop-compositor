@@ -649,6 +649,9 @@ def load_config(path: Path) -> dict:
     for kind in config["kinds"]:
         if not kind.get("reason") or not isinstance(kind.get("max_bytes"), int) or not kind.get("match"):
             raise ValueError(f"{path}: kind {kind.get('name')!r} needs match, an integer max_bytes and a reason")
+        if "rendered_max_bytes" in kind and (type(kind["rendered_max_bytes"]) is not int or kind["rendered_max_bytes"] <= 0
+                                             or not kind.get("rendered_reason")):
+            raise ValueError(f"{path}: kind {kind.get('name')!r}: rendered_max_bytes needs an integer and a rendered_reason")
         also = kind.get("also_loads", [])
         if not isinstance(also, list) or not all(isinstance(item, str) and item for item in also):
             raise ValueError(f"{path}: kind {kind.get('name')!r}: also_loads must be a list of site paths")

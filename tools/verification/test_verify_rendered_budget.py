@@ -1,0 +1,149 @@
+"""Tests for the rendered-page site budget: a request a script plants at run time fails it, a clean site passes."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.verification import verify_rendered_budget as rendered
+from tools.verification import verify_site_budget as budget
+from tools.verification.verify_library_playback import Unprepared, browser_executable
+
+CONFIG = {
+    "schema": budget.SCHEMA,
+    "kinds": [
+        {"name": "front", "match": ["index.html"], "max_bytes": 20000, "reason": "test front page"},
+        {"name": "heavy", "match": ["heavy.html"], "max_bytes": 1000, "rendered_max_bytes": 30000,
+         "rendered_reason": "test: loads more than the static scan sees", "reason": "test heavy page"},
+        {"name": "page", "match": ["*"], "max_bytes": 5000, "reason": "test other pages"},
+    ],
+    "hosts": {"own": ["example.test"], "allowed": {"www.w3.org": "namespace identifier, never fetched"}},
+}
+PAGE = '<!doctype html><script src="app.js"></script><p>hello</p>'
+
+
+def build(files: dict[str, str | bytes]) -> Path:
+    root = Path(tempfile.mkdtemp())
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+    return root
+
+
+def render(files: dict[str, str | bytes]) -> tuple[list[dict], list[str]]:
+    site = build(files)
+    try:
+        return rendered.check(site, CONFIG, executable=browser_executable())
+    finally:
+        shutil.rmtree(site, ignore_errors=True)
+
+
+class RenderedBudgetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            browser_executable()
+        except Unprepared as error:
+            raise unittest.SkipTest(str(error)) from error
+
+    def test_clean_site_passes(self):
+        rows, findings = render({"index.html": PAGE, "app.js": "document.title='x'"})
+        self.assertEqual(findings, [])
+        self.assertEqual([row["page"] for row in rows], ["index.html"])
+        self.assertGreater(rows[0]["bytes"], 0)
+
+    def test_an_image_a_script_adds_at_run_time_fails_the_budget(self):
+        # The static gate sees no reference: the file name is built from two strings.
+        script = "const i = new Image(); i.src = 'big' + '.png'; document.body.append(i);"
+        rows, findings = render({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})
+        self.assertTrue(any("index.html" in f and "exceeds the front budget of 20000" in f for f in findings), findings)
+        site = build({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})
+        try:
+            self.assertEqual(budget.check(site, CONFIG)[1], [], "the static gate must not see the planted request")
+        finally:
+            shutil.rmtree(site, ignore_errors=True)
+
+    def test_a_foreign_host_a_script_requests_fails_and_is_not_fetched(self):
+        script = "fetch('https://' + 'cdn.invalid' + '/lib.js').catch(() => {});"
+        _, findings = render({"index.html": PAGE, "app.js": script})
+        self.assertTrue(any("cdn.invalid" in f and "not loads" in f for f in findings), findings)
+
+    def test_a_foreign_websocket_fails_and_is_not_opened(self):
+        script = "try { new WebSocket('wss://' + 'sock.invalid' + '/feed'); } catch (e) {}"
+        _, findings = render({"index.html": PAGE, "app.js": script})
+        self.assertTrue(any("sock.invalid" in f for f in findings), findings)
+
+    def test_an_allowed_host_is_still_a_foreign_load(self):
+        script = "fetch('https://www.w3.org/x').catch(() => {});"
+        _, findings = render({"index.html": PAGE, "app.js": script})
+        self.assertTrue(any("www.w3.org" in f for f in findings), findings)
+
+    def test_a_missing_own_file_is_a_finding(self):
+        _, findings = render({"index.html": PAGE.replace("app.js", "gone.js")})
+        self.assertTrue(any("gone.js" in f and "failed" in f for f in findings), findings)
+
+    def test_clip_media_is_listed_apart_and_not_counted(self):
+        page = '<!doctype html><video src="clip.mp4" preload="auto" muted></video>'
+        rows, findings = render({"index.html": page, "clip.mp4": b"\x00" * 60000})
+        self.assertEqual(findings, [])
+        self.assertGreater(rows[0]["media"], 0)
+
+    def test_a_kind_may_set_its_own_rendered_budget(self):
+        script = "const i = new Image(); i.src = 'big.png'; document.body.append(i);"
+        files = {"heavy.html": PAGE, "app.js": script, "big.png": b"x" * 20000}
+        rows, findings = render(files)
+        self.assertEqual(findings, [])
+        self.assertEqual(rows[0]["budget"], 30000)
+
+    def test_main_exit_status(self):
+        site = build({"index.html": PAGE, "app.js": "1"})
+        config = site.parent / f"{site.name}-config.json"
+        config.write_text(json.dumps(CONFIG), encoding="utf-8")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = rendered.main(["--site-dir", str(site), "--config", str(config)])
+            self.assertEqual(code, 0, out.getvalue())
+            (site / "app.js").write_text("fetch('https://x.invalid/a')", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rendered.main(["--site-dir", str(site), "--config", str(config)]), 1)
+        finally:
+            shutil.rmtree(site, ignore_errors=True)
+            config.unlink(missing_ok=True)
+
+    def test_no_pages_is_a_finding(self):
+        _, findings = render({"app.js": "1"})
+        self.assertTrue(any("no HTML pages" in f for f in findings), findings)
+
+    def test_a_malformed_rendered_budget_is_refused(self):
+        for bad in (None, True, "10", 0):
+            kinds = [dict(CONFIG["kinds"][1], rendered_max_bytes=bad), CONFIG["kinds"][2]]
+            path = Path(tempfile.mkdtemp()) / "c.json"
+            path.write_text(json.dumps(dict(CONFIG, kinds=kinds)), encoding="utf-8")
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                budget.load_config(path)
+
+    def test_two_responses_for_one_url_both_count(self):
+        script = "for (let n = 0; n < 2; n++) fetch('data.bin?x=1', {cache: 'no-store'});"
+        rows, _ = render({"heavy.html": PAGE, "app.js": script, "data.bin": b"x" * 9000})
+        self.assertGreaterEqual(rows[0]["bytes"], 18000)
+
+    def test_a_browser_that_cannot_start_is_unprepared(self):
+        site = build({"index.html": PAGE, "app.js": "1"})
+        try:
+            with self.assertRaises(Unprepared):
+                rendered.check(site, CONFIG, executable="/nonexistent/chromium")
+        finally:
+            shutil.rmtree(site, ignore_errors=True)
+
+    def test_shipped_config_is_valid(self):
+        config = budget.load_config(budget.config_path())
+        self.assertEqual(rendered.rendered_budget(budget.kind_of("check.html", config["kinds"])), 2882560)
+
+
+if __name__ == "__main__":
+    unittest.main()

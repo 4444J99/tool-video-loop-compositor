@@ -9,6 +9,7 @@ playwright==1.57.0
 pytest==9.2.0
 pytest-timeout==2.4.0
 PyYAML==6.0.3
+setuptools==80.9.0
 
 # transitive
 greenlet==3.5.6

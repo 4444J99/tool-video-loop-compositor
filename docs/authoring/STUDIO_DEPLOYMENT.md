@@ -22,6 +22,23 @@ receipt; see [WebKit verification](WEBKIT_VERIFICATION.md#physical-iphone-the-de
 
 ## Deterministic build and the site manifest
 
+Package Verification independently builds the wheel, source distribution and
+public-site zip twice from clean `git archive` exports outside the checkout. It
+sets `SOURCE_DATE_EPOCH=946684800` (2000-01-01 00:00:00 UTC), uses no network,
+and compares both the outer SHA-256 and every ordered archive member's bytes and
+metadata. On a mismatch it reports the first member and field that changed. The
+command emits a compact receipt bound to `HEAD`; CI keeps that receipt only in
+its temporary directory and deletes both build trees rather than uploading
+duplicate release archives:
+
+```bash
+python3 -m tools.verification.reproducible_release --receipt /tmp/reproducible-release.json
+# Or also prove a built sdist matches the receipt's sdist SHA-256:
+python3 -m tools.verification.reproducible_release --receipt /tmp/reproducible-release.json --check-sdist dist/*.tar.gz
+```
+
+Setuptools writes its transient staging mtime into the sdist, so the raw sdist is not reproducible. In `.github/workflows/package.yml`, `python -m tools.publishing.deterministic_sdist` stamps the uploaded sdist (`$PACKAGE_DIR/sdist/*.tar.gz`, build epoch 2000-01-01 UTC), rewriting timestamps only; `tools/verification/reproducible_release.py` calls the same `stamp_sdist` helper on its two clean builds and compares them unchanged. Package Verification then passes `--check-sdist "$PACKAGE_DIR"/sdist/*.tar.gz` to `tools.verification.reproducible_release`, verifying that the uploaded sdist is byte-identical to the `sdist` SHA-256 recorded in the receipt. Removing `stamp_sdist` from `tools/verification/reproducible_release.py` makes the two clean builds diverge, and removing `deterministic_sdist` from `.github/workflows/package.yml` makes the uploaded sdist diverge from the receipt build; in either case, the check fails with the differing member and field.
+
 The build is deterministic: files are staged in a fixed order, nothing in the
 output carries a build timestamp or an absolute path, and the only version stamp
 is the source commit recorded in `build.json`. Building the same commit twice
@@ -309,11 +326,27 @@ cannot count or check:
   loads (elements, `<base href>` changes, requests built from variables or template
   literals).
 
-The follow-up for these is a rendered-page check run in a real browser, which measures
-what a page actually requests. Until it lands, treat the static scan as a guard
-against the common regressions (a heavy image, a font from a CDN, an analytics tag),
-not as proof that a page loads nothing else. New edge cases of the static scan are
-recorded on that follow-up rather than patched one at a time.
+Those are covered by the rendered-page check, which runs every built page in headless
+Chromium (offline worker blocked, no interaction) and records every request it makes:
+
+```sh
+python3 -m tools.verification.verify_rendered_budget            # checks SITE_DIR
+python3 -m tools.verification.verify_rendered_budget --site-dir var/site/release-check --page watch.html
+```
+
+It sums the response bytes of the page and everything it loads, frames included, and fails above the
+page kind's budget in `config/site-budget.json` (a kind may set `rendered_max_bytes` with a
+`rendered_reason` when its pages load more than the static scan can see; the device check does,
+because `check.js` mounts the Studio in an iframe). Any request to a host other than the site's own
+origin fails, even for a host in `hosts.allowed`, and is aborted (WebSockets included) so nothing leaves the machine; a
+failed request to the site's own origin fails too. Clip media is listed in its own column and is not
+counted, as in the static gate, and the local server has no range support, so those byte counts are
+whole files. The static scan remains the cheap first gate; the rendered check is the one that proves
+what a page loads. It needs an installed Chromium (`PORTVS_BROWSER_EXECUTABLE` or Playwright's) and
+exits 2 when none can be started. `preflight` runs it after the static budget.
+
+Edge cases of the static scan that the rendered check now covers are not patched in the scan;
+record any further ones on issue #465.
 
 ### Changing a budget on purpose
 
@@ -395,3 +428,55 @@ deployment library URL and manifest SHA-256 in `build_studio_site.py`. That make
 subsequent Git deployments fetch the same verified forward and boomerang assets.
 Keep the pinned deployment available. Until that explicit pin change, the
 default Git build continues using the earlier forward-only library.
+
+## Rollback archive
+
+When launching a canonical release candidate, make its already-built public-site
+zip the rollback archive directly:
+
+```sh
+python3 -m tools.publishing.package_deployment --candidate var/packages/release-candidates/CANDIDATE
+```
+
+The command verifies the complete candidate, safely inspects the site zip, and
+copies those exact zip bytes; it never rebuilds the site. The receipt binds the
+candidate manifest digest, candidate source commit, and candidate public-site
+digest. Verification of this pair must name the same candidate with
+`--candidate CANDIDATE`, preventing a receipt from another candidate from being
+substituted.
+
+The earlier staged-directory workflow remains available after a site build
+passes `python3 -m tools.verification.verify_site_manifest`:
+
+```sh
+python3 -m tools.publishing.package_deployment
+```
+
+This reads `var/site/deploy`, refuses a site whose manifest does not verify, a
+dirty working tree, or a site built from a commit other than the checked-out
+one, and writes into `var/packages/`:
+
+- `simvltanea-site-<version>-<commit12>.zip`: public built assets only, sorted,
+  with fixed timestamps and modes, so the same site gives the same bytes.
+- `simvltanea-site-<version>-<commit12>.rollback.json`: schema
+  `simvltanea.deployment-package/1` with the source commit, version, site
+  manifest SHA-256, file count, archive size and archive SHA-256.
+
+It re-extracts and verifies the archive before reporting success. It never
+deploys or uploads anything. Keep both files together (outside the repository
+history) for every launch.
+
+### Restore and live check (manual; the tool performs no deployment)
+
+1. Verify the pair and restore into a new, empty directory (include
+   `--candidate CANDIDATE` for a candidate-bound receipt):
+   `python3 -m tools.verification.verify_deployment_package ARCHIVE.zip ARCHIVE.rollback.json --candidate CANDIDATE --restore var/site/restore`.
+   Verification rejects a changed archive, traversal or absolute paths, links,
+   duplicate or extra files, and a site manifest that differs from the rollback
+   manifest.
+2. Confirm the restored tree: `python3 -m tools.verification.verify_site_manifest var/site/restore`.
+3. Publish `var/site/restore` through the same Cloudflare Pages route you use
+   for a launch, by hand.
+4. Run the live check against the deployed address:
+   `python3 -m tools.verification.verify_live_site --url URL --mirror var/site/live-check`, and confirm
+   `/manifest.json` there carries the rollback manifest's `source_commit`.

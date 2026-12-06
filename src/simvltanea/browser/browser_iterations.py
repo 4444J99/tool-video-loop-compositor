@@ -67,7 +67,7 @@ EARLY_ITERATIONS = (
     dict(slug="authored-loops", title="Authored independent loops", date="2026-09-10",
          committed_at="2026-09-10T15:59:51Z", kind="replay",
          revision="65510a93c3b9842b6a6b428964681d5a0aacead4",
-         description="The first recovered browser engine for any number of loops, with a separate clock for each video and layouts for both screen orientations. Videos keep their places when the screen turns instead of restarting."),
+         description="The first recovered browser engine for multiple independent loops, with a separate clock for each video and layouts for both screen orientations. Videos keep their places when the screen turns instead of restarting."),
     dict(slug="seamed-slices", title="Seamed slice field", date="2026-09-10",
          committed_at="2026-09-10T23:58:12Z", kind="replay",
          revision="7577a9ce36052d7f0d966206a02d06eff216f68f",

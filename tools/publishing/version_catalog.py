@@ -34,7 +34,7 @@ def local_tags() -> set[str]:
     return {line for line in _git("tag", "--list").splitlines() if line}
 
 
-DESCRIPTION_PLACEHOLDER = "DESCRIPTION REQUIRED: replace with two to four reviewed sentences."
+DESCRIPTION_PLACEHOLDER = "DESCRIPTION REQUIRED: replace with one or two reviewed sentences."
 WITHHELD_TITLE = "Withheld edition"
 WITHHELD_DESCRIPTION = "This edition is withheld from the public catalog. No public replay was built."
 
@@ -70,7 +70,8 @@ def require_tag_descriptions(snapshot: dict) -> None:
     jargon = ("ambient Git", "inherited read-only snapshot descriptors", "projections", "atom")
     for item, description in zip(tags, descriptions):
         title = (item.get("title") or "").strip()
-        if not title or title == item["name"]:
+        if (not title or title == item["name"] or
+                re.fullmatch(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+", title)):
             problems.append(f"{item['name']}: visitor-facing title required")
         if not description or description == DESCRIPTION_PLACEHOLDER:
             problems.append(f"{item['name']}: reviewed description required")

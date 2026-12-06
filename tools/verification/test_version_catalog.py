@@ -41,6 +41,10 @@ class VersionCatalogTest(unittest.TestCase):
         self.assertIn("stale", problems[0])
 
     def test_refresh_records_new_tags_with_a_placeholder_the_checks_reject(self):
+        self.assertEqual(
+            DESCRIPTION_PLACEHOLDER,
+            "DESCRIPTION REQUIRED: replace with one or two reviewed sentences.",
+        )
         candidate = {"schema": "simvltanea.git-tags/1", "repository": "example", "tags": [
             {"name": "new-tag", "revision": "a" * 40, "committed_at": "2026-12-01T00:00:00Z",
              "message": "subject", "title": None, "description": None},
@@ -69,6 +73,7 @@ class VersionCatalogTest(unittest.TestCase):
                 "title": "Example milestone", "description": "A clear description."}
         cases = (
             ("title", ""), ("title", base["name"]), ("description", ""),
+            ("title", "archive/other"),
             ("description", DESCRIPTION_PLACEHOLDER),
             ("description", "One. Two. Three."),
             ("description", "Internal housekeeping removed ambient Git settings."),
@@ -138,6 +143,10 @@ class VersionCatalogTest(unittest.TestCase):
             self.assertLessEqual(len(sentences), 4)
             self.assertNotIn("Compared with the preceding catalog entry", item["description"])
 
+        ballerina = registry["ballerina"]["public_catalog"]["description"]
+        self.assertIn("a still image to guide", ballerina)
+        self.assertNotIn("a second video", ballerina)
+
     def test_public_edition_provenance_matches_source_history(self):
         expected = {
             "simvltanea-inaugural": ("2026-09-10T17:00:31Z", "362d58855578546b8a97959156b6d197d0bed6de"),
@@ -162,6 +171,11 @@ class VersionCatalogTest(unittest.TestCase):
             if "/lane/" in tag["source_id"]:
                 self.assertIn(tag["revision"], duplicate_revisions)
                 self.assertIn("no implementation change", tag["description"])
+
+    def test_authored_loops_does_not_claim_unlimited_track_support(self):
+        authored = next(item for item in ENGINEERED_ITERATIONS if item["slug"] == "authored-loops")
+        self.assertIn("multiple independent loops", authored["description"])
+        self.assertNotIn("any number of loops", authored["description"])
 
     def test_tag_summaries_do_not_repeat_tag_metadata_or_commit_subjects(self):
         snapshot = json.loads((REPO_ROOT / "config/version-tags.json").read_text())["tags"]

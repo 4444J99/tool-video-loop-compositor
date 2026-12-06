@@ -45,7 +45,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - Clip succession keeps moving on small libraries, and native loop wraps recover from a frozen first frame ([#96](https://github.com/4444J99/tool-video-loop-compositor/pull/96))
 - One persistent Watch / Compose / Iterations application, with separate in-memory sessions per view ([#98](https://github.com/4444J99/tool-video-loop-compositor/pull/98))
 - Iterations restores a chronological catalogue of playable engineered versions ([#99](https://github.com/4444J99/tool-video-loop-compositor/pull/99))
-- Iterations can search and filter its complete catalog while preserving permanent version links ([#547](https://github.com/4444J99/tool-video-loop-compositor/pull/556))
+- Iterations can search and filter its complete catalog while preserving permanent version links ([#556](https://github.com/4444J99/tool-video-loop-compositor/pull/556))
 - Playback accepts media-clock progress while the page is starved of animation frames, measured over the most recent window ([#103](https://github.com/4444J99/tool-video-loop-compositor/pull/103), [#107](https://github.com/4444J99/tool-video-loop-compositor/pull/107))
 - A versioned seeded roll: the Studio offers authored 8 to 12 panels, and existing share links keep their rolls ([#106](https://github.com/4444J99/tool-video-loop-compositor/pull/106))
 - A deferred loop-mode handoff is re-attempted, bounded, and repaired across edits, relaunches and sibling replacement ([#117](https://github.com/4444J99/tool-video-loop-compositor/pull/117), [#136](https://github.com/4444J99/tool-video-loop-compositor/pull/136))

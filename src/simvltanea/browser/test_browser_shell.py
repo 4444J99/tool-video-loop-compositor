@@ -181,6 +181,13 @@ assert.equal(s.value('catalogMatches')(edition,filters),false);
 const none={search:'missing name',kind:'all',year:'all'};
 assert.equal([playable,edition].filter(card=>s.value('catalogMatches')(card,none)).length,0);
 assert.equal(s.value('catalogMatches')(edition,none,'v-first-edition'),true);
+const metadata={id:'v-edition-accidents',textContent:'Accidents 10 Sep 2026 65510a9',
+ dataset:{kind:'edition',year:'2026'},querySelectorAll(){return [
+  {getAttribute:name=>name==='datetime'?'2026-09-10':null},
+  {getAttribute:name=>name==='title'?'65510a93c3b9842b6a6b428964681d5a0aacead4':null}
+ ];}};
+assert.equal(s.value('catalogMatches')(metadata,{search:'2026-09-10',kind:'all',year:'all'}),true);
+assert.equal(s.value('catalogMatches')(metadata,{search:'65510a93c3b9842b6a6b428964681d5a0aacead4',kind:'all',year:'all'}),true);
 """)
 
     def test_process_is_a_direct_route_and_navigation_view(self):
@@ -441,6 +448,37 @@ class CatalogFilterBrowserTests(unittest.TestCase):
         self.assertEqual(self.shown(page), 0)
         page.click('#catalog-filters button[type=reset]')
         self.wait_shown(page, len(ENGINEERED_ITERATIONS))
+
+    def test_search_includes_full_revisions_and_canonical_dates(self):
+        item = next(item for item in ENGINEERED_ITERATIONS
+                    if item['slug'] == 'edition-accidents')
+        page = self.open_catalog()
+        page.fill('#catalog-search', item['revision'])
+        self.assertEqual(self.shown(page), 1)
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+        page.fill('#catalog-search', item['date'])
+        self.assertGreaterEqual(self.shown(page), 1)
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+
+    def test_catalog_remains_accessible_with_javascript_disabled(self):
+        files = studio_files()
+        context = self.browser.new_context(java_script_enabled=False)
+        self.addCleanup(context.close)
+        page = context.new_page()
+
+        def serve(route):
+            name = route.request.url.rsplit('/', 1)[-1] or 'index.html'
+            body = files.get(name)
+            route.fulfill(status=200 if body is not None else 404, body=body or b'',
+                          content_type='text/html')
+
+        page.route('http://localhost/**', serve)
+        page.goto('http://localhost/iterations.html')
+        self.assertEqual(page.locator('.iteration').count(), len(ENGINEERED_ITERATIONS))
+        self.assertEqual(page.locator('.iteration:visible').count(), len(ENGINEERED_ITERATIONS))
+        first_link = page.locator('.iteration-open').first
+        self.assertTrue(first_link.is_visible())
+        self.assertTrue(first_link.get_attribute('href'))
 
 
 if __name__ == '__main__':

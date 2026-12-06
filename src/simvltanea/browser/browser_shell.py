@@ -305,7 +305,10 @@ let catalogCards=[];
 function filterValues(){return {search:document.getElementById('catalog-search').value.trim().toLocaleLowerCase(),
  kind:document.getElementById('catalog-kind').value,year:document.getElementById('catalog-year').value};}
 function catalogText(card){
- if(card.searchText===undefined)card.searchText=(card.textContent||'').replace(/\\s+/g,' ').toLocaleLowerCase();
+ if(card.searchText===undefined){
+  const metadata=[...(card.querySelectorAll?.('time[datetime],code[title]')||[])].flatMap(node=>[node.getAttribute('datetime'),node.getAttribute('title')]);
+  card.searchText=((card.textContent||'')+' '+metadata.filter(Boolean).join(' ')).replace(/\\s+/g,' ').toLocaleLowerCase();
+ }
  return card.searchText;
 }
 function catalogMatches(card,filters,fragment=''){

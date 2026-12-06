@@ -35,6 +35,8 @@
         "check.html"
       ],
       "max_bytes": 40960,
+      "rendered_max_bytes": 2882560,
+      "rendered_reason": "Found by the rendered-page check (#465) on 2026-12-06: check.js mounts the Studio in an iframe as soon as the check opens, which the static scan cannot see, so the page really loads the Studio and the library manifest (2.31 MB measured, budget has 25% headroom). The static budget stays small because the static scan sees only the shell.",
       "reason": "The device check: a small shell that loads nothing of the Studio."
     },
     {

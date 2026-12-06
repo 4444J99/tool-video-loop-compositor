@@ -257,7 +257,22 @@ class ReceiptVerificationTests(unittest.TestCase):
     def test_adding_a_symlink_to_the_site_invalidates_the_receipt(self):
         self.write()
         (self.site / "link.html").symlink_to("index.html")
-        self.assertTrue(any("staged site differs" in problem for problem in self.check()))
+        problems = self.check()
+        self.assertTrue(any("staged site differs" in problem for problem in problems))
+        self.assertTrue(any("contains symlink link.html" in problem for problem in problems))
+
+    def test_a_receipt_without_a_staged_site_or_manifest_is_refused(self):
+        self.write()
+        self.edit(inputs={"site": None, "build_manifest": None, "config": {}})
+        self.assertTrue(any("staged site is missing" in problem for problem in self.check()))
+        self.write()
+        for child in self.site.iterdir():
+            child.unlink()
+        self.site.rmdir()
+        problems = self.check()
+        self.assertTrue(any("staged build manifest is missing" in problem for problem in problems))
+        self.write()
+        self.assertTrue(any("staged site is missing" in problem for problem in self.check()))
 
     def test_a_future_dated_receipt_is_refused_under_an_age_policy(self):
         self.write(finished_at=datetime(2099, 1, 1, tzinfo=timezone.utc), started_at=datetime(2099, 1, 1, tzinfo=timezone.utc))

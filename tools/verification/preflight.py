@@ -256,7 +256,15 @@ def verify_receipt(path: Path = RECEIPT, *, max_age: timedelta | None = None, no
             problems.append("the working tree has uncommitted changes since the receipt")
     except RuntimeError as error:
         problems.append(str(error))
-    current = input_digests(site if site is not None else SITE)
+    staged = site if site is not None else SITE
+    current = input_digests(staged)
+    for name in ("site", "build_manifest"):
+        if not isinstance(inputs.get(name), str) or not isinstance(current[name], str):
+            problems.append(f"the staged {name.replace('_', ' ')} is missing from the receipt or from disk, "
+                            "so there is nothing to verify")
+    links = sorted(p.relative_to(staged).as_posix() for p in staged.rglob("*") if p.is_symlink()) if staged.is_dir() else []
+    if links:
+        problems.append(f"the staged site contains symlink {links[0]}, which a published site must not")
     if current["site"] != inputs.get("site"):
         problems.append("the staged site differs from the one the receipt tested (edited or missing)")
     if current["build_manifest"] != inputs.get("build_manifest"):

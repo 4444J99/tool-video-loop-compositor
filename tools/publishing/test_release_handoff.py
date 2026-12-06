@@ -1,0 +1,218 @@
+"""Release handoff sheet: one snapshot of a valid sheet and a refusal for every mismatch."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tools.paths import REPO_ROOT, VAR_DIR
+from tools.publishing import release_handoff as handoff
+from tools.verification import preflight
+
+COMMIT = "a" * 40
+PYPROJECT = '[project]\nname = "x"\nversion = "1.2.3"\n'
+CHANGELOG = """# Changelog
+
+## [Unreleased]
+
+### Studio
+
+- Secret unreleased feature ([#999](https://example.test/pull/999))
+
+## [1.2.3] - 2026-12-01
+
+### Studio
+
+- First ([#1](https://example.test/pull/1))
+- Second ([#2](https://example.test/pull/2))
+
+### Tools
+
+- Third ([#3](https://example.test/pull/3))
+
+## [1.2.2] - 2026-11-01
+
+- Older ([#0](https://example.test/pull/0))
+"""
+SITE = "b" * 64
+MANIFEST = "c" * 64
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def receipt() -> dict:
+    return {"schema": preflight.SCHEMA, "commit": COMMIT, "verdict": "GO", "tree_dirty": False,
+            "changed_during_run": False, "finished_at": "2026-12-01T10:00:00+00:00",
+            "gates": [{"name": "version", "status": "pass", "required": True},
+                      {"name": "privacy", "status": "pass", "required": True},
+                      {"name": "live-site", "status": "skipped", "required": False}],
+            "inputs": {"site": SITE, "build_manifest": MANIFEST,
+                       "config": {"pyproject.toml": digest(PYPROJECT)}},
+            "not_covered": "owner-only device and physical-Mac checks were not run by preflight"}
+
+
+class HandoffTests(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.root = Path(self._temp.name)
+        (self.root / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
+        self.path = self.root / "receipt.json"
+        self.write(receipt())
+
+    def write(self, document):
+        self.path.write_text(json.dumps(document), encoding="utf-8")
+
+    def build(self, **kwargs):
+        return handoff.build(self.path, root=self.root, commit=kwargs.pop("commit", COMMIT), **kwargs)
+
+    def refused(self, fragment, **kwargs):
+        with self.assertRaises(handoff.Refused) as caught:
+            self.build(**kwargs)
+        self.assertIn(fragment, str(caught.exception))
+
+    def mutate(self, edit):
+        document = copy.deepcopy(receipt())
+        edit(document)
+        self.write(document)
+
+    def test_valid_sheet_snapshot(self):
+        sheet = self.build()
+        self.assertEqual(sheet, self.build())
+        head, _, rest = sheet.partition("## Not proved by automation")
+        self.assertEqual(head, f"""# Release handoff: 1.2.3
+
+A local handoff sheet. It does not tag, post, deploy or decide whether to release.
+
+## Release
+
+- Version: `1.2.3` (released 2026-12-01 in CHANGELOG.md)
+- Commit: `{COMMIT}`
+- Receipt verdict: GO, finished 2026-12-01T10:00:00+00:00
+
+## Changes
+
+CHANGELOG.md section `[1.2.3]`:
+- Studio: 2 entries
+- Tools: 1 entry
+
+## Artifacts
+
+| Name | sha256 |
+| --- | --- |
+| staged site (digest over file names and contents) | `{SITE}` |
+| manifest.json of the staged site | `{MANIFEST}` |
+| pyproject.toml | `{digest(PYPROJECT)}` |
+
+## Automated gates completed
+
+- version: passed
+- privacy: passed
+
+Optional gates not run (they prove nothing):
+
+- live-site
+
+""")
+        self.assertTrue(rest.startswith(": the owner's checks\n\nNothing here has passed."))
+        self.assertIn("- Receipt note: owner-only device and physical-Mac checks were not run", rest)
+        self.assertIn("- Open: ", rest)
+        self.assertIn("No rollback artifact is recorded in this receipt", rest)
+        self.assertIn("python3 -m tools.verification.preflight --verify-receipt", rest)
+        self.assertTrue(sheet.endswith("\n"))
+
+    def test_unreleased_text_and_claims_never_appear(self):
+        sheet = self.build()
+        self.assertNotIn("Secret", sheet)
+        self.assertNotIn("#999", sheet)
+        self.assertNotIn("Older", sheet)
+        for claim in ("passed the owner", "owner checks passed", "approved"):
+            self.assertNotIn(claim, sheet.lower())
+
+    def test_links_are_repository_relative_and_exist(self):
+        sheet = self.build()
+        links = [target for _, target in handoff.GUIDES]
+        self.assertTrue(links)
+        for target in links:
+            self.assertIn(f"]({target})", sheet)
+            self.assertFalse("://" in target or target.startswith("/"))
+            self.assertTrue((REPO_ROOT / target.split("#")[0]).is_file(), target)
+        self.assertNotIn("http", sheet)
+        self.assertNotIn(str(REPO_ROOT), sheet)
+
+    def test_a_rollback_artifact_in_the_receipt_is_named(self):
+        self.mutate(lambda d: d.update(rollback={"name": "site-1.2.2.zip", "sha256": "d" * 64}))
+        self.assertIn(f"- Rollback artifact: `site-1.2.2.zip` (sha256 `{'d' * 64}`)", self.build())
+        self.mutate(lambda d: d.update(rollback={"name": "../x", "sha256": "d" * 64}))
+        self.refused("rollback record")
+        self.mutate(lambda d: d.update(rollback={"name": "x.zip", "sha256": "short"}))
+        self.refused("rollback record")
+
+    def test_receipt_for_another_commit_is_refused(self):
+        self.refused("not " + "b" * 12, commit="b" * 40)
+
+    def test_receipt_for_another_version_is_refused(self):
+        self.refused("pyproject.toml says 1.2.3, not 1.2.2", version="1.2.2")
+        (self.root / "pyproject.toml").write_text(PYPROJECT.replace("1.2.3", "1.2.2"), encoding="utf-8")
+        self.refused("different pyproject.toml")
+
+    def test_changelog_without_the_release_section_is_refused(self):
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG.replace("[1.2.3]", "[1.2.4]"), encoding="utf-8")
+        self.refused("no section for 1.2.3")
+
+    def test_unreleased_section_is_never_a_release(self):
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG.replace("## [1.2.3] - 2026-12-01", "## [1.2.3] - Unreleased"),
+                                                encoding="utf-8")
+        self.refused("YYYY-MM-DD release date")
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG.replace("- First", "- Unreleased: First"),
+                                                encoding="utf-8")
+        self.refused("marked unreleased")
+
+    def test_empty_or_duplicate_sections_are_refused(self):
+        (self.root / "CHANGELOG.md").write_text("## [1.2.3] - 2026-12-01\n\n## [1.2.2] - 2026-11-01\n- a\n",
+                                                encoding="utf-8")
+        self.refused("no entries")
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG + "\n## [1.2.3] - 2026-12-02\n- b\n", encoding="utf-8")
+        self.refused("more than one section")
+
+    def test_receipt_that_is_not_go_is_refused(self):
+        for edit, fragment in (
+            (lambda d: d.update(verdict="NO-GO"), "verdict"),
+            (lambda d: d.update(verdict="PARTIAL-PASS"), "verdict"),
+            (lambda d: d.update(tree_dirty=True), "clean"),
+            (lambda d: d.update(changed_during_run=True), "unchanged"),
+            (lambda d: d.update(schema="simvltanea.preflight/1"), "schema"),
+            (lambda d: d.update(commit="abc"), "full commit"),
+            (lambda d: d["gates"].append({"name": "x", "status": "fail", "required": True}), "gate x failed"),
+            (lambda d: d["gates"].append({"name": "y", "status": "skipped", "required": True}), "required gate y"),
+            (lambda d: d.update(gates=[]), "gate results"),
+            (lambda d: d["inputs"].update(site=None), "site digest"),
+            (lambda d: d["inputs"].update(build_manifest="zz"), "build manifest digest"),
+            (lambda d: d["inputs"]["config"].update({"wrangler.toml": "e" * 64}), "does not have"),
+            (lambda d: d.pop("inputs"), "input digests"),
+        ):
+            with self.subTest(fragment=fragment):
+                self.mutate(edit)
+                self.refused(fragment)
+
+    def test_unreadable_receipt_is_refused(self):
+        self.path.write_text("{", encoding="utf-8")
+        self.refused("cannot read the receipt")
+        self.path.write_text("[]", encoding="utf-8")
+        self.refused("not a JSON object")
+
+    def test_output_must_stay_under_var(self):
+        outside = Path(self._temp.name) / "sheet.md"
+        self.assertEqual(handoff.main(["--receipt", str(self.path), "--output", str(outside)]), 1)
+        self.assertFalse(outside.exists())
+        self.assertTrue(handoff.OUTPUT_DIR.resolve().is_relative_to(VAR_DIR))
+
+
+if __name__ == "__main__":
+    unittest.main()

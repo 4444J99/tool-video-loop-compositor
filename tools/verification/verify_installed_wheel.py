@@ -1,4 +1,4 @@
-"""Verify a wheel in a fresh consumer environment outside the source checkout.
+"""Verify a wheel or sdist in a fresh consumer environment outside the checkout.
 
 The consumer receives no editable install, source PYTHONPATH, user site, or
 verification extras. It generates only synthetic media. A successful receipt
@@ -8,6 +8,7 @@ acceptance. FFmpeg and ffprobe are explicit external system prerequisites.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -16,7 +17,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import tomllib
 import uuid
 import venv
 
@@ -106,10 +109,77 @@ def sanitized_environment() -> dict[str, str]:
     return result
 
 
-def verify(wheel: Path, checkout: Path) -> dict:
-    wheel = wheel.resolve(strict=True)
-    if wheel.suffix != ".whl" or not wheel.is_file():
-        raise ValueError("--wheel must be a built wheel file")
+def sdist_members(sdist: Path) -> dict[str, bytes | None]:
+    """Read a source distribution into {path-below-root: bytes (files) or None (directories)}.
+
+    Raises ValueError with an explanatory message for anything that is not a
+    well-formed single-root gzip tarball.
+    """
+    try:
+        with tarfile.open(sdist, "r:gz") as archive:
+            names = archive.getnames()
+            roots = {name.split("/", 1)[0] for name in names if name not in ("", ".")}
+            if len(roots) != 1:
+                raise ValueError(f"sdist must contain exactly one top-level directory, found {sorted(roots)[:3] or 'none'}")
+            root = next(iter(roots))
+            members: dict[str, bytes | None] = {}
+            for member in archive.getmembers():
+                relative = member.name[len(root):].lstrip("/")
+                if member.name != root and (member.name.startswith("/") or ".." in Path(member.name).parts):
+                    raise ValueError(f"sdist member escapes the archive root: {member.name}")
+                if not relative:
+                    continue
+                if member.isdir():
+                    members[relative] = None
+                elif member.isfile():
+                    members[relative] = archive.extractfile(member).read()
+            return members
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise ValueError(f"sdist is not a readable .tar.gz archive: {exc}") from exc
+
+
+def inspect_sdist(sdist: Path) -> dict:
+    """Prove the sdist carries its metadata and every documented package-data file."""
+    members = sdist_members(sdist)
+    problems = []
+    for required in ("PKG-INFO", "pyproject.toml"):
+        if members.get(required) is None:
+            problems.append(f"missing {required}")
+    declared: dict[str, list[str]] = {}
+    if members.get("pyproject.toml"):
+        try:
+            config = tomllib.loads(members["pyproject.toml"].decode("utf-8"))
+            declared = config["tool"]["setuptools"]["package-data"]
+            where = config["tool"]["setuptools"]["packages"]["find"]["where"][0]
+        except (KeyError, IndexError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            problems.append(f"pyproject.toml does not declare package data readably: {exc!r}")
+            where = "src"
+    else:
+        where = "src"
+    files = sorted(name for name, data in members.items() if data is not None)
+    matched = {}
+    for package, patterns in declared.items():
+        folder = where + "/" + package.replace(".", "/")
+        for pattern in patterns:
+            hits = [name for name in files if fnmatch.fnmatchcase(name, folder + "/" + pattern)]
+            if not hits:
+                problems.append(f"package data {package}:{pattern} is declared but absent from the sdist")
+            matched[f"{package}:{pattern}"] = len(hits)
+    if not any(name.startswith(where + "/simvltanea/") and name.endswith(".py") for name in files):
+        problems.append("no simvltanea Python sources in the sdist")
+    if problems:
+        raise ValueError("incomplete sdist: " + "; ".join(problems))
+    return dict(files=len(files), package_data_matches=matched)
+
+
+def verify(archive: Path, checkout: Path) -> dict:
+    archive = archive.resolve(strict=True)
+    sdist = archive.name.endswith(".tar.gz")
+    if not sdist and archive.suffix != ".whl":
+        raise ValueError("archive must be a built wheel (.whl) or source distribution (.tar.gz)")
+    if not archive.is_file():
+        raise ValueError("archive must be a file")
+    inspection = inspect_sdist(archive) if sdist else None
     for executable in ("ffmpeg", "ffprobe"):
         if shutil.which(executable) is None:
             raise RuntimeError(f"missing required system executable: {executable}")
@@ -122,39 +192,49 @@ def verify(wheel: Path, checkout: Path) -> dict:
         workspace.mkdir()
         venv.EnvBuilder(with_pip=True, system_site_packages=False).create(environment)
         python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        subprocess.run([str(python), "-I", "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)],
-                       cwd=workspace, env=env, check=True, timeout=120)
+        # A wheel installs offline. An sdist must be built, which fetches only the
+        # declared build backend (setuptools); the project itself gets no dependencies.
+        install = [str(python), "-I", "-m", "pip", "install", "--no-deps", str(archive)]
+        if not sdist:
+            install.insert(5, "--no-index")
+        subprocess.run(install, cwd=workspace, env=env, check=True, timeout=300 if sdist else 120)
         subprocess.run([str(python), "-I", "-m", "pip", "check"],
                        cwd=workspace, env=env, check=True, timeout=60)
         script = workspace / "consumer.py"
         script.write_text(CONSUMER, encoding="utf-8")
         subprocess.run([str(python), "-I", str(script)], cwd=workspace, env=env, check=True, timeout=360)
-        return json.loads((workspace / "consumer-result.json").read_text(encoding="utf-8"))
+        result = json.loads((workspace / "consumer-result.json").read_text(encoding="utf-8"))
+        if inspection is not None:
+            result["sdist_contents"] = inspection
+        return result
 
 
 def main() -> int:
     from tools.paths import PROOFS_DIR, REPO_ROOT, require_in_var
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wheel", required=True, type=Path)
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--wheel", type=Path)
+    which.add_argument("--sdist", type=Path)
     parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
-    target = require_in_var(args.receipt or PROOFS_DIR / "installed-wheel" / ("run-" + uuid.uuid4().hex) / "receipt.json")
+    kind = "sdist" if args.sdist else "wheel"
+    target = require_in_var(args.receipt or PROOFS_DIR / f"installed-{kind}" / ("run-" + uuid.uuid4().hex) / "receipt.json")
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         raise SystemExit("receipt already exists; preserve dated evidence and choose a new path")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout.strip()
-    receipt = dict(schema="simvltanea.installed-wheel-proof.v1", observed_at=datetime.now(timezone.utc).isoformat(),
+    receipt = dict(schema=f"simvltanea.installed-{kind}-proof.v1", observed_at=datetime.now(timezone.utc).isoformat(),
                    tested_git_head=head, success=False,
                    limitations=["Synthetic two-loop engineering proof only", "Preview compilation is not live browser playback",
                                 "No personal-media custody, historical fidelity, target-device or artist approval",
                                 "System packages, Python patch version and build dependency inputs are not fully immutable"])
     try:
-        wheel = args.wheel.resolve(strict=True)
-        receipt["wheel"] = dict(name=wheel.name, bytes=wheel.stat().st_size,
-                                sha256=hashlib.sha256(wheel.read_bytes()).hexdigest())
-        receipt["consumer"] = verify(wheel, REPO_ROOT)
+        archive = (args.sdist or args.wheel).resolve(strict=True)
+        receipt[kind] = dict(name=archive.name, bytes=archive.stat().st_size,
+                             sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+        receipt["consumer"] = verify(archive, REPO_ROOT)
         receipt["success"] = True
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as exc:
         receipt["error"] = str(exc)
     with target.open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(receipt, indent=2) + "\n")

@@ -52,6 +52,17 @@ def _safe(name: object) -> str:
     return ascii(str(name))[1:-1]
 
 
+MAX_VALUE_CHARS = 120
+
+
+def _show(value: object) -> str:
+    """A metadata value for a diagnostic: short values as written, long ones as length and digest."""
+    text = repr(value)
+    if len(text) <= MAX_VALUE_CHARS:
+        return _safe(text)
+    return f"<{len(text)} characters, sha256 {hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:SHORT]}>"
+
+
 def _digest(stream, budget: list[int]) -> tuple[str, int]:
     digest, size = hashlib.sha256(), 0
     while chunk := stream.read(CHUNK):
@@ -109,6 +120,8 @@ def _gzip_header(path: Path) -> bytes:
                     header += byte
                     if byte in (b"", b"\0"):
                         break
+                else:
+                    raise CompareError(f"a gzip header field is longer than {MAX_HEADER_FIELD} bytes")
         if flags & 2:  # FHCRC
             header += handle.read(2)
     return bytes(header)
@@ -160,21 +173,23 @@ def compare_members(label: str, old: tuple, new: tuple) -> list[str]:
         changed = sorted(key for key in before if key not in ("sha256", "size") and before[key] != after[key])
         if changed:
             lines.append(f"{label}: metadata differs: {_safe(name)} (" + ", ".join(
-                f"{key} {before[key]!r} -> {after[key]!r}" for key in changed) + ")")
+                f"{key} {_show(before[key])} -> {_show(after[key])}" for key in changed) + ")")
     common_old = [name for name in old_order if name in new_members]
     common_new = [name for name in new_order if name in old_members]
     if common_old != common_new:
         lines.append(f"{label}: member order differs")
     for key in sorted(set(old_archive) | set(new_archive)):
         if old_archive.get(key) != new_archive.get(key):
-            lines.append(f"{label}: archive {key} differs ({old_archive.get(key)!r} -> {new_archive.get(key)!r})")
+            lines.append(f"{label}: archive {key} differs ({_show(old_archive.get(key))} -> {_show(new_archive.get(key))})")
     return lines
 
 
 def _components(document: dict) -> dict[str, dict]:
     found = {}
     for component in document.get("components", []):
-        found[str(component.get("bom-ref"))] = component
+        ref = component.get("bom-ref")
+        # A non-string reference keeps its type, so null and the text "None" stay distinct components.
+        found[ref if isinstance(ref, str) else f"<{type(ref).__name__}:{ref!r}>"] = component
     return found
 
 
@@ -279,6 +294,8 @@ def precheck(directory: Path) -> None:
     for kind, name in names:
         if kind not in ("wheel", "public-site", "sdist") or not isinstance(name, str):
             continue
+        if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name or Path(name).is_absolute():
+            continue  # not a plain filename: the canonical verifier reports it, nothing is opened here
         path = directory / name
         if path.is_symlink() or not path.is_file():
             continue
@@ -312,7 +329,7 @@ def compare(old_dir: Path, new_dir: Path) -> list[str]:
         problems = verify_candidate(directory)
         if problems:
             raise CompareError(f"{label} is not a verified candidate: "
-                               + "; ".join(_redact(_safe(p), directory, label) for p in problems[:5]))
+                               + "; ".join(_safe(_redact(str(p), directory, label)) for p in problems[:5]))
     old_doc, new_doc = _read_manifest(old_dir), _read_manifest(new_dir)
     lines: list[str] = []
     for key in ("version", "source_commit"):
@@ -351,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         lines = compare(args.old, args.new)
     except (CompareError, OSError, ValueError, KeyError) as error:
-        text = _redact(_redact(_safe(error), args.old, "OLD"), args.new, "NEW")
+        text = _safe(_redact(_redact(str(error), args.old, "OLD"), args.new, "NEW"))
         print(f"release candidates not compared: {text}", file=sys.stderr)
         return 2
     if not lines:

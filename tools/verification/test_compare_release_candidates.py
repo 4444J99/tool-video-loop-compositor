@@ -172,8 +172,6 @@ def test_sdist_tar_metadata_is_reported(tmp_path, capsys):
 
 
 def test_a_cross_version_change_leads_with_the_manifest_lines(tmp_path, capsys, monkeypatch):
-    from tools.verification import release_candidate
-    monkeypatch.setattr(release_candidate, "verify_metadata", lambda *args: None)  # it pins the checkout's own version
     old = candidate(tmp_path / "a")
     new = candidate(tmp_path / "b", version="0.2.0", commit="d" * 40)
     code, out, _ = run(old, new, capsys)
@@ -269,9 +267,9 @@ def test_unreadable_archives_and_hostile_names_never_touch_the_filesystem(tmp_pa
 def test_the_diagnostic_never_writes_or_changes_a_candidate(tmp_path, capsys):
     old = candidate(tmp_path / "a")
     new = candidate(tmp_path / "b", wheel=build_wheel(wheel_files(**{"simvltanea/__init__.py": b"x\n"})))
-    before = {p.name: p.read_bytes() for d in (old, new) for p in d.iterdir()}, sorted(p.name for p in tmp_path.iterdir())
+    before = {(d.name, p.name): p.read_bytes() for d in (old, new) for p in d.iterdir()}, sorted(p.name for p in tmp_path.iterdir())
     run(old, new, capsys)
-    after = {p.name: p.read_bytes() for d in (old, new) for p in d.iterdir()}, sorted(p.name for p in tmp_path.iterdir())
+    after = {(d.name, p.name): p.read_bytes() for d in (old, new) for p in d.iterdir()}, sorted(p.name for p in tmp_path.iterdir())
     assert before == after
 
 
@@ -446,3 +444,40 @@ def test_zip_entry_count_is_bounded_before_the_directory_is_parsed(tmp_path, mon
     monkeypatch.setattr(cmp, "verify_candidate", lambda d: pytest.fail("verifier must not run"))
     with pytest.raises(cmp.CompareError):
         cmp.precheck(old)
+
+
+def test_an_unterminated_gzip_header_field_is_refused_not_truncated(tmp_path):
+    path = tmp_path / "x.tar.gz"
+    path.write_bytes(b"\x1f\x8b\x08\x08" + b"\0" * 6 + b"n" * (cmp.MAX_HEADER_FIELD + 5))
+    with pytest.raises(cmp.CompareError, match="gzip header field"):
+        cmp._gzip_header(path)
+
+
+def test_long_metadata_values_are_reported_by_length_and_digest():
+    shown = cmp._show("u" * 5000)
+    assert len(shown) < 100 and "5002 characters" in shown and "u" * 20 not in shown
+    assert cmp._show("root") == "'root'"
+
+
+def test_distinct_non_string_sbom_references_are_not_merged():
+    old = json.dumps({"components": [{"bom-ref": None, "description": "a"}, {"bom-ref": "None", "description": "b"}]}).encode()
+    new = json.dumps({"components": [{"bom-ref": None, "description": "changed"}, {"bom-ref": "None", "description": "b"}]}).encode()
+    assert any("component differs" in line for line in cmp.compare_sbom(old, new))
+
+
+def test_a_path_like_deliverable_name_is_never_opened_by_the_precheck(tmp_path, monkeypatch):
+    directory = tmp_path / "c"
+    directory.mkdir()
+    (tmp_path / "outside.zip").write_bytes(b"not a zip")
+    (directory / cmp.MANIFEST_NAME).write_text(json.dumps({"deliverables": [
+        {"kind": "wheel", "name": "../outside.zip"}, {"kind": "sdist", "name": "/etc/passwd"}]}))
+    opened = []
+    monkeypatch.setattr(cmp, "_zip_entry_count", lambda path: opened.append(path))
+    cmp.precheck(directory)
+    assert opened == []
+
+
+def test_a_non_ascii_private_path_is_redacted_before_escaping(tmp_path, capsys):
+    missing = tmp_path / "José" / "missing"
+    code, _, err = run(missing, missing, capsys)
+    assert code == 2 and "José" not in err and "Jos\\xe9" not in err

@@ -27,8 +27,6 @@ an output that is not a library, 3 the finished library failed verification, 5 l
 """
 from __future__ import annotations
 
-from independent_loop_compositor.diagnostics import message
-
 import argparse
 import hashlib
 import json
@@ -40,6 +38,7 @@ import tempfile
 from pathlib import Path
 
 from tools import paths as _paths  # noqa: F401  (bootstraps src/ for the standalone module CLI)
+from independent_loop_compositor.diagnostics import message
 from tools.media import build_public_demo as demo
 from tools.media.build_boomerangs import BuildError, audio_facts
 from tools.publishing.stage_library_site import (
@@ -439,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_IO_ERROR
     print(json.dumps(report, indent=1, sort_keys=True))
     if code == EXIT_VERIFY_FAILED:
-        print("VERIFICATION FAILED: the library does not satisfy the Studio's manifest contract.", file=sys.stderr)
+        print(message("manifest-contract"), file=sys.stderr)
     return code
 
 

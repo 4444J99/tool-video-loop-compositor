@@ -1,6 +1,7 @@
 # Windows and macOS
 
 See [Command-line troubleshooting](TROUBLESHOOTING.md) for every doctor and media-tool message and its exact fix.
+
 The project is developed on macOS and is meant to work on Windows too. This page
 says what runs where, how to install FFmpeg, how to run the Python tools from
 PowerShell, and how to get clips from a phone onto a Windows PC.

@@ -55,6 +55,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Callable
 
+from tools import paths as _paths  # noqa: F401  (puts src/ on sys.path before the engine import)
 from independent_loop_compositor.diagnostics import message
 from tools.media.private_root import resolve_private_root
 from tools.media.video_geometry import display_size, first_stream, run_ffprobe, stream_rotation
@@ -365,7 +366,7 @@ def export_one(settings: ExportSettings, photos_id: str) -> tuple[str, str, str]
         return "fail", uuid, failure_detail(proc)
     files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
     if not any(p.suffix.lower() in VIDEO_EXT for p in files):
-        return "fail", uuid, f"no paired video exported ({len(files)} files)"
+        return "fail", uuid, message("export-no-pair", count=len(files))
 
     original_count = len(files)
     renamed, mov = rename_exported(folder, uuid, files)
@@ -401,10 +402,10 @@ def load_ids(settings: ExportSettings, album: str, refresh: bool) -> list[str]:
     except subprocess.TimeoutExpired:
         raise SystemExit("could not read album ids: timed out") from None
     if proc.returncode != 0:
-        raise SystemExit(f"could not read album ids ({failure_detail(proc)})")
+        raise SystemExit(message("export-ids", detail=failure_detail(proc)))
     ids = list(dict.fromkeys(line.strip() for line in proc.stdout.splitlines() if ID_RE.fullmatch(line.strip())))
     if not ids:
-        raise SystemExit("album returned no ids (check the exact album name and Photos automation permission)")
+        raise SystemExit(message("export-empty"))
     root.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(ids), encoding="utf-8")
     return ids
@@ -470,8 +471,8 @@ def run_round(settings: ExportSettings, pending: list[str], workers: int, round_
             if total % 25 == 0 or status == "fail":
                 rate = counts["ok"] / max(time.monotonic() - started, 1)
                 eta = ((len(pending) - total) / rate / 3600) if rate else float("inf")
-                print(f"round {round_no}: ok={counts['ok']} skipped={counts['skip']} failed={counts['fail']} "
-                      f"of {len(pending)} | {rate * 60:.1f}/min | ETA {eta:.1f} h", flush=True)
+                print(message("export-progress", round=round_no, ok=counts["ok"], skipped=counts["skip"], failed=counts["fail"],
+                              total=len(pending), rate=f"{rate * 60:.1f}", eta=f"{eta:.1f}"), flush=True)
     except BaseException:
         pool.shutdown(wait=True, cancel_futures=True)
         cancelled = sum(1 for future in futures if future.cancelled())
@@ -598,8 +599,7 @@ def main(argv: list[str] | None = None) -> int:
         print("interrupted: re-run the same command to resume; finished items are kept.", flush=True)
         return EXIT_INTERRUPTED
     except OSError as exc:  # the message and filename can hold private paths: print the type only
-        print(f"local file error ({type(exc).__name__}); check permissions and free space under --root.",
-              file=sys.stderr, flush=True)
+        print(message("export-io", error=type(exc).__name__), file=sys.stderr, flush=True)
         return EXIT_IO_ERROR
 
 

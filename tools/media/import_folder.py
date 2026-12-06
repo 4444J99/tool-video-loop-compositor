@@ -13,9 +13,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from independent_loop_compositor.diagnostics import message
 from typing import Any
 
+from independent_loop_compositor.diagnostics import message
 from tools.paths import EXAMPLES_DIR, REPO_ROOT, SAMPLES_DIR, SITE_DIR, WORK_DIR
 
 

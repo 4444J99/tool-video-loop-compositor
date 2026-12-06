@@ -53,6 +53,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools import paths as _paths  # noqa: F401  (puts src/ on sys.path before the engine import)
 from independent_loop_compositor.diagnostics import message
 from tools.media import play_guard
 from tools.paths import WORK_DIR
@@ -588,13 +589,13 @@ def open_session(args: argparse.Namespace) -> int:
     if given:
         raise SystemExit(f"--open-session replays the session's own mode, seed and settings; drop {', '.join(given)}.")
     if not args.root:
-        raise SystemExit("--root is required with --open-session.")
+        raise SystemExit(message("play-session-root"))
     try:
         root, out = play_guard.resolve_root(args.root), play_guard.resolve_out(args.out)
         targets = [out] + ([play_guard.resolve_out(args.save_session)] if args.save_session else [])
         play_guard.check_analysis_dirs(root)
         if len({str(t) for t in targets}) != len(targets):
-            raise SystemExit("--save-session must name another file than --out.")
+            raise SystemExit(message("play-same-file"))
         for target in targets:
             if (target.exists() or target.is_symlink()) and not args.force:
                 raise SystemExit(message("play-exists"))
@@ -612,7 +613,7 @@ def open_session(args: argparse.Namespace) -> int:
                                              duration_seconds=session["duration_seconds"],
                                              layout_preset=session["layout_preset"])
     except (PlayError, composition.StateError) as exc:
-        raise SystemExit(f"play: {exc}") from None
+        raise SystemExit(message("play-error", detail=exc)) from None
     state = reopened.state
     text = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     digest = hashlib.sha256(composition.canonical_json(state).encode("utf-8")).hexdigest()
@@ -688,7 +689,7 @@ def main(argv: list[str] | None = None) -> int:
         result = schedule_play(pool, args.n, cfg, args.duration, fps=args.fps, extra_excluded_shas=shas,
                                extra_known_ids=receipted, layout_preset=preset)
     except (PlayError, composition.StateError) as exc:
-        raise SystemExit(f"play: {exc}") from None
+        raise SystemExit(message("play-error", detail=exc)) from None
     state, report, cfg = result["state"], result["report"], result["config"]
     ids_now = sorted(result["model"].profiles)
     ids_sha = hashlib.sha256("\n".join(ids_now).encode()).hexdigest()
@@ -734,12 +735,12 @@ def main(argv: list[str] | None = None) -> int:
           f"render_segments={report['render_segments']} sha256={digest}")
     if not report["renderable"]:
         over = report["render_segments"] - report["render_segment_limit"]
-        print(f"WARNING: NOT RENDERABLE OFFLINE: this state needs {report['render_segments']} render segments and the "
-              f"offline renderer allows {report['render_segment_limit']} ({over} over); render_triptych will stop with "
-              f"\"composition exceeds segment resource guard\". The state is still written and still compiles with "
-              f"compile_plan (its separate limit is {composition.MAX_SEGMENTS} spans per loop, which this state "
-              f"satisfies). Shorten --duration to render it, or pass --set limits.refuse_unrenderable=true to refuse "
-              f"such states.", file=sys.stderr)
+        fix = ("render_triptych will stop with \"composition exceeds segment resource guard\". The state is still "
+               "written and still compiles with compile_plan (its separate limit is "
+               f"{composition.MAX_SEGMENTS} spans per loop, which this state satisfies). Shorten --duration to "
+               "render it, or pass --set limits.refuse_unrenderable=true to refuse such states.")
+        print(message("play-unrenderable", count=report["render_segments"], limit=report["render_segment_limit"],
+                      over=over, fix=fix), file=sys.stderr)
     elif report["over_configured_limit"]:
         print(f"warning: this state needs {report['render_segments']} render segments, over your "
               f"limits.max_render_segments={report['configured_render_segment_limit']}; the offline renderer itself "

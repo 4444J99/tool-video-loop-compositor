@@ -255,14 +255,14 @@ def collect_inputs(arguments: list[str]) -> list[Path]:
             try:
                 entries = sorted(path.iterdir(), key=lambda item: item.name)
             except OSError as error:
-                raise SystemExit(f"cannot list directory {label}: {error.strerror or error}") from None
+                raise SystemExit(message("proxy-list", name=label, reason=error.strerror or error)) from None
             candidates = [entry for entry in entries if entry.is_file() and is_video(entry)]
         elif path.is_file():
             if path.suffix.lower() not in VIDEO_SUFFIXES:
-                raise SystemExit(f"{label}: not a supported video file (expected {', '.join(VIDEO_SUFFIXES)})")
+                raise SystemExit(message("proxy-suffix", name=label, suffixes=", ".join(VIDEO_SUFFIXES)))
             candidates = [path]
         elif path.exists():
-            raise SystemExit(f"{label}: not a file or directory")
+            raise SystemExit(message("proxy-not-file", name=label))
         else:
             raise SystemExit(message("proxy-input", name=label))
         for candidate in candidates:
@@ -304,23 +304,22 @@ def _nearest_existing(path: Path) -> Path:
 
 def prepare_output_directory(out: Path, inputs: list[Path], label: str, dry_run: bool) -> None:
     if out.exists() and not out.is_dir():
-        raise SystemExit(f"--out {label} exists and is not a directory")
+        raise SystemExit(message("proxy-out-file", name=label))
     target = out.resolve()
     for parent in {path.parent for path in inputs}:
         if _same_directory(out, parent) if out.exists() else target == parent.resolve():
-            raise SystemExit(f"--out {label} contains input clips; choose a separate directory so proxies "
-                             "are never written next to or over an input")
+            raise SystemExit(message("proxy-out-inputs", name=label))
     if dry_run:
         base = _nearest_existing(out)
         if not os.access(base, os.W_OK | os.X_OK):
-            raise SystemExit(f"--out {label} is not writable")
+            raise SystemExit(message("proxy-out-unwritable", name=label))
         return
     try:
         out.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryFile(dir=out):
             pass
     except OSError as error:
-        raise SystemExit(f"--out {label} is not writable: {error.strerror or error}") from None
+        raise SystemExit(f"{message('proxy-out-unwritable', name=label)}: {error.strerror or error}") from None
 
 
 # -- probing -------------------------------------------------------------------
@@ -367,7 +366,7 @@ def ffprobe_json(path: Path) -> dict[str, Any]:
         capture_output=True, text=True, encoding="utf-8", errors="replace")
     if completed.returncode != 0:
         detail = _cause_line(completed.stderr).replace(str(path), path.name)
-        raise ClipError(f"not a readable video ({detail or f'ffprobe exit status {completed.returncode}'})")
+        raise ClipError(message("proxy-unreadable", detail=detail or f"ffprobe exit status {completed.returncode}"))
     try:
         return json.loads(completed.stdout)
     except json.JSONDecodeError:
@@ -617,7 +616,7 @@ def convert(clip: Clip, out: Path, settings: Settings, size: tuple[int, int], fo
                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
         if completed.returncode != 0:
             detail = _cause_line(completed.stderr).replace(str(clip.path), clip.name).replace(str(temporary), "output")
-            raise ClipError(f"ffmpeg failed with exit status {completed.returncode}" + (f": {detail}" if detail else ""))
+            raise ClipError(message("proxy-encoder", status=completed.returncode) + (f": {detail}" if detail else ""))
         problems, duration = validate_output(temporary, source, size, settings)
         if problems:
             raise ClipError("output failed validation: " + "; ".join(problems))

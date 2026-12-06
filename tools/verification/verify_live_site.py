@@ -31,6 +31,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urldefrag, urljoin, urlparse
 from urllib.request import Request, urlopen
 
+from tools.publishing import launch_files
 from tools.publishing.stage_library_site import (FORBIDDEN_METADATA, MOOV_ONLY_METADATA, LibrarySiteError,
                                                  _moov_payload, check_library, manifest_assets, validate_manifest)
 from tools.verification.verify_public_site import FORBIDDEN_TEXT, PRIVATE_PATH_PATTERNS, private_media_tags
@@ -38,6 +39,8 @@ from tools.verification.verify_public_site import FORBIDDEN_TEXT, PRIVATE_PATH_P
 LIVE_URL = 'https://loop-compositor-studio.pages.dev/'
 USER_AGENT = 'simvltanea-pages-build/1'  # the public library rejects Python-urllib (Cloudflare 1010)
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024  # Pages serves nothing larger
+MAX_HEADER_BODY_BYTES = 2 * 1024 * 1024
+HEADER_TIMEOUT = 30.0
 TEXT_SUFFIXES = {'', '.html', '.htm', '.js', '.mjs', '.json', '.css', '.txt', '.md', '.webmanifest', '.svg'}
 JPEG_SUFFIXES = {'.jpg', '.jpeg'}
 PNG_SUFFIXES = {'.png'}
@@ -414,6 +417,119 @@ def _page_fetch(url: str) -> tuple[int, str, bytes]:
         raise LiveSiteError(f'{url}: {error}') from error
 
 
+def _header_fetch(url: str) -> tuple[int, Any, bytes]:
+    """Bounded, read-only GET used to prove what the hosting platform serves."""
+    try:
+        with urlopen(Request(url, headers={'User-Agent': USER_AGENT}, method='GET'),
+                     timeout=HEADER_TIMEOUT) as response:
+            data = response.read(MAX_HEADER_BODY_BYTES + 1)
+            if len(data) > MAX_HEADER_BODY_BYTES:
+                raise LiveSiteError(f'{url}: header-check response exceeds 2 MiB')
+            return response.status, response.headers, data
+    except HTTPError as error:
+        return error.code, error.headers, error.read(MAX_HEADER_BODY_BYTES + 1)
+    except (URLError, TimeoutError, ConnectionError, OSError) as error:
+        raise LiveSiteError(f'{url}: {error}') from error
+
+
+def _header_values(headers: Any, name: str) -> list[str]:
+    """Return separate wire values where the response implementation exposes them."""
+    if hasattr(headers, 'get_all'):
+        return list(headers.get_all(name) or [])
+    value = headers.get(name) if hasattr(headers, 'get') else None
+    return [value] if value is not None else []
+
+
+def verify_production_headers(root: str, page_urls: list[str], *,
+                              get: Callable[[str], tuple[int, Any, bytes]] = _header_fetch) -> dict[str, Any]:
+    """Prove security/cache policy on live, same-origin representative responses.
+
+    Diagnostics deliberately name the URL and header but not the received value: a
+    proxy must not make this verifier echo unrelated response policy or metadata.
+    """
+    root = root if root.endswith('/') else root + '/'
+    origin = urlparse(root)
+    if origin.scheme not in ('http', 'https') or not origin.netloc:
+        raise LiveSiteError(f'{root}: live header root must be an HTTP(S) origin')
+    rows: list[dict[str, Any]] = []
+    problems: list[str] = []
+    seen: set[str] = set()
+
+    def same_origin(url: str) -> bool:
+        parsed = urlparse(url)
+        return parsed.scheme == origin.scheme and parsed.netloc == origin.netloc
+
+    def probe(url: str, expected: dict[str, str], *, body: bytes | None = None) -> bytes:
+        if not same_origin(url):
+            raise LiveSiteError(f'{url}: header probe left the configured origin')
+        status, headers, received_body = get(url) if body is None else (200, {}, body)
+        failures: list[str] = []
+        if status != 200:
+            problems.append(f'{url}: HTTP {status} during header check')
+        for name, wanted in expected.items():
+            values = _header_values(headers, name)
+            # Exact comparison rejects missing, repeated, comma-combined and weaker policies.
+            if values != [wanted]:
+                failures.append(name.lower())
+                problems.append(f'{url}: {name} does not match the required policy')
+        rows.append({'url': url, 'status': status, 'headers': sorted(expected),
+                     'mismatches': failures})
+        seen.add(url)
+        return received_body
+
+    security = {'X-Content-Type-Options': launch_files.NOSNIFF,
+                'Referrer-Policy': launch_files.REFERRER_POLICY,
+                'Permissions-Policy': launch_files.PERMISSIONS_POLICY}
+    # Every crawled current-origin HTML response is representative. Historical
+    # deployment origins are intentionally excluded and retain their documented CSP exemption.
+    for url in sorted(set(page_urls)):
+        if not same_origin(url) or url in seen:
+            continue
+        status, headers, body = get(url)
+        expected = dict(security)
+        if status == 200 and (urlparse(url).path.endswith(('.html', '.htm', '/')) or
+                              not PurePosixPath(urlparse(url).path).suffix):
+            try:
+                policies = launch_files.meta_policies(body.decode('utf-8'))
+            except (UnicodeDecodeError, launch_files.LaunchFilesError):
+                policies = []
+            if len(policies) == 1:
+                expected['Content-Security-Policy'] = policies[0]
+            expected['Cache-Control'] = launch_files.REVALIDATE_CACHE
+        # Reuse this response while preserving the same validation/reporting path.
+        def supplied(_url: str, result=(status, headers, body)):
+            return result
+        old_get = get
+        try:
+            get = supplied
+            probe(url, expected)
+        finally:
+            get = old_get
+
+    for path in (*launch_files.OFFLINE_REVALIDATED, 'library/manifest.json'):
+        url = urljoin(root, path)
+        if url not in seen:
+            probe(url, {**security, 'Cache-Control': launch_files.REVALIDATE_CACHE})
+
+    manifest_url = urljoin(root, 'library/manifest.json')
+    _status, _headers, manifest_body = get(manifest_url)
+    try:
+        manifest = json.loads(manifest_body)
+        clip_path = manifest['clips'][0]['file']
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as error:
+        problems.append(f'{manifest_url}: cannot select a content-addressed clip for header check')
+    else:
+        clip_url = urljoin(root, 'library/' + clip_path)
+        clip_name = PurePosixPath(urlparse(clip_url).path).name
+        if (not same_origin(clip_url) or not re.fullmatch(r'[0-9a-f]{12,64}\.[A-Za-z0-9]+', clip_name)
+                or not urlparse(clip_url).path.startswith('/library/clips/')):
+            problems.append(f'{manifest_url}: first clip is not a same-origin content-addressed library clip')
+        else:
+            probe(clip_url, {**security, 'Cache-Control': launch_files.IMMUTABLE_CACHE})
+
+    return {'responses': rows, 'problems': problems, 'clean': not problems}
+
+
 def _expected_content_type(url: str) -> str | None:
     suffix = PurePosixPath(urlparse(url).path).suffix.lower()
     return {'.html': 'text/html', '.htm': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
@@ -473,7 +589,7 @@ def _browser_replays(root: str, replay_urls: dict[str, bool]) -> list[str]:
     return problems
 
 
-def verify_pages(root: str) -> dict[str, Any]:
+def verify_pages(root: str, *, check_headers: bool = False) -> dict[str, Any]:
     """Follow local and catalog navigation and drive every Iterations replay."""
     root = root if root.endswith('/') else root + '/'
     root_host = allowed_host(root)
@@ -536,8 +652,13 @@ def verify_pages(root: str) -> dict[str, Any]:
     problems.extend(_browser_replays(root, runnable_replays))
     rows = [{'url': url, 'status': status, 'bytes': len(data)}
             for url, (status, _content_type, data, _document) in sorted(fetched.items())]
+    header_report = None
+    if check_headers:
+        header_report = verify_production_headers(root, [url for url, (_status, content_type, _data, _document)
+                                                          in fetched.items() if content_type == 'text/html'])
+        problems.extend(header_report['problems'])
     return {'url': root, 'pages': rows, 'replays': sorted(replay_urls),
-            'problems': problems, 'clean': not problems}
+            'headers': header_report, 'problems': problems, 'clean': not problems}
 
 
 @contextlib.contextmanager
@@ -571,13 +692,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.pages:
             if args.live:
-                result = verify_pages(args.url)
+                result = verify_pages(args.url, check_headers=True)
             else:
                 with serve_site(args.site_dir) as root:
                     result = verify_pages(root)
             print(f"{'URL':<72} {'STATUS':>6} {'BYTES':>10}")
             for row in result['pages']:
                 print(f"{row['url']:<72} {row['status']:>6} {row['bytes']:>10}")
+            if result.get('headers'):
+                for row in result['headers']['responses']:
+                    checked = ', '.join(row['headers'])
+                    print(f"header {row['url']}: {checked}")
         else:
             if args.live:
                 parser.error('--live requires --pages')

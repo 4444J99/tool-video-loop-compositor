@@ -9,6 +9,7 @@ import struct
 import tempfile
 import threading
 import unittest
+from email.message import Message
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -103,6 +104,69 @@ class FakeSite:
     def __call__(self, url: str) -> bytes | None:
         self.requests.append(url)
         return self.files.get(url)
+
+
+class ProductionHeaderTests(unittest.TestCase):
+    POLICY = "default-src 'self'"
+
+    def setUp(self):
+        self.clip = 'clips/0123456789ab.mp4'
+        self.bodies = {
+            ROOT: f'<!doctype html><meta http-equiv="Content-Security-Policy" content="{self.POLICY}">'.encode(),
+            ROOT + 'iterations/preserved/': b'<!doctype html><title>Preserved</title>',
+            ROOT + 'library/manifest.json': json.dumps({'clips': [{'file': self.clip}]}).encode(),
+        }
+        self.headers = {}
+        security = {
+            'X-Content-Type-Options': live.launch_files.NOSNIFF,
+            'Referrer-Policy': live.launch_files.REFERRER_POLICY,
+            'Permissions-Policy': live.launch_files.PERMISSIONS_POLICY,
+        }
+        for url in [ROOT, ROOT + 'iterations/preserved/',
+                    *(ROOT + name for name in (*live.launch_files.OFFLINE_REVALIDATED,
+                                                'library/manifest.json'))]:
+            self.headers[url] = {**security, 'Cache-Control': live.launch_files.REVALIDATE_CACHE}
+        self.headers[ROOT]['Content-Security-Policy'] = self.POLICY
+        self.headers[ROOT + 'library/' + self.clip] = {
+            **security, 'Cache-Control': live.launch_files.IMMUTABLE_CACHE}
+
+    def get(self, url):
+        message = Message()
+        for name, value in self.headers[url].items():
+            message[name] = value
+        return 200, message, self.bodies.get(url, b'asset')
+
+    def verify(self):
+        return live.verify_production_headers(
+            ROOT, [ROOT, ROOT + 'iterations/preserved/'], get=self.get)
+
+    def test_valid_headers_and_a_historical_page_without_csp_pass(self):
+        result = self.verify()
+        self.assertTrue(result['clean'], result['problems'])
+        historical = next(row for row in result['responses'] if 'preserved' in row['url'])
+        self.assertNotIn('Content-Security-Policy', historical['headers'])
+
+    def test_missing_combined_and_dangerously_weaker_headers_are_all_rejected(self):
+        del self.headers[ROOT]['Referrer-Policy']
+        self.headers[ROOT]['X-Content-Type-Options'] = 'nosniff, nosniff'
+        self.headers[ROOT]['Permissions-Policy'] = 'camera=*'
+        result = self.verify()
+        root_problems = '\n'.join(problem for problem in result['problems'] if problem.startswith(ROOT + ':'))
+        self.assertIn('Referrer-Policy', root_problems)
+        self.assertIn('X-Content-Type-Options', root_problems)
+        self.assertIn('Permissions-Policy', root_problems)
+        self.assertNotIn('camera=*', root_problems)
+
+    def test_duplicate_wire_header_is_rejected_without_echoing_its_value(self):
+        original = self.get
+        def duplicate(url):
+            status, headers, body = original(url)
+            if url == ROOT:
+                headers['Referrer-Policy'] = live.launch_files.REFERRER_POLICY
+            return status, headers, body
+        result = live.verify_production_headers(ROOT, [ROOT], get=duplicate)
+        self.assertTrue(any('Referrer-Policy' in problem for problem in result['problems']))
+        self.assertFalse(any(live.launch_files.REFERRER_POLICY in problem for problem in result['problems']))
 
 
 @FFMPEG
@@ -340,7 +404,7 @@ class PagesTests(unittest.TestCase):
         clean = {'pages': [], 'problems': [], 'clean': True}
         with mock.patch.object(live, 'verify_pages', return_value=clean) as verify:
             self.assertEqual(live.main(['--pages', '--live', '--url', requested]), 0)
-        verify.assert_called_once_with(requested)
+        verify.assert_called_once_with(requested, check_headers=True)
 
     def test_catalog_deployments_are_fetched_and_driven(self):
         pages = {

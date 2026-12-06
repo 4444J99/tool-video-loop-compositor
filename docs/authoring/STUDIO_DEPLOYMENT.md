@@ -296,6 +296,25 @@ can see, so it is not counted; keep such data out of the first load or name the 
 HTML character references are decoded before hosts are read, and a site with no HTML
 page fails instead of passing.
 
+### What the budget gate does not see
+
+The gate reads the built HTML, CSS and scripts as text; it never runs a page. So it
+cannot count or check:
+
+- `srcset` candidates beyond the one a browser is assumed to download (the largest
+  `w` or `x` descriptor); a display density may fetch another. Hosts in every
+  candidate are still checked.
+- `srcdoc` documents beyond the inline frame's own static references.
+- media sources chosen at run time, and anything a script adds to the page after it
+  loads (elements, `<base href>` changes, requests built from variables or template
+  literals).
+
+The follow-up for these is a rendered-page check run in a real browser, which measures
+what a page actually requests. Until it lands, treat the static scan as a guard
+against the common regressions (a heavy image, a font from a CDN, an analytics tag),
+not as proof that a page loads nothing else. New edge cases of the static scan are
+recorded on that follow-up rather than patched one at a time.
+
 ### Changing a budget on purpose
 
 Budgets live in `config/site-budget.json`, one entry per kind of page, each with

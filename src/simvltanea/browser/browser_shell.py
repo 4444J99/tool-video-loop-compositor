@@ -31,7 +31,7 @@ h2{font-size:19px;line-height:1.3;letter-spacing:-.02em;margin:10px 0}
 p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{margin:0;color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:18px 0 30px;list-style:none}
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
-.iteration:target,.iteration.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
+.iteration:target,.iteration.permalink-focus,.process-event:target,.process-event.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
 .catalog-filters{display:grid;grid-template-columns:minmax(180px,2fr) minmax(130px,1fr) minmax(110px,1fr) auto;
 gap:12px;align-items:end;margin:22px 0;padding:16px;border:1px solid #343840;border-radius:10px;background:#191b20}
 .catalog-filters label{display:grid;gap:6px;color:#d7d9df;font-weight:600}.catalog-filters input,.catalog-filters select{
@@ -57,6 +57,7 @@ code{font:inherit;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .timeline li::before{content:"";position:absolute;left:102px;top:7px;bottom:-7px;border-left:1px solid #46594b}
 .timeline li:last-child::before{display:none}.timeline time{position:absolute;left:0;top:2px;width:88px;color:#b3e2be;font-size:12px}
 .timeline h2{margin:0 0 6px}.timeline p{margin:0}.timeline .links{margin-top:7px;font-size:13px}
+.timeline .permalink-tools{margin-top:9px}.permanent-link{font-weight:600}
 #deployment-history{border-top:1px solid #343840;padding:20px 0;margin-top:28px}
 summary{cursor:pointer;line-height:1.5;padding:6px 0}#deployment-history summary{font-size:18px}
 #builds{padding-left:22px}#builds li{padding:12px 0;border-bottom:1px solid #30333b}
@@ -81,9 +82,18 @@ def _process_html(hidden: str) -> str:
                   f"{REPOSITORY}/blob/main/{link['url']}") for link in entry['evidence'])
         linked = ' · '.join(f'<a href="{escape(url, quote=True)}">{escape(label)}</a>'
                             for label, url in links)
-        rows.append(f'<li><time datetime="{entry["date"]}">{entry["date"]}</time>'
-                    f'<h2>{escape(entry["title"])}</h2>'
+        fragment = entry['slug']
+        permalink = 'https://loop-compositor-studio.pages.dev/process.html#' + fragment
+        title = escape(entry['title'])
+        rows.append(f'<li class="process-event" id="{escape(fragment, quote=True)}" tabindex="-1">'
+                    f'<time datetime="{entry["date"]}">{entry["date"]}</time>'
+                    f'<h2>{title}</h2>'
                     f'<p>{escape(entry["body"].replace("`", ""))}</p>'
+                    f'<div class="permalink-tools"><a class="permanent-link" href="{escape(permalink, quote=True)}" '
+                    f'aria-label="Permanent link to {title}">Permanent link</a>'
+                    f'<button class="copy-link process-copy-link" type="button" data-permalink="{escape(permalink, quote=True)}" '
+                    f'aria-label="Copy permanent link to {title}">Copy link</button>'
+                    '<span class="copy-status process-copy-status" role="status" aria-live="polite"></span></div>'
                     f'<p class="links">{linked}</p></li>')
     return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
@@ -289,7 +299,8 @@ function mount(name){
 function navigate(){
  const requested=location.hash.slice(1);
  const fallback=['iterations','process'].includes(document.body?.dataset.defaultView)?document.body.dataset.defaultView:'watch';
- const name=['watch','compose','iterations','process'].includes(requested)?requested:fallback;
+ const target=document.getElementById(requested);
+ const name=target?.classList?.contains('process-event')?'process':(['watch','compose','iterations','process'].includes(requested)?requested:fallback);
  if(active && active!==name)pause(active);
  active=name;
  if(name==='watch'||name==='compose')mount(name);
@@ -343,9 +354,11 @@ if(filterForm){
 }
 function revealPermalink(){
  permalinkCard?.classList.remove('permalink-focus');permalinkCard=null;
- const card=document.getElementById(location.hash.slice(1));if(!card?.classList?.contains('iteration'))return;
+ const card=document.getElementById(location.hash.slice(1));
+ if(!card?.classList?.contains('iteration')&&!card?.classList?.contains('process-event'))return;
  const section=card.closest('details');if(section)section.open=true;
  card.classList.add('permalink-focus');permalinkCard=card;
+ card.focus({preventScroll:true});
  card.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 document.addEventListener('click',async event=>{
@@ -371,7 +384,7 @@ document.addEventListener('click',async event=>{
   return;
  }
  const button=event.target.closest('.copy-link');if(!button)return;
- const card=button.closest('.iteration');const status=card.querySelector('.permalink-tools .copy-status');
+ const card=button.closest('.iteration, .process-event');const status=card.querySelector('.permalink-tools .copy-status');
  let fallback=card.querySelector('.permalink-fallback:not(.caption-fallback)');
  try{
   await navigator.clipboard.writeText(button.dataset.permalink);

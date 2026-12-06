@@ -18,6 +18,7 @@ REPOSITORY = "https://github.com/4444J99/tool-video-loop-compositor"
 PR_LINK = re.compile(rf"{re.escape(REPOSITORY)}/pull/[1-9][0-9]*\Z")
 # External pull requests that are themselves the cited record (the incubator milestone).
 PROCESS_RECORD_URLS = frozenset({"https://github.com/organvm/portvs/pull/9"})
+SLUG = re.compile(r"p-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 
 
 def load_timeline(path: Path = SOURCE) -> list[dict]:
@@ -49,7 +50,14 @@ def _validate_versions(entries: list[dict], catalog: list[dict]) -> None:
 
 def validate(entries: list[dict], catalog: list[dict] | None = None) -> None:
     previous: date | None = None
+    slugs: set[str] = set()
     for index, entry in enumerate(entries):
+        slug = entry.get("slug")
+        if not isinstance(slug, str) or not SLUG.fullmatch(slug):
+            raise ValueError(f"entry {index} has an invalid explicit slug")
+        if slug in slugs:
+            raise ValueError(f"entry {index} has a duplicate slug: {slug}")
+        slugs.add(slug)
         try:
             stamp = date.fromisoformat(entry["date"])
         except (KeyError, TypeError, ValueError) as error:
@@ -137,7 +145,7 @@ def render_markdown(entries: list[dict]) -> str:
         "SIMVLTANEA was made through recovery, separation, testing, and publication. This is a curated chronology: each entry selects the records that explain a change and links back to evidence. Archived conversations are summarized by identifier rather than reproduced. The archive contains no substitute for review of the linked artifact.", ""]
     versions = catalog_links(entries)
     for entry, playable in zip(entries, versions):
-        lines += [f"## {entry['date']} — {entry['title']}", "", entry["body"], ""]
+        lines += [f'<a id="{entry["slug"]}"></a>', "", f"## {entry['date']} — {entry['title']}", "", entry["body"], ""]
         links = [f"[{link['label']}]({_md_url(link['url'])})" for link in entry["evidence"]]
         links += [f"[{item['title']}](https://loop-compositor-studio.pages.dev/iterations.html#v-{item['slug']})"
                   for item in playable]
@@ -153,7 +161,7 @@ def render_html(entries: list[dict]) -> str:
         links += [(item["title"], f"https://loop-compositor-studio.pages.dev/iterations.html#v-{item['slug']}")
                   for item in playable]
         linked = " · ".join(f'<a href="{escape(url, quote=True)}">{escape(label)}</a>' for label, url in links)
-        rows.append(f'<li><time datetime="{entry["date"]}">{entry["date"]}</time><h2>{escape(entry["title"])}</h2>'
+        rows.append(f'<li id="{escape(entry["slug"], quote=True)}"><time datetime="{entry["date"]}">{entry["date"]}</time><h2>{escape(entry["title"])}</h2>'
                     f'<p>{escape(entry["body"].replace("`", ""))}</p><p class="links">{linked}</p></li>')
     return "".join(rows)
 

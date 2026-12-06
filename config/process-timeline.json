@@ -14,7 +14,8 @@
           "label": "surviving video",
           "url": "https://www.youtube.com/watch?v=PHP7mOJT60I"
         }
-      ]
+      ],
+      "slug": "p-tripticks-lineage"
     },
     {
       "date": "2026-09-05",
@@ -37,7 +38,8 @@
           "label": "Portvs PR #9",
           "url": "https://github.com/organvm/portvs/pull/9"
         }
-      ]
+      ],
+      "slug": "p-portvs-n-loop-engine"
     },
     {
       "date": "2026-09-06",
@@ -56,7 +58,8 @@
           "label": "HNDF-001",
           "url": "archive/chatgpt/handoffs/HNDF-001_autonomous-handoff-nloop-to-rendered-system.md"
         }
-      ]
+      ],
+      "slug": "p-continuity-proof-handoff"
     },
     {
       "date": "2026-09-10",
@@ -75,7 +78,8 @@
           "label": "project manifest",
           "url": "archive/PROJECT_MANIFEST.md"
         }
-      ]
+      ],
+      "slug": "p-simvltanea-canonical-home"
     },
     {
       "date": "2026-10-10",
@@ -90,7 +94,8 @@
           "label": "versions catalog",
           "url": "VERSIONS.md"
         }
-      ]
+      ],
+      "slug": "p-shared-engine-consumer"
     },
     {
       "date": "2026-10-13",
@@ -105,7 +110,8 @@
           "label": "identity migration",
           "url": "docs/governance/IDENTITY_MIGRATION.md"
         }
-      ]
+      ],
+      "slug": "p-functional-public-apis"
     },
     {
       "date": "2026-10-25",
@@ -120,7 +126,8 @@
           "label": "versions catalog",
           "url": "VERSIONS.md"
         }
-      ]
+      ],
+      "slug": "p-viewport-browser-renderer"
     },
     {
       "date": "2026-11-06",
@@ -139,7 +146,8 @@
           "label": "Browser Studio guide",
           "url": "docs/authoring/BROWSER_STUDIO.md"
         }
-      ]
+      ],
+      "slug": "p-browser-studio-published"
     },
     {
       "date": "2026-11-07",
@@ -164,7 +172,8 @@
         "presence-filters",
         "adjustable-filters",
         "effects-lab"
-      ]
+      ],
+      "slug": "p-library-living-field"
     },
     {
       "date": "2026-11-07",
@@ -184,7 +193,8 @@
         "modular-lab",
         "modular-continuous",
         "modular-preload"
-      ]
+      ],
+      "slug": "p-modular-lab-instrument"
     },
     {
       "date": "2026-11-08",
@@ -203,7 +213,8 @@
       "versions": [
         "arrangement-editor",
         "integrated-filters"
-      ]
+      ],
+      "slug": "p-direct-arrangement-editing"
     },
     {
       "date": "2026-11-08",
@@ -217,7 +228,8 @@
       ],
       "versions": [
         "panel-workspace"
-      ]
+      ],
+      "slug": "p-spatial-panel-workspace"
     },
     {
       "date": "2026-11-08",
@@ -235,7 +247,8 @@
       ],
       "versions": [
         "parallel-workspace"
-      ]
+      ],
+      "slug": "p-parallel-composition-workspace"
     },
     {
       "date": "2026-11-08",
@@ -253,7 +266,8 @@
       ],
       "versions": [
         "modular-integrated"
-      ]
+      ],
+      "slug": "p-lab-histories-reconciled"
     },
     {
       "date": "2026-12-01",
@@ -280,7 +294,8 @@
           "label": "The launch record",
           "url": "docs/LAUNCH.md"
         }
-      ]
+      ],
+      "slug": "p-launch-public-path"
     },
     {
       "date": "2026-12-02",
@@ -299,7 +314,8 @@
           "label": "launch record",
           "url": "docs/LAUNCH.md"
         }
-      ]
+      ],
+      "slug": "p-deployed-studio-check"
     }
   ]
 }

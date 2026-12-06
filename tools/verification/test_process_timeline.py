@@ -16,6 +16,36 @@ class ProcessTimelineTests(unittest.TestCase):
         self.assertEqual(timeline.MARKDOWN.read_text(encoding="utf-8"),
                          timeline.render_markdown(self.entries))
 
+    def test_slugs_are_explicit_unique_and_stable(self):
+        expected = [
+            "p-tripticks-lineage", "p-portvs-n-loop-engine", "p-continuity-proof-handoff",
+            "p-simvltanea-canonical-home", "p-shared-engine-consumer",
+            "p-functional-public-apis", "p-viewport-browser-renderer",
+            "p-browser-studio-published", "p-library-living-field",
+            "p-modular-lab-instrument", "p-direct-arrangement-editing",
+            "p-spatial-panel-workspace", "p-parallel-composition-workspace",
+            "p-lab-histories-reconciled", "p-launch-public-path",
+            "p-deployed-studio-check",
+        ]
+        self.assertEqual([entry["slug"] for entry in self.entries], expected)
+        rendered = timeline.render_markdown(self.entries)
+        for slug in expected:
+            self.assertIn(f'<a id="{slug}"></a>', rendered)
+        # MD022: every heading needs a blank line above it, including after anchors.
+        lines = rendered.split("\n")
+        for i, line in enumerate(lines):
+            if line.startswith("## "):
+                self.assertEqual(lines[i - 1], "", line)
+
+    def test_duplicate_and_invalid_slugs_are_rejected(self):
+        changed = copy.deepcopy(self.entries)
+        changed[1]["slug"] = changed[0]["slug"]
+        with self.assertRaisesRegex(ValueError, "duplicate slug"):
+            timeline.validate(changed)
+        changed[1]["slug"] = "Mutable Title"
+        with self.assertRaisesRegex(ValueError, "invalid explicit slug"):
+            timeline.validate(changed)
+
     def test_every_entry_has_evidence(self):
         changed = copy.deepcopy(self.entries)
         changed[0]["evidence"] = []

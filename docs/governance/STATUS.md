@@ -34,7 +34,8 @@ The executable source of the full gate sequence is
 feature boundaries, changed Markdown, media fixtures, full tests, lifecycle,
 historical decoded regression, editions and layouts.
 [Package Verification](../../.github/workflows/package.yml) independently builds
-and installs a wheel into a fresh external consumer before synthetic preview
+and installs both a wheel and a source distribution (each into its own fresh external
+consumer, the sdist after a check that it carries the documented package data) before synthetic preview
 compilation and portrait/landscape rendering. Test totals belong to exact-head
 receipts; overlapping test runners must not be added as independent coverage.
 [macOS WebKit playback](../../.github/workflows/macos-webkit.yml) stages the pinned

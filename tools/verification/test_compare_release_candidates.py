@@ -368,3 +368,54 @@ def test_oversized_tar_extension_records_are_refused_before_parsing(tmp_path, mo
         {"deliverables": [{"kind": "sdist", "name": "s.tar.gz"}]}), encoding="utf-8")
     with pytest.raises(cmp.CompareError, match="larger than the comparison bound"):
         cmp.precheck(directory)
+
+
+def test_short_relative_directory_names_do_not_corrupt_the_diagnostic(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    code, _, err = run(Path("a"), Path("b"), capsys)
+    assert code == 2
+    assert "cOLDndidOLDte" not in err and "NEW verified" not in err
+    assert "candidate" in err
+
+
+def test_a_relative_directory_prefix_is_still_redacted():
+    text = cmp._redact("a/release-candidate.json is missing; a is odd", Path("a"), "OLD")
+    assert text == "OLD/release-candidate.json is missing; a is odd"
+
+
+def test_a_zip_extra_field_difference_is_metadata_not_encoding(tmp_path, capsys):
+    def site(extra: bytes) -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            info = zipfile.ZipInfo("index.html", date_time=(2020, 1, 1, 0, 0, 0))
+            info.extra = extra
+            archive.writestr(info, b"<html></html>")
+        return buffer.getvalue()
+    old = zip_members_from(site(b"UT\x05\x00\x01\x00\x00\x00\x01"))
+    new = zip_members_from(site(b"UT\x05\x00\x01\x00\x00\x00\x02"))
+    lines = cmp.compare_members("public-site", old, new)
+    assert any("metadata differs: index.html" in line and "extra" in line for line in lines)
+
+
+def zip_members_from(body: bytes):
+    import tempfile
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "x.zip"
+        path.write_bytes(body)
+        return cmp.zip_members(path)
+
+
+def test_corrupt_deflate_data_while_skipping_is_left_to_the_verifier(tmp_path):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        info = tarfile.TarInfo("x/big.bin")
+        info.size = 1 << 20
+        archive.addfile(info, io.BytesIO(bytes(1 << 20)))
+    first = gzip.compress(buffer.getvalue()[:1024], mtime=0)
+    corrupt = first + b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03" + b"\xff" * 200
+    directory = tmp_path / "c"
+    directory.mkdir()
+    (directory / "s.tar.gz").write_bytes(corrupt)
+    (directory / cmp.MANIFEST_NAME).write_text(json.dumps(
+        {"deliverables": [{"kind": "sdist", "name": "s.tar.gz"}]}), encoding="utf-8")
+    cmp.precheck(directory)  # no zlib.error traceback

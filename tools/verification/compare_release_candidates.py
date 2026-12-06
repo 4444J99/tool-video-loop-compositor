@@ -26,9 +26,11 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 import sys
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 from tools.verification.release_candidate import MANIFEST_NAME, verify_candidate
@@ -77,7 +79,7 @@ def zip_members(path: Path) -> tuple[list[str], dict[str, dict], dict]:
                 if info.filename in members:
                     raise CompareError(f"a zip repeats member {_safe(info.filename)}")
                 facts = {"mode": info.external_attr >> 16, "date": list(info.date_time), "compression": info.compress_type,
-                         "system": info.create_system, "dir": info.is_dir()}
+                         "system": info.create_system, "dir": info.is_dir(), "extra": info.extra.hex()}
                 if info.is_dir():
                     facts.update(sha256="", size=0)
                 else:
@@ -219,8 +221,10 @@ def _by_kind(document: dict) -> dict[str, dict]:
 
 
 def _redact(text: str, directory: Path, label: str) -> str:
-    for form in {str(directory), str(Path(directory).absolute()), str(Path(directory).resolve())}:
-        text = text.replace(form, label)
+    """Replace the directory where it appears as a path, never inside ordinary words or file names."""
+    for form in sorted({str(directory), str(Path(directory).absolute()), str(Path(directory).resolve())}, key=len, reverse=True):
+        pattern = rf"(?<![\w.\-/]){re.escape(form)}(?=/)" if not Path(form).is_absolute() else rf"(?<![\w.\-]){re.escape(form)}(?![\w.\-])"
+        text = re.sub(pattern, lambda _m: label, text)
     return text
 
 
@@ -278,7 +282,7 @@ def precheck(directory: Path) -> None:
                         count, total = count + 1, total + info.file_size
                         if count > MAX_MEMBERS or info.file_size > MAX_MEMBER_BYTES or total > MAX_TOTAL_BYTES:
                             raise CompareError(f"{kind} is larger than the comparison bound")
-        except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, RuntimeError):
+        except (OSError, EOFError, zlib.error, tarfile.TarError, zipfile.BadZipFile, RuntimeError):
             continue  # unreadable: the canonical verifier names it
 
 

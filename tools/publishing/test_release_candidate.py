@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import subprocess
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -13,19 +15,10 @@ import pytest
 from tools.paths import VAR_DIR
 from tools.publishing import release_candidate as rc
 from tools.verification.release_candidate import MANIFEST_NAME, verify_candidate
+from tools.verification.test_release_candidate import build_sdist, build_wheel
 
 COMMIT = "a" * 40
-VERSION = "1.2.3"
-
-
-def write_sdist(path: Path) -> None:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        info = tarfile.TarInfo("pkg-1.2.3/PKG-INFO")
-        body = b"Name: pkg\n"
-        info.size = len(body)
-        archive.addfile(info, io.BytesIO(body))
-    path.write_bytes(gzip.compress(buffer.getvalue(), mtime=0))
+VERSION = "0.1.0"
 
 
 class FakeRunner:
@@ -44,16 +37,18 @@ class FakeRunner:
         if "--outdir" in command:
             dist = Path(command[command.index("--outdir") + 1])
             if "--sdist" in command:
-                write_sdist(dist / "pkg-1.2.3.tar.gz")
+                (dist / "simvltanea-0.1.0.tar.gz").write_bytes(build_sdist())
             else:
-                (dist / "pkg-1.2.3-py3-none-any.whl").write_bytes(b"wheel bytes")
+                (dist / "simvltanea-0.1.0-py3-none-any.whl").write_bytes(build_wheel())
         if "build_studio_site" in text:
             site = Path(command[command.index("--output") + 1])
             site.mkdir(parents=True)
             for name, body in self.site_files.items():
                 (site / name).parent.mkdir(parents=True, exist_ok=True)
                 (site / name).write_bytes(body)
-            (site / "manifest.json").write_text(json.dumps({"files": sorted(self.site_files)}), encoding="utf-8")
+            files = {name: {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+                     for name, body in self.site_files.items()}
+            (site / "manifest.json").write_text(json.dumps({"commit": COMMIT, "files": files}), encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, stdout="ok\n")
 
 

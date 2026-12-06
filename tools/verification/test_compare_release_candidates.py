@@ -345,3 +345,26 @@ def test_gzip_original_filename_difference_is_reported(tmp_path, capsys):
     code, out, _ = run(old, new, capsys)
     assert code == 1
     assert "sdist: archive gzip-header differs" in out
+
+
+def test_oversized_tar_extension_records_are_refused_before_parsing(tmp_path, monkeypatch):
+    import io as _io
+    import tarfile as _tarfile
+    from tools.verification import compare_release_candidates as cmp
+    buffer = _io.BytesIO()
+    with _tarfile.open(fileobj=buffer, mode="w", format=_tarfile.PAX_FORMAT) as archive:
+        info = _tarfile.TarInfo("x/a.txt")
+        info.pax_headers = {"comment": "c" * 10_000}
+        archive.addfile(info, _io.BytesIO(b""))
+    path = tmp_path / "s.tar.gz"
+    path.write_bytes(gzip.compress(buffer.getvalue(), mtime=0))
+    monkeypatch.setattr(cmp, "MAX_TOTAL_BYTES", 100)
+    monkeypatch.setattr(cmp, "MAX_MEMBERS", 1)
+    monkeypatch.setattr(cmp, "TAR_OVERHEAD_PER_MEMBER", 1024)
+    directory = tmp_path / "c"
+    directory.mkdir()
+    (directory / "s.tar.gz").write_bytes(path.read_bytes())
+    (directory / cmp.MANIFEST_NAME).write_text(json.dumps(
+        {"deliverables": [{"kind": "sdist", "name": "s.tar.gz"}]}), encoding="utf-8")
+    with pytest.raises(cmp.CompareError, match="larger than the comparison bound"):
+        cmp.precheck(directory)

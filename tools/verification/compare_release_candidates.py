@@ -23,6 +23,7 @@ sizes and member names, never file content, and candidates are named OLD and NEW
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import sys
@@ -223,6 +224,27 @@ def _redact(text: str, directory: Path, label: str) -> str:
     return text
 
 
+TAR_OVERHEAD_PER_MEMBER = 4096  # header, padding and an allowance for extension records
+
+
+class _BoundedStream:
+    """A decompressed byte stream that refuses to yield more than the archive bound allows.
+
+    ``tarfile`` allocates PAX and GNU long-name records internally, before a member is seen, so the
+    member-size checks alone cannot bound them; this caps the decompressed total instead.
+    """
+
+    def __init__(self, raw) -> None:
+        self.raw, self.left = raw, MAX_TOTAL_BYTES + MAX_MEMBERS * TAR_OVERHEAD_PER_MEMBER
+
+    def read(self, size: int = -1) -> bytes:
+        data = self.raw.read(size if size and size > 0 else 1 << 20)
+        self.left -= len(data)
+        if self.left < 0:
+            raise CompareError("sdist is larger than the comparison bound")
+        return data
+
+
 def precheck(directory: Path) -> None:
     """Refuse an archive over the bounds from its headers alone, before anything unpacks it.
 
@@ -244,7 +266,7 @@ def precheck(directory: Path) -> None:
         count = 0
         try:
             if kind == "sdist":
-                with tarfile.open(path, "r|gz") as archive:
+                with gzip.open(path, "rb") as raw, tarfile.open(fileobj=_BoundedStream(raw), mode="r|") as archive:
                     sizes = (member.size for member in archive)
                     for size in sizes:
                         count, total = count + 1, total + size

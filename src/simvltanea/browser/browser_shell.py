@@ -35,6 +35,8 @@ padding:10px 12px;border:1px solid #46594b;border-radius:6px;background:#202c25;
 border:1px solid #5d6068;border-radius:6px;background:#25282e;color:#eee;font:inherit;font-weight:600;cursor:pointer}
 .copy-link:hover{background:#30343b}.copy-status{margin:0!important;color:#d6f7dc;font-size:12px}.permalink-fallback{width:100%;margin-top:8px;
 padding:8px;border:1px solid #78987f;border-radius:4px;background:#101114;color:#eee;font:12px ui-monospace,monospace}
+.caption-details{margin:12px 0}.caption-text{white-space:pre-wrap;user-select:text;padding:12px;border:1px solid #343840;
+border-radius:4px;background:#101114;color:#eee;font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}.caption-tools{margin-top:8px}
 .not-playable{display:inline-block;align-self:flex-start;margin-top:auto;padding:6px 9px;border:1px solid #5d6068;border-radius:999px;color:#eee;font-weight:600}.not-playable-reason{margin:9px 0 0!important;font-size:13px}
 code{font:inherit;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .timeline{list-style:none;margin:28px 0;padding:0;max-width:860px}.timeline li{position:relative;padding:0 0 28px 126px}
@@ -116,12 +118,19 @@ def _iteration_cards(items) -> str:
                 f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
         fragment = 'v-' + item['slug']
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
+        caption = item.get('caption')
+        caption_html = (f'<details class="caption-details"><summary>Caption</summary>'
+                        f'<pre class="caption-text">{escape(caption)}</pre></details>'
+                        f'<div class="caption-tools"><button class="copy-link copy-caption" type="button">Copy caption</button>'
+                        '<span class="copy-status caption-status" role="status" aria-live="polite"></span></div>') \
+            if caption else ''
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1">'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
             f'<h2>{title}</h2><p>{escape(item["description"])}</p>{open_link}'
+            f'{caption_html}'
             + (f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
                if item.get('source_id') else '') +
             f'<div class="permalink-tools"><button class="copy-link" type="button" data-permalink="{escape(permalink, quote=True)}">Copy link</button>'
@@ -236,9 +245,30 @@ function revealPermalink(){
  card.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 document.addEventListener('click',async event=>{
+ const captionButton=event.target.closest('.copy-caption');
+ if(captionButton){
+  const card=captionButton.closest('.iteration');const status=card.querySelector('.caption-status');
+  const caption=card.querySelector('.caption-text').textContent;
+  let fallback=card.querySelector('.caption-fallback');
+  try{
+   if(!navigator.clipboard?.writeText)throw Error('Clipboard API unavailable');
+   await navigator.clipboard.writeText(caption);
+   if(fallback)fallback.hidden=true;status.textContent='Caption copied.';
+  }catch(error){
+   if(!fallback){
+    fallback=document.createElement('textarea');fallback.className='permalink-fallback caption-fallback';
+    fallback.readOnly=true;fallback.value=caption;
+    fallback.setAttribute('aria-label','Caption for '+card.querySelector('h2').textContent);
+    captionButton.parentNode.after(fallback);
+   }
+   fallback.hidden=false;fallback.focus();fallback.select();
+   status.textContent='Copy unavailable. The caption is selected; copy it manually.';
+  }
+  return;
+ }
  const button=event.target.closest('.copy-link');if(!button)return;
- const card=button.closest('.iteration');const status=card.querySelector('.copy-status');
- let fallback=card.querySelector('.permalink-fallback');
+ const card=button.closest('.iteration');const status=card.querySelector('.permalink-tools .copy-status');
+ let fallback=card.querySelector('.permalink-fallback:not(.caption-fallback)');
  try{
   await navigator.clipboard.writeText(button.dataset.permalink);
   if(fallback)fallback.hidden=true;status.textContent='Link copied.';

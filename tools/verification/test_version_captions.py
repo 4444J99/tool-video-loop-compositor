@@ -2,10 +2,10 @@
 import re
 import unittest
 
+from tools.paths import REPO_ROOT  # first project import: puts src/ on sys.path
 from simvltanea.browser import ENGINEERED_ITERATIONS
 from simvltanea.browser.browser_iterations import (
     CAPTION_CHARACTER_LIMIT, PUBLIC_ITERATIONS_URL, caption_description, version_caption)
-from tools.paths import REPO_ROOT
 from tools.publishing.version_captions import generate, playable_captions, render
 
 

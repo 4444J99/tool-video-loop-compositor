@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 
-from simvltanea.browser import ENGINEERED_ITERATIONS
-from tools.paths import REPO_ROOT
+from tools.paths import REPO_ROOT  # first project import: puts src/ on sys.path
+from simvltanea.browser import ENGINEERED_ITERATIONS  # noqa: E402
 
 OUTPUT = REPO_ROOT / "docs/VERSION_CAPTIONS.md"
 

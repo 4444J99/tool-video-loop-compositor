@@ -267,8 +267,8 @@ document.addEventListener('click',async event=>{
   return;
  }
  const button=event.target.closest('.copy-link');if(!button)return;
- const card=button.closest('.iteration');const status=card.querySelector('.copy-status');
- let fallback=card.querySelector('.permalink-fallback');
+ const card=button.closest('.iteration');const status=card.querySelector('.permalink-tools .copy-status');
+ let fallback=card.querySelector('.permalink-fallback:not(.caption-fallback)');
  try{
   await navigator.clipboard.writeText(button.dataset.permalink);
   if(fallback)fallback.hidden=true;status.textContent='Link copied.';

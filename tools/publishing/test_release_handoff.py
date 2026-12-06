@@ -300,8 +300,8 @@ class BoundCandidateTests(unittest.TestCase):
         from tools.verification import test_release_candidate as rc
         rows = []
         bodies = {"p.whl": rc.build_wheel(version=version), "p.tar.gz": rc.build_sdist(version=version),
-                  "s.zip": rc.build_site(commit=COMMIT)}
-        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip")):
+                  "s.zip": rc.build_site(commit=COMMIT), "p.cdx.json": rc.build_sbom(version=version, commit=COMMIT)}
+        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip"), ("sbom", "p.cdx.json")):
             body = bodies[name]
             (self.candidate / name).write_bytes(body)
             rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(),

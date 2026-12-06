@@ -5,7 +5,7 @@
 
 The command exports the committed tree, builds the wheel and sdist from it (fixed ``SOURCE_DATE_EPOCH``),
 stages the public site, runs the existing version, changelog, privacy, site-manifest, static-budget and
-rendered-budget checks, zips the site, and writes ``release-candidate.json`` with the SHA-256, byte size,
+rendered-budget checks, zips the site, writes a deterministic CycloneDX SBOM (see ``tools.verification.release_sbom``), and writes ``release-candidate.json`` with the SHA-256, byte size,
 version and source commit of every deliverable. Everything is assembled in a hidden sibling directory and
 renamed into place only when every child step passed and the result verifies, so a failed step leaves no
 candidate (its output goes to ``failures/``). It refuses a dirty tree, a commit that moved during the
@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -31,6 +32,7 @@ from tools.paths import PACKAGES_DIR, REPO_ROOT, require_in_var  # first: it put
 from tools.publishing.deterministic_sdist import BUILD_EPOCH, stamp_sdist
 from tools.publishing.package_deployment import (DeploymentPackageError, build_archive, forbidden_name,
                                                  git_state, project_version, sha256_file)
+from tools.verification import release_sbom
 from tools.verification.release_candidate import MANIFEST_NAME, SCHEMA, verify_candidate
 from tools.verification.reproducible_release import _export
 from tools.verification.verify_site_manifest import MANIFEST_FILE
@@ -42,6 +44,8 @@ LIMITATIONS = (
     "Nothing is uploaded, tagged, signed or deployed; the owner decides whether to release.",
     "Owner-only device and physical-Mac checks (WebKit playback, the Mac app) are not run here.",
     "Live-site checks need a deployed URL and are not part of a candidate.",
+    "The SBOM is an inventory only: no vulnerability or license claim, no network lookup, and the "
+    "interpreter, build tools and operating system are not listed.",
     "The site is staged from the library given with --library, or the pinned public library URL; "
     "a different library gives different site bytes.",
 )
@@ -134,6 +138,26 @@ def _site_zip(site: Path, destination: Path) -> None:
     build_archive(site, names, destination)
 
 
+def sbom_name(version: str, commit: str) -> str:
+    return f"simvltanea-sbom-{version}-{commit[:12]}.cdx.json"
+
+
+def _write_sbom(destination: Path, source: Path, wheel: Path, site: Path, version: str, commit: str) -> None:
+    """Write the CycloneDX SBOM from the exported tree's pins, the built wheel and the staged site."""
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            packages = release_sbom.wheel_packages(archive.namelist())
+        manifest = site / MANIFEST_FILE
+        assets = release_sbom.site_assets(manifest.read_text(encoding="utf-8"), sha256_file(manifest))
+        data = release_sbom.build_sbom(
+            version=version, commit=commit, packages=packages, assets=assets,
+            pyproject_text=(source / "pyproject.toml").read_text(encoding="utf-8"),
+            constraints_text=(source / "constraints" / "verification.txt").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, zipfile.BadZipFile, release_sbom.SbomError) as error:
+        raise CandidateError(f"the software bill of materials cannot be made: {error}") from error
+    destination.write_bytes(data)
+
+
 def build_candidate(output_dir: Path = DEFAULT_OUTPUT_DIR, *, library: Path | None = None,
                     runner: Runner = run_child, state=git_state, export=_export,
                     version: str | None = None, root: Path = REPO_ROOT) -> Path:
@@ -190,11 +214,13 @@ def build_candidate(output_dir: Path = DEFAULT_OUTPUT_DIR, *, library: Path | No
             wheel = _one(dist, "*.whl", "wheel")
             site_zip = partial / f"simvltanea-site-{version}-{head[:12]}.zip"
             _site_zip(site, site_zip)
+            sbom = partial / sbom_name(version, head)
+            _write_sbom(sbom, source, wheel, site, version, head)
             shutil.copyfile(wheel, partial / wheel.name)
             shutil.copyfile(sdist, partial / sdist.name)
         deliverables = []
         for kind, path in (("wheel", partial / wheel.name), ("sdist", partial / sdist.name),
-                           ("public-site", site_zip)):
+                           ("public-site", site_zip), ("sbom", sbom)):
             deliverables.append({"name": path.name, "kind": kind, "sha256": sha256_file(path),
                                  "bytes": path.stat().st_size, "version": version, "source_commit": head})
         document = {"schema": SCHEMA, "version": version, "source_commit": head,

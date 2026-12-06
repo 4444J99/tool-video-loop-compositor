@@ -317,8 +317,8 @@ class CandidateBindingTests(ReceiptVerificationTests):
         from tools.verification import test_release_candidate as rc
         rows = []
         bodies = {"p.whl": rc.build_wheel(version=version), "p.tar.gz": rc.build_sdist(version=version),
-                  "s.zip": rc.build_site(commit=commit)}
-        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip")):
+                  "s.zip": rc.build_site(commit=commit), "p.cdx.json": rc.build_sbom(version=version, commit=commit)}
+        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip"), ("sbom", "p.cdx.json")):
             body = bodies[name]
             (self.candidate / name).write_bytes(body)
             rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
@@ -344,7 +344,7 @@ class CandidateBindingTests(ReceiptVerificationTests):
         self.assertEqual(document["schema"], preflight.SCHEMA_CANDIDATE)
         record = document["candidate"]
         self.assertEqual((record["version"], record["source_commit"]), ("0.1.0", self.SHA))
-        self.assertEqual([row["kind"] for row in record["deliverables"]], ["public-site", "sdist", "wheel"])
+        self.assertEqual([row["kind"] for row in record["deliverables"]], ["public-site", "sbom", "sdist", "wheel"])
         self.assertNotIn(str(self.root), json.dumps(document))
         self.assertEqual(self.verify(), [])
 

@@ -13,11 +13,16 @@ import zipfile
 
 import pytest
 
+from tools.verification import release_sbom
 from tools.verification.release_candidate import MANIFEST_NAME, SCHEMA, main, verify_candidate
 
 COMMIT = "c" * 40
 
 
+PYPROJECT = ('[project]\nname = "simvltanea"\nversion = "0.1.0"\n[project.optional-dependencies]\n'
+             'verification = ["Pillow==13.0.0", "pytest>=8,<10"]\n'
+             "[tool.setuptools.packages.find]\nwhere=['src']\n[tool.setuptools.package-data]\n")
+CONSTRAINTS = "# direct\nPillow==13.0.0\npytest==9.2.0\n\n# transitive\niniconfig==2.3.1\npluggy==1.7.0\n"
 README = b"# Independent Loop Compositor\n\nBody.\n"
 LICENSE = b"MIT License\n\nText.\n"
 METADATA_HEAD = (
@@ -59,7 +64,7 @@ def build_wheel(files: dict[str, bytes] | None = None, version: str = "0.1.0", n
 
 def build_sdist(version: str = "0.1.0", extra: dict[str, bytes] | None = None, skip: tuple[str, ...] = ()) -> bytes:
     members = {"PKG-INFO": metadata(version=version), "README.md": README, "LICENSE": LICENSE,
-               "pyproject.toml": b"[tool.setuptools.packages.find]\nwhere=['src']\n[tool.setuptools.package-data]\n",
+               "pyproject.toml": PYPROJECT.encode(), "constraints/verification.txt": CONSTRAINTS.encode(),
                "src/simvltanea/__init__.py": b"", **(extra or {})}
     sdist = io.BytesIO()
     with tarfile.open(fileobj=sdist, mode="w") as archive:
@@ -82,11 +87,21 @@ def build_site(commit: str = COMMIT, files: dict[str, bytes] | None = None, mani
     return site.getvalue()
 
 
+def build_sbom(version: str = "0.1.0", commit: str = COMMIT, **overrides) -> bytes:
+    """The SBOM of the default wheel, site and sdist fixtures, unless an input is overridden."""
+    inputs = dict(version=version, commit=commit, pyproject_text=PYPROJECT, constraints_text=CONSTRAINTS,
+                  packages=["simvltanea"], assets=release_sbom.site_assets(
+                      zipfile.ZipFile(io.BytesIO(build_site(commit))).read("manifest.json").decode(),
+                      hashlib.sha256(zipfile.ZipFile(io.BytesIO(build_site(commit))).read("manifest.json")).hexdigest()))
+    inputs.update(overrides)
+    return release_sbom.build_sbom(**inputs)
+
+
 def make(directory: Path) -> dict:
     directory.mkdir()
     rows = []
     artifacts = {("wheel", "p-0.1.0-py3-none-any.whl"): build_wheel(), ("sdist", "p-0.1.0.tar.gz"): build_sdist(),
-                 ("public-site", "site-0.1.0.zip"): build_site()}
+                 ("public-site", "site-0.1.0.zip"): build_site(), ("sbom", "p-0.1.0.cdx.json"): build_sbom()}
     for (kind, name), body in artifacts.items():
         (directory / name).write_bytes(body)
         rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
@@ -124,7 +139,7 @@ def test_a_consistent_candidate_verifies(tmp_path, capsys):
     (lambda d, doc: doc["deliverables"][0].update(version="2.0.0") or write(d, doc), "differs from the candidate"),
     (lambda d, doc: doc["gates"][0].update(status="fail") or write(d, doc), "did not pass"),
     (lambda d, doc: doc.update(limitations=[]) or write(d, doc), "no limitations"),
-    (lambda d, doc: (doc["deliverables"].pop(), write(d, doc)), "exactly one public-site|unrecorded"),
+    (lambda d, doc: (doc["deliverables"].pop(), write(d, doc)), "exactly one (public-site|sbom)|unrecorded"),
     (lambda d, doc: doc["deliverables"][0].update(name="../p.whl") or write(d, doc), "plain file name"),
     (lambda d, doc: doc["deliverables"][0].update(name=str(d / "p-0.1.0.tar.gz")) or write(d, doc), "plain file name"),
     (lambda d, doc: doc["deliverables"][0].update(name="sub\\x.whl") or write(d, doc), "plain file name"),
@@ -283,3 +298,172 @@ def test_site_manifest_commit_privacy_and_budget_failures_are_named(tmp_path):
     _, problems = replaced(tmp_path / "b", "public-site", build_site(
         files={"index.html": b'<html><script src="https://evil.example.org/x.js"></script></html>'}))
     assert any(problem.startswith("public-site budget:") for problem in problems), problems
+
+
+def test_a_missing_or_edited_sbom_is_rejected(tmp_path):
+    directory = tmp_path / "c"
+    document = make(directory)
+    row = next(item for item in document["deliverables"] if item["kind"] == "sbom")
+    (directory / row["name"]).write_bytes(b"{}")  # edited without updating the manifest
+    assert any("bytes differ" in p or "size" in p for p in verify_candidate(directory))
+    (directory / row["name"]).unlink()
+    assert any("recorded but missing" in p for p in verify_candidate(directory))
+    document["deliverables"].remove(row)
+    write(directory, document)
+    assert any("exactly one sbom" in p for p in verify_candidate(directory))
+
+
+def replaced_sbom(tmp_path, body):
+    return replaced(tmp_path, "sbom", body)[1]
+
+
+def edited(mutate) -> bytes:
+    document = json.loads(build_sbom())
+    mutate(document)
+    return release_sbom.render(document)
+
+
+@pytest.mark.parametrize("mutate, message", [
+    (lambda d: d["components"].pop(0), "direct dependency missing"),
+    (lambda d: d["components"].append(dict(d["components"][0])), "more than once"),
+    (lambda d: [c.update(version="1.0.0") for c in d["components"] if c["name"] == "pillow"], "does not satisfy|purl|exact pinned|is pinned"),
+    (lambda d: [c.update(version="1.0.0", purl="pkg:pypi/pytest@1.0.0") for c in d["components"] if c["name"] == "pytest"],
+     "is pinned"),
+    (lambda d: d["metadata"]["component"].update(version="9.9.9"), "project is"),
+    (lambda d: d["metadata"].update(timestamp="2026-01-01T00:00:00Z"), "timestamp"),
+    (lambda d: d["metadata"]["component"]["properties"][0].update(value="b" * 40), "source commit"),
+    (lambda d: d["metadata"]["properties"].append({"name": "x", "value": "/home/runner/work/repo"}), "machine path"),
+    (lambda d: d.update(serialNumber="urn:uuid:00000000-0000-0000-0000-000000000000"), "serial number"),
+    (lambda d: d.update(specVersion="1.4"), "CycloneDX 1.5"),
+    (lambda d: d["dependencies"][0]["dependsOn"].pop(), "dependency edges"),
+    (lambda d: [d["components"].remove(c) for c in list(d["components"]) if c["name"] == "simvltanea"], "python package missing"),
+    (lambda d: [d["components"].remove(c) for c in list(d["components"]) if c["name"] == "index.html"], "site asset missing"),
+    (lambda d: [c["hashes"][0].update(content="0" * 64) for c in d["components"] if c["name"] == "index.html"], "digest differs"),
+    (lambda d: d["components"].append({"bom-ref": "python-package:extra", "type": "library", "name": "extra", "version": "0.1.0",
+                                      "properties": [{"name": "simvltanea:kind", "value": "python-package"}]}),
+     "not in the candidate"),
+])
+def test_an_sbom_that_disagrees_with_the_candidate_is_named(tmp_path, mutate, message):
+    problems = replaced_sbom(tmp_path, edited(mutate))
+    assert any(__import__("re").search(message, p) for p in problems), problems
+
+
+def test_a_noncanonical_or_unreadable_sbom_is_rejected(tmp_path):
+    loose = json.dumps(json.loads(build_sbom())).encode()
+    assert any("canonical rendering" in p for p in replaced_sbom(tmp_path / "a", loose))
+    assert any("not readable JSON" in p for p in replaced_sbom(tmp_path / "b", b"\xff\xfe"))
+    assert any("not a JSON object" in p for p in replaced_sbom(tmp_path / "c", b"[]"))
+
+
+def test_an_sbom_for_another_wheel_or_site_is_rejected(tmp_path):
+    problems = replaced_sbom(tmp_path / "a", build_sbom(packages=["simvltanea", "other"]))
+    assert any("python package not in the candidate" in p for p in problems), problems
+    assets = {"index.html": "1" * 64, "manifest.json": "2" * 64}
+    problems = replaced_sbom(tmp_path / "b", build_sbom(assets=assets))
+    assert any("digest differs" in p for p in problems), problems
+
+
+def test_an_sdist_pyproject_that_changes_the_direct_dependencies_is_named(tmp_path):
+    changed = PYPROJECT.replace('"pytest>=8,<10"', '"pytest>=8,<10", "PyYAML>=6"')
+    _, problems = replaced(tmp_path, "sdist", build_sdist(extra={"pyproject.toml": changed.encode()}))
+    assert any("PyYAML is declared by pyproject.toml but not pinned" in p for p in problems), problems
+    _, problems = replaced(tmp_path / "n", "sdist", build_sdist(skip=("pyproject.toml",)))
+    assert problems
+    _, problems = replaced(tmp_path / "k", "sdist", build_sdist(skip=("constraints/verification.txt",)))
+    assert any("lacks pyproject.toml or constraints" in p for p in problems), problems
+
+
+def test_resolved_pins_are_compared_with_the_sdists_constraints(tmp_path):
+    def drop_transitive(d):
+        d["components"] = [c for c in d["components"] if c["properties"][0]["value"] != "verification-transitive"]
+    problems = replaced_sbom(tmp_path / "a", edited(drop_transitive))
+    assert any("verification-transitive dependency missing" in p for p in problems), problems
+
+    def downgrade(d):
+        for c in d["components"]:
+            if c["name"] == "pytest":
+                c.update(version="8.0.0", purl="pkg:pypi/pytest@8.0.0")
+    problems = replaced_sbom(tmp_path / "b", edited(downgrade))
+    assert any("pytest is pinned '8.0.0' but the sdist's constraints pin '9.2.0'" in p for p in problems), problems
+
+
+def test_declared_ranges_are_compared_with_the_sdists_pyproject(tmp_path):
+    def rewrite(d):
+        for c in d["components"]:
+            for prop in c["properties"]:
+                if prop["name"] == "simvltanea:declared-range":
+                    prop["value"] = "==0.0.0"
+    problems = replaced_sbom(tmp_path, edited(rewrite))
+    assert any("declares range '==0.0.0' but the sdist's pyproject.toml declares" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda d: d["components"][0].update(properties=None),
+    lambda d: d["metadata"]["component"].update(properties=None),
+    lambda d: d["metadata"].update(component=None),
+    lambda d: d.update(components=[None]),
+    lambda d: d.update(dependencies=[{"ref": "x", "dependsOn": None}]),
+    lambda d: d["components"][-1].update(name=None),
+    lambda d: d["components"][-1].update(hashes="x"),
+])
+def test_a_malformed_sbom_is_refused_not_crashed(tmp_path, mutate):
+    problems = replaced_sbom(tmp_path, edited(mutate))
+    assert problems and all(isinstance(p, str) for p in problems)
+
+
+class TestSbomGeneration:
+    def build(self, **overrides):
+        return build_sbom(**overrides)
+
+    def test_two_generations_are_byte_identical_and_hold_no_clock_or_path(self):
+        first, second = self.build(), self.build()
+        assert first == second and first.endswith(b"\n")
+        document = json.loads(first)
+        assert document["bomFormat"] == "CycloneDX" and document["specVersion"] == "1.5"
+        assert "timestamp" not in first.decode() and "/home" not in first.decode() and "/tmp" not in first.decode()
+        assert document["metadata"]["component"]["name"] == "simvltanea"
+
+    def test_every_declared_pin_appears_exactly_once(self):
+        document = json.loads(self.build())
+        pins = sorted((c["name"], c["version"], c["properties"][0]["value"]) for c in document["components"]
+                      if c["properties"][0]["value"].startswith("verification-"))
+        assert pins == [("iniconfig", "2.3.1", "verification-transitive"), ("pillow", "13.0.0", "verification-direct"),
+                        ("pluggy", "1.7.0", "verification-transitive"), ("pytest", "9.2.0", "verification-direct")]
+        assert sorted(c["purl"] for c in document["components"] if "purl" in c)[0] == "pkg:pypi/iniconfig@2.3.1"
+        assert len({c["bom-ref"] for c in document["components"]}) == len(document["components"])
+
+    def test_the_commit_and_version_change_the_serial_number(self):
+        assert json.loads(self.build())["serialNumber"] != json.loads(self.build(commit="d" * 40))["serialNumber"]
+
+    @pytest.mark.parametrize("constraints, message", [
+        ("# direct\nPillow>=13\npytest==9.2.0\n", "exact"),
+        ("# direct\nPillow==13.0.0\n", "not pinned as direct"),
+        ("# direct\nPillow==12.0.0\npytest==9.2.0\n", "does not satisfy"),
+        ("# direct\nPillow==13.0.0\npytest==9.2.0\nextra==1.0\n", "does not declare it"),
+        ("# direct\nPillow==13.0.0\npytest==9.2.0\n# transitive\nPillow==13.0.0\n", "pinned twice"),
+        ("# direct\nPillow==13.0.0\npytest==9.2.0\n# transitive\nsix\n", "exact"),
+        ("Pillow==13.0.0\n", "before"),
+    ])
+    def test_unpinned_or_mismatched_dependency_data_fails(self, constraints, message):
+        with pytest.raises(release_sbom.SbomError, match=message):
+            self.build(constraints_text=constraints)
+
+    @pytest.mark.parametrize("pyproject", ["", "[project]\nname='x'\n", "not toml [", "[project.optional-dependencies]\nverification=[]\n",
+                                           "[project.optional-dependencies]\nverification=['a==1','A==1']\n",
+                                           "[project.optional-dependencies]\nverification=['not a requirement!!']\n"])
+    def test_an_unreadable_pyproject_fails(self, pyproject):
+        with pytest.raises(release_sbom.SbomError, match="verification"):
+            self.build(pyproject_text=pyproject)
+
+    def test_empty_inventories_and_bad_identity_fail(self):
+        for overrides, message in (({"packages": []}, "no Python package"), ({"assets": {}}, "no assets"),
+                                   ({"commit": "abc"}, "40-character"), ({"version": "1.0"}, "X.Y.Z")):
+            with pytest.raises(release_sbom.SbomError, match=message):
+                self.build(**overrides)
+
+    def test_helpers(self):
+        assert release_sbom.wheel_packages(["a/__init__.py", "a/b/__init__.py", "a/b/c.py", "x-1.dist-info/__init__.py",
+                                            "__init__.py", "loose.py"]) == ["a", "a.b"]
+        for bad in ("not json", '{"files": {"a": {"sha256": "zz"}}}', '{"files": []}', '{"nofiles": 1}'):
+            with pytest.raises(release_sbom.SbomError):
+                release_sbom.site_assets(bad, "0" * 64)

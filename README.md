@@ -328,12 +328,24 @@ To build the distributable bundle in one step, run `python3 -m tools.publishing.
 (add `--library DIR` to stage an already admitted library instead of the pinned public one). It exports the
 committed tree, builds the wheel and sdist, stages the public site, runs the version, changelog, privacy,
 site-manifest, static-budget and rendered-budget checks, and writes
-`var/packages/release-candidates/release-X.Y.Z-<commit>/` holding the three deliverables and
+`var/packages/release-candidates/release-X.Y.Z-<commit>/` holding the four deliverables (wheel, sdist, public-site zip and a CycloneDX SBOM) and
 `release-candidate.json` (SHA-256, byte size, version and source commit of each, the exact gate commands,
 and the limitations). The directory is assembled aside and renamed into place only when every step passed;
 a failed step leaves no candidate (its output goes to `failures/`), and a dirty tree, an existing candidate
 or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Check a directory again
 with `python3 -m tools.verification.release_candidate DIR`.
+
+The SBOM (`simvltanea-sbom-X.Y.Z-<commit>.cdx.json`, CycloneDX 1.5 JSON) is an inventory, nothing more. It
+names the project, version and source commit; the verification dependencies, direct from `pyproject.toml`
+(with the declared range) and resolved from `constraints/verification.txt`, each an exact pin; the Python
+packages the wheel ships; and every public site asset with its SHA-256. It carries no clock, host, absolute
+path or random id (the serial number is derived from the version and commit), so two builds of one commit
+give identical bytes, and building fails on any unpinned dependency or one that does not satisfy
+`pyproject.toml`. The sdist carries `constraints/verification.txt` (via `MANIFEST.in`) so verification can compare every direct and resolved pin. Candidate verification reads the SBOM against the candidate's own wheel, site and sdist
+and rejects a missing, edited, reordered or mismatched one. It is not a vulnerability report: it makes no
+network lookup and no claim about known flaws or licences, the verification pins are not run-time
+dependencies of the wheel (it declares none), and the interpreter, build tools and operating system are not
+listed.
 
 To make the go/no-go proof cover that exact candidate, run
 `python3 -m tools.verification.preflight --candidate DIR`. It verifies the candidate first (and refuses to

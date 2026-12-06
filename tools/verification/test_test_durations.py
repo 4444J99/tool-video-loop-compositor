@@ -26,8 +26,8 @@ class TestDurationReport(unittest.TestCase):
             path = Path(folder) / "durations.log"
             path.write_text(log, encoding="utf-8")
             result = retry.run(
-                ["python3", "-m", "tools.verification.test_durations", "--durations", str(path)],
-                capture_output=True, text=True, timeout=30,
+                [sys.executable, "-m", "tools.verification.test_durations", "--durations", str(path)],
+                cwd=ROOT, capture_output=True, text=True, timeout=30,
             )
         self.assertEqual(result.returncode, 1)
         self.assertIn("Total: 42.50s", result.stdout)

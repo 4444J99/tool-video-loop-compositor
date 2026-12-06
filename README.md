@@ -332,8 +332,15 @@ site-manifest, static-budget and rendered-budget checks, and writes
 `release-candidate.json` (SHA-256, byte size, version and source commit of each, the exact gate commands,
 and the limitations). The directory is assembled aside and renamed into place only when every step passed;
 a failed step leaves no candidate (its output goes to `failures/`), and a dirty tree, an existing candidate
-or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Check a directory again
-with `python3 -m tools.verification.release_candidate DIR`.
+or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Each candidate also
+contains deterministic `VERIFY.md` instructions and a standard-library-only `verify.py`, both recorded in
+the manifest. An offline recipient can copy the directory anywhere and run `python3 verify.py` inside it (or
+`python3 /path/to/verify.py /path/to/candidate`) with Python 3.12; it checks the manifest schema, exact file
+set, sizes and SHA-256 values without executing or extracting deliverables, and prints the version, commit and
+limitations. `VERIFY.md` documents the trust boundary: the intact script detects its own substitution through
+its manifest entry, but a recipient must authenticate the script or manifest out of band because replacing
+both can create a self-consistent forgery. The deeper authoritative repository check remains
+`python3 -m tools.verification.release_candidate DIR`.
 
 The SBOM (`simvltanea-sbom-X.Y.Z-<commit>.cdx.json`, CycloneDX 1.5 JSON) is an inventory, nothing more. It
 names the project, version and source commit; the verification dependencies, direct from `pyproject.toml`

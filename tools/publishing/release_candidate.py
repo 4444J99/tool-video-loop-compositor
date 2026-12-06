@@ -33,6 +33,7 @@ from tools.publishing.deterministic_sdist import BUILD_EPOCH, stamp_sdist
 from tools.publishing.package_deployment import (DeploymentPackageError, build_archive, forbidden_name,
                                                  git_state, project_version, sha256_file)
 from tools.verification import release_sbom
+from tools.verification import offline_release_candidate
 from tools.verification.release_candidate import MANIFEST_NAME, SCHEMA, verify_candidate
 from tools.verification.reproducible_release import _export
 from tools.verification.verify_site_manifest import MANIFEST_FILE
@@ -53,6 +54,36 @@ DETERMINISM = (
     "No clock, host or absolute path enters this manifest. The same commit, version, build tools and "
     "library give the same bytes; a different build-tool version, Python or library can change them."
 )
+
+
+def verification_guide(version: str, commit: str) -> str:
+    return f"""# Verify this release candidate
+
+This directory is release candidate **{version}** from commit `{commit}`.
+
+From any working directory, using Python 3.12 or newer, run:
+
+```text
+python3 /path/to/this/candidate/verify.py /path/to/this/candidate
+```
+
+With no argument, `verify.py` checks the directory containing itself. It uses only
+the Python standard library, performs no network access, and neither executes nor
+extracts any deliverable. It validates the manifest schema, exact directory file
+set, byte sizes, and SHA-256 digests, then prints the version, commit, limitations,
+and result.
+
+## Trust boundary
+
+The manifest records `verify.py` and this file, so an intact verifier detects an
+edited, missing, extra, or substituted file, including substitution of the verifier
+itself. A malicious party able to replace both `verify.py` and
+`release-candidate.json` can make them agree about altered bytes. Authenticate at
+least one of those two files (or the whole directory digest) through a trusted
+channel before relying on the result. This check provides integrity, not identity
+or signing, and makes no upload, signing, deployment, vulnerability, or release
+decision.
+"""
 
 
 class CandidateError(Exception):
@@ -218,9 +249,13 @@ def build_candidate(output_dir: Path = DEFAULT_OUTPUT_DIR, *, library: Path | No
             _write_sbom(sbom, source, wheel, site, version, head)
             shutil.copyfile(wheel, partial / wheel.name)
             shutil.copyfile(sdist, partial / sdist.name)
+            shutil.copyfile(Path(offline_release_candidate.__file__), partial / "verify.py")
+            (partial / "VERIFY.md").write_text(verification_guide(version, head), encoding="utf-8")
         deliverables = []
         for kind, path in (("wheel", partial / wheel.name), ("sdist", partial / sdist.name),
-                           ("public-site", site_zip), ("sbom", sbom)):
+                           ("public-site", site_zip), ("sbom", sbom),
+                           ("verifier", partial / "verify.py"),
+                           ("instructions", partial / "VERIFY.md")):
             deliverables.append({"name": path.name, "kind": kind, "sha256": sha256_file(path),
                                  "bytes": path.stat().st_size, "version": version, "source_commit": head})
         document = {"schema": SCHEMA, "version": version, "source_commit": head,

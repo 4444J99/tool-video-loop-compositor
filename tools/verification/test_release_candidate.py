@@ -10,11 +10,14 @@ from pathlib import Path
 import tarfile
 import tempfile
 import zipfile
+import subprocess
+import sys
 
 import pytest
 
 from tools.verification import release_sbom
 from tools.verification.release_candidate import MANIFEST_NAME, SCHEMA, main, verify_candidate
+from tools.verification import offline_release_candidate
 
 COMMIT = "c" * 40
 
@@ -101,14 +104,17 @@ def make(directory: Path) -> dict:
     directory.mkdir()
     rows = []
     artifacts = {("wheel", "p-0.1.0-py3-none-any.whl"): build_wheel(), ("sdist", "p-0.1.0.tar.gz"): build_sdist(),
-                 ("public-site", "site-0.1.0.zip"): build_site(), ("sbom", "p-0.1.0.cdx.json"): build_sbom()}
+                 ("public-site", "site-0.1.0.zip"): build_site(), ("sbom", "p-0.1.0.cdx.json"): build_sbom(),
+                 ("verifier", "verify.py"): Path(offline_release_candidate.__file__).read_bytes(),
+                 ("instructions", "VERIFY.md"): b"# Verify\n"}
     for (kind, name), body in artifacts.items():
         (directory / name).write_bytes(body)
         rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
                      "version": "0.1.0", "source_commit": COMMIT})
-    document = {"schema": SCHEMA, "version": "0.1.0", "source_commit": COMMIT, "deliverables": rows,
+    document = {"schema": SCHEMA, "version": "0.1.0", "source_commit": COMMIT, "source_date_epoch": 0,
+                "deliverables": rows,
                 "gates": [{"name": "version", "command": ["python3"], "status": "pass"}],
-                "limitations": ["nothing is released"]}
+                "limitations": ["nothing is released"], "determinism": "fixed inputs"}
     write(directory, document)
     return document
 
@@ -128,6 +134,41 @@ def test_a_consistent_candidate_verifies(tmp_path, capsys):
     make(tmp_path / "c")
     assert verify_candidate(tmp_path / "c") == []
     assert main([str(tmp_path / "c")]) == 0 and "ok" in capsys.readouterr().out
+
+
+def test_embedded_and_authoritative_verifiers_share_envelope_vectors(tmp_path):
+    directory = tmp_path / "clean-copy"
+    document = make(directory)
+    commands = [sys.executable, str(directory / "verify.py"), str(directory)]
+    completed = subprocess.run(commands, cwd=tmp_path, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0
+    assert f"version: {document['version']}" in completed.stdout
+    assert f"commit: {document['source_commit']}" in completed.stdout
+    assert offline_release_candidate.verify(directory)[1] == []
+    (directory / "VERIFY.md").write_text("edited", encoding="utf-8")
+    embedded = subprocess.run(commands, cwd=tmp_path, text=True, capture_output=True, check=False)
+    assert embedded.returncode == 1 and "recorded sha256" in embedded.stderr
+    assert any("recorded sha256" in problem for problem in offline_release_candidate.verify(directory)[1])
+
+
+@pytest.mark.parametrize("mutation, expected", [
+    (lambda d: (d / "p-0.1.0.tar.gz").unlink(), "recorded but missing"),
+    (lambda d: (d / "extra").write_bytes(b"extra"), "unrecorded files"),
+    (lambda d: (d / "verify.py").write_bytes(b"substituted"), "recorded sha256"),
+])
+def test_shared_offline_vectors_cover_missing_extra_and_self_substitution(tmp_path, mutation, expected):
+    directory = tmp_path / "handoff"
+    make(directory)
+    mutation(directory)
+    authoritative = offline_release_candidate.verify(directory)[1]
+    # Invoke a trusted copy of the exact embedded program when the candidate's own
+    # copy is the deliberately corrupted input.
+    completed = subprocess.run(
+        [sys.executable, str(offline_release_candidate.__file__), str(directory)],
+        cwd=tmp_path, text=True, capture_output=True, check=False)
+    assert completed.returncode == 1
+    assert expected in completed.stderr
+    assert any(expected in problem for problem in authoritative)
 
 
 @pytest.mark.parametrize("mutate, message", [

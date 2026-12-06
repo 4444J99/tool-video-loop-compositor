@@ -319,6 +319,11 @@ history, so a release cannot omit a merged pull request; it skips clearly in a s
 history is incomplete. Every pull request must add its own number to a release entry, or explicitly
 list itself as skipped, in the same change.
 
+After a preflight run, `python3 -m tools.publishing.release_handoff` writes `var/handoff/release-X.Y.Z.md`:
+a local sheet of the version, commit, artifact hashes, passed gates, the owner's unproved checks and the
+commands to verify again. It refuses a receipt for another version or commit, or a changelog without that
+release section, and it never tags, deploys or decides to release.
+
 Generate the synthetic Artifact 001 family:
 
 ```bash

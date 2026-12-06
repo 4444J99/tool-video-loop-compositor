@@ -27,14 +27,13 @@ from pathlib import Path, PurePosixPath
 
 from tools.paths import REPO_ROOT  # first project import: it makes src/ available
 from tools.verification import release_sbom
+from tools.verification.offline_release_candidate import (MANIFEST_NAME, SCHEMA, verify as verify_envelope)
 from tools.verification.verify_distribution_metadata import MetadataError, read_sdist, read_wheel, verify as verify_metadata
 from tools.verification.verify_installed_wheel import inspect_sdist
 from tools.verification.verify_privacy import check as check_privacy
 from tools.verification.verify_site_budget import check as check_site_budget, config_path, load_config
 from tools.verification.verify_site_manifest import verify_site_manifest
 
-SCHEMA = "simvltanea.release-candidate/1"
-MANIFEST_NAME = "release-candidate.json"
 KINDS = ("wheel", "sdist", "public-site", "sbom")
 HEX = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -287,15 +286,9 @@ def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]
 def verify_candidate(directory: Path) -> list[str]:
     """One reason per way ``directory`` is not a consistent release candidate, or ``[]``."""
     directory = Path(directory)
-    if directory.is_symlink() or not directory.is_dir():
-        return [f"{directory}: not a candidate directory"]
-    try:
-        document = json.loads((directory / MANIFEST_NAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        return [f"{MANIFEST_NAME}: cannot read the manifest ({type(error).__name__})"]
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA:
-        return [f"{MANIFEST_NAME}: schema is not {SCHEMA}"]
-    problems: list[str] = []
+    document, problems = verify_envelope(directory)
+    if document is None:
+        return problems
     version, commit = document.get("version"), document.get("source_commit")
     if not isinstance(version, str) or not VERSION.fullmatch(version):
         problems.append("version is not X.Y.Z")
@@ -303,7 +296,7 @@ def verify_candidate(directory: Path) -> list[str]:
         problems.append("source_commit is not a 40-character commit")
     deliverables = document.get("deliverables")
     if not isinstance(deliverables, list) or not deliverables:
-        return problems + ["no deliverables are recorded"]
+        return problems
     seen: set[str] = set()
     kinds: list[str] = []
     paths: dict[str, Path] = {}
@@ -323,8 +316,6 @@ def verify_candidate(directory: Path) -> list[str]:
         reason = forbidden_name(name)
         if reason:
             problems.append(reason)
-        if row.get("kind") not in KINDS:
-            problems.append(f"{name}: unknown kind {row.get('kind')!r}")
         if row.get("version") != version or row.get("source_commit") != commit:
             problems.append(f"{name}: version or source commit differs from the candidate's")
         if not isinstance(row.get("sha256"), str) or not HEX.fullmatch(row["sha256"]):
@@ -339,23 +330,6 @@ def verify_candidate(directory: Path) -> list[str]:
             problems.append(f"{name}: size {path.stat().st_size} differs from the recorded {row.get('bytes')}")
         if sha256_file(path) != row.get("sha256"):
             problems.append(f"{name}: bytes differ from the recorded sha256")
-    for kind in KINDS:
-        if kinds.count(kind) != 1:
-            problems.append(f"expected exactly one {kind} deliverable, found {kinds.count(kind)}")
-    present, link_problems = _files(directory)
-    problems.extend(link_problems)
-    extra = sorted(present - seen - {MANIFEST_NAME})
-    if extra:
-        problems.append("unrecorded files: " + ", ".join(extra[:5]))
-    gates = document.get("gates")
-    if not isinstance(gates, list) or not gates:
-        problems.append("no gates are recorded")
-    else:
-        for gate in gates:
-            if not isinstance(gate, dict) or gate.get("status") != "pass" or not gate.get("command"):
-                problems.append(f"gate {gate.get('name') if isinstance(gate, dict) else gate!r} did not pass")
-    if not document.get("limitations"):
-        problems.append("the receipt records no limitations")
     if not problems and isinstance(version, str):
         problems.extend(_deep_verify(paths, version, commit))
     return problems

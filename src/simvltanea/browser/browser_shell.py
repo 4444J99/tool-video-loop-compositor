@@ -2,6 +2,7 @@
 from datetime import date
 from html import escape
 import json
+from pathlib import Path
 
 from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
@@ -9,6 +10,9 @@ from .browser_share_meta import feed_links, page_meta, share_meta
 
 
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
+_controls_path = Path(__file__).resolve().parents[3] / 'config' / 'version-controls.json'
+_controls_data = json.loads(_controls_path.read_text(encoding='utf-8'))
+VERSION_CONTROLS = {entry['slug']: entry for entry in _controls_data['versions']}
 
 STYLE = """
 *{box-sizing:border-box}html,body{height:100%;margin:0;background:#101114;color:#eee;font:14px system-ui}
@@ -27,6 +31,9 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:18px 0 30px;list-style:none}
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
+.iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
+.iteration-help summary{font-weight:600}.iteration-help ul{margin:2px 0 12px;padding-left:20px}
+.iteration-help li{line-height:1.45;margin:7px 0;overflow-wrap:anywhere}
 .iteration-open{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:auto;
 padding:10px 12px;border:1px solid #46594b;border-radius:6px;background:#202c25;text-decoration:none;font-weight:600}
 .iteration-open:hover{background:#293b2f;border-color:#78987f}.source{font-size:11px;color:#a5a8b1;margin-top:12px}
@@ -108,12 +115,17 @@ def _iteration_cards(items) -> str:
             'Open version <span aria-hidden="true">↗</span></a>') if item.get('url') else (
                 '<strong class="not-playable">Not playable here</strong>'
                 f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
+        guide = VERSION_CONTROLS.get(item['slug'], {})
+        controls = guide.get('controls')
+        how_to = (f'<details class="iteration-help"><summary>How to use it</summary><ul>'
+                  + ''.join(f'<li>{escape(control["text"])}</li>' for control in controls)
+                  + '</ul></details>') if controls else ''
         cards.append(
             '<li class="iteration">'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{open_link}'
+            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{how_to}{open_link}'
             + (f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
                if item.get('source_id') else '') +
             '</li>')

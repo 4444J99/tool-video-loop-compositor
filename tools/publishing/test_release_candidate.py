@@ -15,7 +15,7 @@ import pytest
 from tools.paths import VAR_DIR
 from tools.publishing import release_candidate as rc
 from tools.verification.release_candidate import MANIFEST_NAME, verify_candidate
-from tools.verification.test_release_candidate import build_sdist, build_wheel
+from tools.verification.test_release_candidate import CONSTRAINTS, PYPROJECT, build_sdist, build_wheel
 
 COMMIT = "a" * 40
 VERSION = "0.1.0"
@@ -53,7 +53,9 @@ class FakeRunner:
 
 
 def exporter(root, destination):
-    (destination / "pyproject.toml").write_text("x", encoding="utf-8")
+    (destination / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    (destination / "constraints").mkdir()
+    (destination / "constraints" / "verification.txt").write_text(CONSTRAINTS, encoding="utf-8")
     return COMMIT
 
 
@@ -81,7 +83,7 @@ def test_success_writes_one_verified_candidate_with_a_complete_manifest(out):
     assert verify_candidate(final) == []
     document = json.loads((final / MANIFEST_NAME).read_text(encoding="utf-8"))
     assert document["version"] == VERSION and document["source_commit"] == COMMIT
-    assert [row["kind"] for row in document["deliverables"]] == ["wheel", "sdist", "public-site"]
+    assert [row["kind"] for row in document["deliverables"]] == ["wheel", "sdist", "public-site", "sbom"]
     for row in document["deliverables"]:
         assert row["version"] == VERSION and row["source_commit"] == COMMIT
         assert row["bytes"] == (final / row["name"]).stat().st_size
@@ -189,3 +191,23 @@ def test_a_relative_library_is_resolved_before_children_run_elsewhere(out, tmp_p
     build(out, runner, library=Path("lib"))
     site_call = next(call for call in runner.calls if "build_studio_site" in " ".join(call))
     assert site_call[site_call.index("--library") + 1] == str((tmp_path / "lib").resolve())
+
+
+def test_the_sbom_is_the_fourth_deliverable_and_repeats_byte_for_byte(out):
+    first, second = build(out / "one"), build(out / "two")
+    name = rc.sbom_name(VERSION, COMMIT)
+    assert (first / name).read_bytes() == (second / name).read_bytes()
+    document = json.loads((first / name).read_text(encoding="utf-8"))
+    assert document["bomFormat"] == "CycloneDX"
+    assert {c["name"] for c in document["components"]} >= {"pillow", "pytest", "iniconfig", "simvltanea", "index.html"}
+    assert str(VAR_DIR) not in (first / name).read_text(encoding="utf-8")
+
+
+def test_unpinned_dependency_data_leaves_no_candidate(out):
+    def bad_exporter(root, destination):
+        exporter(root, destination)
+        (destination / "constraints" / "verification.txt").write_text("# direct\nPillow>=13\n", encoding="utf-8")
+        return COMMIT
+    with pytest.raises(rc.CandidateError, match="software bill of materials"):
+        build(out, export=bad_exporter)
+    assert not [path for path in out.iterdir() if path.name.startswith(("release-", "."))]

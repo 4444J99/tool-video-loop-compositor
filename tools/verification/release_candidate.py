@@ -3,10 +3,11 @@
 
 ``python3 -m tools.verification.release_candidate CANDIDATE_DIR``
 
-The directory must hold exactly the deliverables named in ``release-candidate.json`` and the manifest
-itself: no extra, missing, linked or private files. Every deliverable's bytes must match its recorded
+The directory must hold exactly the deliverables named in ``release-candidate.json`` (wheel, sdist,
+public site and the CycloneDX SBOM) and the manifest itself: no extra, missing, linked or private files. Every deliverable's bytes must match its recorded
 SHA-256 and size, and every record must carry the same version and 40-character source commit. Every
-recorded gate must have passed. The check reads files only; it never networks, builds or publishes.
+recorded gate must have passed, and the SBOM must list exactly the wheel's packages, the site's files and the
+sdist's declared verification dependencies, pinned (see ``tools.verification.release_sbom``). The check reads files only; it never networks, builds or publishes.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
 from tools.paths import REPO_ROOT  # first project import: it makes src/ available
+from tools.verification import release_sbom
 from tools.verification.verify_distribution_metadata import MetadataError, read_sdist, read_wheel, verify as verify_metadata
 from tools.verification.verify_installed_wheel import inspect_sdist
 from tools.verification.verify_privacy import check as check_privacy
@@ -33,7 +35,7 @@ from tools.verification.verify_site_manifest import verify_site_manifest
 
 SCHEMA = "simvltanea.release-candidate/1"
 MANIFEST_NAME = "release-candidate.json"
-KINDS = ("wheel", "sdist", "public-site")
+KINDS = ("wheel", "sdist", "public-site", "sbom")
 HEX = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -203,6 +205,20 @@ def _wheel_contents(root: Path, dist_info: Path) -> list[str]:
     return problems
 
 
+def _verify_sbom(path: Path, version: str, commit: str, wheel_root: Path, site_manifest: Path,
+                 sdist_pyproject: Path | None) -> list[str]:
+    try:
+        names = [p.relative_to(wheel_root).as_posix() for p in wheel_root.rglob("*") if p.is_file()]
+        text = site_manifest.read_text(encoding="utf-8")
+        assets = release_sbom.site_assets(text, sha256_file(site_manifest))
+        pyproject = sdist_pyproject.read_text(encoding="utf-8") if sdist_pyproject and sdist_pyproject.is_file() else None
+        return release_sbom.verify_sbom(path.read_bytes(), version=version, commit=commit,
+                                        packages=release_sbom.wheel_packages(names), assets=assets,
+                                        sdist_pyproject_text=pyproject)
+    except (OSError, UnicodeDecodeError, release_sbom.SbomError) as error:
+        return [f"sbom: cannot be checked against the candidate ({error})"]
+
+
 def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]:
     problems: list[str] = []
     with tempfile.TemporaryDirectory(prefix="release-candidate-inspect-") as temporary:
@@ -247,6 +263,10 @@ def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]
                 problems.append(f"public-site: manifest commit {site_commit!r} differs from candidate commit {commit!r}")
         except (OSError, ValueError, AttributeError):
             pass  # verify_site_manifest already supplies the specific readability error
+        site_manifest = site_root / "manifest.json"
+        if site_manifest.is_file() and not any(p.startswith("public-site:") for p in problems):
+            problems += _verify_sbom(paths["sbom"], version, commit, wheel_root, site_manifest,
+                                     roots[0] / "pyproject.toml" if len(roots) == 1 else None)
         problems += [f"public-site privacy: {error}" for error in check_privacy(REPO_ROOT, [], (site_root,))]
         try:
             _, budget = check_site_budget(site_root, load_config(config_path()))

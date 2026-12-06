@@ -271,6 +271,9 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                             status.get('aria-live') == 'polite' for status in statuses))
         self.assertIn('prefers-reduced-motion', ITERATIONS_HTML)
         self.assertIn('The link is selected; copy it manually.', SHELL_JS)
+        # The link handler must not pick up the caption's status or fallback textarea.
+        self.assertIn("card.querySelector('.permalink-tools .copy-status')", SHELL_JS)
+        self.assertIn("card.querySelector('.permalink-fallback:not(.caption-fallback)')", SHELL_JS)
 
     def test_direct_catalog_is_visible_without_javascript(self):
         page = PageElements(ITERATIONS_HTML)

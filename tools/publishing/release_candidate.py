@@ -127,6 +127,10 @@ def steps(library: Path | None) -> list[dict]:
          "command": [py, "-m", "build", "--no-isolation", "--sdist", "--outdir", "{dist}"]},
         {"name": "build-wheel", "where": "source", "build": True,
          "command": [py, "-m", "build", "--no-isolation", "--wheel", "--outdir", "{dist}"]},
+        {"name": "wheel-cli-smoke", "where": "checkout",
+         "command": [py, "-m", "tools.verification.verify_candidate_wheel",
+                     "--dist-dir", "{dist}", "--expected-version", "{version}",
+                     "--fixture", "fixtures/compositions/studio-186-minimal.simvltanea.json"]},
         {"name": "site-build", "where": "source", "command": site_build},
         {"name": "privacy", "where": "checkout",
          "command": [py, "-m", "tools.verification.verify_privacy", "--site", "{site}"]},
@@ -228,7 +232,7 @@ def build_candidate(output_dir: Path = DEFAULT_OUTPUT_DIR, *, library: Path | No
             if export(root, source) != head:
                 raise CandidateError("the exported tree is not the checked-out commit")
             values = {"site": str(site), "dist": str(dist), "commit": head,
-                      "library": str(library) if library else ""}
+                      "version": version, "library": str(library) if library else ""}
             recorded = []
             for step in steps(Path(library) if library else None):
                 cwd = source if step["where"] == "source" else root

@@ -39,7 +39,8 @@ def unsafe_entry(info: zipfile.ZipInfo) -> str | None:
     if path.as_posix() != name or name.endswith('/'):
         return f'{name!r} is not a plain file path'
     mode = info.external_attr >> 16
-    if stat.S_ISLNK(mode) or (mode and not stat.S_ISREG(mode)):
+    kind = stat.S_IFMT(mode)
+    if kind == stat.S_IFLNK or kind not in (0, stat.S_IFREG):
         return f'{name} is a link or special file'
     if info.flag_bits & 0x1:
         return f'{name} is encrypted'
@@ -49,7 +50,7 @@ def unsafe_entry(info: zipfile.ZipInfo) -> str | None:
 
 
 def verify_deployment_package(archive: Path, rollback: Path, *, expected_archive_name: str | None = None,
-                              restore: Path | None = None) -> list[str]:
+                              restore: Path | None = None, candidate: Path | None = None) -> list[str]:
     """Return one error per problem with ``archive`` against ``rollback``, or []."""
     archive, rollback = Path(archive), Path(rollback)
     try:
@@ -61,6 +62,31 @@ def verify_deployment_package(archive: Path, rollback: Path, *, expected_archive
     missing = [key for key in KEYS if key not in record]
     if missing:
         return [f'{rollback}: missing {", ".join(missing)}']
+    candidate_keys = ('candidate_manifest_sha256', 'candidate_source_commit', 'candidate_public_site_sha256')
+    bound = [key for key in candidate_keys if key in record]
+    if bound and len(bound) != len(candidate_keys):
+        return [f'{rollback}: incomplete release-candidate binding']
+    if bound:
+        if record['candidate_source_commit'] != record['source_commit']:
+            return [f'{rollback}: candidate source commit differs from deployment source commit']
+        if record['candidate_public_site_sha256'] != record['archive_sha256']:
+            return [f'{rollback}: candidate public-site digest differs from deployment archive digest']
+        if candidate is None:
+            return [f'{rollback}: is candidate-bound; supply the release candidate']
+        from tools.verification.release_candidate import MANIFEST_NAME, verify_candidate
+        candidate = Path(candidate)
+        problems = verify_candidate(candidate)
+        if problems:
+            return [f'{candidate}: release candidate is not verified: {problems[0]}']
+        manifest_path = candidate / MANIFEST_NAME
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        site = next(row for row in manifest['deliverables'] if row['kind'] == 'public-site')
+        if sha256_file(manifest_path) != record['candidate_manifest_sha256']:
+            return [f'{rollback}: candidate manifest digest does not match']
+        if manifest['source_commit'] != record['candidate_source_commit']:
+            return [f'{rollback}: candidate source commit does not match']
+        if site['sha256'] != record['candidate_public_site_sha256']:
+            return [f'{rollback}: candidate public-site digest does not match']
     if expected_archive_name is not None and record['archive'] != expected_archive_name:
         return [f'{rollback}: names archive {record["archive"]}, not {expected_archive_name}']
     if archive.is_symlink() or not archive.is_file():
@@ -123,8 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('archive', type=Path)
     parser.add_argument('rollback', type=Path)
     parser.add_argument('--restore', type=Path, help='Also extract the verified tree into this empty directory.')
+    parser.add_argument('--candidate', type=Path, help='Release candidate named by a candidate-bound receipt.')
     args = parser.parse_args(argv)
-    errors = verify_deployment_package(args.archive, args.rollback, restore=args.restore)
+    errors = verify_deployment_package(args.archive, args.rollback, restore=args.restore, candidate=args.candidate)
     if errors:
         print(f'deployment package verification failed: {args.archive}', file=sys.stderr)
         for error in errors:

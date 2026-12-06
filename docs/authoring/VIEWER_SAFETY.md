@@ -80,29 +80,53 @@ on #281, issue #284). Taking a WebCodecs `VideoFrame` from `<video>` via
 `requestVideoFrameCallback` also starved macOS WebKit playback (issues #284
 and #368). So the guard separates live `<video>` readback (`liveReads`, defaulting
 to `!isWebKit()`, i.e. `false` when `navigator.vendor === 'Apple Computer, Inc.'`)
-from its frame/element paths:
+from its sampling paths. With `liveReads` on, it samples videos one of three ways:
 
-- **On Apple WebKit (`liveReads: false`)**, the guard never reads `<video>`
+- **On the GPU**, in Safari and every other WebKit browser where `liveReads` is
+  turned on explicitly (`navigator.vendor` is `Apple Computer, Inc.`, which
+  covers every browser on iPhone and iPad) with
+  WebGL 2. No `<video>` is drawn into a 2D canvas and no `VideoFrame` is taken.
+  Each sample uploads every video on show whose time has moved into one WebGL
+  texture (`texImage2D`, a copy that stays on the GPU), builds its mipmaps, and
+  draws the part `object-fit: cover` shows into that video's rows of a small
+  atlas, so each pixel is the mean of the area of the frame it covers. One
+  `readPixels` of the atlas into a pixel buffer brings back every video's small
+  picture (72 by 54 pixels at most). The page does not wait for it: the read is
+  fenced, and the sample is composed and measured on the first animation frame
+  after the GPU has finished (usually the next one), with the small pictures
+  drawn exactly as on the element path below. The next read begins on that
+  same frame once the interval has passed, so sampling keeps pace with
+  animation frames at 30 Hz as well as at 60 Hz. A video's transparency is
+  kept, as the 2D canvas keeps it. If the GPU has not finished after
+  100 ms (`GPU_WAIT_MS`), the guard waits for it, so measuring never stops.
+  Every video is measured in every sample, as it was when
+  the sample began; a paused video whose time has not moved is not uploaded
+  again. The first PR run of this path (run 46815012641, before the read was
+  made asynchronous) cut the stalls from 65 episodes to between 4 and 14. The
+  WebGL context is let go when the guard stops. If WebGL 2 is missing or its
+  context is lost, the guard takes the next path that the browser offers.
+- **From presented frames**, in any non-WebKit browser with `requestVideoFrameCallback`
+  and WebCodecs `VideoFrame` (current Chrome and Edge). The guard never
+  draws a `<video>` element. Each video on show calls back when it presents a
+  new frame, and the guard takes that frame as a `VideoFrame`, a handle on the
+  decoded picture that copies no pixels, and closes the one it held before.
+  Each sample draws the latest frame of every video into the measuring picture,
+  so the 30 ms sample still sees every video as it is on screen. A frame is
+  taken at most once per three quarters of the sample interval (22.5 ms): every
+  frame of a 30 fps or slower clip, every other one at 60 fps. A video seen
+  before it has called back, or a paused one whose time has moved (a seek), is
+  taken once on the spot; a paused video whose time has not moved is not taken
+  again. A video no longer on show, and every frame when the guard stops, is
+  let go.
+
+With `liveReads` off (the default on Apple WebKit) none of these runs:
+
+- The guard never reads `<video>`
   elements or takes `VideoFrame` handles from them. Non-video layers
   (`<canvas>`, `<img>`) are still drawn and measured. While any unread `<video>`
   is on show, `fullyMeasured` is `false` and every cut is softened (`cutSeconds`
   is at least 1 s in standard mode and 2 s in calm mode), the same conservative
   behaviour as when the picture cannot be read.
-- **From presented frames** (`liveReads: true`), in any non-WebKit browser with
-  `requestVideoFrameCallback` and WebCodecs `VideoFrame` (Chrome and Edge). The
-  guard never draws a `<video>` element. Each video on show calls back when it
-  presents a new frame, and the guard takes that frame as a `VideoFrame`, a
-  handle on the decoded picture that copies no pixels, and closes the one it
-  held before. Each sample draws the latest frame of every video into the
-  measuring picture, so the 30 ms sample still sees every video as it is on
-  screen. A frame is taken at most once per three quarters of the sample
-  interval (22.5 ms): every frame of a 30 fps or slower clip, every other one
-  at 60 fps. A video seen before it has called back, or a paused one whose time
-  has moved (a seek), is taken once on the spot; a paused video whose time has
-  not moved is not taken again. Duplicate callbacks for the same
-  presented-frame number are ignored, avoiding a second decoder handle for one
-  picture around a seek or visibility change. A video no longer on show, and
-  every frame when the guard stops, is let go.
   If the browser refuses to take a frame of a video that has one to show, the
   guard switches to the path below for good, so no video is left unmeasured.
 - **From the element, on a budget** (`liveReads: true`), in a browser without
@@ -114,7 +138,7 @@ from its frame/element paths:
 Either way the picture measured, the grid, the thresholds, the 30 ms interval
 and the limiter are the same, and a video from another origin that cannot be
 read stops measuring and softens every cut, as above. `guard.state()` says
-which way videos are sampled (`videoSource`: `frames` or `elements`), whether
+which way videos are sampled (`videoSource`: `gl`, `frames` or `elements`), whether
 live `<video>` reads are enabled (`liveReads`), and whether every visible source
 was measured (`fullyMeasured`).
 

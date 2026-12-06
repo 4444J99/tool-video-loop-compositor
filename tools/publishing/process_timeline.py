@@ -16,6 +16,8 @@ MARKDOWN = REPO_ROOT / "docs/PROCESS.md"
 GENERATED = REPO_ROOT / "src/simvltanea/browser/browser_process_generated.py"
 REPOSITORY = "https://github.com/4444J99/tool-video-loop-compositor"
 PR_LINK = re.compile(rf"{re.escape(REPOSITORY)}/pull/[1-9][0-9]*\Z")
+# External pull requests that are themselves the cited record (the incubator milestone).
+PROCESS_RECORD_URLS = frozenset({"https://github.com/organvm/portvs/pull/9"})
 
 
 def load_timeline(path: Path = SOURCE) -> list[dict]:
@@ -44,7 +46,7 @@ def validate(entries: list[dict]) -> None:
             label, url = link.get("label"), link.get("url")
             if not label or not url:
                 raise ValueError(f"entry {index} has an incomplete evidence link")
-            if "/pull/" in url and not PR_LINK.fullmatch(url):
+            if "/pull/" in url and url not in PROCESS_RECORD_URLS and not PR_LINK.fullmatch(url):
                 raise ValueError(f"entry {index} has a malformed pull-request link: {url}")
             if "://" not in url and not (REPO_ROOT / url).is_file():
                 raise ValueError(f"entry {index} evidence file does not exist: {url}")
@@ -67,11 +69,19 @@ def _catalog() -> list[dict]:
 
 
 def catalog_links(entries: list[dict], catalog: list[dict] | None = None) -> list[list[dict]]:
-    """Compute playable catalog links in each entry's half-open date window."""
+    """Compute playable catalog links in each date window, giving each version to one entry.
+
+    A window runs from an entry's date up to the next strictly later date. Entries that share a
+    date split nothing: the first of them carries the window's versions and the others carry none,
+    so no version is cited under an entry on the same day that it is not about.
+    """
     catalog = _catalog() if catalog is None else catalog
     result: list[list[dict]] = []
     for index, entry in enumerate(entries):
         start = entry["date"]
+        if any(earlier["date"] == start for earlier in entries[:index]):
+            result.append([])
+            continue
         end = next((later["date"] for later in entries[index + 1:]
                     if later["date"] > start), "9999-12-31")
         result.append([item for item in catalog

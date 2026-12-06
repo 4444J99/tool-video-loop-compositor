@@ -50,6 +50,18 @@ class ProcessTimelineTests(unittest.TestCase):
         for _, slug in links:
             self.assertIn(f"iterations.html#v-{slug}", rendered)
 
+    def test_each_version_is_cited_under_exactly_one_entry(self):
+        slugs = [item["slug"] for items in timeline.catalog_links(self.entries) for item in items]
+        self.assertEqual(len(slugs), len(set(slugs)))
+
+    def test_external_portvs_milestone_link_is_kept_and_other_foreign_pulls_are_refused(self):
+        urls = [link["url"] for entry in self.entries for link in entry["evidence"]]
+        self.assertIn("https://github.com/organvm/portvs/pull/9", urls)
+        entry = {"date": "2026-01-01", "title": "t", "body": "b",
+                 "evidence": [{"label": "x", "url": "https://github.com/other/repo/pull/1"}]}
+        with self.assertRaises(ValueError):
+            timeline.validate([entry])
+
 
 if __name__ == "__main__":
     unittest.main()

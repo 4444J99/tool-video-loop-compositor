@@ -43,9 +43,16 @@ console.log(JSON.stringify({clean:classify(clean),
 ''')
         self.assertEqual(result['clean']['outcome'], 'NOT_REPRODUCED')
         self.assertEqual(result['clean']['guardStatus'], 'NOT_EXERCISED')
+        self.assertEqual(result['clean']['diagnosticReasons'], [])
         for case in ('page', 'source', 'finalSource'):
             self.assertEqual(result[case]['outcome'], 'DIAGNOSTIC_ERROR', case)
             self.assertFalse(result[case]['coverageComplete'], case)
+        self.assertEqual(result['page']['diagnosticReasons'], [
+            {'kind': 'page-error', 'detail': 'uncaught page error'}])
+        self.assertEqual(result['source']['diagnosticReasons'][0]['kind'],
+                         'source-error')
+        self.assertEqual(result['finalSource']['diagnosticReasons'], [{
+            'kind': 'native-media-error', 'detail': {'code': 3}}])
         self.assertEqual(result['missing']['outcome'], 'SETUP_OR_CAPTURE_FAILED')
         self.assertEqual(result['missing']['guardStatus'], 'UNKNOWN')
         self.assertEqual(result['invalidCounter']['guardStatus'], 'UNKNOWN')

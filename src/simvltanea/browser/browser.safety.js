@@ -62,8 +62,25 @@
    * (a budget of reads, #280) is not safe: each video is then seen at a fraction of the sample rate, and a
    * flash at that rate (15 Hz for four videos and two reads at 60 Hz) is seen in the same phase every time,
    * so the guard measures a still picture while the screen flashes. A finite `videoBudget` stays available
-   * for measurements of the cost of reads, never as the default. */
+   * for measurements of the cost of reads, never as the default.
+   * Taking a VideoFrame from a <video> costs the same copy on macOS WebKit (run 46811485000), so a WebKit
+   * browser (navigator.vendor 'Apple Computer, Inc.') with WebGL 2 takes a third path: each sample uploads
+   * every video on show whose time has moved into a WebGL texture (texImage2D, a copy that stays on the
+   * GPU), reduces it there to its small picture (mipmapped, so each pixel is the mean of the area it
+   * covers) and reads back only those small pictures, all in one readPixels into a pixel buffer that the
+   * page does not wait for: the sample is measured once the GPU has finished (GPU_WAIT_MS at most). No
+   * <video> is drawn into a 2D canvas and no VideoFrame is taken. If WebGL is lost, the guard falls back to
+   * the paths above. */
   const VIDEO_BUDGET = Infinity;
+  // The longest the GPU path lets a begun read run before it waits for the GPU to finish it.
+  const GPU_WAIT_MS = 100;
+  const APPLE_VENDOR = 'Apple Computer, Inc.';
+  // Which way a guard samples videos, from what the browser offers: 'gl', 'frames' or 'elements'.
+  function videoSourceFor({vendor = '', gl = false, frames = false, requested = 'auto'} = {}) {
+    if (requested === 'elements') return 'elements';
+    if (gl && (requested === 'gl' || (requested === 'auto' && vendor === APPLE_VENDOR))) return 'gl';
+    return frames ? 'frames' : 'elements';
+  }
   const MODES = Object.freeze({
     standard: Object.freeze({clampAt: 5, rampPerSecond: .5, ceilingRecoveryPerSecond: .05, cutSeconds: 1}),
     calm: Object.freeze({clampAt: 2, rampPerSecond: .25, ceilingRecoveryPerSecond: .025, cutSeconds: 2}),
@@ -417,21 +434,154 @@
   const isWebKit = () => Boolean(root.navigator && (navigator.vendor === 'Apple Computer, Inc.'
     || /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent || '')
     || (/\bMacintosh\b/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1)));
+  /* The WebGL path: reduces videos to small pictures on the GPU and reads back only those. One texture
+   * takes each video in turn (texImage2D, then generateMipmap); a quad draws the part object-fit: cover
+   * shows into that video's rows of an atlas (one tile under another, top row first), and one readPixels
+   * returns every tile. Throws when WebGL 2 is unavailable; read() throws SecurityError for a video from
+   * another origin and returns null once the context is lost. */
+  const VERTEX = `#version 300 es
+in vec2 corner; uniform vec4 crop; out vec2 uv;
+void main() { uv = crop.xy + (corner + 1.0) * 0.5 * crop.zw; gl_Position = vec4(corner, 0.0, 1.0); }`;
+  const FRAGMENT = `#version 300 es
+precision highp float; in vec2 uv; uniform sampler2D picture; out vec4 colour;
+// The texture is premultiplied, so mipmaps average light, not colour; alpha is kept, as the 2D canvas keeps it.
+void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0); }`;
+  class VideoTileReader {
+    constructor(doc = root.document) {
+      const canvas = doc.createElement('canvas'); canvas.width = 1; canvas.height = 1;
+      const gl = canvas.getContext('webgl2', {alpha: false, antialias: false, depth: false, stencil: false,
+        premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'low-power'});
+      if (!gl) throw new Error('WebGL 2 is not available');
+      this.canvas = canvas; this.gl = gl; this.lost = false; this.uploads = 0; this.readbacks = 0; this.waited = 0;
+      this.packed = null; this.packedBytes = 0;
+      canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.lost = true; });
+      const shader = (type, source) => {
+        const made = gl.createShader(type); gl.shaderSource(made, source); gl.compileShader(made);
+        if (!gl.getShaderParameter(made, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(made) || 'shader');
+        return made;
+      };
+      const program = gl.createProgram();
+      gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'program');
+      gl.useProgram(program);
+      this.cropAt = gl.getUniformLocation(program, 'crop');
+      gl.uniform1i(gl.getUniformLocation(program, 'picture'), 0);
+      const corners = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const corner = gl.getAttribLocation(program, 'corner');
+      gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.activeTexture(gl.TEXTURE0);
+      this.picture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.picture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.atlas = gl.createTexture(); this.atlasSize = [0, 0];
+      this.target = gl.createFramebuffer();
+      gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.DITHER);
+    }
+    // items: [{media, crop: [x, y, w, h] in the video's own pixels, natural: [w, h], w, h}].
+    // Returns one Uint8ClampedArray of w * h RGBA pixels (top row first) per item, or null if lost.
+    read(items) {
+      if (!items.length) return [];
+      const pending = this.begin(items);
+      return pending && this.finish(pending);
+    }
+    /* Upload and reduce now, and start reading the atlas back into a pixel buffer without waiting for
+     * the GPU: ready() says when it has arrived, finish() takes it. Null once the context is lost. */
+    begin(items) {
+      const {gl} = this;
+      if (this.lost || gl.isContextLost()) { this.lost = true; return null; }
+      const width = Math.max(...items.map(item => item.w)), height = items.reduce((sum, item) => sum + item.h, 0);
+      if (this.atlasSize[0] !== width || this.atlasSize[1] !== height) {
+        gl.bindTexture(gl.TEXTURE_2D, this.atlas);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.atlas, 0);
+        this.atlasSize = [width, height];
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
+      gl.bindTexture(gl.TEXTURE_2D, this.picture);
+      let top = 0;
+      for (const item of items) {
+        // A video from another origin throws SecurityError here, as drawing it into a 2D canvas would.
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, item.media);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        this.uploads++;
+        const [x, y, w, h] = item.crop, [nw, nh] = item.natural;
+        gl.uniform4f(this.cropAt, x / nw, y / nh, w / nw, h / nh);
+        // Clip-space y = -1 is the atlas's first row, so each tile is stored top row first.
+        gl.viewport(0, top, item.w, item.h);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        top += item.h;
+      }
+      const bytes = width * height * 4;
+      this.packed ||= gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.packed);
+      if (this.packedBytes !== bytes) { gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ); this.packedBytes = bytes; }
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      return {items, width, height, fence};
+    }
+    // Whether the GPU has finished a begun read (never blocks).
+    ready(pending) {
+      const {gl} = this;
+      if (this.lost || gl.isContextLost()) return true;
+      return gl.getSyncParameter(pending.fence, gl.SYNC_STATUS) === gl.SIGNALED;
+    }
+    // The small pictures of a begun read (waits for the GPU only if it has not finished), or null if lost.
+    finish(pending) {
+      const {gl} = this, {items, width, height, fence} = pending;
+      if (this.lost || gl.isContextLost()) { this.lost = true; return null; }
+      if (gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) this.waited++;
+      gl.deleteSync(fence);
+      const pixels = new Uint8Array(width * height * 4);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.packed);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this.readbacks++;
+      if (gl.isContextLost()) { this.lost = true; return null; }
+      const tiles = [];
+      let top = 0;
+      for (const item of items) {
+        const tile = new Uint8ClampedArray(item.w * item.h * 4);
+        for (let row = 0; row < item.h; row++) {
+          const from = ((top + row) * width) * 4;
+          tile.set(pixels.subarray(from, from + item.w * 4), row * item.w * 4);
+        }
+        tiles.push(tile); top += item.h;
+      }
+      return tiles;
+    }
+    release() {
+      const lose = this.gl.getExtension('WEBGL_lose_context');
+      this.lost = true; lose?.loseContext();
+    }
+  }
 
   /* Browser side: sample what the layers show into a small canvas each animation frame, feed the
    * limiter and apply its contrast to `target` (the element holding every layer). Media are drawn where
    * they sit on screen, cropped to their panel, at their own opacity and CSS filter, onto black.
-   * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests).
+   * `videoFrames: false` keeps to reading elements back even where VideoFrame exists (for tests);
+   * `videoSource` ('auto', 'gl', 'frames' or 'elements') asks for a path, as videoSourceFor() decides.
    * `traceFor(video)` returns the flash trace of the clip a video plays (or null): a traced video is drawn
    * from its trace and never read. An untraced one is read live where `liveReads` allows it (by default
-   * everywhere but WebKit, where reading a playing video back starves playback by any path); where it does not,
-   * it is left out of the picture, non-video layers (`<canvas>`, `<img>`) are still measured, and every cut is
-   * softened while it is on show, as when the picture cannot be read. */
+   * everywhere but WebKit, where reading a playing video back starves playback by any path; with it on, the
+   * path `videoSource` names is used, including the GPU path on WebKit); where it does not, it is left out
+   * of the picture, non-video layers (`<canvas>`, `<img>`) are still measured, and every cut is softened
+   * while it is on show, as when the picture cannot be read. */
   // What a <video> plays: its resolved URL, or its stream or object.
   const videoSource = media => media.currentSrc || media.srcObject || media.src || null;
 
   class StageGuard {
-    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true, traceFor = null, liveReads = !isWebKit()} = {}) {
+    constructor(target, {layers = [target], calm = false, onChange = null, width = SAMPLE_WIDTH, height = SAMPLE_HEIGHT, intervalMs = 0, videoBudget = VIDEO_BUDGET, videoFrames = true, traceFor = null, videoSource = 'auto', liveReads = !isWebKit()} = {}) {
       this.target = target; this.layers = layers; this.limiter = new FlashLimiter({calm}); this.onChange = onChange;
       this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height;
       this.context = this.canvas.getContext('2d', {willReadFrequently: true});
@@ -441,12 +591,19 @@
       this.tiles = new WeakMap();
       // The frame path: per <video>, the latest VideoFrame taken, its media time, when, and its callback.
       const Video = root.HTMLVideoElement;
-      this.videoFrames = Boolean(videoFrames) && typeof root.VideoFrame === 'function' && Boolean(Video)
+      this.framesCapable = typeof root.VideoFrame === 'function' && Boolean(Video)
         && typeof Video.prototype.requestVideoFrameCallback === 'function';
+      this.liveReads = Boolean(liveReads);
+      this.source = videoSourceFor({vendor: root.navigator?.vendor || '', gl: typeof root.WebGL2RenderingContext === 'function',
+        frames: this.framesCapable, requested: videoFrames === false ? 'elements' : videoSource});
+      // The GPU path's reader, made when first needed and let go when the guard stops.
+      this.gpu = null; this.tilesUploaded = 0; this.pending = null;
+      if (this.source === 'gl' && this.liveReads && !this.openGpu()) this.leaveGpu();
+      this.videoFrames = this.source === 'frames';
       this.frames = new Map(); this.framesTaken = 0; this.unreadable = false;
       this.measurable = Boolean(this.context); this.running = false; this.frame = null; this.applied = 1;
       this.framesPending = false;
-      this.traceFor = typeof traceFor === 'function' ? traceFor : null; this.liveReads = Boolean(liveReads);
+      this.traceFor = typeof traceFor === 'function' ? traceFor : null;
       // Per <video>: the trace drawn for it, the frame index on its small canvas, and that canvas.
       this.traceTiles = new WeakMap(); this.tracedShown = 0; this.untracedShown = 0; this.traceFramesDrawn = 0;
       // Before the first sample nothing has counted the untraced videos: assume every <video> in the layers is
@@ -479,20 +636,36 @@
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
-      this.unreadVideosShown = 0;
+      this.untracedShown = 0;
       for (const media of [...this.frames.keys()]) this.forget(media);
+      this.gpu?.release(); this.gpu = null; this.pending = null;
+    }
+    openGpu() {
+      try { this.gpu = new VideoTileReader(); return true; } catch (error) { this.gpu = null; return false; }
+    }
+    // WebGL is unavailable or lost: sample from presented frames where possible, else from elements.
+    leaveGpu() {
+      this.gpu?.release(); this.gpu = null; this.pending = null;
+      this.source = this.framesCapable ? 'frames' : 'elements'; this.videoFrames = this.source === 'frames';
     }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
+    // Draw the composed picture into the measuring canvas now (the GPU path reads back synchronously).
     draw(now = performance.now()) {
-      const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
-      context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
-      context.fillRect(0, 0, canvas.width, canvas.height);
+      const scene = this.collect();
+      if (!scene) { this.keepFrames(new Set()); return false; }
+      const {live, sx, sy} = scene;
+      if (this.source === 'gl' && !this.uploadTiles(live, sx, sy, now)) this.leaveGpu();
+      return this.compose(scene, now);
+    }
+    // What the layers show: every medium on show with its place, clip, opacity and filter; null if no area.
+    // Videos are left out (and counted in untracedShown) when live reads are off.
+    collect() {
+      const {canvas} = this, bounds = this.target.getBoundingClientRect();
       if (!(bounds.width > 0 && bounds.height > 0)) {
         // With no stage geometry we cannot tell which videos are actually painted. WebKit still cannot
         // read them, so retain the conservative pre-sample assumption until a visible draw can count them.
-        this.unreadVideosShown = this.liveReads ? 0 : this.countVideos();
-        this.keepFrames(new Set());
-        return false;
+        this.untracedShown = this.liveReads ? 0 : this.countVideos();
+        return null;
       }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = []; let unready = 0;  // visible videos not yet decoded far enough to draw
@@ -511,7 +684,7 @@
             if (media.tagName === 'VIDEO' && media.readyState < 2) { unready++; continue; }
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
-            parts.push({media, style, boxStyle, alpha, clip, rect, natural});
+            parts.push({media, style, boxStyle, filter: style.filter, zIndex: Number(boxStyle.zIndex) || 0, alpha, clip, rect, natural});
           }
         }
       }
@@ -524,17 +697,47 @@
         if (trace) { traced.set(part.media, this.traceTile(part.media, trace)); this.tracedShown++; }
         else { this.untracedShown++; if (this.liveReads) live.push(part); }
       }
+      return {bounds, sx, sy, parts, live, traced};
+    }
+    /* Keep a collected scene as it is now, for the GPU path to measure when its read arrives: every canvas
+     * and image on show is drawn now into a small still of its own (cropped as object-fit: cover shows it),
+     * so the picture measured is the one shown when the videos were uploaded, never newer canvases beside
+     * older video pixels. Every place, clip, opacity, filter and stacking order is already a value. */
+    freeze(scene) {
+      // A traced video's small canvas is redrawn as the video plays: keep the frame it shows now.
+      const kept = new Map();
+      for (const [media, tile] of scene.traced) {
+        const canvas = document.createElement('canvas'); canvas.width = tile.canvas.width; canvas.height = tile.canvas.height;
+        canvas.getContext('2d').drawImage(tile.canvas, 0, 0); kept.set(media, {trace: tile.trace, canvas});
+      }
+      scene.traced = kept;
+      for (const part of scene.parts) {
+        if (part.media.tagName === 'VIDEO') continue;
+        const {media, natural, rect} = part;
+        const w = Math.max(1, Math.round(rect.width * scene.sx)), h = Math.max(1, Math.round(rect.height * scene.sy));
+        const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
+        const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
+        part.still = {canvas, w, h};
+      }
+      return scene;
+    }
+    // Draw a collected scene; videos come from frames, or from the small pictures the paths keep.
+    compose({bounds, sx, sy, parts, live, traced}, now) {
+      const {context, canvas} = this;
+      context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
+      context.fillRect(0, 0, canvas.width, canvas.height);
       if (this.videoFrames && !this.takeFrames(live, now)) {
         // A video on show gave no frame: never leave it unmeasured, read elements from now on.
-        this.videoFrames = false; for (const media of [...this.frames.keys()]) this.forget(media);
+        this.videoFrames = false; this.source = 'elements'; for (const media of [...this.frames.keys()]) this.forget(media);
       }
-      if (!this.videoFrames) this.readTiles(live, sx, sy, now);
+      if (this.source === 'elements') this.readTiles(live, sx, sy, now);
       if (this.unreadable) throw new Error('A video frame cannot be read');
       // CSS z-index, then document order, is the order in which overlapping decks are painted.
-      parts.sort((a, b) => (Number(a.boxStyle.zIndex) || 0) - (Number(b.boxStyle.zIndex) || 0) ||
+      parts.sort((a, b) => a.zIndex - b.zIndex ||
         (a.media.compareDocumentPosition(b.media) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
       for (const part of parts) {
-        const {media, style, alpha, clip, rect} = part;
+        const {media, filter, alpha, clip, rect} = part;
         let source = media, natural = part.natural, crop = null;
         const tile = traced.get(media);
         if (tile) {
@@ -543,6 +746,8 @@
           const fw = rect.width / scale / natural[0], fh = rect.height / scale / natural[1];
           const {width: tw, height: th} = tile.trace;
           source = tile.canvas; crop = [(1 - fw) / 2 * tw, (1 - fh) / 2 * th, fw * tw, fh * th];
+        } else if (part.still) {
+          source = part.still.canvas; crop = [0, 0, part.still.w, part.still.h];
         } else if (media.tagName === 'VIDEO' && !this.liveReads) {
           continue;
         } else if (media.tagName === 'VIDEO' && this.videoFrames) {
@@ -564,7 +769,7 @@
         context.rect((clip.left - bounds.left) * sx, (clip.top - bounds.top) * sy, clip.width * sx, clip.height * sy);
         context.clip();
         context.globalAlpha = Math.min(1, alpha);
-        context.filter = style.filter && style.filter !== 'none' ? style.filter : 'none';
+        context.filter = filter && filter !== 'none' ? filter : 'none';
         context.drawImage(source, ...crop,
           (rect.left - bounds.left) * sx, (rect.top - bounds.top) * sy, rect.width * sx, rect.height * sy);
         context.restore();
@@ -659,6 +864,10 @@
     /* The element path: which videos are read back now (never read, resized, or showing a different time or
      * source), stalest first, at most videoBudget of them (every one, by default). */
     readTiles(parts, sx, sy, now) {
+      for (const {part, tile} of this.staleTiles(parts, sx, sy).slice(0, this.videoBudget)) this.readTile(part, tile, now);
+    }
+    // Every video on show whose small picture is missing, resized or of another time, stalest first.
+    staleTiles(parts, sx, sy) {
       const wanted = [];
       for (const part of parts) {
         if (part.media.tagName !== 'VIDEO') continue;
@@ -667,36 +876,119 @@
         // A new source of the same size, held at the same time (a held span's paused video), is a new picture.
         const fresh = tile && tile.w === part.w && tile.h === part.h && tile.time === part.media.currentTime
           && tile.natural === part.natural[0] + 'x' + part.natural[1] && tile.source === videoSource(part.media);
-        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity});
+        if (!fresh) wanted.push({part, tile, age: tile ? tile.at : -Infinity, time: part.media.currentTime,
+          source: videoSource(part.media)});
       }
       wanted.sort((a, b) => a.age - b.age);
-      for (const {part, tile} of wanted.slice(0, this.videoBudget)) this.readTile(part, tile, now);
+      return wanted;
+    }
+    /* The GPU path: every stale video is reduced to its small picture on the GPU and the pictures are
+     * read back together. False when WebGL cannot be used (the guard then leaves this path). */
+    uploadTiles(parts, sx, sy, now) {
+      if (!this.gpu && !this.openGpu()) return false;
+      const wanted = this.staleTiles(parts, sx, sy);
+      if (!wanted.length) return true;
+      let pictures;
+      try { pictures = this.gpu.read(this.tileItems(wanted)); } catch (error) {
+        // A video from another origin cannot be measured; any other failure leaves the GPU path.
+        if (error && error.name === 'SecurityError') { this.unreadable = true; return true; }
+        return false;
+      }
+      if (!pictures) return false;
+      this.keepTiles(wanted, pictures, now);
+      return true;
+    }
+    // What the GPU reader needs for each stale video: the part object-fit: cover shows, and the tile size.
+    tileItems(wanted) {
+      return wanted.map(({part}) => {
+        const {media, natural, rect, w, h} = part;
+        const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
+        return {media, natural, w, h, crop: [(natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch]};
+      });
+    }
+    // Keep the small pictures the GPU returned, each as of the media time it was uploaded at.
+    keepTiles(wanted, pictures, now) {
+      wanted.forEach(({part, tile, time, source}, index) => {
+        const {media, natural, w, h} = part;
+        tile = this.tileFor(media, this.tiles.get(media) || tile, w, h);
+        tile.tileContext.putImageData(new ImageData(pictures[index], w, h), 0, 0);
+        tile.time = time ?? media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1];
+        // What the video played when it was uploaded, not now: a source changed meanwhile is a new picture.
+        tile.source = source === undefined ? videoSource(media) : source;
+        this.tilesUploaded++;
+      });
+    }
+    // A video's small picture, made or resized to w x h.
+    tileFor(media, tile, w, h) {
+      if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: '', source: null}; this.tiles.set(media, tile); }
+      if (tile.canvas.width !== w) tile.canvas.width = w;
+      if (tile.canvas.height !== h) tile.canvas.height = h;
+      tile.w = w; tile.h = h;
+      tile.tileContext ||= tile.canvas.getContext('2d', {willReadFrequently: true});
+      return tile;
     }
     // Read one video's current frame, cropped as object-fit: cover shows it, into its own small picture.
     readTile(part, tile, now) {
       const {media, natural, rect, w, h} = part;
       const scale = Math.max(rect.width / natural[0], rect.height / natural[1]), cw = rect.width / scale, ch = rect.height / scale;
-      if (!tile) { tile = {canvas: document.createElement('canvas'), w, h, time: NaN, at: -Infinity, natural: '', source: null}; this.tiles.set(media, tile); }
-      if (tile.canvas.width !== w) tile.canvas.width = w;
-      if (tile.canvas.height !== h) tile.canvas.height = h;
-      tile.w = w; tile.h = h;
-      const tileContext = tile.tileContext || (tile.tileContext = tile.canvas.getContext('2d', {willReadFrequently: true}));
-      tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
+      tile = this.tileFor(media, tile, w, h);
+      tile.tileContext.drawImage(media, (natural[0] - cw) / 2, (natural[1] - ch) / 2, cw, ch, 0, 0, w, h);
       tile.time = media.currentTime; tile.at = now; tile.natural = natural[0] + 'x' + natural[1]; tile.source = videoSource(media);
     }
     sample(now, force = false) {
+      // A read that has arrived is measured, and the next one may begin on the same frame.
+      if (this.pending) { this.settle(now); if (this.pending) return; }
       if (!force && now - this.lastSample < this.intervalMs) return;
       this.lastSample = now;
+      if (this.source === 'gl') {
+        // Start the GPU read and measure when it arrives, so the page never waits on the GPU.
+        const scene = this.collect();
+        if (!scene) { this.keepFrames(new Set()); return; }
+        const wanted = this.staleTiles(scene.live, scene.sx, scene.sy);
+        if (wanted.length) {
+          if (!this.gpu && !this.openGpu()) { this.leaveGpu(); this.lastSample = -Infinity; return; }
+          let begun;
+          try { begun = this.gpu.begin(this.tileItems(wanted)); } catch (error) {
+            if (error && error.name === 'SecurityError') { this.unreadable = true; this.measure(now, null); return; }
+            this.leaveGpu(); this.lastSample = -Infinity; return;
+          }
+          if (!begun) { this.leaveGpu(); this.lastSample = -Infinity; return; }
+          this.pending = {begun, wanted, at: now, scene: this.freeze(scene)};
+          return;
+        }
+        this.measure(now, scene);
+        return;
+      }
+      this.measure(now);
+    }
+    /* A GPU read begun at a sample: once the GPU has finished (or GPU_WAIT_MS has passed, when the
+     * reader waits for it), its small pictures are kept and the picture is composed and measured. */
+    settle(now) {
+      const {begun, wanted, at, scene} = this.pending;
+      if (!this.gpu.ready(begun) && now - at < GPU_WAIT_MS) return;
+      this.pending = null;
+      const pictures = this.gpu.finish(begun);
+      if (!pictures) { this.leaveGpu(); this.lastSample = -Infinity; return; }
+      this.keepTiles(wanted, pictures, at);
+      // The scene as it was when the read began, so its videos and everything else are of the same moment,
+      // observed at that moment.
+      this.measure(now, scene, at);
+    }
+    /* Compose (or draw) the picture, read it and feed the limiter, which is told the picture was shown at
+     * `shownAt` (by default now): a GPU read's frozen scene is observed at the time it was captured, so a
+     * newer picture measured on the same frame is never given the same time and both edges of a flash count. */
+    measure(now, scene, shownAt = now) {
       let pixels;
       try {
-        if (!this.draw(now)) return;
+        if (this.unreadable) throw new Error('A video frame cannot be read');
+        if (scene ? !this.compose(scene, now) : !this.draw(now)) return;
         pixels = this.context.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
       } catch (error) {
         // A picture that cannot be read cannot be measured: stop, and keep every cut soft instead.
         this.measurable = false; this.stop(); this.onChange?.(this.state()); return;
       }
       this.samples++;
-      const contrast = this.limiter.observe(now, pixels, this.canvas.width, this.canvas.height);
+      const contrast = this.limiter.observe(shownAt, pixels, this.canvas.width, this.canvas.height);
       if (contrast !== this.applied) {
         this.applied = contrast;
         if (contrast >= 1) this.target.style.removeProperty('filter');
@@ -712,15 +1004,15 @@
     }
     state() {
       return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running,
-        videoSource: this.videoFrames ? 'frames' : 'elements', liveReads: this.liveReads,
+        videoSource: this.source, liveReads: this.liveReads,
         traces: {shown: this.tracedShown, untraced: this.untracedShown, framesDrawn: this.traceFramesDrawn},
         fullyMeasured: this.fullyMeasured};
     }
   }
 
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
-    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, MODES,
-    relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
+    WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, GPU_WAIT_MS, MODES,
+    videoSourceFor, VideoTileReader, relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
     FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

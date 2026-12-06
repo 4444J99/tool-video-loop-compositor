@@ -89,6 +89,27 @@ gate. Any admitted or promoting resident, mixed native result, or unrelated
 initialization failure also remains red, and normal playback retains every stall,
 controls, held-source, and seek-cohort assertion below.
 
+### Follow-up evidence and diagnostic accountability
+
+The recovery was not accepted from a single green run. The complete
+`sustained-playback` job passed independently in runs `47463010965` and
+`47463596466`: the first on #422's branch at `22d02f1`, the second on #383
+(closed) at `27c5b34`, which is not a #422 head. The job then passed again on
+`main` in runs `47480008858`
+(the WebKit readback change) and `47480177776` (the pre-sample cut fix). These
+are four complete hosted macOS/WebKit executions across four commits after
+the red incident; they are evidence for the tested revisions, not a guarantee
+against a future WebKit or runner regression.
+
+In run `47463596466` the candidate wrap arm reported `NOT_REPRODUCED`, while its
+diagnostic-only control arm reported `DIAGNOSTIC_ERROR`. The historical receipt
+keeps the underlying raw errors, but its classifier exposed only the generic
+outcome, so the precise cause cannot be responsibly reconstructed from the
+public run summary. The classifier now emits `diagnosticReasons` with each page,
+source, final native-media, or media-failure reason next to that outcome. A clean
+arm emits an empty list. This does not turn either arm into an acceptance gate;
+it makes any future control-arm error attributable instead of silently generic.
+
 ## Sustained playback
 
 Two separate browser sessions run for 180 seconds each: seed `528316659` and a

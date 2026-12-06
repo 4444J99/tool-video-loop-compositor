@@ -173,8 +173,8 @@ assert.equal(s.value('frames.size'),1);
     def test_catalog_filter_matches_text_kind_and_date_and_keeps_fragment_visible(self):
         self.run_node(r"""
 const s=makeShell('iterations');
-const playable={id:'v-authored-loops',dataset:{search:'authored loops 2026-09-05 replay',kind:'playable',year:'2026'}};
-const edition={id:'v-first-edition',dataset:{search:'first edition 2025-03-04',kind:'edition',year:'2025'}};
+const playable={id:'v-authored-loops',textContent:'Authored  loops 2026-09-05 replay',dataset:{kind:'playable',year:'2026'}};
+const edition={id:'v-first-edition',textContent:'First edition 2025-03-04',dataset:{kind:'edition',year:'2025'}};
 const filters={search:'authored',kind:'playable',year:'2026'};
 assert.equal(s.value('catalogMatches')(playable,filters),true);
 assert.equal(s.value('catalogMatches')(edition,filters),false);
@@ -237,6 +237,13 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                            if tag == 'details' and attrs.get('id') == 'deployment-history']
                 self.assertEqual(len(history), 1)
                 self.assertNotIn('open', history[0])
+
+    def test_playable_catalog_titles_link_to_their_version_pages(self):
+        page = PageElements(ITERATIONS_HTML)
+        links = [attrs['href'] for tag, attrs in page.elements
+                 if tag == 'a' and attrs.get('class') == 'version-title']
+        self.assertEqual(set(links), {f'versions/{item["slug"]}/'
+                                     for item in ENGINEERED_ITERATIONS if item.get('url')})
 
     def test_catalog_groups_playable_editions_and_collapsed_milestones(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):
@@ -318,7 +325,7 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                              'edition' if item['kind'] == 'edition' else 'milestone')
             self.assertEqual(card['data-kind'], expected_kind)
             self.assertEqual(card['data-year'], item['date'][:4])
-            self.assertIn(item['title'].casefold(), card['data-search'])
+            self.assertNotIn('data-search', card)
 
     def test_catalog_and_original_build_history_are_both_published(self):
         files = studio_files()
@@ -330,6 +337,110 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertEqual(len(history), 57)
         self.assertEqual(history[0]['revision'],
                          'd6b61b72fc197455837c0fd824a9bfd0dcfafb55')
+
+
+class CatalogFilterBrowserTests(unittest.TestCase):
+    """The real catalog page in Chromium: matching, no results, Clear, Enter, fragments."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            raise unittest.SkipTest('Playwright required')
+        from simvltanea.browser.silent_browser import silent_launch
+        from simvltanea.browser.test_browser_runtime import browser_executable
+        cls.pw = sync_playwright().start()
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(),
+                                    headless=True, args=['--no-sandbox'])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def open_catalog(self, fragment='', stored=None):
+        files = studio_files()
+        origin = 'http://localhost'
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        if stored is not None:
+            context.add_init_script('localStorage.setItem("simvltanea:iteration-filters",%s)'
+                                    % json.dumps(json.dumps(stored)))
+        page = context.new_page()
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+
+        def serve(route):
+            name = route.request.url.split('?')[0].rsplit('/', 1)[-1] or 'index.html'
+            body = files.get(name)
+            if body is None:
+                route.fulfill(status=404, body=b'')
+                return
+            kind = ('text/html' if name.endswith('.html') else
+                    'application/javascript' if name.endswith('.js') else 'application/octet-stream')
+            route.fulfill(status=200, body=body, content_type=kind)
+        page.route(origin + '/**', serve)
+        page.goto(origin + '/iterations.html' + fragment)
+        page.wait_for_selector('#catalog-results')
+        self.addCleanup(lambda: self.assertEqual(errors, []))
+        return page
+
+    def wait_shown(self, page, count):
+        for _ in range(100):
+            if self.shown(page) == count:
+                return
+            page.wait_for_timeout(25)
+        self.assertEqual(self.shown(page), count)
+
+    def shown(self, page):
+        return page.evaluate('document.querySelectorAll(".iteration:not([hidden])").length')
+
+    def test_search_no_results_and_clear_restore_the_full_catalog(self):
+        total = len(ENGINEERED_ITERATIONS)
+        page = self.open_catalog()
+        self.assertEqual(self.shown(page), total)
+        page.fill('#catalog-search', ENGINEERED_ITERATIONS[0]['title'][:12])
+        self.assertGreaterEqual(self.shown(page), 1)
+        self.assertLess(self.shown(page), total)
+        page.fill('#catalog-search', 'zzzznomatch')
+        self.assertEqual(self.shown(page), 0)
+        self.assertFalse(page.is_hidden('#catalog-empty'))
+        page.click('#catalog-filters button[type=reset]')
+        self.wait_shown(page, total)
+        self.assertEqual(page.input_value('#catalog-search'), '')
+        self.assertTrue(page.is_hidden('#catalog-empty'))
+        self.assertEqual(page.text_content('#catalog-results'), f'Showing all {total} iterations.')
+
+    def test_group_filter_clears_and_enter_does_not_navigate(self):
+        page = self.open_catalog()
+        page.select_option('#catalog-kind', 'edition')
+        self.assertLess(self.shown(page), len(ENGINEERED_ITERATIONS))
+        page.click('#catalog-filters button[type=reset]')
+        self.wait_shown(page, len(ENGINEERED_ITERATIONS))
+        self.assertEqual(page.input_value('#catalog-kind'), 'all')
+        page.evaluate('window.marker = 1')
+        page.focus('#catalog-search')
+        page.keyboard.type('zzzz')
+        page.keyboard.press('Enter')
+        page.wait_for_timeout(200)
+        self.assertEqual(page.evaluate('window.marker'), 1)
+        self.assertNotIn('?', page.url)
+
+    def test_fragment_beats_a_stale_filter_once_then_filters_apply_normally(self):
+        slug = ENGINEERED_ITERATIONS[0]['slug']
+        page = self.open_catalog('#v-' + slug, stored={'search': 'zzzznomatch', 'kind': 'all', 'year': 'all'})
+        self.assertEqual(self.shown(page), 1)
+        self.assertFalse(page.is_hidden('#v-' + slug))
+        page.fill('#catalog-search', 'zzzznomatch')
+        self.assertEqual(self.shown(page), 0)
+        self.assertFalse(page.is_hidden('#catalog-empty'))
+
+    def test_stored_filter_is_restored_without_a_fragment(self):
+        page = self.open_catalog(stored={'search': 'zzzznomatch', 'kind': 'all', 'year': 'all'})
+        self.assertEqual(self.shown(page), 0)
+        page.click('#catalog-filters button[type=reset]')
+        self.wait_shown(page, len(ENGINEERED_ITERATIONS))
 
 
 if __name__ == '__main__':

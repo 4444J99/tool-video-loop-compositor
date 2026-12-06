@@ -11,6 +11,7 @@ from pathlib import Path
 from tools.publishing.package_deployment import DeploymentPackageError, package_deployment
 from tools.verification.verify_deployment_package import verify_deployment_package
 from tools.verification.verify_site_manifest import MANIFEST_FILE
+from tools.verification.test_release_candidate import make as make_candidate, replace, zipped
 
 COMMIT = 'a' * 40
 
@@ -122,6 +123,53 @@ class PackageDeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(DeploymentPackageError, 'packages or proofs'):
             package_deployment(self.site, Path('/tmp/elsewhere'), state=lambda: (COMMIT, []),
                                version='1', roots=(self.out,))
+
+    def test_candidate_round_trip_preserves_the_canonical_site_zip(self):
+        candidate = self.root / 'candidate'
+        document = make_candidate(candidate)
+        public_site = next(row for row in document['deliverables'] if row['kind'] == 'public-site')
+        original = (candidate / public_site['name']).read_bytes()
+        record = package_deployment(None, self.out, candidate=candidate, roots=(self.root,))
+        archive = self.out / record['archive']
+        receipt = self.out / record['archive'].replace('.zip', '.rollback.json')
+        self.assertEqual(archive.read_bytes(), original)
+        self.assertEqual(record['candidate_source_commit'], document['source_commit'])
+        self.assertEqual(record['candidate_public_site_sha256'], hashlib.sha256(original).hexdigest())
+        self.assertEqual(verify_deployment_package(archive, receipt, candidate=candidate), [])
+        self.assertTrue(any('supply the release candidate' in error
+                            for error in verify_deployment_package(archive, receipt)))
+
+    def test_candidate_traversal_fails_before_output_is_created(self):
+        candidate = self.root / 'candidate'
+        document = make_candidate(candidate)
+        replace(candidate, document, 'public-site', zipped([('../escape', b'bad')]))
+        with self.assertRaisesRegex(DeploymentPackageError, 'not verified'):
+            package_deployment(None, self.out, candidate=candidate, roots=(self.root,))
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.root / 'escape').exists())
+
+    def test_receipt_from_another_candidate_is_rejected(self):
+        candidate = self.root / 'candidate'
+        make_candidate(candidate)
+        record = package_deployment(None, self.out, candidate=candidate, roots=(self.root,))
+        archive = self.out / record['archive']
+        receipt = self.out / record['archive'].replace('.zip', '.rollback.json')
+        other = self.root / 'other'
+        other_document = make_candidate(other)
+        other_document['limitations'].append('another candidate identity')
+        (other / 'release-candidate.json').write_text(json.dumps(other_document), encoding='utf-8')
+        errors = verify_deployment_package(archive, receipt, candidate=other)
+        self.assertTrue(any('candidate manifest digest' in error for error in errors), errors)
+
+    def test_unbound_receipt_is_rejected_when_a_candidate_is_supplied(self):
+        record = self.package()
+        archive = self.out / record['archive']
+        receipt = self.out / record['archive'].replace('.zip', '.rollback.json')
+        self.assertEqual(verify_deployment_package(archive, receipt), [])
+        candidate = self.root / 'candidate'
+        make_candidate(candidate)
+        errors = verify_deployment_package(archive, receipt, candidate=candidate)
+        self.assertTrue(any('not bound to a release candidate' in error for error in errors), errors)
 
 
 if __name__ == '__main__':

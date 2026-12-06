@@ -169,6 +169,8 @@ def test_shared_offline_vectors_cover_missing_extra_and_self_substitution(tmp_pa
     assert completed.returncode == 1
     assert expected in completed.stderr
     assert any(expected in problem for problem in authoritative)
+    # The in-repository verifier (the authoritative one) must report the same vector too.
+    assert any(expected in problem for problem in verify_candidate(directory))
 
 
 @pytest.mark.parametrize("mutate, message", [
@@ -547,3 +549,11 @@ def test_a_record_row_without_a_usable_size_is_refused(tmp_path, size):
 def test_a_record_row_with_the_wrong_size_still_does_not_match(tmp_path):
     _, problems = replaced(tmp_path, "wheel", wheel_with_record("sha256", size="99"))
     assert any("does not match its RECORD entry" in p for p in problems), problems
+
+
+def test_verify_md_tells_the_recipient_to_authenticate_the_verifier_before_running_it():
+    from tools.publishing.release_candidate import verification_guide
+    guide = " ".join(verification_guide("1.2.3", "a" * 40).split())
+    assert "authenticate `verify.py` (or the whole directory)" in guide
+    assert "Before running anything" in guide
+    assert "Authenticate at least one of those two files" not in guide

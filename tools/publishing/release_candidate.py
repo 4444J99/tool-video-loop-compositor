@@ -77,10 +77,15 @@ and result.
 
 The manifest records `verify.py` and this file, so an intact verifier detects an
 edited, missing, extra, or substituted file, including substitution of the verifier
-itself. A malicious party able to replace both `verify.py` and
-`release-candidate.json` can make them agree about altered bytes. Authenticate at
-least one of those two files (or the whole directory digest) through a trusted
-channel before relying on the result. This check provides integrity, not identity
+itself. But you *run* `verify.py`, so a substituted script can print "release
+candidate ok" whatever the manifest says, and a party who can replace both
+`verify.py` and `release-candidate.json` can make them agree about altered bytes.
+Before running anything, authenticate `verify.py` (or the whole directory) through
+a trusted channel, for example by comparing its SHA-256 with a digest you received
+separately. Then compare `release-candidate.json` against an authenticated copy;
+authenticating only the manifest does not protect you from a substituted verifier,
+and authenticating only the verifier does not protect you from a rewritten manifest.
+This check provides integrity, not identity
 or signing, and makes no upload, signing, deployment, vulnerability, or release
 decision.
 """

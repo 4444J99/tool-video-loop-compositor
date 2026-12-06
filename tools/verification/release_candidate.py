@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Verify a release-candidate directory against its own machine-readable manifest.
 
-``python3 -m tools.verification.release_candidate CANDIDATE_DIR``
+``python3 -m tools.verification.release_candidate [--smoke-wheel] CANDIDATE_DIR``
 
 The directory must hold exactly the deliverables named in ``release-candidate.json`` (wheel, sdist,
 public site and the CycloneDX SBOM) and the manifest itself: no extra, missing, linked or private files. Every deliverable's bytes must match its recorded
 SHA-256 and size, and every record must carry the same version and 40-character source commit. Every
 recorded gate must have passed, and the SBOM must list exactly the wheel's packages, the site's files and the
-sdist's declared verification dependencies, pinned (see ``tools.verification.release_sbom``). The check reads files only; it never networks, builds or publishes.
+sdist's declared verification dependencies, pinned (see ``tools.verification.release_sbom``). The check reads files only by default; pass ``--smoke-wheel`` to also install the candidate wheel offline in an isolated virtual environment and exercise its CLI entry point.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from tools.verification.verify_distribution_metadata import MetadataError, read_
 from tools.verification.verify_installed_wheel import inspect_sdist
 from tools.verification.verify_privacy import check as check_privacy
 from tools.verification.verify_site_budget import check as check_site_budget, config_path, load_config
+from tools.verification.verify_candidate_wheel import WheelSmokeError, smoke_test_wheel
 from tools.verification.verify_site_manifest import verify_site_manifest
 
 KINDS = ("wheel", "sdist", "public-site", "sbom")
@@ -283,7 +284,9 @@ def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]
     return problems
 
 
-def verify_candidate(directory: Path) -> list[str]:
+def verify_candidate(directory: Path, *, smoke_wheel: bool = False,
+                     failure_log: Path | None = None,
+                     smoke_timeout: float | None = None) -> list[str]:
     """One reason per way ``directory`` is not a consistent release candidate, or ``[]``."""
     directory = Path(directory)
     document, problems = verify_envelope(directory)
@@ -332,14 +335,31 @@ def verify_candidate(directory: Path) -> list[str]:
             problems.append(f"{name}: bytes differ from the recorded sha256")
     if not problems and isinstance(version, str):
         problems.extend(_deep_verify(paths, version, commit))
+    if not problems and smoke_wheel and "wheel" in paths and isinstance(version, str):
+        try:
+            kwargs = {"timeout": smoke_timeout} if smoke_timeout is not None else {}
+            smoke_test_wheel(paths["wheel"], expected_version=version, failure_log=failure_log, **kwargs)
+        except WheelSmokeError as error:
+            problems.append(error.report)
     return problems
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--smoke-wheel", action="store_true",
+                        help="Also install the candidate wheel offline in a clean venv and smoke-test its CLI.")
+    parser.add_argument("--failure-log", type=Path,
+                        help="Optional path to retain concise failure output when --smoke-wheel fails.")
+    parser.add_argument("--smoke-timeout", type=float,
+                        help="Bounded timeout in seconds for --smoke-wheel.")
     args = parser.parse_args(argv)
-    problems = verify_candidate(args.candidate)
+    problems = verify_candidate(
+        args.candidate,
+        smoke_wheel=args.smoke_wheel,
+        failure_log=args.failure_log,
+        smoke_timeout=args.smoke_timeout,
+    )
     for problem in problems:
         print(f"release candidate: {problem}", file=sys.stderr)
     if not problems:

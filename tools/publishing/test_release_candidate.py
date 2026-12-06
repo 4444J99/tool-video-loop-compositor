@@ -90,7 +90,7 @@ def test_success_writes_one_verified_candidate_with_a_complete_manifest(out):
         assert row["bytes"] == (final / row["name"]).stat().st_size
     assert sorted(path.name for path in final.iterdir()) == sorted([MANIFEST_NAME] + [r["name"] for r in document["deliverables"]])
     assert [gate["name"] for gate in document["gates"]] == [
-        "version", "changelog", "build-sdist", "build-wheel", "site-build", "privacy",
+        "version", "changelog", "build-sdist", "build-wheel", "wheel-cli-smoke", "site-build", "privacy",
         "site-manifest", "site-budget", "rendered-budget"]
     assert document["limitations"]
     assert (final / "verify.py").read_bytes() == Path(rc.offline_release_candidate.__file__).read_bytes()
@@ -108,12 +108,13 @@ def test_manifest_has_no_machine_specific_text_and_repeats_for_the_same_tree(out
 
 
 def test_a_failing_child_leaves_no_candidate_and_keeps_its_log(out):
-    for failing in ("verify_privacy", "verify_rendered_budget", "build", "verify_changelog"):
+    for failing in ("verify_privacy", "verify_rendered_budget", "verify_candidate_wheel", "build", "verify_changelog"):
         with pytest.raises(rc.CandidateError, match="exited with status 3"):
             build(out, FakeRunner(fail=failing))
         assert not [path for path in out.iterdir() if path.name.startswith(("release-", "."))]
     logs = sorted((out / "failures").iterdir())
     assert logs and all(log.read_text(encoding="utf-8") == "child said no\n" for log in logs)
+    assert any("wheel-cli-smoke" in log.name for log in logs)
 
 
 def test_a_child_that_cannot_start_leaves_no_candidate(out):
@@ -169,9 +170,14 @@ def test_gates_reuse_the_existing_verifiers_and_read_the_staged_site(out):
     runner = FakeRunner()
     build(out, runner)
     joined = [" ".join(call) for call in runner.calls]
-    for module in ("verify_version", "verify_changelog", "verify_privacy", "verify_site_manifest",
-                   "verify_site_budget", "verify_rendered_budget"):
+    for module in ("verify_version", "verify_changelog", "verify_candidate_wheel", "verify_privacy",
+                   "verify_site_manifest", "verify_site_budget", "verify_rendered_budget"):
         assert any(f"tools.verification.{module}" in call for call in joined)
+    smoke_call = next(call for call in runner.calls if "tools.verification.verify_candidate_wheel" in " ".join(call))
+    wheel_call = next(call for call in runner.calls if "--wheel" in call)
+    assert smoke_call[smoke_call.index("--dist-dir") + 1] == wheel_call[wheel_call.index("--outdir") + 1]
+    assert smoke_call[smoke_call.index("--expected-version") + 1] == VERSION
+    assert "fixtures/compositions/studio-186-minimal.simvltanea.json" in smoke_call
     privacy = next(call for call in runner.calls if "tools.verification.verify_privacy" in " ".join(call))
     assert privacy[-1] == next(call for call in runner.calls if "build_studio_site" in " ".join(call))[
         next(call for call in runner.calls if "build_studio_site" in " ".join(call)).index("--output") + 1]

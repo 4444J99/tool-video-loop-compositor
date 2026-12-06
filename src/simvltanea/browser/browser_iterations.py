@@ -2,6 +2,32 @@
 
 from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 
+PUBLIC_ITERATIONS_URL = "https://loop-compositor-studio.pages.dev/iterations.html"
+CAPTION_CHARACTER_LIMIT = 280
+
+
+def caption_description(record):
+    """Choose catalog prose for a caption, shortening only at a sentence boundary."""
+    description = record["description"]
+    heading = f'{record["title"]} ({record["date"]})'
+    if len(f"{heading}\n\n{description}\n\n") <= CAPTION_CHARACTER_LIMIT:
+        return description
+    # Catalog descriptions use reviewed, period-terminated prose.  The pinned
+    # shortening rule is the first sentence, including its final period.
+    first_end = description.find(". ")
+    first = description if first_end < 0 else description[:first_end + 1]
+    if len(f"{heading}\n\n{first}\n\n") > CAPTION_CHARACTER_LIMIT:
+        raise ValueError(f'first sentence exceeds caption limit: {record["slug"]}')
+    return first
+
+
+def version_caption(record):
+    """Return the exact plain-text social caption for a playable catalog record."""
+    if not record.get("url"):
+        raise ValueError("captions are only available for playable versions")
+    link = f'{PUBLIC_ITERATIONS_URL}#v-{record["slug"]}'
+    return f'{record["title"]} ({record["date"]})\n\n{caption_description(record)}\n\n{link}'
+
 ARCHIVED_ITERATIONS = (
     dict(slug="studio-authored", title="Authored-loop Studio", date="2026-11-06",
          committed_at="2026-11-06T00:20:23Z", kind="studio",
@@ -102,12 +128,14 @@ DEPLOYED_ITERATIONS = (
 
 def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
     """Build the one canonical catalog used by both the Studio and Markdown."""
-    return list(sorted(
+    records = list(sorted(
         [dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"])
          for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
         + [dict(item, source_id=item["slug"]) for item in DEPLOYED_ITERATIONS]
         + list(tags) + list(editions),
         key=lambda item: (item["committed_at"], item["kind"], item["title"])))
+    return [dict(item, caption=version_caption(item)) if item.get("url") else item
+            for item in records]
 
 
 ENGINEERED_ITERATIONS = tuple(build_iterations())

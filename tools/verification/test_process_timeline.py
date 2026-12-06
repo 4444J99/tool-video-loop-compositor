@@ -5,6 +5,7 @@ import copy
 import unittest
 
 from tools.publishing import process_timeline as timeline
+from tools.publishing import process_captions
 
 
 class ProcessTimelineTests(unittest.TestCase):
@@ -90,6 +91,28 @@ class ProcessTimelineTests(unittest.TestCase):
                  "evidence": [{"label": "x", "url": "https://github.com/other/repo/pull/1"}]}
         with self.assertRaises(ValueError):
             timeline.validate([entry])
+
+    def test_every_entry_has_one_bounded_caption_and_permanent_link(self):
+        captions = process_captions.process_captions(self.entries)
+        self.assertEqual(len(captions), len(self.entries))
+        self.assertEqual(len({entry["id"] for entry, _ in captions}), len(self.entries))
+        for entry, caption in captions:
+            self.assertLessEqual(len(caption), process_captions.CAPTION_CHARACTER_LIMIT)
+            self.assertTrue(caption.endswith(process_captions.permanent_url(entry)))
+            sentence = process_captions.caption_sentence(entry)
+            self.assertIn(sentence, entry["body"])
+            self.assertRegex(sentence, r"[.!?]$")
+
+    def test_caption_refuses_overflow_instead_of_truncating(self):
+        entry = copy.deepcopy(self.entries[0])
+        entry["body"] = "One " + "unbroken " * 300 + "sentence."
+        with self.assertRaisesRegex(ValueError, "exceeds 280"):
+            process_captions.process_caption(entry)
+
+    def test_caption_document_and_check_mode_are_current(self):
+        self.assertEqual(process_captions.OUTPUT.read_text(encoding="utf-8"),
+                         process_captions.render(self.entries))
+        process_captions.generate(check=True)
 
 
 if __name__ == "__main__":

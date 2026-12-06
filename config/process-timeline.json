@@ -2,6 +2,7 @@
   "schema": "simvltanea.process-timeline/1",
   "entries": [
     {
+      "id": "trip-ticks-lineage",
       "date": "2017-08-17",
       "title": "TripTicks establishes the lineage",
       "body": "TripTicks, published by ETCETER4, is the verified historical three-panel instantiation. Its surviving encode establishes a lineage, not the full present system or its unavailable original media. The project manifest records what is verified and what remains missing; the surviving video is the public artifact.",
@@ -17,6 +18,7 @@
       ]
     },
     {
+      "id": "n-loop-engine",
       "date": "2026-09-05",
       "title": "The Portvs incubator becomes an N-loop engine",
       "body": "Work in the Portvs `triptych-video-canon` incubator separated the reusable composition engine from any one artwork. THRD-001 records the paired-layout invariant, THRD-002 and HNDF-002 bound the move from recovered sources to an executable Artifact 001, and Portvs PR #9 is the incubator milestone.",
@@ -40,6 +42,7 @@
       ]
     },
     {
+      "id": "continuity-handoff",
       "date": "2026-09-06",
       "title": "Continuity is proved and handed off",
       "body": "The implementation moved from model tests to native-browser evidence. THRD-007 describes the independent orientation-continuity probe, RCPT-001 records its result, and HNDF-001 hands the verified N-loop work onward as a rendered system.",
@@ -59,9 +62,10 @@
       ]
     },
     {
+      "id": "canonical-home",
       "date": "2026-09-10",
       "title": "SIMVLTANEA becomes the canonical home",
-      "body": "The closeout plan records extraction from Portvs into a governed repository, while identity migration keeps TripTicks as an historical instantiation and Portvs as incubator. The project manifest names the resulting lineage: TripTicks (2017), Portvs incubation, and SIMVLTANEA (2026).",
+      "body": "The closeout plan records extraction from Portvs into a governed repository. Identity migration keeps TripTicks as an historical instantiation and Portvs as incubator. The project manifest names the resulting lineage: TripTicks (2017), Portvs incubation, and SIMVLTANEA (2026).",
       "evidence": [
         {
           "label": "closeout plan",
@@ -78,6 +82,7 @@
       ]
     },
     {
+      "id": "shared-engine-consumer",
       "date": "2026-10-10",
       "title": "A shared-engine consumer is preserved",
       "body": "The shared-engine consumer state aligned its adapter with repository naming policy, leaving a source-pinned record of the consumer integration.",
@@ -93,6 +98,7 @@
       ]
     },
     {
+      "id": "public-apis",
       "date": "2026-10-13",
       "title": "Functional identities become public APIs",
       "body": "The functional loop-compositor identity was exposed through public APIs while compatibility entry points for existing SIMVLTANEA consumers were retained.",
@@ -108,6 +114,7 @@
       ]
     },
     {
+      "id": "viewport-renderer",
       "date": "2026-10-25",
       "title": "Viewport composition reaches the browser renderer",
       "body": "The browser renderer preserved explicit source viewports and transport recovery in a simultaneous multi-panel composition.",
@@ -123,9 +130,10 @@
       ]
     },
     {
+      "id": "browser-studio",
       "date": "2026-11-06",
       "title": "The Browser Studio is published",
-      "body": "The Studio made independent clocks and authored layouts directly playable in a client-only browser page, then publishing staged that page with a pinned public library rather than private source media. PR #51 is the Studio milestone, PR #87 is the staged-library publishing milestone, and the Browser Studio guide describes the result.",
+      "body": "The Studio made independent clocks and authored layouts directly playable in a client-only browser page. Publishing then staged that page with a pinned public library rather than private source media. PR #51 is the Studio milestone, PR #87 is the staged-library publishing milestone, and the Browser Studio guide describes the result.",
       "evidence": [
         {
           "label": "PR #51",
@@ -142,6 +150,7 @@
       ]
     },
     {
+      "id": "living-field",
       "date": "2026-11-07",
       "title": "The library demo becomes a living field",
       "body": "The public demo grew from a staged clip set into continuous playback with deliberate succession and recovery. PR #88 joined the Studio, library, and playback ecology while retaining reviewed, reproducible public media; the public demo guide and playback record preserve those boundaries.",
@@ -167,6 +176,7 @@
       ]
     },
     {
+      "id": "modular-lab",
       "date": "2026-11-07",
       "title": "The Modular Lab exposes the playback instrument",
       "body": "The separate Modular Lab exposed controls for ordering, relationships, timing, framing, sound, reveal, continuous playback, and prepared successors.",
@@ -187,9 +197,10 @@
       ]
     },
     {
+      "id": "arrangement-editor",
       "date": "2026-11-08",
       "title": "Direct arrangement editing replaces slider-only control",
-      "body": "The first direct timeline editor changed effect arrangement from indirect sliders to timeline manipulation, then integrated adjustable clip filters and source restoration.",
+      "body": "The first direct timeline editor changed effect arrangement from indirect sliders to timeline manipulation. It then integrated adjustable clip filters and source restoration.",
       "evidence": [
         {
           "label": "versions catalog",
@@ -206,6 +217,7 @@
       ]
     },
     {
+      "id": "panel-workspace",
       "date": "2026-11-08",
       "title": "The editor becomes a spatial panel workspace",
       "body": "Visible panels, per-panel clip queues, and spatial assignment extended the timeline editor into a panel workspace.",
@@ -220,6 +232,7 @@
       ]
     },
     {
+      "id": "composition-workspace",
       "date": "2026-11-08",
       "title": "Manual composition gets a parallel workspace",
       "body": "Compose became its own environment alongside the generative Studio, separating manual composition from generative playback.",
@@ -238,6 +251,7 @@
       ]
     },
     {
+      "id": "lab-histories",
       "date": "2026-11-08",
       "title": "The two Lab histories are reconciled",
       "body": "The preserved modular instrument combined continuous playback and prepared-successor changes in one implementation.",
@@ -256,9 +270,10 @@
       ]
     },
     {
+      "id": "public-path",
       "date": "2026-12-01",
       "title": "Launch work turns features into a public path",
-      "body": "A first-minute welcome, an end-to-end browser journey, a launch ledger, and captures made from the running Studio turned the engineering system into a legible public release. These landed in PR #201, PR #199, PR #204, and PR #249. The launch record ties each ask to proof and separates automated evidence from checks only the owner can make.",
+      "body": "A first-minute welcome and an end-to-end browser journey helped turn the engineering system into a legible public release. A launch ledger and captures made from the running Studio completed that path. These landed in PR #201, PR #199, PR #204, and PR #249. The launch record ties each ask to proof and separates automated evidence from checks only the owner can make.",
       "evidence": [
         {
           "label": "PR #201",
@@ -283,9 +298,10 @@
       ]
     },
     {
+      "id": "deployed-studio-check",
       "date": "2026-12-02",
       "title": "The deployed Studio is checked end to end",
-      "body": "Launch closed with a check of the same deployed Studio visitors receive, complementing the repository build, browser journey, accessibility, and public-media checks rather than treating an upload as proof of playback. PR #335 is the live-check milestone; the deployment guide and launch record give its operational context.",
+      "body": "Launch closed with a check of the same deployed Studio visitors receive. It complemented the repository build, browser journey, accessibility, and public-media checks rather than treating an upload as proof of playback. PR #335 is the live-check milestone; the deployment guide and launch record give its operational context.",
       "evidence": [
         {
           "label": "PR #335",

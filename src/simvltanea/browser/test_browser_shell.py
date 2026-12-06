@@ -184,13 +184,36 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         process = next(attrs for tag, attrs in page.elements
                        if tag == 'section' and attrs.get('id') == 'process')
         self.assertNotIn('hidden', process)
-        self.assertEqual(PROCESS_HTML.count('<li><time datetime='),
+        self.assertEqual(PROCESS_HTML.count('<li id="p-'),
                          len(load_timeline()))
         for identifier in ('THRD-001', 'THRD-002', 'THRD-007', 'HNDF-001',
                            'HNDF-002', 'RCPT-001'):
             self.assertIn(identifier, PROCESS_HTML)
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
+
+    def test_process_caption_copy_success_and_clipboard_fallback(self):
+        self.assertEqual(PROCESS_HTML.count('class="copy-link copy-process-caption"'),
+                         len(load_timeline()))
+        self.assertEqual(PROCESS_HTML.count('id="p-'), len(load_timeline()))
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('process'), made=[];
+ s.context.navigator={clipboard:{writeText:async text=>{s.context.copied=text}}};
+ s.document.createElement=tag=>{const node={hidden:true,focus(){this.focused=true},select(){this.selected=true},setAttribute(){}};made.push(node);return node};
+ const status={textContent:''}, caption={textContent:'Title (2026-01-01)\n\nSentence.\n\nhttps://example.test/process#p-event'};
+ const parent={after(node){this.fallback=node}}, row={querySelector(selector){
+  if(selector==='.process-copy-status')return status;if(selector==='.caption-text')return caption;
+  if(selector==='.caption-fallback')return parent.fallback||null;if(selector==='h2')return {textContent:'Title'};
+ }};
+ const button={parentNode:parent,closest(selector){return selector==='.copy-process-caption'?this:selector==='li'?row:null}};
+ await s.events.click({target:button});assert.equal(s.context.copied,caption.textContent);assert.equal(status.textContent,'Caption copied.');
+ s.context.navigator.clipboard.writeText=async()=>{throw Error('denied')};
+ await s.events.click({target:button});assert.equal(parent.fallback.value,caption.textContent);
+ assert.equal(parent.fallback.focused,true);assert.equal(parent.fallback.selected,true);
+ assert.equal(status.textContent,'Copy unavailable. The caption is selected; copy it manually.');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
 
     def test_process_page_matches_documented_timeline_and_local_links_exist(self):
         timeline = ProcessTimeline()

@@ -33,7 +33,7 @@ Evidence: [THRD-007](../archive/chatgpt/threads/THRD-007_independent-browser-con
 
 ## 2026-09-10 — SIMVLTANEA becomes the canonical home
 
-The closeout plan records extraction from Portvs into a governed repository, while identity migration keeps TripTicks as an historical instantiation and Portvs as incubator. The project manifest names the resulting lineage: TripTicks (2017), Portvs incubation, and SIMVLTANEA (2026).
+The closeout plan records extraction from Portvs into a governed repository. Identity migration keeps TripTicks as an historical instantiation and Portvs as incubator. The project manifest names the resulting lineage: TripTicks (2017), Portvs incubation, and SIMVLTANEA (2026).
 
 Evidence: [closeout plan](plans/2026-09-10-closeout.md) · [identity migration](governance/IDENTITY_MIGRATION.md) · [project manifest](../archive/PROJECT_MANIFEST.md) · [Authored independent loops](https://loop-compositor-studio.pages.dev/iterations.html#v-authored-loops) · [Seamed slice field](https://loop-compositor-studio.pages.dev/iterations.html#v-seamed-slices) · [Spatial audio v1.1](https://loop-compositor-studio.pages.dev/iterations.html#v-spatial-audio)
 
@@ -57,7 +57,7 @@ Evidence: [playable-iterations plan](plans/2026-11-08-playable-engineered-iterat
 
 ## 2026-11-06 — The Browser Studio is published
 
-The Studio made independent clocks and authored layouts directly playable in a client-only browser page, then publishing staged that page with a pinned public library rather than private source media. PR #51 is the Studio milestone, PR #87 is the staged-library publishing milestone, and the Browser Studio guide describes the result.
+The Studio made independent clocks and authored layouts directly playable in a client-only browser page. Publishing then staged that page with a pinned public library rather than private source media. PR #51 is the Studio milestone, PR #87 is the staged-library publishing milestone, and the Browser Studio guide describes the result.
 
 Evidence: [PR #51](https://github.com/4444J99/tool-video-loop-compositor/pull/51) · [PR #87](https://github.com/4444J99/tool-video-loop-compositor/pull/87) · [Browser Studio guide](authoring/BROWSER_STUDIO.md) · [Authored-loop Studio](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-authored) · [Full-bleed strips Studio](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-strips) · [Instant-play Studio](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-instant) · [Public-library Studio](https://loop-compositor-studio.pages.dev/iterations.html#v-studio-library)
 
@@ -75,7 +75,7 @@ Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans
 
 ## 2026-11-08 — Direct arrangement editing replaces slider-only control
 
-The first direct timeline editor changed effect arrangement from indirect sliders to timeline manipulation, then integrated adjustable clip filters and source restoration.
+The first direct timeline editor changed effect arrangement from indirect sliders to timeline manipulation. It then integrated adjustable clip filters and source restoration.
 
 Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans/2026-11-08-playable-engineered-iterations.md) · [Arrangement editor](https://loop-compositor-studio.pages.dev/iterations.html#v-arrangement-editor) · [Integrated clip-filter editor](https://loop-compositor-studio.pages.dev/iterations.html#v-integrated-filters)
 
@@ -99,12 +99,12 @@ Evidence: [versions catalog](../VERSIONS.md) · [playable-iterations plan](plans
 
 ## 2026-12-01 — Launch work turns features into a public path
 
-A first-minute welcome, an end-to-end browser journey, a launch ledger, and captures made from the running Studio turned the engineering system into a legible public release. These landed in PR #201, PR #199, PR #204, and PR #249. The launch record ties each ask to proof and separates automated evidence from checks only the owner can make.
+A first-minute welcome and an end-to-end browser journey helped turn the engineering system into a legible public release. A launch ledger and captures made from the running Studio completed that path. These landed in PR #201, PR #199, PR #204, and PR #249. The launch record ties each ask to proof and separates automated evidence from checks only the owner can make.
 
 Evidence: [PR #201](https://github.com/4444J99/tool-video-loop-compositor/pull/201) · [PR #199](https://github.com/4444J99/tool-video-loop-compositor/pull/199) · [PR #204](https://github.com/4444J99/tool-video-loop-compositor/pull/204) · [PR #249](https://github.com/4444J99/tool-video-loop-compositor/pull/249) · [The launch record](LAUNCH.md)
 
 ## 2026-12-02 — The deployed Studio is checked end to end
 
-Launch closed with a check of the same deployed Studio visitors receive, complementing the repository build, browser journey, accessibility, and public-media checks rather than treating an upload as proof of playback. PR #335 is the live-check milestone; the deployment guide and launch record give its operational context.
+Launch closed with a check of the same deployed Studio visitors receive. It complemented the repository build, browser journey, accessibility, and public-media checks rather than treating an upload as proof of playback. PR #335 is the live-check milestone; the deployment guide and launch record give its operational context.
 
 Evidence: [PR #335](https://github.com/4444J99/tool-video-loop-compositor/pull/335) · [deployment guide](authoring/STUDIO_DEPLOYMENT.md) · [launch record](LAUNCH.md)

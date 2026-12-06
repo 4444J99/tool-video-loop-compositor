@@ -50,7 +50,7 @@ code{font:inherit;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .timeline{list-style:none;margin:28px 0;padding:0;max-width:860px}.timeline li{position:relative;padding:0 0 28px 126px}
 .timeline li::before{content:"";position:absolute;left:102px;top:7px;bottom:-7px;border-left:1px solid #46594b}
 .timeline li:last-child::before{display:none}.timeline time{position:absolute;left:0;top:2px;width:88px;color:#b3e2be;font-size:12px}
-.timeline h2{margin:0 0 6px}.timeline p{margin:0}.timeline .links{margin-top:7px;font-size:13px}
+.timeline h2{margin:0 0 6px}.timeline p{margin:0}.timeline .links{margin-top:7px;font-size:13px}.timeline .caption-tools{display:flex;align-items:center;gap:9px}
 #deployment-history{border-top:1px solid #343840;padding:20px 0;margin-top:28px}
 summary{cursor:pointer;line-height:1.5;padding:6px 0}#deployment-history summary{font-size:18px}
 #builds{padding-left:22px}#builds li{padding:12px 0;border-bottom:1px solid #30333b}
@@ -74,10 +74,13 @@ def _process_html(hidden: str) -> str:
                   f"{REPOSITORY}/blob/main/{link['url']}") for link in entry['evidence'])
         linked = ' · '.join(f'<a href="{escape(url, quote=True)}">{escape(label)}</a>'
                             for label, url in links)
-        rows.append(f'<li><time datetime="{entry["date"]}">{entry["date"]}</time>'
+        rows.append(f'<li id="p-{escape(entry["id"], quote=True)}" tabindex="-1"><time datetime="{entry["date"]}">{entry["date"]}</time>'
                     f'<h2>{escape(entry["title"])}</h2>'
                     f'<p>{escape(entry["body"].replace("`", ""))}</p>'
-                    f'<p class="links">{linked}</p></li>')
+                    f'<p class="links">{linked}</p>'
+                    f'<pre class="caption-text" hidden>{escape(entry["caption"])}</pre>'
+                    '<div class="caption-tools"><button class="copy-link copy-process-caption" type="button">Copy caption</button>'
+                    '<span class="process-copy-status" role="status" aria-live="polite"></span></div></li>')
     return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
@@ -284,6 +287,21 @@ function revealPermalink(){
  card.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 document.addEventListener('click',async event=>{
+ const processButton=event.target.closest('.copy-process-caption');
+ if(processButton){
+  const eventRow=processButton.closest('li');const status=eventRow.querySelector('.process-copy-status');
+  const caption=eventRow.querySelector('.caption-text').textContent;let fallback=eventRow.querySelector('.caption-fallback');
+  try{
+   if(!navigator.clipboard?.writeText)throw Error('Clipboard API unavailable');
+   await navigator.clipboard.writeText(caption);
+   if(fallback)fallback.hidden=true;status.textContent='Caption copied.';
+  }catch(error){
+   if(!fallback){fallback=document.createElement('textarea');fallback.className='permalink-fallback caption-fallback';
+    fallback.readOnly=true;fallback.value=caption;fallback.setAttribute('aria-label','Caption for '+eventRow.querySelector('h2').textContent);processButton.parentNode.after(fallback);}
+   fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy unavailable. The caption is selected; copy it manually.';
+  }
+  return;
+ }
  const captionButton=event.target.closest('.copy-caption');
  if(captionButton){
   const card=captionButton.closest('.iteration');const status=card.querySelector('.caption-status');

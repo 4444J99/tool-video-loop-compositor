@@ -49,6 +49,7 @@ def _validate_versions(entries: list[dict], catalog: list[dict]) -> None:
 
 def validate(entries: list[dict], catalog: list[dict] | None = None) -> None:
     previous: date | None = None
+    identifiers: set[str] = set()
     for index, entry in enumerate(entries):
         try:
             stamp = date.fromisoformat(entry["date"])
@@ -57,6 +58,12 @@ def validate(entries: list[dict], catalog: list[dict] | None = None) -> None:
         if previous is not None and stamp < previous:
             raise ValueError(f"entry {index} is not in ascending date order")
         previous = stamp
+        identifier = entry.get("id")
+        if not isinstance(identifier, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", identifier):
+            raise ValueError(f"entry {index} has an invalid permanent id")
+        if identifier in identifiers:
+            raise ValueError(f"entry {index} repeats permanent id: {identifier}")
+        identifiers.add(identifier)
         if not entry.get("title") or not entry.get("body"):
             raise ValueError(f"entry {index} needs a title and body")
         evidence = entry.get("evidence")
@@ -159,12 +166,15 @@ def render_html(entries: list[dict]) -> str:
 
 
 def generate(check: bool = False) -> None:
+    from tools.publishing.process_captions import process_caption
+
     entries = load_timeline()
     validate(entries)
     rendered = render_markdown(entries)
     browser_entries = []
     for entry, playable in zip(entries, catalog_links(entries)):
         item = {**entry, "evidence": list(entry["evidence"])}
+        item["caption"] = process_caption(entry)
         item["evidence"] += [{"label": version["title"], "url":
                               f"https://loop-compositor-studio.pages.dev/iterations.html#v-{version['slug']}"}
                              for version in playable]

@@ -14,6 +14,8 @@ ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_
 _controls_data = json.loads(
     (Path(__file__).resolve().parent / 'version_controls.json').read_text(encoding='utf-8'))
 VERSION_CONTROLS = {entry['slug']: entry for entry in _controls_data['versions']}
+VERSION_STILL_ALT = json.loads((Path(__file__).resolve().parents[3] / 'evidence' / 'visual-proof' /
+                                'versions' / 'alt.json').read_text(encoding='utf-8'))
 
 STYLE = """
 *{box-sizing:border-box}html,body{height:100%;margin:0;background:#101114;color:#eee;font:14px system-ui}
@@ -31,6 +33,7 @@ h2{font-size:19px;line-height:1.3;letter-spacing:-.02em;margin:10px 0}
 p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{margin:0;color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:18px 0 30px;list-style:none}
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
+.iteration-still{display:block;width:480px;height:270px;max-width:100%;object-fit:cover;margin:0 0 16px;border-radius:6px;background:#08090b}
 .iteration:target,.iteration.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
@@ -107,6 +110,9 @@ def _iteration_cards(items) -> str:
         fragment = 'v-' + item['slug']
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
         caption = item.get('caption')
+        still_alt = VERSION_STILL_ALT.get(item['slug'])
+        still = (f'<img class="iteration-still" src="visual-proof/versions/{escape(item["slug"], quote=True)}.png" '
+                 f'width="480" height="270" loading="lazy" alt="{escape(still_alt, quote=True)}">') if still_alt else ''
         caption_html = (f'<details class="caption-details"><summary>Caption</summary>'
                         f'<pre class="caption-text">{escape(caption)}</pre></details>'
                         f'<div class="caption-tools"><button class="copy-link copy-caption" type="button">Copy caption</button>'
@@ -117,7 +123,7 @@ def _iteration_cards(items) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{how_to}{open_link}'
+            f'<h2>{title}</h2>{still}<p>{escape(item["description"])}</p>{how_to}{open_link}'
             f'{caption_html}'
             + (f'<small class="source">'
                f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'

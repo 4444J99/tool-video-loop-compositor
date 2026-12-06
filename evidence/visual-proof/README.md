@@ -42,3 +42,10 @@ them twice and compares.
 | `frames/launch-first-visit.png` | 1280x720. Four strips, first-visit card and flashing notice, control bar. |
 | `frames/launch-twelve-strips.png` | 1280x720. Twelve strips, twelve distinct clips, controls faded. |
 | `frames/launch-authored-portrait.png` | 720x1280. Authored five-panel portrait layout: one wide cell over a 2x2 bank. |
+
+## Version stills
+
+`python3 -m tools.publishing.version_stills` builds all twelve local replays with
+FFmpeg-generated media, fixes playback at a repeatable instant, and captures only
+the 480x270 replay player. `versions/alt.json` supplies the reviewed, unique alt
+text used by the Iterations cards. Each PNG is limited to 180,000 bytes.

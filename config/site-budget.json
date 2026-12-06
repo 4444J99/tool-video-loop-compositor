@@ -84,8 +84,8 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 122880,
-      "reason": "The Iterations catalog: one page, one script, the catalog data and the version cards for tags and editions, plus the version captions, how-to lists, permanent links, plain milestone titles and catalog grouping the owner asked for. Lower it again once the per-version pages carry the per-version detail."
+      "max_bytes": 2273280,
+      "reason": "The Iterations catalog plus twelve generated 480x270 replay stills. Measured in #511; this 2.17 MiB ceiling includes at least 25% headroom over the first-load total."
     },
     {
       "name": "about",

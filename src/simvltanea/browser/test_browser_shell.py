@@ -223,6 +223,23 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                 self.assertEqual(len(history), 1)
                 self.assertNotIn('open', history[0])
 
+    def test_catalog_groups_playable_editions_and_collapsed_milestones(self):
+        for markup in (SHELL_HTML, ITERATIONS_HTML):
+            page = PageElements(markup)
+            headings = [attrs for tag, attrs in page.elements
+                        if tag == 'div' and attrs.get('class') == 'catalog-section']
+            milestones = [attrs for tag, attrs in page.elements
+                          if tag == 'details' and attrs.get('class') == 'catalog-section']
+            self.assertEqual(len(headings), 2)
+            self.assertEqual(len(milestones), 1)
+            self.assertNotIn('open', milestones[0])
+            unavailable = [attrs for tag, attrs in page.elements
+                           if tag == 'strong' and attrs.get('class') == 'not-playable']
+            self.assertEqual(len(unavailable),
+                             sum(not item.get('url') for item in ENGINEERED_ITERATIONS))
+            self.assertNotIn('simvl-live', markup)
+            self.assertNotIn('edition-porn', markup)
+
     def test_direct_catalog_is_visible_without_javascript(self):
         page = PageElements(ITERATIONS_HTML)
         body = next(attrs for tag, attrs in page.elements if tag == 'body')

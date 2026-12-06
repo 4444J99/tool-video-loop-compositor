@@ -184,13 +184,7 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         process = next(attrs for tag, attrs in page.elements
                        if tag == 'section' and attrs.get('id') == 'process')
         self.assertNotIn('hidden', process)
-<<<<<<< HEAD
-        self.assertEqual(PROCESS_HTML.count('<li id="p-'),
-||||||| d5fe558
-        self.assertEqual(PROCESS_HTML.count('<li><time datetime='),
-=======
         self.assertEqual(PROCESS_HTML.count('<li class="process-event"'),
->>>>>>> origin/main
                          len(load_timeline()))
         for identifier in ('THRD-001', 'THRD-002', 'THRD-007', 'HNDF-001',
                            'HNDF-002', 'RCPT-001'):

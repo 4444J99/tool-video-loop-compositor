@@ -50,12 +50,8 @@ def _validate_versions(entries: list[dict], catalog: list[dict]) -> None:
 
 def validate(entries: list[dict], catalog: list[dict] | None = None) -> None:
     previous: date | None = None
-<<<<<<< HEAD
     identifiers: set[str] = set()
-||||||| d5fe558
-=======
     slugs: set[str] = set()
->>>>>>> origin/main
     for index, entry in enumerate(entries):
         slug = entry.get("slug")
         if not isinstance(slug, str) or not SLUG.fullmatch(slug):

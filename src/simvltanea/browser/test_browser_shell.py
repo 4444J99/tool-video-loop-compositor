@@ -242,6 +242,17 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
             self.assertNotIn('simvl-live', markup)
             self.assertNotIn('edition-porn', markup)
 
+    def test_archived_replays_have_collapsed_how_to_guides(self):
+        for markup in (SHELL_HTML, ITERATIONS_HTML):
+            page = PageElements(markup)
+            guides = [attrs for tag, attrs in page.elements
+                      if tag == 'details' and attrs.get('class') == 'iteration-help']
+            self.assertEqual(len(guides), 12)
+            self.assertTrue(all('open' not in guide for guide in guides))
+            self.assertEqual(markup.count('<summary>How to use it</summary>'), 12)
+            self.assertIn('Click the replay field or focus it and press Space', markup)
+            self.assertIn('SOURCE controls choose which clips are allowed', markup)
+
     def test_every_catalog_card_has_a_stable_permalink_and_accessible_copy_control(self):
         page = PageElements(ITERATIONS_HTML)
         cards = [attrs for tag, attrs in page.elements

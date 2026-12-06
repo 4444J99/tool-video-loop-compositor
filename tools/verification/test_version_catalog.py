@@ -144,8 +144,9 @@ class VersionCatalogTest(unittest.TestCase):
             self.assertNotIn("Compared with the preceding catalog entry", item["description"])
 
         ballerina = registry["ballerina"]["public_catalog"]["description"]
-        self.assertIn("a still image to guide", ballerina)
-        self.assertNotIn("a second video", ballerina)
+        self.assertIn("a sequence of still images as visual material", ballerina)
+        self.assertIn("a separate still image to guide", ballerina)
+        self.assertNotIn("video", ballerina)
 
     def test_public_edition_provenance_matches_source_history(self):
         expected = {

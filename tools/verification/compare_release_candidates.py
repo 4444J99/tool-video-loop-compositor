@@ -210,8 +210,10 @@ def precheck(directory: Path) -> None:
         return
     total = 0
     for kind, name in names:
+        if kind not in ("wheel", "public-site", "sdist") or not isinstance(name, str):
+            continue
         path = directory / name
-        if kind not in ("wheel", "public-site", "sdist") or not isinstance(name, str) or path.is_symlink() or not path.is_file():
+        if path.is_symlink() or not path.is_file():
             continue
         count = 0
         try:

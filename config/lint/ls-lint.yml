@@ -31,7 +31,6 @@ ignore:
   - ".git"
   - ".github"
   - ".gitignore"
-  - "MANIFEST.in"
   - "config/lint/ls-lint.yml"
   - "config/lint/markdownlint.json"
   - "config/lint/markdownlintignore"

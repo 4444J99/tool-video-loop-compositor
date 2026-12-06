@@ -317,3 +317,14 @@ def test_fractional_tar_times_are_kept(tmp_path, capsys):
     new = candidate(tmp_path / "b", sdist=stamped(1700000000.9))
     _, out, _ = run(old, new, capsys)
     assert "mtime 1700000000.1 -> 1700000000.9" in out and "only the archive encoding" not in out
+
+
+@pytest.mark.parametrize("bad_name", [None, 7, ["x"]])
+def test_a_non_string_deliverable_name_is_refused_not_a_traceback(tmp_path, capsys, bad_name):
+    old, new = candidate(tmp_path / "a"), candidate(tmp_path / "b")
+    path = old / MANIFEST_NAME
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["deliverables"][0]["name"] = bad_name
+    path.write_text(json.dumps(document), encoding="utf-8")
+    code, out, err = run(old, new, capsys)
+    assert code == 2 and "Traceback" not in err and err.strip()

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ PARTIAL_RECEIPT = REPO_ROOT / "var/proofs/preflight/partial-receipt.json"
 LOG_DIR = REPO_ROOT / "var/proofs/preflight/logs"
 SITE = REPO_ROOT / "var/site/preflight"
 SCHEMA = "simvltanea.preflight/2"
+CLOCK_SKEW = timedelta(minutes=5)
 # Configuration a build or deploy reads; an edit after the run makes the receipt stale.
 CONFIG_INPUTS = ("pyproject.toml", "package.json", "wrangler.toml", "wrangler.jsonc")
 
@@ -133,7 +135,10 @@ def site_digest(site: Path) -> str | None:
         return None
     outer = hashlib.sha256()
     for path in sorted(site.rglob("*")):
-        if path.is_file() and not path.is_symlink():
+        if path.is_symlink():
+            # A link is an edit too (a published site must have none); bind its name and target.
+            outer.update(path.relative_to(site).as_posix().encode("utf-8") + b"\0symlink:" + os.readlink(path).encode("utf-8", "surrogateescape") + b"\n")
+        elif path.is_file():
             outer.update(path.relative_to(site).as_posix().encode("utf-8") + b"\0" + _digest(path).encode() + b"\n")
     return outer.hexdigest()
 
@@ -146,21 +151,34 @@ def input_digests(site: Path = SITE, root: Path | None = None) -> dict[str, obje
             "config": {name: _digest(root / name) for name in CONFIG_INPUTS if (root / name).is_file()}}
 
 
+def checkout_state() -> dict[str, object]:
+    """Who the checkout is right now: HEAD, dirty paths and configuration digests."""
+    return {"commit": commit_sha(), "dirty": tree_dirty(), "config": input_digests(SITE)["config"]}
+
+
 def _utc(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
 def write_receipt(results: Sequence[dict[str, object]], path: Path = RECEIPT,
                   *, partial: bool = False, started_at: datetime | None = None,
-                  finished_at: datetime | None = None, site: Path | None = None) -> dict[str, object]:
+                  finished_at: datetime | None = None, site: Path | None = None,
+                  before: dict[str, object] | None = None) -> dict[str, object]:
     verdict = "GO" if is_go(results) else "NO-GO"
     if partial:
         # A subset of the gates can never be a go-live verdict.
         verdict = "PARTIAL-PASS" if verdict == "GO" else "NO-GO"
     finished = finished_at or datetime.now(timezone.utc)
     started = started_at or finished
-    dirty = tree_dirty()
-    document = {"schema": SCHEMA, "commit": commit_sha(),
+    after = {"commit": commit_sha(), "dirty": tree_dirty(),
+             "config": input_digests(site if site is not None else SITE)["config"]}
+    start = before or after
+    # The checkout must be the same one at the start and the end, or no single commit was tested.
+    changed = start != after
+    if changed and verdict != "NO-GO":
+        verdict = "NO-GO"
+    dirty = sorted(set(start["dirty"]) | set(after["dirty"]))
+    document = {"schema": SCHEMA, "commit": start["commit"], "changed_during_run": changed,
                 "tree_dirty": bool(dirty), "dirty_paths": dirty[:50],
                 "started_at": _utc(started), "finished_at": _utc(finished),
                 "selected_gates": [row["name"] for row in results],
@@ -212,17 +230,22 @@ def verify_receipt(path: Path = RECEIPT, *, max_age: timedelta | None = None, no
     if problems:
         return [f"{path}: {problem}" for problem in problems]
 
+    if document.get("changed_during_run") is not False:
+        problems.append("the checkout changed while preflight ran (or the receipt does not say it did not)")
     if document["verdict"] != "GO":
         problems.append(f"verdict is {document['verdict']}, not GO (a partial or failed run is not go-live proof)")
+    by_name = {row["name"]: row for row in gates_field}
     for row in gates_field:
         if row["status"] == "fail":
             problems.append(f"gate {row['name']} failed")
-        if row["status"] == "skipped" and row.get("required"):
-            problems.append(f"required gate {row['name']} was skipped")
-    present = {row["name"] for row in gates_field}
     for gate in (configured if configured is not None else gates()):
-        if gate.required and gate.name not in present:
+        if not gate.required:
+            continue
+        row = by_name.get(gate.name)
+        if row is None:
             problems.append(f"required gate {gate.name} is missing from the receipt")
+        elif row["status"] != "pass":
+            problems.append(f"required gate {gate.name} did not pass (status {row['status']!r})")
     try:
         head = commit_sha()
         if document["commit"] != head:
@@ -242,7 +265,9 @@ def verify_receipt(path: Path = RECEIPT, *, max_age: timedelta | None = None, no
         problems.append("a configuration input differs from the one the receipt tested")
     if max_age is not None:
         age = (now or datetime.now(timezone.utc)) - times["finished_at"]
-        if age > max_age:
+        if age < -CLOCK_SKEW:
+            problems.append("the receipt is dated in the future, so its age cannot be trusted")
+        elif age > max_age:
             problems.append(f"the receipt is {age} old, over the allowed {max_age}")
     return [f"{path}: {problem}" for problem in problems]
 
@@ -275,13 +300,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unknown gate: {args.only}")
     selected = tuple(gate for gate in configured if not args.only or gate.name == args.only)
     started = datetime.now(timezone.utc)
+    before = checkout_state()
     results = run(selected)
     print(f"{'GATE':<20} {'RESULT':<8} REASON")
     for row in results:
         print(f"{row['name']:<20} {str(row['status']).upper():<8} {row['reason']}")
     partial = bool(args.only)
     target = PARTIAL_RECEIPT if partial else RECEIPT
-    document = write_receipt(results, target, partial=partial, started_at=started)
+    document = write_receipt(results, target, partial=partial, started_at=started, before=before)
     for row in results:
         if row["status"] == "fail":
             log = LOG_DIR / f"{row['name']}.log"

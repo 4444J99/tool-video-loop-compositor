@@ -203,7 +203,7 @@ class ReceiptVerificationTests(unittest.TestCase):
         self.write(rows=self.rows(one="fail"))
         self.assertTrue(any("gate one failed" in problem for problem in self.check()))
         self.write(rows=self.rows(two="skipped"))
-        self.assertTrue(any("required gate two was skipped" in problem for problem in self.check()))
+        self.assertTrue(any("required gate two did not pass" in problem for problem in self.check()))
         self.write(partial=True)
         self.assertTrue(any("PARTIAL-PASS" in problem for problem in self.check()))
 
@@ -229,6 +229,39 @@ class ReceiptVerificationTests(unittest.TestCase):
             self.write()
             self.edit(**change)
             self.assertTrue(any("malformed" in problem for problem in self.check()), change)
+
+    def test_a_checkout_that_changed_during_the_run_is_never_go(self):
+        before = {"commit": "b" * 40, "dirty": [], "config": {}}
+        document = self.write(before=before)
+        self.assertEqual(document["verdict"], "NO-GO")
+        self.assertTrue(document["changed_during_run"])
+        self.assertEqual(document["commit"], "b" * 40)
+        self.assertTrue(any("changed while preflight ran" in problem for problem in self.check()))
+        before = {"commit": self.SHA, "dirty": ["src/x.py"], "config": {}}
+        self.write(before=before)
+        self.assertTrue(any("was dirty" in problem for problem in self.check()))
+
+    def test_requiredness_comes_from_the_configured_gates_not_the_receipt(self):
+        rows = self.rows()
+        rows[0].update(status="skipped", required=False)
+        self.write(rows=rows)
+        self.edit(verdict="GO")
+        self.assertTrue(any("required gate one did not pass" in problem for problem in self.check()))
+        rows = self.rows()
+        del rows[1]["required"]
+        rows[1]["status"] = "weird"
+        self.write(rows=rows)
+        self.edit(verdict="GO")
+        self.assertTrue(any("required gate two did not pass" in problem for problem in self.check()))
+
+    def test_adding_a_symlink_to_the_site_invalidates_the_receipt(self):
+        self.write()
+        (self.site / "link.html").symlink_to("index.html")
+        self.assertTrue(any("staged site differs" in problem for problem in self.check()))
+
+    def test_a_future_dated_receipt_is_refused_under_an_age_policy(self):
+        self.write(finished_at=datetime(2099, 1, 1, tzinfo=timezone.utc), started_at=datetime(2099, 1, 1, tzinfo=timezone.utc))
+        self.assertTrue(any("future" in problem for problem in self.check(max_age=timedelta(hours=24))))
 
     def test_age_is_enforced_only_when_a_policy_is_given(self):
         finished = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)

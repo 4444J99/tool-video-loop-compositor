@@ -577,3 +577,25 @@ def test_a_planted_module_in_the_candidate_directory_never_runs(tmp_path, isolat
                                cwd=tmp_path, text=True, capture_output=True, check=False)
     assert completed.returncode == 1 and "unrecorded files" in completed.stderr
     assert not (tmp_path / "PWNED").exists() and not (directory / "PWNED").exists()
+
+
+def test_candidate_verification_can_smoke_test_wheel_and_retain_concise_failure(tmp_path):
+    from tools.verification.test_verify_candidate_wheel import _write_candidate_dir, build_installable_wheel
+
+    wheel = build_installable_wheel(tmp_path / "dist-ok", version="0.1.0")
+    candidate = _write_candidate_dir(tmp_path / "candidate-ok", wheel, version="0.1.0")
+    failure_log = tmp_path / "smoke.log"
+    failure_log.write_text("stale failure\n", encoding="utf-8")
+
+    assert verify_candidate(candidate, smoke_wheel=True, failure_log=failure_log) == []
+    assert not failure_log.exists()
+    assert main([str(candidate), "--smoke-wheel"]) == 0
+
+    broken_wheel = build_installable_wheel(tmp_path / "dist-bad", version="0.1.0", include_entry_point=False)
+    broken_candidate = _write_candidate_dir(tmp_path / "candidate-bad", broken_wheel, version="0.1.0")
+    problems = verify_candidate(broken_candidate, smoke_wheel=True, failure_log=failure_log)
+    assert len(problems) == 1
+    assert "missing installed entry point" in problems[0]
+    assert failure_log.is_file()
+    assert "missing installed entry point" in failure_log.read_text(encoding="utf-8")
+    assert main([str(broken_candidate), "--smoke-wheel", "--failure-log", str(failure_log)]) == 1

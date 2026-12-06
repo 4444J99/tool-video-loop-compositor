@@ -7,6 +7,8 @@ import os
 import sys
 import tempfile
 import unittest
+import json
+from datetime import datetime, timedelta, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
@@ -128,7 +130,8 @@ class ChecklistIntegrityTests(unittest.TestCase):
 
     def test_an_issue_is_either_proven_or_in_flight_never_both(self):
         self.assertEqual(lc.in_flight_problems(), [])
-        cited = lc.all_asks()[0].sources[0]
+        cited = next(ref for ask in lc.all_asks() if ask.status == "proven"
+                     for ref in ask.sources if ref.startswith("#"))
         with mock.patch.object(lc, "IN_FLIGHT", ((cited, "finished"), ("#99999", "open"), ("#99999", "again"))):
             found = lc.in_flight_problems()
             self.assertIn(f"in flight: {cited} is cited as the source of a proven ask; remove it from IN_FLIGHT",
@@ -136,6 +139,92 @@ class ChecklistIntegrityTests(unittest.TestCase):
             self.assertIn("in flight: duplicate #99999", found)
             self.assertFalse(any("#99999 is cited" in p for p in found))
             self.assertTrue(any(f"{cited} is cited" in p for p in lc.problems()))
+
+    def test_refresh_uses_recorded_rest_fixture_and_writes_only_public_issue_state(self):
+        fixture = json.loads((lc.REPO_ROOT / "fixtures/github/issue-states-rest.json").read_text(encoding="utf-8"))
+
+        class FixtureReader:
+            def issue(self, number):
+                return next(row for row in fixture["responses"] if row["number"] == number)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lc.write_issue_snapshot(FixtureReader(), Path(tmp), datetime(2026, 12, 5, tzinfo=timezone.utc))
+            saved = json.loads((Path(tmp) / lc.ISSUE_SNAPSHOT).read_text(encoding="utf-8"))
+        self.assertEqual([row["number"] for row in saved["issues"]], [89, 71, 375])
+        self.assertTrue(all(row["state"] == "open" for row in saved["issues"]))
+        self.assertEqual(set(saved), {"schema", "repository", "observed_at", "issues"})
+        self.assertNotIn("token", json.dumps(saved).lower())
+
+    def _reader_with(self, payload):
+        """An IssueReader whose opener returns ``payload`` (bytes) with no network."""
+        reader = lc.IssueReader("secret-token")
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.read.side_effect = lambda size=-1: payload[:size] if size >= 0 else payload
+        opener = mock.Mock()
+        opener.open.return_value = response
+        reader.opener = opener
+        return reader, opener
+
+    def test_issue_reader_accepts_a_recorded_rest_issue_and_sends_only_a_get(self):
+        fixture = json.loads((lc.REPO_ROOT / "fixtures/github/issue-states-rest.json").read_text(encoding="utf-8"))
+        row = dict(fixture["responses"][0], id=1, html_url="https://github.com/x/y/issues/89",
+                   labels=[], user={"login": "someone"})
+        reader, opener = self._reader_with(json.dumps(row).encode())
+        value = reader.issue(89)
+        self.assertEqual((value["number"], value["state"]), (89, "open"))
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertTrue(request.full_url.startswith("https://api.github.com/repos/"))
+        self.assertTrue(request.full_url.endswith("/issues/89"))
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret-token")
+
+    def test_issue_reader_rejects_pull_requests_mismatches_and_bad_shapes(self):
+        base = {"number": 88, "state": "open", "title": "A pull request"}
+        cases = {
+            "pull request": (dict(base, pull_request={"url": "u"}), 88),
+            "number mismatch": (dict(base, number=7), 88),
+            "bad state": (dict(base, state="merged"), 88),
+            "title not text": (dict(base, title=None), 88),
+            "not an object": ([base], 88),
+        }
+        for name, (value, number) in cases.items():
+            with self.subTest(name):
+                reader, _ = self._reader_with(json.dumps(value).encode())
+                with self.assertRaises(lc.IssueReadError) as caught:
+                    reader.issue(number)
+                self.assertIn("invalid-issue-object", str(caught.exception))
+
+    def test_issue_reader_rejects_oversized_unparseable_and_invalid_numbers(self):
+        reader, _ = self._reader_with(b"x" * (1024 * 1024 + 1))
+        with self.assertRaises(lc.IssueReadError) as caught:
+            reader.issue(89)
+        self.assertIn("response-too-large", str(caught.exception))
+        reader, _ = self._reader_with(b"not json")
+        with self.assertRaises(lc.IssueReadError):
+            reader.issue(89)
+        with self.assertRaises(ValueError):
+            lc.IssueReader().issue(0)
+
+    def test_issue_reader_refuses_redirects(self):
+        handler = lc._NoRedirect()
+        with self.assertRaises(lc.IssueReadError) as caught:
+            handler.redirect_request(mock.Mock(), None, 302, "Found", {}, "https://evil.example/")
+        self.assertIn("redirect-refused:302", str(caught.exception))
+
+    def test_closed_in_flight_issue_fails_and_old_snapshot_only_warns(self):
+        fixture = json.loads((lc.REPO_ROOT / "config/issue-states.json").read_text(encoding="utf-8"))
+        fixture["issues"][0]["state"] = "closed"
+        fixture["observed_at"] = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / lc.ISSUE_SNAPSHOT
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(fixture), encoding="utf-8")
+            problems = lc.in_flight_problems(Path(tmp))
+            _, errors, warnings = lc.load_issue_snapshot(Path(tmp))
+        self.assertTrue(any("#89 is closed" in problem for problem in problems))
+        self.assertEqual(errors, [])
+        self.assertTrue(any("older than 30 days" in warning for warning in warnings))
 
     def test_every_merged_ask_since_the_first_checklist_is_proven_not_in_flight(self):
         cited = {ref for ask in lc.all_asks() for ref in ask.sources}

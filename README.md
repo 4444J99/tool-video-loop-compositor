@@ -335,6 +335,15 @@ a failed step leaves no candidate (its output goes to `failures/`), and a dirty 
 or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Check a directory again
 with `python3 -m tools.verification.release_candidate DIR`.
 
+To see why two candidates differ, run `python3 -m tools.verification.compare_release_candidates OLD NEW`.
+Both must pass the verifier above (otherwise it refuses with that verifier's reasons, exit 2). Identical
+candidates print one success line (exit 0); otherwise it prints the first sorted, stable differences (exit 1):
+manifest version, commit and gates, then for each deliverable whose bytes differ the archive members added,
+removed or reordered, content digests and sizes, modes, dates, owners, compression and the gzip header, and
+for the SBOM the components that changed. It streams archives within fixed bounds without extracting them,
+prints digests and member names but never file content or a private path, and never normalises, repairs or
+blesses a mismatch.
+
 The SBOM (`simvltanea-sbom-X.Y.Z-<commit>.cdx.json`, CycloneDX 1.5 JSON) is an inventory, nothing more. It
 names the project, version and source commit; the verification dependencies, direct from `pyproject.toml`
 (with the declared range) and resolved from `constraints/verification.txt`, each an exact pin; the Python

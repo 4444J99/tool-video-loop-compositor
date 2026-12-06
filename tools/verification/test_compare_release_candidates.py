@@ -1,0 +1,271 @@
+"""The release-candidate comparison explains mismatches and never blesses one."""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from tools.verification import compare_release_candidates as cmp
+from tools.verification import release_sbom
+from tools.verification.release_candidate import MANIFEST_NAME, SCHEMA, verify_candidate
+from tools.verification.test_release_candidate import (COMMIT, CONSTRAINTS, PYPROJECT, build_sdist, build_site,
+                                                       build_wheel)
+
+INFO = "simvltanea-0.1.0.dist-info"
+
+
+def candidate(directory: Path, *, wheel: bytes | None = None, sdist: bytes | None = None, site_files: dict | None = None,
+              version: str = "0.1.0", commit: str = COMMIT, site: bytes | None = None, gates: list | None = None) -> Path:
+    directory.mkdir(parents=True)
+    wheel = wheel if wheel is not None else build_wheel(version=version)
+    sdist = sdist if sdist is not None else build_sdist(version=version)
+    site = site if site is not None else build_site(commit=commit, files=site_files)
+    with zipfile.ZipFile(io.BytesIO(wheel)) as archive:
+        packages = release_sbom.wheel_packages(archive.namelist())
+    with zipfile.ZipFile(io.BytesIO(site)) as archive:
+        manifest = archive.read("manifest.json")
+    assets = release_sbom.site_assets(manifest.decode(), hashlib.sha256(manifest).hexdigest())
+    sbom = release_sbom.build_sbom(version=version, commit=commit, pyproject_text=PYPROJECT, constraints_text=CONSTRAINTS,
+                                   packages=packages, assets=assets)
+    rows = []
+    for kind, name, body in (("wheel", f"p-{version}-py3-none-any.whl", wheel), ("sdist", f"p-{version}.tar.gz", sdist),
+                             ("public-site", f"site-{version}.zip", site), ("sbom", f"p-{version}.cdx.json", sbom)):
+        (directory / name).write_bytes(body)
+        rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
+                     "version": version, "source_commit": commit})
+    document = {"schema": SCHEMA, "version": version, "source_commit": commit, "deliverables": rows,
+                "gates": gates or [{"name": "version", "command": ["python3"], "status": "pass"}],
+                "limitations": ["nothing is released"]}
+    (directory / MANIFEST_NAME).write_text(json.dumps(document), encoding="utf-8")
+    assert verify_candidate(directory) == []
+    return directory
+
+
+def wheel_files(**changes) -> dict[str, bytes]:
+    from tools.verification.test_release_candidate import LICENSE, metadata
+    files = {"simvltanea/__init__.py": b"", f"{INFO}/METADATA": metadata(), f"{INFO}/WHEEL": b"Wheel-Version: 1.0\n",
+             f"{INFO}/licenses/LICENSE": LICENSE}
+    files.update(changes)
+    return {name: body for name, body in files.items() if body is not None}
+
+
+def run(old: Path, new: Path, capsys) -> tuple[int, str, str]:
+    code = cmp.main([str(old), str(new)])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_identical_candidates_print_one_success_line(tmp_path, capsys):
+    old, new = candidate(tmp_path / "a"), candidate(tmp_path / "b")
+    code, out, err = run(old, new, capsys)
+    assert (code, out, err) == (0, "release candidates identical\n", "")
+    assert cmp.compare(old, new) == []
+
+
+def test_a_content_only_change_names_the_member_and_digests(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", wheel=build_wheel(wheel_files(**{"simvltanea/__init__.py": b"x = 1\n"})))
+    code, out, err = run(old, new, capsys)
+    assert code == 1 and err == ""
+    assert "- wheel: bytes differ" in out
+    assert "wheel: content differs: simvltanea/__init__.py (sha256 e3b0c44298fc -> " in out
+    assert "size 0 -> 6" in out
+    assert "x = 1" not in out  # never file content
+    assert "metadata differs" not in out and "member added" not in out
+
+
+def zip_with(files: dict[str, bytes], date=(1980, 1, 1, 0, 0, 0), mode=0o100644, compression=zipfile.ZIP_STORED,
+             order=None, comment=b"") -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in order or list(files):
+            info = zipfile.ZipInfo(name, date)
+            info.external_attr = mode << 16
+            info.compress_type = compression
+            archive.writestr(info, files[name])
+        archive.comment = comment
+    return buffer.getvalue()
+
+
+def site_zip(commit=COMMIT, **kwargs) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(build_site(commit=commit))) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    return zip_with(files, **kwargs)
+
+
+def test_a_metadata_only_change_reports_mode_date_and_compression(tmp_path, capsys):
+    old = candidate(tmp_path / "a", site=site_zip())
+    new = candidate(tmp_path / "b", site=site_zip(date=(2020, 2, 2, 2, 2, 2), mode=0o100755, compression=zipfile.ZIP_DEFLATED))
+    code, out, _ = run(old, new, capsys)
+    assert code == 1
+    assert "public-site: metadata differs: index.html (" in out
+    for field in ("compression", "date", "mode"):
+        assert field in out
+    assert "content differs" not in out
+
+
+def test_member_order_and_archive_comment_are_reported(tmp_path, capsys):
+    with zipfile.ZipFile(io.BytesIO(build_site())) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    old = candidate(tmp_path / "a", site=zip_with(files, order=["index.html", "manifest.json"]))
+    new = candidate(tmp_path / "b", site=zip_with(files, order=["manifest.json", "index.html"], comment=b"hi"))
+    code, out, _ = run(old, new, capsys)
+    assert code == 1 and "public-site: member order differs" in out and "public-site: archive comment differs" in out
+
+
+def test_identical_members_with_a_different_encoding_say_so(tmp_path, capsys):
+    with zipfile.ZipFile(io.BytesIO(build_site())) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    old = candidate(tmp_path / "a", site=zip_with(files))
+    new = candidate(tmp_path / "b", site=zip_with(files, compression=zipfile.ZIP_DEFLATED))
+    _, out, _ = run(old, new, capsys)
+    assert "public-site: metadata differs" in out  # compression is recorded per member
+
+
+def test_added_and_removed_members_are_sorted(tmp_path, capsys):
+    old = candidate(tmp_path / "a", site_files={"index.html": b"<html></html>", "b.html": b"b", "a.html": b"a"})
+    new = candidate(tmp_path / "b", site_files={"index.html": b"<html></html>", "z.html": b"z", "y.html": b"y"})
+    code, out, _ = run(old, new, capsys)
+    lines = [line for line in out.splitlines() if "member" in line]
+    assert code == 1
+    assert lines == ["- public-site: member removed: a.html", "- public-site: member removed: b.html",
+                     "- public-site: member added: y.html", "- public-site: member added: z.html"]
+
+
+def test_sdist_member_changes_and_the_gzip_header_are_reported(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", sdist=build_sdist(extra={"src/simvltanea/new.py": b"print(1)\n", "src/simvltanea/__init__.py": b"# changed\n"}))
+    code, out, _ = run(old, new, capsys)
+    assert code == 1
+    assert "sdist: member added: simvltanea-0.1.0/src/simvltanea/new.py" in out
+    assert "sdist: content differs: simvltanea-0.1.0/src/simvltanea/__init__.py" in out
+    assert "print(1)" not in out and "# changed" not in out
+    stamped = gzip.compress(gzip.decompress(build_sdist()), mtime=12345)
+    third = candidate(tmp_path / "c", sdist=stamped)
+    _, out, _ = run(old, third, capsys)
+    assert "sdist: archive gzip-header differs" in out
+
+
+def test_sdist_tar_metadata_is_reported(tmp_path, capsys):
+    raw = gzip.decompress(build_sdist())
+    out_buffer = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(raw)) as source, tarfile.open(fileobj=out_buffer, mode="w") as target:
+        for member in source.getmembers():
+            member.mtime, member.mode, member.uname = 99, 0o600, "someone"
+            target.addfile(member, source.extractfile(member) if member.isfile() else None)
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", sdist=gzip.compress(out_buffer.getvalue(), mtime=0))
+    _, out, _ = run(old, new, capsys)
+    assert "sdist: metadata differs: simvltanea-0.1.0/src/simvltanea/__init__.py (" in out
+    for field in ("mode", "mtime", "uname"):
+        assert field in out
+
+
+def test_a_cross_version_change_leads_with_the_manifest_lines(tmp_path, capsys, monkeypatch):
+    from tools.verification import release_candidate
+    monkeypatch.setattr(release_candidate, "verify_metadata", lambda *args: None)  # it pins the checkout's own version
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", version="0.2.0", commit="d" * 40)
+    code, out, _ = run(old, new, capsys)
+    lines = out.splitlines()
+    assert code == 1
+    assert lines[1] == "- manifest: version differs: 0.1.0 -> 0.2.0"
+    assert lines[2] == f"- manifest: source_commit differs: {COMMIT} -> {'d' * 40}"
+    assert any(line.startswith("- sbom: ") for line in lines)
+    assert any("metadata differs" in line or "content differs" in line for line in lines)
+
+
+def test_gate_changes_and_the_sbom_diff_are_reported(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", gates=[{"name": "version", "command": ["python3", "-m", "x"], "status": "pass"}],
+                    site_files={"index.html": b"<html></html>", "extra.html": b"e"})
+    _, out, _ = run(old, new, capsys)
+    assert "manifest: gates differ" in out
+    assert "sbom: component added: site-asset:extra.html" in out
+    assert "sbom: field differs: serialNumber" not in out  # same version and commit give the same serial
+
+
+def test_output_is_stable_and_names_no_path(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", wheel=build_wheel(wheel_files(**{"simvltanea/__init__.py": b"x\n"})))
+    first = run(old, new, capsys)
+    second = run(old, new, capsys)
+    assert first == second
+    assert str(tmp_path) not in first[1] + first[2]
+
+
+def test_a_candidate_that_does_not_verify_is_refused_with_the_canonical_reasons(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b")
+    next(new.glob("*.tar.gz")).write_bytes(b"tampered")
+    code, out, err = run(old, new, capsys)
+    assert code == 2 and out == "" and "NEW is not a verified candidate" in err and "bytes differ" in err
+    (old / MANIFEST_NAME).unlink()
+    code, _, err = run(old, tmp_path / "b", capsys)
+    assert code == 2 and "OLD is not a verified candidate" in err
+
+
+def test_many_differences_are_bounded(tmp_path, capsys):
+    many = {f"f{i:03}.html": b"x" for i in range(60)}
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", site_files={"index.html": b"<html></html>", **many})
+    _, out, _ = run(old, new, capsys)
+    assert out.count("\n- ") <= cmp.MAX_REPORTED + 1 and "more" in out.splitlines()[-1]
+
+
+def test_archive_reading_is_bounded(tmp_path, monkeypatch):
+    path = tmp_path / "z.zip"
+    path.write_bytes(zip_with({"a": b"1234", "b": b"5678"}))
+    monkeypatch.setattr(cmp, "MAX_MEMBERS", 1)
+    with pytest.raises(cmp.CompareError, match="more than"):
+        cmp.zip_members(path)
+    monkeypatch.setattr(cmp, "MAX_MEMBERS", 10)
+    monkeypatch.setattr(cmp, "MAX_MEMBER_BYTES", 3)
+    with pytest.raises(cmp.CompareError, match="larger than"):
+        cmp.zip_members(path)
+    tar = tmp_path / "t.tar.gz"
+    tar.write_bytes(build_sdist())
+    with pytest.raises(cmp.CompareError, match="larger than"):
+        cmp.tar_members(tar)
+    monkeypatch.setattr(cmp, "MAX_MEMBER_BYTES", 10_000)
+    monkeypatch.setattr(cmp, "MAX_TOTAL_BYTES", 5)
+    with pytest.raises(cmp.CompareError, match="larger than"):
+        cmp.zip_members(path)
+
+
+def test_unreadable_archives_and_hostile_names_never_touch_the_filesystem(tmp_path):
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(cmp.CompareError, match="not a readable zip"):
+        cmp.zip_members(bad)
+    bad.write_bytes(b"not a tar")
+    with pytest.raises(cmp.CompareError, match="not a readable tar"):
+        cmp.tar_members(bad)
+    hostile = tmp_path / "h.zip"
+    hostile.write_bytes(zip_with({"../escape": b"x", "/abs": b"y", "tab\tname\x1b[31m": b"z"}))
+    order, members, _ = cmp.zip_members(hostile)
+    assert sorted(order) == sorted(members) and not (tmp_path.parent / "escape").exists()
+    lines = cmp.compare_members("z", cmp.zip_members(hostile), (["a"], {"a": dict(members["/abs"])}, {"comment": ""}))
+    assert all("\x1b" not in line and "\t" not in line for line in lines)
+    repeated = tmp_path / "r.zip"
+    with zipfile.ZipFile(repeated, "w") as archive:
+        archive.writestr("same", b"1")
+        with pytest.warns(UserWarning):
+            archive.writestr("same", b"2")
+    with pytest.raises(cmp.CompareError, match="repeats member"):
+        cmp.zip_members(repeated)
+
+
+def test_the_diagnostic_never_writes_or_changes_a_candidate(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", wheel=build_wheel(wheel_files(**{"simvltanea/__init__.py": b"x\n"})))
+    before = {p.name: p.read_bytes() for d in (old, new) for p in d.iterdir()}, sorted(p.name for p in tmp_path.iterdir())
+    run(old, new, capsys)
+    after = {p.name: p.read_bytes() for d in (old, new) for p in d.iterdir()}, sorted(p.name for p in tmp_path.iterdir())
+    assert before == after

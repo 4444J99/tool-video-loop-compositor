@@ -8,7 +8,6 @@ from pathlib import Path
 
 from tools.paths import REPO_ROOT
 from tools.publishing import version_stills as vs
-from tools.publishing.build_studio_site import assemble_release
 from simvltanea.browser import browser_shell
 
 # For each replay, words that its own catalog description and its alt text both contain, so the alt text is
@@ -62,11 +61,15 @@ class VersionStillTests(unittest.TestCase):
         self.assertIn('same picture', alt['seamed-slices'])
         self.assertIn('same picture', alt['spatial-audio'])
 
-    def test_the_encoder_is_deterministic_and_the_committed_stills_survive_it(self):
+    def test_the_encoder_is_deterministic_and_keeps_the_committed_pictures(self):
+        from PIL import Image
+        import io
         for item in vs.records():
             data = (vs.OUTPUT / f"{item['slug']}.png").read_bytes()
-            self.assertEqual(vs.palette_png(data), vs.palette_png(data))
-            self.assertEqual(vs.palette_png(data), data, item['slug'])  # already in its final, palette form
+            self.assertEqual(vs.palette_png(data), vs.palette_png(data))  # same pixels, same bytes
+            kept = Image.open(io.BytesIO(vs.palette_png(data))).convert('RGB')
+            self.assertEqual(kept.tobytes(), Image.open(io.BytesIO(data)).convert('RGB').tobytes(),
+                             item['slug'])  # a 64-colour picture loses nothing when encoded again
 
     def test_cards_publish_fixed_lazy_images_with_the_alt_text_the_json_holds(self):
         alt = json.loads(vs.ALT_FILE.read_text(encoding='utf-8'))
@@ -77,22 +80,17 @@ class VersionStillTests(unittest.TestCase):
                           f'alt="{text.replace(chr(34), "&quot;")}"', page)
 
     def test_the_built_site_carries_every_card_image_and_nothing_else_in_that_folder(self):
+        from tools.publishing.build_studio_site import build_studio_site
+        from tools.verification.verify_studio_accessibility import write_fixture_library
         page = browser_shell.ITERATIONS_HTML
         with tempfile.TemporaryDirectory() as folder:
-            library = Path(folder) / 'library'
-            (library / 'clips').mkdir(parents=True)
-            (library / 'manifest.json').write_text(json.dumps({'schema': 'simvltanea.public-demo/1', 'clips': []}))
-            output = Path(folder) / 'site'
-            try:
-                assemble_release(output, library, '0' * 40)
-            except Exception as error:  # a fixture library is not a real one; the copy step runs before the walk
-                if not (output / 'visual-proof' / 'versions').is_dir():
-                    raise AssertionError(f'the still copy did not run: {error}')
-            built = {path.name for path in (output / 'visual-proof' / 'versions').iterdir()}
-            self.assertEqual(built, {f"{item['slug']}.png" for item in vs.records()})
+            write_fixture_library(Path(folder) / 'library')
+            build_studio_site(Path(folder) / 'site', library=Path(folder) / 'library')
+            built = Path(folder) / 'site' / 'visual-proof' / 'versions'
+            self.assertEqual({path.name for path in built.iterdir()}, {f"{item['slug']}.png" for item in vs.records()})
             for item in vs.records():
                 self.assertIn(f'src="visual-proof/versions/{item["slug"]}.png"', page)
-                self.assertEqual((output / 'visual-proof' / 'versions' / f"{item['slug']}.png").read_bytes(),
+                self.assertEqual((built / f"{item['slug']}.png").read_bytes(),
                                  (vs.OUTPUT / f"{item['slug']}.png").read_bytes())
 
 

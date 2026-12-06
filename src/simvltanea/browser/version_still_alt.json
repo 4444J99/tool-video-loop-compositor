@@ -8,7 +8,7 @@
   "spatial-audio": "Three videos side by side in equal columns; the same picture as Seamed slice field, which differs only in the sound a still cannot show.",
   "studio-authored": "Three videos in a row in the authored arrangement, above Pause and Restart buttons and layout options.",
   "studio-instant": "Three videos side by side with a notice reading \"3 loops added. Nothing was uploaded.\" in the immediate-play interface.",
-  "studio-library": "Four tall video strips side by side behind a control bar with play, shuffle, count, layout, sound and camera buttons in the library Studio.",
+  "studio-library": "Four video panels in a grid of one large and three smaller panels, behind a control bar with play, shuffle, count, layout, sound and camera buttons, in the library Studio.",
   "studio-strips": "Three video panels in a row, above Pause and Restart buttons and layout options, in the strips interface.",
-  "viewport-composition": "Three videos side by side, each in its own panel of one landscape frame."
+  "viewport-composition": "Three videos side by side in their own panels of one landscape frame."
 }

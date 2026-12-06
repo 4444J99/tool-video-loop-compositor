@@ -84,8 +84,8 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 2273280,
-      "reason": "The Iterations catalog plus twelve generated 480x270 replay stills. Measured in #511; this 2.17 MiB ceiling includes at least 25% headroom over the first-load total."
+      "max_bytes": 327680,
+      "reason": "The Iterations catalog (about 114 KB) plus twelve 480x270 64-colour replay stills (195,745 bytes together, each under 40,000). Measured at 309,574 bytes first load in #511; 320 KiB leaves about 6% headroom. Lower it again once the per-version pages carry the per-version detail."
     },
     {
       "name": "about",

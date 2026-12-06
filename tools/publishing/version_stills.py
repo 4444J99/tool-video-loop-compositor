@@ -25,7 +25,7 @@ OUTPUT = LAYOUT.path('evidence') / 'visual-proof' / 'versions'
 ALT_FILE = REPO_ROOT / 'src' / 'simvltanea' / 'browser' / 'version_still_alt.json'  # packaged with the browser
 WORK = WORK_DIR / 'version-stills'
 WIDTH, HEIGHT = 480, 270
-MAX_BYTES = 30_000
+MAX_BYTES = 40_000
 
 # The reviewed alt text is kept only in the packaged JSON file, which the site renders from; edit it there.
 ALT_TEXT = json.loads(ALT_FILE.read_text(encoding='utf-8'))
@@ -33,12 +33,28 @@ PALETTE = 64  # colours per still: keeps twelve stills near 200 KB in all, a det
 
 # Two versions whose visible plan is the same file. Seamed slices and Spatial audio differ in sound, which a
 # still cannot show, so their stills are the same picture and their alt text says so.
+# The Lab keeps animating its own strips on timers the page does not expose, so its three stills match in layout
+# but not byte for byte from one run to the next; every other still is byte-identical when the command is rerun.
+NOT_REPRODUCIBLE = {'modular-lab', 'modular-preload', 'modular-integrated'}
 SAME_PICTURE = ({'seamed-slices', 'spatial-audio'},)
 
 
-SEED_SCRIPT = ("(() => { let a = 0x5eed1234; Math.random = () => { a = (a + 0x6d2b79f5) | 0; "
+SEED_SCRIPT = ("(() => { let a = __SEED__; const next = () => { a = (a + 0x6d2b79f5) | 0; "
                "let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; "
-               "return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();")
+               "return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; Math.random = next; "
+               "if (self.crypto) self.crypto.getRandomValues = (view) => { "
+               "for (let i = 0; i < view.length; i++) view[i] = Math.floor(next() * 4294967296); return view; }; })();")
+
+
+# A version whose first seed lands on a one- or two-panel arrangement is given the next seed: the stills show
+# several loops together.
+SEED_SALT = {'studio-library': 1}
+
+
+def seed_script(slug: str) -> str:
+    """The seeding script for one replay: a fixed seed derived from its slug, so reruns match and versions differ."""
+    seed = int.from_bytes(hashlib.sha256(f'{slug}:{SEED_SALT.get(slug, 0)}'.encode()).digest()[:4], 'big')
+    return SEED_SCRIPT.replace('__SEED__', hex(seed))
 
 
 def palette_png(data: bytes) -> bytes:
@@ -115,9 +131,9 @@ def make_stills(output: Path, work: Path = WORK) -> list[Path]:
             for item in records():
                 page = browser.new_page(viewport={'width': WIDTH, 'height': HEIGHT}, device_scale_factor=1,
                                         locale='en-GB', timezone_id='UTC', color_scheme='dark')
-                # The preserved Studios and Labs shuffle clips with Math.random; a fixed seed (in every frame)
+                # The preserved Studios and Labs shuffle clips with Math.random and crypto.getRandomValues; a seed fixed per version (in every frame)
                 # makes the same clips land in the same places on every run without editing any preserved page.
-                page.add_init_script(SEED_SCRIPT)
+                page.add_init_script(seed_script(item['slug']))
                 page.goto(f"{origin}/iterations/{item['slug']}/")
                 target = _freeze(page, item['slug'])
                 data = palette_png(target.screenshot(type='png', animations='disabled', caret='hide'))

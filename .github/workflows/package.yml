@@ -65,8 +65,8 @@ jobs:
           PACKAGE_DIR: ${{ steps.layout.outputs.packages }}
         run: |
           python -m pip install --quiet build
-          python -m build --sdist --outdir "$PACKAGE_DIR" .
-          python -m tools.verification.verify_installed_wheel --sdist "$PACKAGE_DIR"/*.tar.gz
+          python -m build --sdist --outdir "$PACKAGE_DIR/sdist" .
+          python -m tools.verification.verify_installed_wheel --sdist "$PACKAGE_DIR"/sdist/*.tar.gz
 
       - name: Preserve wheel, sdist and measured verification evidence
         if: always()

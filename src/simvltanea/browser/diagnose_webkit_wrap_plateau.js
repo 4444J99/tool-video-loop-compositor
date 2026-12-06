@@ -189,16 +189,24 @@ function analyseFrames(chunks, finalSample = null) {
 function classify(result) {
   const attempt=result.final?.progressSummary?.nativeLoopSeek?.attempted;
   const guardStatus=!Number.isSafeInteger(attempt)||attempt<0?'UNKNOWN':attempt>0?'EXERCISED':'NOT_EXERCISED';
-  const sourceError=Boolean(result.sourceErrors?.length||result.final?.lastFailure||
-    result.final?.decks?.some(deck=>deck.nativeError)||
-    result.events?.some(event=>event.type==='media-failure'));
-  const diagnosticError=Boolean(result.errors?.length)||sourceError;
+  // Keep the reason beside DIAGNOSTIC_ERROR. An outcome without this detail made the control arm of
+  // run 47463596466 unactionable: the candidate said NOT_REPRODUCED while the control only said error.
+  const diagnosticReasons=[];
+  for(const error of result.errors||[])diagnosticReasons.push({kind:'page-error',detail:String(error)});
+  for(const error of result.sourceErrors||[])diagnosticReasons.push({kind:'source-error',detail:error});
+  if(result.final?.lastFailure)diagnosticReasons.push({kind:'last-failure',detail:result.final.lastFailure});
+  for(const deck of result.final?.decks||[])if(deck.nativeError)
+    diagnosticReasons.push({kind:'native-media-error',deck:deck.id,detail:deck.nativeError});
+  for(const event of result.events||[])if(event.type==='media-failure')
+    diagnosticReasons.push({kind:'media-failure',detail:event});
+  const sourceError=diagnosticReasons.some(reason=>reason.kind!=='page-error');
+  const diagnosticError=diagnosticReasons.length>0;
   const coverageComplete=result.observation.coverageComplete&&!diagnosticError&&
     result.observation.foregroundSlots.length===4;
   const outcome=!result.completed?'SETUP_OR_CAPTURE_FAILED':diagnosticError?'DIAGNOSTIC_ERROR':
     !coverageComplete?'COVERAGE_INCOMPLETE':result.observation.observedOverTwoSeconds?'REPRODUCED_GAP':
       !result.observation.nearCoincidentFirstWraps?'ALIGNMENT_NOT_OBSERVED':'NOT_REPRODUCED';
-  return {outcome,guardStatus,coverageComplete,sourceError};
+  return {outcome,guardStatus,coverageComplete,sourceError,diagnosticReasons};
 }
 
 async function arm(browserType,launchOptions,device,base,out,name,runtimeBytes,query,durationMs) {
@@ -245,6 +253,8 @@ async function arm(browserType,launchOptions,device,base,out,name,runtimeBytes,q
   result.outcome=classification.outcome;result.guardStatus=classification.guardStatus;
   result.observation.coverageComplete=classification.coverageComplete;
   result.observation.sourceError=classification.sourceError;
+  result.diagnosticReasons=classification.diagnosticReasons;
+  if(classification.diagnosticReasons?.length)console.log(name+' diagnosticReasons: '+JSON.stringify(classification.diagnosticReasons));
   save(out,name+'.json',result);return result;
 }
 

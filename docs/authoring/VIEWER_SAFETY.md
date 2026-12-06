@@ -142,6 +142,23 @@ which way videos are sampled (`videoSource`: `gl`, `frames` or `elements`), whet
 live `<video>` reads are enabled (`liveReads`), and whether every visible source
 was measured (`fullyMeasured`).
 
+### Apple WebKit policy decision
+
+Pending owner sign-off on #424: this release preserves
+continuous playback on Safari and every iOS browser over live
+pixel readback known to starve WebKit's decoder. The trade-off is open until the owner confirms it on #424. It is a bounded compromise,
+not a claim that video on those browsers meets the flash threshold. Softened
+cuts only reduce transitions between clips; they cannot detect or limit light/dark
+alternation inside one clip. The first-screen flash warning and calm mode remain
+the viewer controls, and precomputed per-clip flash traces are tracked in #351 as
+the path to restore protection without reading playing WebKit video.
+
+On WebKit an unread video makes the picture not fully measured from guard
+construction, before the first animation sample, and throughout zero-size or
+failed samples. Cuts therefore receive the one-second standard or two-second
+calm minimum throughout that interval rather than briefly using an unsoftened
+requested duration.
+
 ## Calm mode
 
 Calm mode is on when the system asks for reduced motion

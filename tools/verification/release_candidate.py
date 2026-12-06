@@ -14,8 +14,19 @@ import argparse
 import hashlib
 import json
 import re
+import stat
 import sys
+import tarfile
+import tempfile
+import zipfile
+from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
+
+from tools.paths import REPO_ROOT  # first project import: it makes src/ available
+from tools.verification.verify_installed_wheel import inspect_sdist
+from tools.verification.verify_privacy import check as check_privacy
+from tools.verification.verify_site_budget import check as check_site_budget, config_path, load_config
+from tools.verification.verify_site_manifest import verify_site_manifest
 
 SCHEMA = "simvltanea.release-candidate/1"
 MANIFEST_NAME = "release-candidate.json"
@@ -55,6 +66,150 @@ def _files(root: Path) -> tuple[set[str], list[str]]:
     return names, problems
 
 
+def _archive_name(name: str) -> str | None:
+    """Return why an archive member name is unsafe, or ``None``."""
+    if not name or "\0" in name or "\\" in name:
+        return "has an empty, NUL-containing or backslash-separated name"
+    path = PurePosixPath(name)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        return "is absolute or contains traversal"
+    return None
+
+
+def _extract_zip(archive_path: Path, destination: Path, label: str) -> list[str]:
+    problems: list[str] = []
+    seen: set[str] = set()
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            for member in archive.infolist():
+                name = member.filename.rstrip("/")
+                reason = _archive_name(name)
+                if reason:
+                    problems.append(f"{label}: member {member.filename!r} {reason}")
+                    continue
+                if name in seen:
+                    problems.append(f"{label}: duplicate member name {name!r}")
+                    continue
+                seen.add(name)
+                mode = member.external_attr >> 16
+                kind = stat.S_IFMT(mode)
+                is_directory = member.is_dir()
+                if kind == stat.S_IFLNK:
+                    problems.append(f"{label}: member {name!r} is a link")
+                    continue
+                if kind not in (0, stat.S_IFREG, stat.S_IFDIR) or (is_directory and kind == stat.S_IFREG):
+                    problems.append(f"{label}: member {name!r} is not a regular file or directory")
+                    continue
+                target = destination.joinpath(*PurePosixPath(name).parts)
+                if is_directory:
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(member) as source, target.open("xb") as output:
+                        while chunk := source.read(1024 * 1024):
+                            output.write(chunk)
+    except (OSError, EOFError, zipfile.BadZipFile, RuntimeError) as error:
+        problems.append(f"{label}: not a readable zip archive ({type(error).__name__})")
+    return problems
+
+
+def _extract_sdist(archive_path: Path, destination: Path) -> list[str]:
+    problems: list[str] = []
+    seen: set[str] = set()
+    try:
+        with tarfile.open(archive_path, "r:gz") as archive:
+            for member in archive.getmembers():
+                name = member.name.rstrip("/")
+                reason = _archive_name(name)
+                if reason:
+                    problems.append(f"sdist: member {member.name!r} {reason}")
+                    continue
+                if name in seen:
+                    problems.append(f"sdist: duplicate member name {name!r}")
+                    continue
+                seen.add(name)
+                if not (member.isfile() or member.isdir()):
+                    problems.append(f"sdist: member {name!r} is a link or non-regular entry")
+                    continue
+                target = destination.joinpath(*PurePosixPath(name).parts)
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    source = archive.extractfile(member)
+                    if source is None:
+                        problems.append(f"sdist: cannot read member {name!r}")
+                        continue
+                    with source, target.open("xb") as output:
+                        while chunk := source.read(1024 * 1024):
+                            output.write(chunk)
+    except (OSError, EOFError, tarfile.TarError) as error:
+        problems.append(f"sdist: not a readable .tar.gz archive ({type(error).__name__})")
+    return problems
+
+
+def _metadata_version(root: Path, pattern: str | None, filename: str, label: str) -> tuple[str | None, list[str]]:
+    matches = [root] if pattern is None else list(root.glob(pattern))
+    if len(matches) != 1:
+        return None, [f"{label}: expected exactly one {pattern or 'package root'}, found {len(matches)}"]
+    path = matches[0] / filename
+    if not path.is_file():
+        return None, [f"{label}: missing {path.relative_to(root).as_posix()}"]
+    try:
+        version = BytesParser().parsebytes(path.read_bytes()).get("Version")
+    except OSError as error:
+        return None, [f"{label}: cannot read package metadata ({type(error).__name__})"]
+    return version, ([] if version else [f"{label}: package metadata has no Version"])
+
+
+def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]:
+    problems: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="release-candidate-inspect-") as temporary:
+        scratch = Path(temporary)
+        wheel_root, sdist_root, site_root = scratch / "wheel", scratch / "sdist", scratch / "site"
+        wheel_root.mkdir(); sdist_root.mkdir(); site_root.mkdir()
+        problems += _extract_zip(paths["wheel"], wheel_root, "wheel")
+        problems += _extract_sdist(paths["sdist"], sdist_root)
+        problems += _extract_zip(paths["public-site"], site_root, "public-site")
+        if problems:
+            return problems
+        wheel_version, errors = _metadata_version(wheel_root, "*.dist-info", "METADATA", "wheel")
+        problems += errors
+        dist_info = list(wheel_root.glob("*.dist-info"))
+        if len(dist_info) == 1:
+            for required in ("WHEEL", "RECORD"):
+                if not (dist_info[0] / required).is_file():
+                    problems.append(f"wheel: missing {dist_info[0].name}/{required}")
+        roots = [path for path in sdist_root.iterdir() if path.is_dir()]
+        if len(roots) != 1:
+            problems.append(f"sdist: expected exactly one top-level directory, found {len(roots)}")
+            sdist_version = None
+        else:
+            sdist_version, errors = _metadata_version(roots[0], None, "PKG-INFO", "sdist")
+            problems += errors
+        try:
+            inspect_sdist(paths["sdist"])
+        except ValueError as error:
+            problems.append(f"sdist consumer check: {error}")
+        for label, found in (("wheel", wheel_version), ("sdist", sdist_version)):
+            if found and found != version:
+                problems.append(f"{label}: package version {found!r} differs from candidate version {version!r}")
+        problems += [f"public-site: {error}" for error in verify_site_manifest(site_root)]
+        try:
+            site_commit = json.loads((site_root / "manifest.json").read_text(encoding="utf-8")).get("commit")
+            if site_commit != commit:
+                problems.append(f"public-site: manifest commit {site_commit!r} differs from candidate commit {commit!r}")
+        except (OSError, ValueError, AttributeError):
+            pass  # verify_site_manifest already supplies the specific readability error
+        problems += [f"public-site privacy: {error}" for error in check_privacy(REPO_ROOT, [], (site_root,))]
+        try:
+            _, budget = check_site_budget(site_root, load_config(config_path()))
+            problems += [f"public-site budget: {error}" for error in budget]
+        except (OSError, ValueError, KeyError) as error:
+            problems.append(f"public-site budget: cannot run check ({error})")
+    return problems
+
+
 def verify_candidate(directory: Path) -> list[str]:
     """One reason per way ``directory`` is not a consistent release candidate, or ``[]``."""
     directory = Path(directory)
@@ -77,6 +232,7 @@ def verify_candidate(directory: Path) -> list[str]:
         return problems + ["no deliverables are recorded"]
     seen: set[str] = set()
     kinds: list[str] = []
+    paths: dict[str, Path] = {}
     for row in deliverables:
         if not isinstance(row, dict):
             problems.append("a deliverable record is not an object")
@@ -103,6 +259,8 @@ def verify_candidate(directory: Path) -> list[str]:
         if path.is_symlink() or not path.is_file():
             problems.append(f"{name}: recorded but missing")
             continue
+        if row.get("kind") in KINDS:
+            paths[row["kind"]] = path
         if path.stat().st_size != row.get("bytes"):
             problems.append(f"{name}: size {path.stat().st_size} differs from the recorded {row.get('bytes')}")
         if sha256_file(path) != row.get("sha256"):
@@ -124,6 +282,8 @@ def verify_candidate(directory: Path) -> list[str]:
                 problems.append(f"gate {gate.get('name') if isinstance(gate, dict) else gate!r} did not pass")
     if not document.get("limitations"):
         problems.append("the receipt records no limitations")
+    if not problems and isinstance(version, str):
+        problems.extend(_deep_verify(paths, version, commit))
     return problems
 
 

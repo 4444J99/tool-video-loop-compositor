@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import subprocess
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -21,10 +23,13 @@ VERSION = "1.2.3"
 def write_sdist(path: Path) -> None:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as archive:
-        info = tarfile.TarInfo("pkg-1.2.3/PKG-INFO")
-        body = b"Name: pkg\n"
-        info.size = len(body)
-        archive.addfile(info, io.BytesIO(body))
+        files = {"PKG-INFO": b"Name: pkg\nVersion: 1.2.3\n",
+                 "pyproject.toml": b"[tool.setuptools.packages.find]\nwhere=['src']\n[tool.setuptools.package-data]\n",
+                 "src/simvltanea/__init__.py": b""}
+        for name, body in files.items():
+            info = tarfile.TarInfo("pkg-1.2.3/" + name)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
     path.write_bytes(gzip.compress(buffer.getvalue(), mtime=0))
 
 
@@ -46,14 +51,20 @@ class FakeRunner:
             if "--sdist" in command:
                 write_sdist(dist / "pkg-1.2.3.tar.gz")
             else:
-                (dist / "pkg-1.2.3-py3-none-any.whl").write_bytes(b"wheel bytes")
+                with zipfile.ZipFile(dist / "pkg-1.2.3-py3-none-any.whl", "w") as archive:
+                    archive.writestr("pkg/__init__.py", "")
+                    archive.writestr("pkg-1.2.3.dist-info/METADATA", "Name: pkg\nVersion: 1.2.3\n")
+                    archive.writestr("pkg-1.2.3.dist-info/WHEEL", "Wheel-Version: 1.0\n")
+                    archive.writestr("pkg-1.2.3.dist-info/RECORD", "")
         if "build_studio_site" in text:
             site = Path(command[command.index("--output") + 1])
             site.mkdir(parents=True)
             for name, body in self.site_files.items():
                 (site / name).parent.mkdir(parents=True, exist_ok=True)
                 (site / name).write_bytes(body)
-            (site / "manifest.json").write_text(json.dumps({"files": sorted(self.site_files)}), encoding="utf-8")
+            files = {name: {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+                     for name, body in self.site_files.items()}
+            (site / "manifest.json").write_text(json.dumps({"commit": COMMIT, "files": files}), encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, stdout="ok\n")
 
 

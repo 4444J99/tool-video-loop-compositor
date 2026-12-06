@@ -12,7 +12,7 @@ requires-python = ">=3.12"
 independent-loop-compositor = "independent_loop_compositor.cli:main"
 
 [project.optional-dependencies]
-verification = ["Pillow==13.0.0", "playwright==1.57.0", "pytest>=8,<10", "PyYAML>=6,<7"]
+verification = ["Pillow==13.0.0", "playwright==1.57.0", "pytest>=8,<10", "pytest-timeout>=2.4,<3", "PyYAML>=6,<7"]
 analysis = ["anthropic>=2.5,<3", "Pillow==13.0.0"]
 
 [tool.pytest.ini_options]
@@ -20,6 +20,13 @@ testpaths = ["src/simvltanea", "tools", "tests"]
 python_files = ["test_*.py"]
 addopts = "-p no:asyncio --import-mode=importlib"
 pythonpath = [".", "src"]
+timeout = 300
+timeout_method = "thread"
+markers = [
+  "browser: browser-driven test with a 600 second timeout",
+  "render: media rendering test with a 600 second timeout",
+  "benchmark: benchmark or capacity test with a 1200 second timeout",
+]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

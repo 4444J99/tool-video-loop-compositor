@@ -71,6 +71,20 @@ class PackageDeploymentTests(unittest.TestCase):
             self.assertEqual(names, sorted(names))
             self.assertTrue(all(i.date_time == (1980, 1, 1, 0, 0, 0) for i in archive.infolist()))
 
+    def test_never_overwrites_a_package_of_a_different_site(self):
+        first = self.package()
+        archive = self.out / first['archive']
+        before = archive.read_bytes()
+        self.write('index.html', b'<html>another library</html>')
+        self.write_manifest()
+        with self.assertRaisesRegex(DeploymentPackageError, 'refusing to overwrite'):
+            self.package()
+        self.assertEqual(archive.read_bytes(), before)
+
+    def test_repackaging_the_identical_site_is_allowed(self):
+        first = self.package()
+        self.assertEqual(self.package()['archive_sha256'], first['archive_sha256'])
+
     def test_refuses_a_dirty_tree(self):
         with self.assertRaisesRegex(DeploymentPackageError, 'dirty'):
             self.package(state=lambda: (COMMIT, ['src/x.py']))

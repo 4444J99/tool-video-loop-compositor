@@ -145,6 +145,15 @@ def package_deployment(site_dir: Path, output_dir: Path, *, state=git_state, ver
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_path = output_dir / f'{base}.zip'
     rollback_path = output_dir / f'{base}.rollback.json'
+    if archive_path.exists() or rollback_path.exists():
+        try:
+            held = json.loads(rollback_path.read_text(encoding='utf-8'))['site_manifest_sha256']
+        except (OSError, ValueError, KeyError):
+            held = None
+        if held != sha256_file(manifest_path):
+            raise DeploymentPackageError(
+                f'{archive_path.name} already holds a different site for this commit and version; '
+                'refusing to overwrite a rollback package (move it aside or bump the version)')
     with tempfile.NamedTemporaryFile(dir=output_dir, prefix='.deployment-', suffix='.zip', delete=False) as handle:
         partial = Path(handle.name)
     try:

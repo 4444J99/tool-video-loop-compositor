@@ -18,10 +18,9 @@ analysis = ["anthropic>=2.5,<3", "Pillow==13.0.0"]
 [tool.pytest.ini_options]
 testpaths = ["src/simvltanea", "tools", "tests"]
 python_files = ["test_*.py"]
-addopts = "-p no:asyncio --import-mode=importlib"
+addopts = "-p no:asyncio -p tools.verification.timeout_policy --import-mode=importlib"
 pythonpath = [".", "src"]
 timeout = 300
-timeout_method = "thread"
 markers = [
   "browser: browser-driven test with a 600 second timeout",
   "render: media rendering test with a 600 second timeout",

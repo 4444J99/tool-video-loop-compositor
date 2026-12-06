@@ -14,13 +14,15 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from simvltanea import subprocess_retry as retry
 
-from conftest import duration_class
+from tools.verification.timeout_policy import duration_class
 
 
 DEFAULT_TIMEOUT_SECONDS = 300.0
 TIMEOUT_MARGIN_SECONDS = 30.0
 SLOWEST_COUNT = 25
 _DURATION = re.compile(r"^\s*(?P<seconds>\d+(?:\.\d+)?)s\s+(?P<phase>call|setup|teardown)\s+(?P<nodeid>.+?)\s*$")
+_TIMED_OUT = re.compile(r"^(?:FAILED|ERROR)\s+(?P<nodeid>\S+).*\bTimeout\b")
+_THREAD_TIMEOUT = re.compile(r"\+{3}\s*Timeout\s*\+{3}")
 _TOTAL = re.compile(r"\bin\s+(?P<seconds>\d+(?:\.\d+)?)s(?:\s|$)")
 
 
@@ -28,6 +30,11 @@ _TOTAL = re.compile(r"\bin\s+(?P<seconds>\d+(?:\.\d+)?)s(?:\s|$)")
 class Duration:
     seconds: float
     nodeid: str
+
+
+def timed_out(text: str) -> list[str]:
+    """Node ids that pytest-timeout failed, from the short test summary."""
+    return [m.group("nodeid") for line in text.splitlines() if (m := _TIMED_OUT.match(line))]
 
 
 def parse_log(text: str) -> tuple[list[Duration], float]:
@@ -41,13 +48,29 @@ def parse_log(text: str) -> tuple[list[Duration], float]:
         summary = _TOTAL.search(line)
         if summary:
             totals.append(float(summary.group("seconds")))
-    if not durations:
+    if not durations and not timed_out(text) and not _THREAD_TIMEOUT.search(text):
         raise ValueError("no pytest call durations found; produce the log with --durations=0")
     return durations, max(totals) if totals else sum(item.seconds for item in durations)
 
 
 def report(text: str) -> int:
     durations, total = parse_log(text)
+    hung = timed_out(text)
+    status = 0
+    if hung:
+        print(f"ERROR: {len(hung)} test(s) hit their timeout:", file=sys.stderr)
+        for nodeid in hung:
+            print(f"  TIMEOUT {nodeid}", file=sys.stderr)
+        status = 1
+    if _THREAD_TIMEOUT.search(text):
+        print(
+            "ERROR: the log holds a thread-method timeout, which ends the whole pytest process "
+            "without a summary; run with --timeout-method=signal so a hang fails one test.",
+            file=sys.stderr,
+        )
+        status = 1
+    if not durations:
+        return status or 1
     slowest = sorted(durations, key=lambda item: (-item.seconds, item.nodeid))[:SLOWEST_COUNT]
     print(f"{len(slowest)} slowest tests (of {len(durations)} recorded):")
     for item in slowest:
@@ -62,7 +85,7 @@ def report(text: str) -> int:
         for item in sorted(violations, key=lambda value: -value.seconds):
             print(f"  {item.seconds:.2f}s {item.nodeid}", file=sys.stderr)
         return 1
-    return 0
+    return status
 
 
 def run_suite() -> tuple[str, int]:

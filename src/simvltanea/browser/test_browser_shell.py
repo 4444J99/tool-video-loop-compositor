@@ -10,6 +10,7 @@ import unittest
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS
 from .browser_studio import studio_files
+from tools.publishing.process_timeline import load_timeline
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 PROCESS_DOCUMENT = REPOSITORY_ROOT / 'docs' / 'PROCESS.md'
@@ -72,12 +73,12 @@ class ProcessTimeline(HTMLParser):
 def markdown_process_entries():
     """Read the published Markdown chronology in the same logical shape as HTML."""
     document = PROCESS_DOCUMENT.read_text()
-    sections = re.findall(r'^## (\d{4}-\d{2}-\d{2}) — (.+)\n\n(.+)$',
+    sections = re.findall(r'^## (\d{4}-\d{2}-\d{2}) — (.+)\n\n(.+)\n\nEvidence: (.+)$',
                           document, flags=re.MULTILINE)
     entries = []
-    for stamp, title, paragraph in sections:
+    for stamp, title, paragraph, evidence in sections:
         links = []
-        for label, target in re.findall(r'\[([^]]+)]\(([^)]+)\)', paragraph):
+        for label, target in re.findall(r'\[([^]]+)]\(([^)]+)\)', evidence):
             if not target.startswith('http'):
                 target = str((PROCESS_DOCUMENT.parent / target).resolve().relative_to(
                     REPOSITORY_ROOT))
@@ -183,7 +184,8 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         process = next(attrs for tag, attrs in page.elements
                        if tag == 'section' and attrs.get('id') == 'process')
         self.assertNotIn('hidden', process)
-        self.assertEqual(PROCESS_HTML.count('<li><time datetime='), 8)
+        self.assertEqual(PROCESS_HTML.count('<li><time datetime='),
+                         len(load_timeline()))
         for identifier in ('THRD-001', 'THRD-002', 'THRD-007', 'HNDF-001',
                            'HNDF-002', 'RCPT-001'):
             self.assertIn(identifier, PROCESS_HTML)

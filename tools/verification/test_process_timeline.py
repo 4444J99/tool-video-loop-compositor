@@ -1,0 +1,55 @@
+"""Contract tests for the single-source process chronology."""
+from __future__ import annotations
+
+import copy
+import unittest
+
+from tools.publishing import process_timeline as timeline
+
+
+class ProcessTimelineTests(unittest.TestCase):
+    def setUp(self):
+        self.entries = timeline.load_timeline()
+
+    def test_source_is_valid_and_generated_markdown_is_current(self):
+        timeline.validate(self.entries)
+        self.assertEqual(timeline.MARKDOWN.read_text(encoding="utf-8"),
+                         timeline.render_markdown(self.entries))
+
+    def test_every_entry_has_evidence(self):
+        changed = copy.deepcopy(self.entries)
+        changed[0]["evidence"] = []
+        with self.assertRaisesRegex(ValueError, "no evidence link"):
+            timeline.validate(changed)
+
+    def test_repository_evidence_must_exist(self):
+        changed = copy.deepcopy(self.entries)
+        changed[0]["evidence"][0]["url"] = "docs/not-a-real-process-record.md"
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            timeline.validate(changed)
+
+    def test_dates_are_ascending(self):
+        changed = copy.deepcopy(self.entries)
+        changed[1]["date"] = "2010-01-01"
+        with self.assertRaisesRegex(ValueError, "ascending"):
+            timeline.validate(changed)
+
+    def test_pull_request_links_use_the_canonical_repository_shape(self):
+        changed = copy.deepcopy(self.entries)
+        changed[0]["evidence"][0]["url"] = "https://github.com/another/project/pull/1"
+        with self.assertRaisesRegex(ValueError, "malformed pull-request"):
+            timeline.validate(changed)
+
+    def test_playable_versions_are_computed_into_date_windows(self):
+        windows = timeline.catalog_links(self.entries)
+        links = [(entry["date"], item["slug"])
+                 for entry, items in zip(self.entries, windows) for item in items]
+        self.assertIn(("2026-10-25", "viewport-composition"), links)
+        self.assertIn(("2026-11-06", "studio-authored"), links)
+        rendered = timeline.render_markdown(self.entries)
+        for _, slug in links:
+            self.assertIn(f"iterations.html#v-{slug}", rendered)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -48,9 +48,8 @@ def digest(text: str) -> str:
 def receipt() -> dict:
     return {"schema": preflight.SCHEMA, "commit": COMMIT, "verdict": "GO", "tree_dirty": False,
             "changed_during_run": False, "finished_at": "2026-12-01T10:00:00+00:00",
-            "gates": [{"name": "version", "status": "pass", "required": True},
-                      {"name": "privacy", "status": "pass", "required": True},
-                      {"name": "live-site", "status": "skipped", "required": False}],
+            "gates": [{"name": g.name, "status": "pass" if g.required else "skipped", "required": g.required}
+                      for g in preflight.gates()],
             "inputs": {"site": SITE, "build_manifest": MANIFEST,
                        "config": {"pyproject.toml": digest(PYPROJECT)}},
             "not_covered": "owner-only device and physical-Mac checks were not run by preflight"}
@@ -85,6 +84,8 @@ class HandoffTests(unittest.TestCase):
     def test_valid_sheet_snapshot(self):
         sheet = self.build()
         self.assertEqual(sheet, self.build())
+        REQUIRED = "\n".join(f"- {g.name}: passed" for g in preflight.gates() if g.required)
+        OPTIONAL = "\n".join(f"- {g.name}" for g in preflight.gates() if not g.required)
         head, _, rest = sheet.partition("## Not proved by automation")
         self.assertEqual(head, f"""# Release handoff: 1.2.3
 
@@ -112,19 +113,18 @@ CHANGELOG.md section `[1.2.3]`:
 
 ## Automated gates completed
 
-- version: passed
-- privacy: passed
+{REQUIRED}
 
 Optional gates not run (they prove nothing):
 
-- live-site
+{OPTIONAL}
 
 """)
         self.assertTrue(rest.startswith(": the owner's checks\n\nNothing here has passed."))
         self.assertIn("- Receipt note: owner-only device and physical-Mac checks were not run", rest)
         self.assertIn("- Open: ", rest)
         self.assertIn("No rollback artifact is recorded in this receipt", rest)
-        self.assertIn("python3 -m tools.verification.preflight --verify-receipt", rest)
+        self.assertIn("python3 -m tools.verification.preflight --verify-receipt receipt.json\n", rest)
         self.assertTrue(sheet.endswith("\n"))
 
     def test_unreleased_text_and_claims_never_appear(self):
@@ -135,16 +135,34 @@ Optional gates not run (they prove nothing):
         for claim in ("passed the owner", "owner checks passed", "approved"):
             self.assertNotIn(claim, sheet.lower())
 
-    def test_links_are_repository_relative_and_exist(self):
-        sheet = self.build()
-        links = [target for _, target in handoff.GUIDES]
-        self.assertTrue(links)
-        for target in links:
-            self.assertIn(f"]({target})", sheet)
-            self.assertFalse("://" in target or target.startswith("/"))
-            self.assertTrue((REPO_ROOT / target.split("#")[0]).is_file(), target)
-        self.assertNotIn("http", sheet)
-        self.assertNotIn(str(REPO_ROOT), sheet)
+    def test_links_resolve_from_where_the_sheet_is_written(self):
+        default = handoff.build(self.path, root=self.root, commit=COMMIT, output_dir=self.root / "var/handoff")
+        custom = handoff.build(self.path, root=self.root, commit=COMMIT, output_dir=self.root / "var/a/b/c")
+        self.assertEqual(len(handoff.GUIDES), 3)
+        for sheet, base in ((default, "../.."), (custom, "../../../..")):
+            for _, target in handoff.GUIDES:
+                self.assertIn(f"]({base}/{target})", sheet)
+        # The same links, resolved from the real default output folder, reach real guides.
+        for _, target in handoff.GUIDES:
+            reached = (handoff.OUTPUT_DIR / "../.." / target.split("#")[0]).resolve()
+            self.assertEqual(reached, (REPO_ROOT / target.split("#")[0]).resolve())
+            self.assertTrue(reached.is_file(), target)
+        self.assertNotIn("http", default)
+        self.assertNotIn(str(REPO_ROOT), default)
+        self.assertNotIn(str(self.root), default)
+
+    def test_the_verify_command_names_the_receipt_that_was_used(self):
+        other = self.root / "var/other.json"
+        other.parent.mkdir()
+        other.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertIn("--verify-receipt var/other.json\n", handoff.build(other, root=self.root, commit=COMMIT))
+
+    def test_a_receipt_outside_the_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as elsewhere:
+            outside = Path(elsewhere) / "r.json"
+            outside.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+            with self.assertRaises(handoff.Refused):
+                handoff.build(outside, root=self.root, commit=COMMIT)
 
     def test_a_rollback_artifact_in_the_receipt_is_named(self):
         self.mutate(lambda d: d.update(rollback={"name": "site-1.2.2.zip", "sha256": "d" * 64}))
@@ -190,8 +208,11 @@ Optional gates not run (they prove nothing):
             (lambda d: d.update(schema="simvltanea.preflight/1"), "schema"),
             (lambda d: d.update(commit="abc"), "full commit"),
             (lambda d: d["gates"].append({"name": "x", "status": "fail", "required": True}), "gate x failed"),
-            (lambda d: d["gates"].append({"name": "y", "status": "skipped", "required": True}), "required gate y"),
+            (lambda d: d["gates"][1].update(status="skipped"), "required gate changelog did not pass"),
             (lambda d: d.update(gates=[]), "gate results"),
+            (lambda d: d.update(gates=[r for r in d["gates"] if r["name"] != "privacy"]), "required gate privacy is missing"),
+            (lambda d: d["gates"][0].update(status="skipped", required=False), "required gate version did not pass"),
+            (lambda d: d["gates"][0].update(status="maybe"), "unknown status"),
             (lambda d: d["inputs"].update(site=None), "site digest"),
             (lambda d: d["inputs"].update(build_manifest="zz"), "build manifest digest"),
             (lambda d: d["inputs"]["config"].update({"wrangler.toml": "e" * 64}), "does not have"),

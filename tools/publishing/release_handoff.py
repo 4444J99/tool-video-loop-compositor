@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import date
@@ -113,10 +114,20 @@ def check_receipt(document: object, *, version: str, commit: str, config_digests
             for row in gates):
         return problems + ["the receipt has no list of named gate results"]
     for row in gates:
-        if row["status"] == "fail":
+        if row["status"] not in ("pass", "skipped", "fail"):
+            problems.append(f"gate {row['name']} has the unknown status {row['status']!r}")
+        elif row["status"] == "fail":
             problems.append(f"gate {row['name']} failed")
-        elif row["status"] == "skipped" and row.get("required"):
-            problems.append(f"required gate {row['name']} was skipped")
+    by_name = {row["name"]: row for row in gates}
+    # Requiredness comes from the configured gates, never from what the receipt says about itself.
+    for gate in preflight.gates():
+        if not gate.required:
+            continue
+        row = by_name.get(gate.name)
+        if row is None:
+            problems.append(f"required gate {gate.name} is missing from the receipt")
+        elif row["status"] != "pass":
+            problems.append(f"required gate {gate.name} did not pass (status {row['status']!r})")
     inputs = document.get("inputs")
     recorded = inputs.get("config") if isinstance(inputs, dict) else None
     if not isinstance(inputs, dict) or not isinstance(recorded, dict):
@@ -140,7 +151,8 @@ def check_receipt(document: object, *, version: str, commit: str, config_digests
     return problems
 
 
-def render(document: dict, *, version: str, released: str, body: Sequence[str]) -> str:
+def render(document: dict, *, version: str, released: str, body: Sequence[str],
+           receipt_ref: str, guide_base: str) -> str:
     inputs = document["inputs"]
     by_status: dict[str, list[str]] = {"pass": [], "skipped": []}
     for row in document["gates"]:
@@ -176,16 +188,16 @@ def render(document: dict, *, version: str, released: str, body: Sequence[str]) 
     else:
         out.append("- No rollback artifact is recorded in this receipt. Name the previous release's archive "
                    "before deploying anything.")
-    out += ["", "## Verify again", "", "```", "python3 -m tools.verification.preflight --verify-receipt",
+    out += ["", "## Verify again", "", "```", f"python3 -m tools.verification.preflight --verify-receipt {receipt_ref}",
             "python3 -m tools.verification.verify_version",
             "python3 -m tools.verification.verify_changelog",
             "python3 -m tools.verification.launch_checklist --owner", "```", "", "## Guides", ""]
-    out += [f"- [{title}]({path})" for title, path in GUIDES]
+    out += [f"- [{title}]({guide_base}/{path})" for title, path in GUIDES]
     return "\n".join(out) + "\n"
 
 
 def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_ROOT,
-          commit: str | None = None) -> str:
+          commit: str | None = None, output_dir: Path = OUTPUT_DIR) -> str:
     """The sheet for this receipt, or raise Refused naming every way the inputs do not match."""
     try:
         document = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
@@ -210,7 +222,14 @@ def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_R
     problems = check_receipt(document, version=version, commit=commit, config_digests=digests)
     if problems:
         raise Refused("; ".join(problems))
-    return render(document, version=version, released=released, body=body)
+    try:
+        receipt_ref = Path(receipt_path).resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        raise Refused("the receipt must live inside the repository, so the sheet carries no personal path") from None
+    # Links are relative to where the sheet is written, so they resolve when it is opened there.
+    guide_base = Path(os.path.relpath(root.resolve(), Path(output_dir).resolve())).as_posix()
+    return render(document, version=version, released=released, body=body,
+                  receipt_ref=receipt_ref, guide_base=guide_base)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -220,10 +239,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, help="default: var/handoff/release-<version>.md")
     args = parser.parse_args(argv)
     try:
-        sheet = build(args.receipt, version=args.version)
         version = args.version or pyproject_version((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         output = require_in_var(args.output or OUTPUT_DIR / f"release-{version}.md", "handoff sheet")
-    except (Refused, ValueError) as error:
+        sheet = build(args.receipt, version=args.version, output_dir=output.parent)
+    except (Refused, ValueError, OSError) as error:
         print(f"REFUSED: {error}", file=sys.stderr)
         return 1
     output.parent.mkdir(parents=True, exist_ok=True)

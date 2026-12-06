@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from tools.paths import REPO_ROOT  # first: make ``src`` importable from a checkout
 from simvltanea.browser import ENGINEERED_ITERATIONS, silent_launch
 from tools.publishing.build_studio_site import build_studio_site
-from tools.verification.verify_library_playback import browser_executable
+from tools.verification.verify_library_playback import Unprepared, browser_executable
 
 LOCAL_PREFIX = "iterations/"
 DEPLOYMENT_HOST = re.compile(r"^(?:[0-9a-f]{8}\.)?loop-compositor-studio\.pages\.dev$")
@@ -86,64 +86,96 @@ def validate_site(site: Path, local: list[dict]) -> dict[str, str]:
     for record in local:
         if not (site / record["url"] / "index.html").is_file():
             raise GateFailure(f"{record['slug']}: catalog replay page is missing")
+    staged = {path.parent.name for path in (site / "iterations").glob("*/index.html")}
+    catalog = {record["slug"] for record in local}
+    if staged != catalog:
+        omitted = staged - catalog
+        missing = catalog - staged
+        detail = (["staged replay omitted from catalog: " + ", ".join(sorted(omitted))] if omitted else [])
+        detail += (["catalog replay page is missing: " + ", ".join(sorted(missing))] if missing else [])
+        raise GateFailure("; ".join(detail))
     return owners
 
 
 VIDEO_STATE = """() => {
- const rows=[]; const visit=w=>{for(const v of w.document.querySelectorAll('video')) rows.push({src:v.currentSrc||v.src,time:v.currentTime,paused:v.paused,error:v.error&&v.error.message});
+ const rows=[]; const visit=w=>{for(const v of w.document.querySelectorAll('video')) {const src=v.currentSrc||v.src; rows.push({src,time:v.currentTime,paused:v.paused,error:v.error&&v.error.message,identity:w.__iterationPublicBlobSources?.get(src)||src});}
  for(const f of w.document.querySelectorAll('iframe')){try{visit(f.contentWindow)}catch(e){}}}; visit(window); return rows;
 }"""
 
+# Track the library URL through fetch -> Blob/File -> object URL.  A page-wide
+# "some library request happened" exemption cannot prove which bytes a video plays.
+PROVENANCE_SCRIPT = """() => {
+ const sources=new WeakMap(), urls=new Map(); window.__iterationPublicBlobSources=urls;
+ const originalFetch=window.fetch;
+ window.fetch=async function(...args){const response=await originalFetch.apply(this,args); const source=response.url;
+   if(source.includes('/library/')&&!source.endsWith('/manifest.json')){const blob=response.blob.bind(response); response.blob=async()=>{const value=await blob();sources.set(value,source);return value;};} return response;};
+ const NativeFile=window.File; window.File=function(parts,name,options){const value=new NativeFile(parts,name,options); const source=parts.map(p=>sources.get(p)).find(Boolean);if(source)sources.set(value,source);return value;}; window.File.prototype=NativeFile.prototype;
+ const create=URL.createObjectURL.bind(URL); URL.createObjectURL=value=>{const url=create(value),source=sources.get(value);if(source)urls.set(url,source);return url;};
+}"""
 
-def _start_real_controls(page) -> None:
+
+def _start_real_controls(page, deadline: float) -> None:
     """Use visitor controls, including wrapper controls and same-origin preserved frames."""
-    for _ in range(3):
-        clicked = page.evaluate("""() => {let hit=false; const visit=w=>{for(const b of w.document.querySelectorAll('button')){
-          if(!b.disabled && b.offsetParent!==null && /^(load public clips|play|start|begin|enter)/i.test((b.textContent||b.getAttribute('aria-label')||'').trim())){b.click();hit=true;}}
+    ready = """() => {let rows=[];const visit=w=>{for(const v of w.document.querySelectorAll('video')){const src=v.currentSrc||v.src;rows.push(!v.paused&&(src.includes('/library/')||!!w.__iterationPublicBlobSources?.get(src)));}for(const f of w.document.querySelectorAll('iframe'))try{visit(f.contentWindow)}catch(e){}};visit(window);return rows.length>0&&rows.every(Boolean)}"""
+    while time.monotonic() < deadline:
+        clicked = page.evaluate("""() => {window.__iterationClickedControls??=new WeakSet();let hit=false; const visit=w=>{for(const b of w.document.querySelectorAll('button')){
+          if(!window.__iterationClickedControls.has(b)&&!b.disabled&&b.offsetParent!==null&&/^(load public clips|play|start|begin|enter)/i.test((b.textContent||b.getAttribute('aria-label')||'').trim())){window.__iterationClickedControls.add(b);b.click();hit=true;}}
           for(const f of w.document.querySelectorAll('iframe'))try{visit(f.contentWindow)}catch(e){}};visit(window);return hit;}""")
-        if clicked:
-            page.wait_for_timeout(500)
+        page.wait_for_timeout(250 if clicked else 100)
+        if page.evaluate(ready):
+            return
 
 
-def assess_progress(before: list[dict], after: list[dict], public_urls: set[str], *, allow_public_blobs=False) -> str:
+def assess_progress(samples: list[list[dict]], public_urls: set[str]) -> str:
+    after = samples[-1]
     if not after:
         raise GateFailure("no video element was created")
     errors = [row["error"] for row in after if row.get("error")]
     if errors:
         raise GateFailure("media error: " + str(errors[0]))
-    sources = [row["src"].split("#", 1)[0].split("?", 1)[0] for row in after if row.get("src")]
-    if any(source not in public_urls and not (allow_public_blobs and source.startswith("blob:"))
-           for source in sources):
+    sources = [row.get("identity", row["src"]).split("#", 1)[0].split("?", 1)[0] for row in after if row.get("src")]
+    if any(source not in public_urls for source in sources):
         raise GateFailure("a video did not use the staged pinned public library")
     if len(sources) > 1 and len(set(sources)) != len(sources):
         raise GateFailure("distinct clips are required but a public media source was reused")
-    prior = {row["src"]: row["time"] for row in before}
-    if not any(row.get("src") in prior and row["time"] > prior[row["src"]] + .15 for row in after):
+    advanced = False
+    for earlier, later in zip(samples, samples[1:]):
+        prior = {row["src"]: row["time"] for row in earlier}
+        # A backwards jump is a loop wrap and is also positive proof of playback.
+        advanced |= any(row.get("src") in prior and (row["time"] > prior[row["src"]] + .05 or
+                        row["time"] < prior[row["src"]] - .05) for row in later)
+    if not advanced:
         raise GateFailure("public video currentTime stalled")
     return f"{len(set(sources))} distinct public video(s); currentTime advanced"
 
 
 def probe(page, url: str, public_urls: set[str], timeout_ms: int) -> str:
-    runtime_errors, failed_assets, public_requests = [], [], []
+    runtime_errors, failed_assets = [], []
+    # Chromium requests this browser decoration even though it is not a replay
+    # asset.  Satisfy it locally so its 404 cannot become a console error.
+    page.route("**/favicon.ico", lambda route: route.fulfill(status=204, body=""))
     page.on("pageerror", lambda error: runtime_errors.append(str(error)))
     page.on("console", lambda message: runtime_errors.append(message.text) if message.type == "error" else None)
-    page.on("response", lambda response: failed_assets.append(f"{response.status} {response.url}") if response.status >= 400 else None)
-    page.on("request", lambda request: public_requests.append(request.url)
-            if "/library/" in request.url and not request.url.endswith("manifest.json") else None)
-    page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-    _start_real_controls(page)
-    page.wait_for_function("() => document.querySelector('video') || [...document.querySelectorAll('iframe')].some(f=>{try{return f.contentDocument.querySelector('video')}catch(e){return false}})", timeout=timeout_ms)
-    before = page.evaluate(VIDEO_STATE)
-    page.wait_for_timeout(1200)
-    after = page.evaluate(VIDEO_STATE)
+    page.on("response", lambda response: failed_assets.append(f"{response.status} {response.url}")
+            if response.status >= 400 and urlsplit(response.url).path != "/favicon.ico" else None)
+    deadline = time.monotonic() + timeout_ms / 1000
+    page.add_init_script(PROVENANCE_SCRIPT)
+    remaining = lambda: max(1, int((deadline - time.monotonic()) * 1000))
+    page.goto(url, wait_until="domcontentloaded", timeout=remaining())
+    _start_real_controls(page, deadline)
+    page.wait_for_function("() => document.querySelector('video') || [...document.querySelectorAll('iframe')].some(f=>{try{return f.contentDocument.querySelector('video')}catch(e){return false}})", timeout=remaining())
+    samples = []
+    for _ in range(5):
+        samples.append(page.evaluate(VIDEO_STATE))
+        if len(samples) < 5:
+            page.wait_for_timeout(min(300, remaining()))
     if failed_assets:
         raise GateFailure("missing asset: " + failed_assets[0])
     if runtime_errors:
         raise GateFailure("runtime error: " + runtime_errors[0])
-    # Preserved Studios use their real file-import control.  Their wrapper fetches
-    # admitted library clips and supplies those bytes as browser blob URLs; accepting
-    # a blob therefore requires observing the corresponding local library request.
-    return assess_progress(before, after, public_urls, allow_public_blobs=bool(public_requests))
+    # Preserved Studios use their real file-import control. Their wrapper supplies
+    # fetched library bytes as blob URLs, whose identities the init script retained.
+    return assess_progress(samples, public_urls)
 
 
 def run(site: Path, executable: str | None = None, per_page=PER_PAGE_SECONDS, total=TOTAL_SECONDS) -> bool:
@@ -201,7 +233,7 @@ def main(argv=None) -> int:
             site = Path(temporary) / "site"
             build_studio_site(site)
             return 0 if run(site, args.browser, args.per_page_timeout, args.total_timeout) else 1
-    except (GateFailure, OSError, ValueError) as error:
+    except (GateFailure, OSError, ValueError, ImportError, Unprepared) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 2
 

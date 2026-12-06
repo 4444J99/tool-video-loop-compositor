@@ -394,13 +394,13 @@ def load_ids(settings: ExportSettings, album: str, refresh: bool) -> list[str]:
     if cache.exists() and not refresh:
         ids = json.loads(cache.read_text(encoding="utf-8"))
         if not isinstance(ids, list) or not all(isinstance(i, str) and ID_RE.fullmatch(i) for i in ids):
-            raise SystemExit("album-ids.json is not a list of Photos media item ids; re-run with --refresh-ids.")
+            raise SystemExit(message("export-ids-file"))
         return list(dict.fromkeys(ids))
     command = osascript_command(IDS_SCRIPT_LINES, album, launcher=settings.launcher)
     try:
         proc = subprocess.run(command, capture_output=True, text=True, timeout=IDS_TIMEOUT_SECONDS + 300)
     except subprocess.TimeoutExpired:
-        raise SystemExit("could not read album ids: timed out") from None
+        raise SystemExit(message("export-ids-timeout")) from None
     if proc.returncode != 0:
         raise SystemExit(message("export-ids", detail=failure_detail(proc)))
     ids = list(dict.fromkeys(line.strip() for line in proc.stdout.splitlines() if ID_RE.fullmatch(line.strip())))
@@ -514,7 +514,7 @@ def preflight(launcher: tuple[str, ...]) -> None:
     if not launcher and sys.platform != "darwin":
         raise SystemExit(NEEDS_MACOS_MESSAGE)
     if shutil.which("ffprobe") is None:
-        raise SystemExit("ffprobe is required to verify exported clips; install FFmpeg first.")
+        raise SystemExit(message("export-ffprobe"))
 
 
 def acquire_lock(root: pathlib.Path):
@@ -583,15 +583,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     for name in ("workers", "rounds"):
         if getattr(args, name) < 1:
-            raise SystemExit(f"--{name} must be at least 1")
+            raise SystemExit(message("export-min", name=name))
     if args.stop_after < 0:
-        raise SystemExit("--stop-after must be >= 0")
+        raise SystemExit(message("export-stop-after"))
     if min(args.offset, args.limit, args.timeout) < 0 or args.timeout == 0:
-        raise SystemExit("--offset and --limit must be >= 0 and --timeout must be positive")
+        raise SystemExit(message("export-range"))
     if args.visible and not 1 <= args.visible <= MAX_VISIBLE_PANELS:
-        raise SystemExit(f"--visible must be between 1 and {MAX_VISIBLE_PANELS} (the most panels a field shows)")
+        raise SystemExit(message("export-visible-range", max_visible=MAX_VISIBLE_PANELS))
     if args.visible and args.limit:
-        raise SystemExit("--visible and --limit cannot be combined: --visible already bounds the request")
+        raise SystemExit(message("export-visible-limit"))
     launcher = tuple(shlex.split(args.launcher))
     try:
         return export(args, launcher)

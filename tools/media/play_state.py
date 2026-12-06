@@ -467,7 +467,7 @@ def build_parser() -> argparse.ArgumentParser:
 def read_small(path: str, what: str) -> str:
     file = Path(path).expanduser()
     if file.is_symlink() or not file.is_file() or file.stat().st_size > MAX_FILE_BYTES:
-        raise SystemExit(f"{what} must be a regular JSON file under 1 MiB.")
+        raise SystemExit(message("play-json-size", what=what))
     return file.read_text(encoding="utf-8")
 
 
@@ -575,7 +575,7 @@ SESSION_EXCLUSIVE = (("mode", "--mode"), ("presets_file", "--presets-file"), ("c
 def read_session(path: str) -> dict[str, Any]:
     file = Path(path).expanduser()
     if file.is_symlink() or not file.is_file() or file.stat().st_size > MAX_SESSION_BYTES:
-        raise SystemExit("--open-session must be a regular JSON file under 16 MiB.")
+        raise SystemExit(message("play-session-size"))
     return parse_session(file.read_text(encoding="utf-8"))
 
 
@@ -587,7 +587,7 @@ def open_session(args: argparse.Namespace) -> int:
     """Reopen a session playlist on ``--root``: write the state (and, with ``--save-session``, what really plays)."""
     given = [flag for name, flag in SESSION_EXCLUSIVE if getattr(args, name)]
     if given:
-        raise SystemExit(f"--open-session replays the session's own mode, seed and settings; drop {', '.join(given)}.")
+        raise SystemExit(message("play-session-exclusive", flags=", ".join(given)))
     if not args.root:
         raise SystemExit(message("play-session-root"))
     try:
@@ -625,15 +625,14 @@ def open_session(args: argparse.Namespace) -> int:
     print(f"session: mode={session['mode']} seed={json.dumps(session['seed'])} n={session['n']} "
           f"{playable} of {total} clips playable")
     if reopened.missing:
-        print(f"skipped {len(reopened.missing)} clip(s) this library does not hold: {_shown(reopened.missing)}",
+        print(message("play-skipped-missing", count=len(reopened.missing), names=_shown(reopened.missing)),
               file=sys.stderr)
     if reopened.excluded:
-        print(f"skipped {len(reopened.excluded)} clip(s) the session's exclusion rules now hide: "
-              f"{_shown(reopened.excluded)}", file=sys.stderr)
+        print(message("play-skipped-excluded", count=len(reopened.excluded), names=_shown(reopened.excluded)),
+              file=sys.stderr)
     if reopened.dropped_shows or reopened.collisions or reopened.restarted_loops:
-        print(f"replay: {reopened.dropped_shows} change(s) to a skipped clip dropped (the loop holds its clip), "
-              f"{reopened.collisions} dropped so no clip plays on two loops at once, "
-              f"{len(reopened.restarted_loops)} loop(s) start on another session clip", file=sys.stderr)
+        print(message("play-replay-changes", dropped=reopened.dropped_shows, collisions=reopened.collisions,
+                      restarted=len(reopened.restarted_loops)), file=sys.stderr)
     print(f"state: n={session['n']} frames={state['frames']} fps={state['fps']} sources={len(state['sources'])} "
           f"events={len(state['events'])} sha256={digest}")
     print(f"wrote {out}")
@@ -668,7 +667,7 @@ def main(argv: list[str] | None = None) -> int:
         side = sidecar_for(out)
         session_out = play_guard.resolve_out(args.save_session) if args.save_session else None
         if session_out is not None and str(session_out) in (str(out), str(side)):
-            raise SystemExit("--save-session must name another file than the state and its .play.json.")
+            raise SystemExit(message("play-save-collision"))
         for target in (out, side, *([session_out] if session_out else [])):
             if target.exists() or target.is_symlink():
                 if not args.force:
@@ -720,13 +719,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"order: {report['order_dropped']} clips lack a value on the order axis and are not shown")
     if report["unmatched_exclude_ids"]:
         near = report["unmatched_exclude_ids_near"]
-        print(f"warning: {report['unmatched_exclude_ids']} exclude id(s) match no clip in the pool; those are NOT excluded"
-              + (f" ({near} of them differ from a pool id by one character)" if near else ""), file=sys.stderr)
+        print(message("play-unmatched-exclude", count=report["unmatched_exclude_ids"],
+                      near=(f" ({near} of them differ from a pool id by one character)" if near else "")),
+              file=sys.stderr)
     if isinstance(replayed, dict) and isinstance(replayed.get("eligible_pool"), dict) \
             and replayed["eligible_pool"].get("ids_sha256") != ids_sha:
-        print(f"warning: the eligible pool differs from the one in the record (it had "
-              f"{replayed['eligible_pool'].get('count')} clips, now {len(ids)}), so the state is not a replay of it",
-              file=sys.stderr)
+        print(message("play-pool-differs", was=replayed["eligible_pool"].get("count"), now=len(ids)), file=sys.stderr)
     print(f"config: sha256={config_digest(cfg)} seed={json.dumps(cfg['seed'])}")
     if cfg["clocking"]["mode"] != "off":                     # off prints nothing new: the output stays as it was
         print(play_clock.clock_summary(state, cfg["clocking"]))
@@ -742,9 +740,9 @@ def main(argv: list[str] | None = None) -> int:
         print(message("play-unrenderable", count=report["render_segments"], limit=report["render_segment_limit"],
                       over=over, fix=fix), file=sys.stderr)
     elif report["over_configured_limit"]:
-        print(f"warning: this state needs {report['render_segments']} render segments, over your "
-              f"limits.max_render_segments={report['configured_render_segment_limit']}; the offline renderer itself "
-              f"allows {report['render_segment_limit']}, so it can still be rendered.", file=sys.stderr)
+        print(message("play-over-limit", count=report["render_segments"],
+                      configured=report["configured_render_segment_limit"], limit=report["render_segment_limit"]),
+              file=sys.stderr)
     print(f"wrote {out}")
     print(f"wrote {side}")
     if session_out is not None:

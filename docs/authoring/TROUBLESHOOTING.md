@@ -545,3 +545,243 @@ Printed by `play_state` (standard error).
 **Likely cause and exact fix — macOS.** Shorten `--duration`, or pass `--set limits.refuse_unrenderable=true` to refuse such states.
 
 **Likely cause and exact fix — Windows.** Shorten `--duration`, or pass `--set limits.refuse_unrenderable=true` to refuse such states.
+
+## `import-outside`
+
+Message: {label} must stay inside the SIMVLTANEA repository root.
+
+Printed by `import_folder`.
+
+**Meaning.** A path option points outside the repository checkout, which the tool refuses so private media is not written elsewhere.
+
+**Likely cause and exact fix — macOS.** Use a folder under the checkout (for example `var/...`) for that option.
+
+**Likely cause and exact fix — Windows.** Use a folder under the checkout (for example `var/...`) for that option.
+
+## `import-base-missing`
+
+Message: Base project manifest not found: {path}
+
+Printed by `import_folder`.
+
+**Meaning.** The project manifest given as the base does not exist.
+
+**Likely cause and exact fix — macOS.** Check the path with `ls` and pass the manifest that exists.
+
+**Likely cause and exact fix — Windows.** Check the path with `dir` and pass the manifest that exists.
+
+## `export-ffprobe`
+
+Message: ffprobe is required to verify exported clips; install FFmpeg first.
+
+Printed by `export`.
+
+**Meaning.** The exporter checks each exported clip with `ffprobe`, which is not installed.
+
+**Likely cause and exact fix — macOS.** Run `brew install ffmpeg`, open a new Terminal window, and run `independent-loop-compositor doctor` again.
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `export-ids-file`
+
+Message: album-ids.json is not a list of Photos media item ids; re-run with --refresh-ids.
+
+Printed by `export`.
+
+**Meaning.** The saved id list in the export folder is damaged or from another tool.
+
+**Likely cause and exact fix — macOS.** Run the same command again with `--refresh-ids`.
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `export-ids-timeout`
+
+Message: could not read album ids: timed out
+
+Printed by `export`.
+
+**Meaning.** Photos did not answer in time when asked for the album's items.
+
+**Likely cause and exact fix — macOS.** Open Photos once, wait for it to finish loading, then rerun (add `--timeout` for a large album).
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `export-min`
+
+Message: --{name} must be at least 1
+
+Printed by `export`.
+
+**Meaning.** A count option was zero or negative.
+
+**Likely cause and exact fix — macOS.** Pass a number of 1 or more.
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `export-stop-after`
+
+Message: --stop-after must be >= 0
+
+Printed by `export`.
+
+**Meaning.** `--stop-after` was negative.
+
+**Likely cause and exact fix — macOS.** Pass 0 or more, or leave it out.
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `export-range`
+
+Message: --offset and --limit must be >= 0 and --timeout must be positive
+
+Printed by `export`.
+
+**Meaning.** `--offset`, `--limit` or `--timeout` was out of range.
+
+**Likely cause and exact fix — macOS.** Pass 0 or more for `--offset` and `--limit`, and a positive `--timeout`.
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `export-visible-range`
+
+Message: --visible must be between 1 and {max_visible} (the most panels a field shows)
+
+Printed by `export`.
+
+**Meaning.** `--visible` was outside the number of panels the field can show.
+
+**Likely cause and exact fix — macOS.** Pass a number from 1 up to the stated maximum.
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `export-visible-limit`
+
+Message: --visible and --limit cannot be combined: --visible already bounds the request
+
+Printed by `export`.
+
+**Meaning.** Both `--visible` and `--limit` were given.
+
+**Likely cause and exact fix — macOS.** Use only one of them.
+
+**Likely cause and exact fix — Windows.** Not applicable: the exporter runs on a Mac only.
+
+## `play-json-size`
+
+Message: {what} must be a regular JSON file under 1 MiB.
+
+Printed by `play_state`.
+
+**Meaning.** The named file is missing, is a link, is not a file, or is larger than 1 MiB.
+
+**Likely cause and exact fix — macOS.** Pass a normal JSON file under 1 MiB (check with `ls -l`).
+
+**Likely cause and exact fix — Windows.** Pass a normal JSON file under 1 MiB (check with `dir`).
+
+## `play-session-size`
+
+Message: --open-session must be a regular JSON file under 16 MiB.
+
+Printed by `play_state`.
+
+**Meaning.** The session file is missing, is a link, is not a file, or is larger than 16 MiB.
+
+**Likely cause and exact fix — macOS.** Pass the session file that `--save-session` wrote.
+
+**Likely cause and exact fix — Windows.** Pass the session file that `--save-session` wrote.
+
+## `play-session-exclusive`
+
+Message: --open-session replays the session's own mode, seed and settings; drop {flags}.
+
+Printed by `play_state`.
+
+**Meaning.** Options that choose a mode, seed or settings were given together with `--open-session`, which replays the session's own.
+
+**Likely cause and exact fix — macOS.** Remove the listed options and run again.
+
+**Likely cause and exact fix — Windows.** Remove the listed options and run again.
+
+## `play-save-collision`
+
+Message: --save-session must name another file than the state and its .play.json.
+
+Printed by `play_state`.
+
+**Meaning.** The session file would overwrite the state file or its `.play.json` record.
+
+**Likely cause and exact fix — macOS.** Give `--save-session` a different name.
+
+**Likely cause and exact fix — Windows.** Give `--save-session` a different name.
+
+## `play-skipped-missing`
+
+Message: skipped {count} clip(s) this library does not hold: {names}
+
+Printed by `play_state` (standard error).
+
+**Meaning.** The session lists clips that the library given with `--root` does not contain; the rest still play.
+
+**Likely cause and exact fix — macOS.** Point `--root` at the library the session was made from, or ignore the warning.
+
+**Likely cause and exact fix — Windows.** Point `--root` at the library the session was made from, or ignore the warning.
+
+## `play-skipped-excluded`
+
+Message: skipped {count} clip(s) the session's exclusion rules now hide: {names}
+
+Printed by `play_state` (standard error).
+
+**Meaning.** The session's exclusion rules hide clips it listed.
+
+**Likely cause and exact fix — macOS.** Nothing to do unless you expected those clips; loosen the exclusions and reopen.
+
+**Likely cause and exact fix — Windows.** Nothing to do unless you expected those clips; loosen the exclusions and reopen.
+
+## `play-replay-changes`
+
+Message: replay: {dropped} change(s) to a skipped clip dropped (the loop holds its clip), {collisions} dropped so no clip plays on two loops at once, {restarted} loop(s) start on another session clip
+
+Printed by `play_state` (standard error).
+
+**Meaning.** Some recorded changes could not be replayed because their clip was skipped, would clash with another loop, or had to start on another clip.
+
+**Likely cause and exact fix — macOS.** Nothing to do; the state is still written. Reopen with the full library to avoid it.
+
+**Likely cause and exact fix — Windows.** Nothing to do; the state is still written. Reopen with the full library to avoid it.
+
+## `play-unmatched-exclude`
+
+Message: warning: {count} exclude id(s) match no clip in the pool; those are NOT excluded{near}
+
+Printed by `play_state` (standard error).
+
+**Meaning.** An id in the exclusion list does not match any clip in the eligible pool, so nothing was excluded for it.
+
+**Likely cause and exact fix — macOS.** Check the ids for typos (the note says how many differ by one character) and run again.
+
+**Likely cause and exact fix — Windows.** Check the ids for typos (the note says how many differ by one character) and run again.
+
+## `play-pool-differs`
+
+Message: warning: the eligible pool differs from the one in the record (it had {was} clips, now {now}), so the state is not a replay of it
+
+Printed by `play_state` (standard error).
+
+**Meaning.** The library changed since the record was made, so the state is not an exact replay.
+
+**Likely cause and exact fix — macOS.** Use the library the record was made from, or accept a new state.
+
+**Likely cause and exact fix — Windows.** Use the library the record was made from, or accept a new state.
+
+## `play-over-limit`
+
+Message: warning: this state needs {count} render segments, over your limits.max_render_segments={configured}; the offline renderer itself allows {limit}, so it can still be rendered.
+
+Printed by `play_state` (standard error).
+
+**Meaning.** The state exceeds the limit you configured but not the offline renderer's own limit.
+
+**Likely cause and exact fix — macOS.** Raise `limits.max_render_segments`, or shorten `--duration`.
+
+**Likely cause and exact fix — Windows.** Raise `limits.max_render_segments`, or shorten `--duration`.

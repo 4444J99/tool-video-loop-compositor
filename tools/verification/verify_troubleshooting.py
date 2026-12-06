@@ -5,6 +5,7 @@ literal instead of going through ``message()`` (so editing code text cannot sile
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -30,9 +31,32 @@ def literal_fragment(template: str) -> str:
     return max(_FIELD.split(template), key=len).strip()
 
 
+def unregistered(text: str, tool: str) -> list[str]:
+    """Error or warning text a tool prints that never went through ``message()`` (so it is not in the guide)."""
+    found = []
+    for node in ast.walk(ast.parse(text)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args):
+            continue
+        if node.func.id == "SystemExit":
+            first = node.args[0]
+        elif node.func.id == "print" and any(k.arg == "file" and ast.unparse(k.value) == "sys.stderr"
+                                             for k in node.keywords):
+            first = node.args[0]
+        else:
+            continue
+        if isinstance(first, (ast.Constant, ast.JoinedStr, ast.BinOp)) and not (
+                isinstance(first, ast.Constant) and not isinstance(first.value, str)):
+            shown = ast.unparse(first)
+            if "message(" not in shown and ".message" not in shown:
+                found.append(f"{tool} line {node.lineno} prints text that is not in the registry: {shown[:70]}")
+    return found
+
+
 def code_problems(sources: dict[str, str] | None = None) -> list[str]:
     texts = sources if sources is not None else {tool: path.read_text(encoding="utf-8") for tool, path in SOURCES.items()}
     issues = []
+    for tool, text in texts.items():
+        issues += unregistered(text, tool)
     for code, item in BY_CODE.items():
         text = texts.get(item.tool, "")
         if code in ("proxy-ffmpeg", "proxy-ffprobe"):

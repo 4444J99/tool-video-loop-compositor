@@ -52,3 +52,17 @@ def test_checkout_commands_run_without_an_editable_install(tmp_path) -> None:
         done = subprocess.run([sys.executable, "-c", f"import {module}"], cwd=check.ROOT, capture_output=True, text=True,
                               env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONNOUSERSITE": "1"})
         assert done.returncode == 0, (module, done.stderr[-400:])
+
+
+def test_a_new_unregistered_error_in_a_covered_tool_is_reported() -> None:
+    sources = {tool: path.read_text(encoding="utf-8") for tool, path in check.SOURCES.items()}
+    sources["export"] += '\nraise SystemExit("a brand new failure nobody documented")\n'
+    sources["play_state"] += '\nprint(f"warning: new {1}", file=sys.stderr)\n'
+    issues = check.code_problems(sources)
+    assert any("export line" in i and "brand new failure" in i for i in issues)
+    assert any("play_state line" in i and "warning: new" in i for i in issues)
+
+
+def test_registered_text_and_non_text_exits_are_not_reported() -> None:
+    clean = 'raise SystemExit(message("play-exists"))\nraise SystemExit(3)\nprint("ok")\n'
+    assert check.unregistered(clean, "play_state") == []

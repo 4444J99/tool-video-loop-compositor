@@ -90,7 +90,7 @@ def path_inside(path: Path, parent: Path) -> bool:
 
 def require_inside(path: Path, parent: Path, label: str) -> None:
     if not path_inside(path, parent):
-        raise SystemExit(f"{label} must stay inside the SIMVLTANEA repository root.")
+        raise SystemExit(message("import-outside", label=label))
 
 
 def safe_name(value: str) -> str:
@@ -165,7 +165,7 @@ def load_project(path: Path) -> dict[str, Any]:
     keeps machine-specific absolute paths, and Windows backslashes, out of the written JSON.
     """
     if not path.exists():
-        raise SystemExit(f"Base project manifest not found: {path}")
+        raise SystemExit(message("import-base-missing", path=path))
     project = json.loads(path.read_text(encoding="utf-8"))
     resolve_references(project)  # refuses unknown roles and escaping references now, not at render time
     return project

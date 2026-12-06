@@ -153,6 +153,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 ### Command line and media tools
 
 - `python3 -m tools.publishing.release_handoff` writes a deterministic Markdown handoff sheet under `var/` from a GO preflight receipt and the matching changelog section, and refuses a mismatched version, commit or missing release section ([#480](https://github.com/4444J99/tool-video-loop-compositor/pull/480))
+- `python3 -m tools.publishing.release_candidate` builds the wheel, sdist and public-site zip, runs the existing release gates and writes one atomic candidate directory with a manifest of SHA-256, size, version and source commit; `tools.verification.release_candidate` re-checks it ([#488](https://github.com/4444J99/tool-video-loop-compositor/pull/488))
 - The `independent_loop_compositor` package and `independent-loop-compositor preview|render` command, compatible with the existing APIs ([#32](https://github.com/4444J99/tool-video-loop-compositor/pull/32))
 - `doctor`, `--version` and friendly one-line errors ([#45](https://github.com/4444J99/tool-video-loop-compositor/pull/45))
 - `composition check`: a Python reader for composition files, held to parity with the Studio's ([#265](https://github.com/4444J99/tool-video-loop-compositor/pull/265))

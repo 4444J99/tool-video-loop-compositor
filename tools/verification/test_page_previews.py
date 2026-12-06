@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
+from simvltanea.browser.browser_iterations import catalog_counts
 from tools.publishing import page_previews as pp
 from tools.publishing.build_studio_site import build_studio_site
 from tools.publishing.site_feeds import page_url
@@ -69,6 +70,11 @@ class BuiltSiteTests(unittest.TestCase):
         for key in ('description', 'og:title', 'og:image', 'twitter:image'):
             self.assertEqual(len(page.meta[key]), 1, key)  # the build added nothing twice
         self.assertEqual(len(page.canonical), 1)
+        playable, editions, milestones = catalog_counts()
+        counts = f'{playable} playable versions, {editions} editions, {milestones} milestones'
+        self.assertIn(counts, page.meta['description'][0])
+        self.assertEqual(page.meta['description'], page.meta['og:description'])
+        self.assertNotIn('All 40 engineered versions', page.meta['description'][0])
 
     def test_a_replay_describes_itself_in_its_own_words(self):
         page = pp.read_page(self.site / 'iterations/authored-loops/index.html')

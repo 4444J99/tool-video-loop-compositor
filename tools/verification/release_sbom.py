@@ -242,20 +242,32 @@ def _time_keys(value):
             yield from _time_keys(item)
 
 
+def _props(owner) -> dict:
+    """The name/value properties of a CycloneDX object; anything malformed reads as empty."""
+    found = owner.get("properties") if isinstance(owner, dict) else None
+    return {p.get("name"): p.get("value") for p in found if isinstance(p, dict)} if isinstance(found, list) else {}
+
+
 def _kind(component: dict) -> str | None:
-    for prop in component.get("properties", []) if isinstance(component, dict) else []:
-        if isinstance(prop, dict) and prop.get("name") == KIND:
-            return prop.get("value")
-    return None
+    return _props(component).get(KIND)
 
 
 def verify_sbom(data: bytes, *, version: str, commit: str, packages: list[str], assets: dict[str, str],
-                sdist_pyproject_text: str | None) -> list[str]:
+                sdist_pyproject_text: str | None, sdist_constraints_text: str | None) -> list[str]:
     """One reason per way ``data`` is not the SBOM of this candidate's wheel, site and sdist, or ``[]``.
 
     Reads bytes only. The shipped packages and site assets are compared exactly with those of the
-    candidate's own wheel and site; the direct pins with the sdist's ``pyproject.toml``.
+    candidate's own wheel and site; the direct and resolved pins exactly with the sdist's
+    ``pyproject.toml`` and ``constraints/verification.txt``.
     """
+    try:
+        return _verify(data, version, commit, packages, assets, sdist_pyproject_text, sdist_constraints_text)
+    except (TypeError, AttributeError, KeyError, ValueError, IndexError) as error:
+        return [f"sbom: malformed ({type(error).__name__})"]
+
+
+def _verify(data: bytes, version: str, commit: str, packages: list[str], assets: dict[str, str],
+            sdist_pyproject_text: str | None, sdist_constraints_text: str | None) -> list[str]:
     _need_packaging()
     try:
         document = json.loads(data.decode("utf-8"))
@@ -277,7 +289,7 @@ def verify_sbom(data: bytes, *, version: str, commit: str, packages: list[str], 
         problems.append("sbom: serial number is not the one derived from this version and commit")
     root = (document.get("metadata") or {}).get("component") if isinstance(document.get("metadata"), dict) else None
     root = root if isinstance(root, dict) else {}
-    recorded = {p.get("name"): p.get("value") for p in root.get("properties", []) if isinstance(p, dict)}
+    recorded = _props(root)
     if root.get("name") != PROJECT_NAME or root.get("version") != version:
         problems.append(f"sbom: project is {root.get('name')!r} {root.get('version')!r}, not {PROJECT_NAME!r} {version!r}")
     if recorded.get("simvltanea:source-commit") != commit:
@@ -296,8 +308,8 @@ def verify_sbom(data: bytes, *, version: str, commit: str, packages: list[str], 
             by_kind[kind].append(component)
         else:
             problems.append(f"sbom: component {component.get('name')!r} has unknown kind {kind!r}")
-    problems += _compare("python package", sorted(c.get("name") for c in by_kind[KIND_PACKAGE]), sorted(set(packages)))
-    problems += _compare("site asset", sorted(c.get("name") for c in by_kind[KIND_ASSET]), sorted(assets))
+    problems += _compare("python package", sorted(str(c.get("name")) for c in by_kind[KIND_PACKAGE]), sorted(set(packages)))
+    problems += _compare("site asset", sorted(str(c.get("name")) for c in by_kind[KIND_ASSET]), sorted(assets))
     for component in by_kind[KIND_PACKAGE]:
         if component.get("version") != version:
             problems.append(f"sbom: package {component.get('name')!r} is not at version {version}")
@@ -319,26 +331,26 @@ def verify_sbom(data: bytes, *, version: str, commit: str, packages: list[str], 
     names = [c.get("name") for c in by_kind[KIND_DIRECT] + by_kind[KIND_TRANSITIVE]]
     for name in sorted({str(n) for n in names if names.count(n) > 1}):
         problems.append(f"sbom: dependency {name!r} is listed more than once")
-    if sdist_pyproject_text is None:
-        problems.append("sbom: the sdist has no pyproject.toml to compare the direct dependencies with")
+    if sdist_pyproject_text is None or sdist_constraints_text is None:
+        problems.append("sbom: the sdist lacks pyproject.toml or constraints/verification.txt to compare the dependencies with")
     else:
         try:
-            wanted = declared_requirements(sdist_pyproject_text)
+            direct, transitive = dependency_pins(sdist_pyproject_text, sdist_constraints_text)
         except SbomError as error:
-            problems.append(f"sbom: {error}")
+            problems.append(f"sbom: the sdist's dependency data does not agree: {error}")
         else:
-            problems += _compare("direct dependency", sorted(c.get("name") for c in by_kind[KIND_DIRECT]), sorted(wanted))
-            for component in by_kind[KIND_DIRECT]:
-                req = wanted.get(component.get("name"))
-                try:
-                    if req is not None and not req.specifier.contains(Version(component.get("version")), prereleases=True):
-                        problems.append(f"sbom: {component['name']}=={component['version']} does not satisfy the sdist's pyproject.toml")
-                except (InvalidVersion, TypeError):
-                    pass  # already reported as not an exact pin
+            for kind, rows in ((KIND_DIRECT, direct), (KIND_TRANSITIVE, transitive)):
+                recorded_pins = {c.get("name"): c.get("version") for c in by_kind[kind]}
+                expected_pins = {canonicalize_name(r["name"]): r["version"] for r in rows}
+                problems += _compare(f"{kind} dependency", sorted(map(str, recorded_pins)), sorted(expected_pins))
+                for name, pin in sorted(expected_pins.items()):
+                    if name in recorded_pins and recorded_pins[name] != pin:
+                        problems.append(f"sbom: {name} is pinned {recorded_pins[name]!r} but the sdist's constraints pin {pin!r}")
     edges = document.get("dependencies")
-    direct_refs = sorted(c.get("bom-ref") for c in by_kind[KIND_DIRECT])
+    direct_refs = sorted(str(c.get("bom-ref")) for c in by_kind[KIND_DIRECT])
     if not (isinstance(edges, list) and len(edges) == 1 and isinstance(edges[0], dict)
-            and edges[0].get("ref") == root.get("bom-ref") and sorted(edges[0].get("dependsOn", [])) == direct_refs):
+            and edges[0].get("ref") == root.get("bom-ref") and isinstance(edges[0].get("dependsOn"), list)
+            and sorted(map(str, edges[0]["dependsOn"])) == direct_refs):
         problems.append("sbom: the project's dependency edges are not exactly its direct pins")
     return problems
 

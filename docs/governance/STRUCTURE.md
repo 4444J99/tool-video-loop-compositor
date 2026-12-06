@@ -54,7 +54,7 @@ frames may be tracked.
 ## Approved root
 
 The root files are `README.md`, `CHANGELOG.md`, `LICENSE`, `pyproject.toml`,
-`.gitignore`, and `ace-manifest.json`. `CHANGELOG.md` is the release record; its
+`.gitignore`, `MANIFEST.in` (it ships `constraints/verification.txt` in the sdist so a release candidate's SBOM can be checked against its exact pins), and `ace-manifest.json`. `CHANGELOG.md` is the release record; its
 version sections are checked against `pyproject.toml` by
 `python3 -m tools.verification.verify_version`.
 Python packaging, the `verification` optional dependencies, and pytest settings

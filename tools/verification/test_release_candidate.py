@@ -64,7 +64,7 @@ def build_wheel(files: dict[str, bytes] | None = None, version: str = "0.1.0", n
 
 def build_sdist(version: str = "0.1.0", extra: dict[str, bytes] | None = None, skip: tuple[str, ...] = ()) -> bytes:
     members = {"PKG-INFO": metadata(version=version), "README.md": README, "LICENSE": LICENSE,
-               "pyproject.toml": PYPROJECT.encode(),
+               "pyproject.toml": PYPROJECT.encode(), "constraints/verification.txt": CONSTRAINTS.encode(),
                "src/simvltanea/__init__.py": b"", **(extra or {})}
     sdist = io.BytesIO()
     with tarfile.open(fileobj=sdist, mode="w") as archive:
@@ -326,9 +326,9 @@ def edited(mutate) -> bytes:
 @pytest.mark.parametrize("mutate, message", [
     (lambda d: d["components"].pop(0), "direct dependency missing"),
     (lambda d: d["components"].append(dict(d["components"][0])), "more than once"),
-    (lambda d: [c.update(version="1.0.0") for c in d["components"] if c["name"] == "pillow"], "does not satisfy|purl|exact pinned"),
+    (lambda d: [c.update(version="1.0.0") for c in d["components"] if c["name"] == "pillow"], "does not satisfy|purl|exact pinned|is pinned"),
     (lambda d: [c.update(version="1.0.0", purl="pkg:pypi/pytest@1.0.0") for c in d["components"] if c["name"] == "pytest"],
-     "does not satisfy"),
+     "is pinned"),
     (lambda d: d["metadata"]["component"].update(version="9.9.9"), "project is"),
     (lambda d: d["metadata"].update(timestamp="2026-01-01T00:00:00Z"), "timestamp"),
     (lambda d: d["metadata"]["component"]["properties"][0].update(value="b" * 40), "source commit"),
@@ -366,9 +366,39 @@ def test_an_sbom_for_another_wheel_or_site_is_rejected(tmp_path):
 def test_an_sdist_pyproject_that_changes_the_direct_dependencies_is_named(tmp_path):
     changed = PYPROJECT.replace('"pytest>=8,<10"', '"pytest>=8,<10", "PyYAML>=6"')
     _, problems = replaced(tmp_path, "sdist", build_sdist(extra={"pyproject.toml": changed.encode()}))
-    assert any("direct dependency missing: pyyaml" in p for p in problems), problems
+    assert any("PyYAML is declared by pyproject.toml but not pinned" in p for p in problems), problems
     _, problems = replaced(tmp_path / "n", "sdist", build_sdist(skip=("pyproject.toml",)))
     assert problems
+    _, problems = replaced(tmp_path / "k", "sdist", build_sdist(skip=("constraints/verification.txt",)))
+    assert any("lacks pyproject.toml or constraints" in p for p in problems), problems
+
+
+def test_resolved_pins_are_compared_with_the_sdists_constraints(tmp_path):
+    def drop_transitive(d):
+        d["components"] = [c for c in d["components"] if c["properties"][0]["value"] != "verification-transitive"]
+    problems = replaced_sbom(tmp_path / "a", edited(drop_transitive))
+    assert any("verification-transitive dependency missing" in p for p in problems), problems
+
+    def downgrade(d):
+        for c in d["components"]:
+            if c["name"] == "pytest":
+                c.update(version="8.0.0", purl="pkg:pypi/pytest@8.0.0")
+    problems = replaced_sbom(tmp_path / "b", edited(downgrade))
+    assert any("pytest is pinned '8.0.0' but the sdist's constraints pin '9.2.0'" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda d: d["components"][0].update(properties=None),
+    lambda d: d["metadata"]["component"].update(properties=None),
+    lambda d: d["metadata"].update(component=None),
+    lambda d: d.update(components=[None]),
+    lambda d: d.update(dependencies=[{"ref": "x", "dependsOn": None}]),
+    lambda d: d["components"][-1].update(name=None),
+    lambda d: d["components"][-1].update(hashes="x"),
+])
+def test_a_malformed_sbom_is_refused_not_crashed(tmp_path, mutate):
+    problems = replaced_sbom(tmp_path, edited(mutate))
+    assert problems and all(isinstance(p, str) for p in problems)
 
 
 class TestSbomGeneration:

@@ -341,7 +341,7 @@ names the project, version and source commit; the verification dependencies, dir
 packages the wheel ships; and every public site asset with its SHA-256. It carries no clock, host, absolute
 path or random id (the serial number is derived from the version and commit), so two builds of one commit
 give identical bytes, and building fails on any unpinned dependency or one that does not satisfy
-`pyproject.toml`. Candidate verification reads the SBOM against the candidate's own wheel, site and sdist
+`pyproject.toml`. The sdist carries `constraints/verification.txt` (via `MANIFEST.in`) so verification can compare every direct and resolved pin. Candidate verification reads the SBOM against the candidate's own wheel, site and sdist
 and rejects a missing, edited, reordered or mismatched one. It is not a vulnerability report: it makes no
 network lookup and no claim about known flaws or licences, the verification pins are not run-time
 dependencies of the wheel (it declares none), and the interpreter, build tools and operating system are not

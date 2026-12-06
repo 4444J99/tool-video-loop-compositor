@@ -206,15 +206,18 @@ def _wheel_contents(root: Path, dist_info: Path) -> list[str]:
 
 
 def _verify_sbom(path: Path, version: str, commit: str, wheel_root: Path, site_manifest: Path,
-                 sdist_pyproject: Path | None) -> list[str]:
+                 sdist_root: Path | None) -> list[str]:
     try:
         names = [p.relative_to(wheel_root).as_posix() for p in wheel_root.rglob("*") if p.is_file()]
         text = site_manifest.read_text(encoding="utf-8")
         assets = release_sbom.site_assets(text, sha256_file(site_manifest))
-        pyproject = sdist_pyproject.read_text(encoding="utf-8") if sdist_pyproject and sdist_pyproject.is_file() else None
+        def sdist_text(name: str) -> str | None:
+            found = sdist_root / name if sdist_root else None
+            return found.read_text(encoding="utf-8") if found and found.is_file() else None
         return release_sbom.verify_sbom(path.read_bytes(), version=version, commit=commit,
                                         packages=release_sbom.wheel_packages(names), assets=assets,
-                                        sdist_pyproject_text=pyproject)
+                                        sdist_pyproject_text=sdist_text("pyproject.toml"),
+                                        sdist_constraints_text=sdist_text("constraints/verification.txt"))
     except (OSError, UnicodeDecodeError, release_sbom.SbomError) as error:
         return [f"sbom: cannot be checked against the candidate ({error})"]
 
@@ -266,7 +269,7 @@ def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]
         site_manifest = site_root / "manifest.json"
         if site_manifest.is_file() and not any(p.startswith("public-site:") for p in problems):
             problems += _verify_sbom(paths["sbom"], version, commit, wheel_root, site_manifest,
-                                     roots[0] / "pyproject.toml" if len(roots) == 1 else None)
+                                     roots[0] if len(roots) == 1 else None)
         problems += [f"public-site privacy: {error}" for error in check_privacy(REPO_ROOT, [], (site_root,))]
         try:
             _, budget = check_site_budget(site_root, load_config(config_path()))

@@ -1,6 +1,7 @@
 """Go-live preflight verdict and privacy-safe receipt tests."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
@@ -39,7 +40,8 @@ class PreflightTests(unittest.TestCase):
             second = Path(folder) / "second.json"
             a = preflight.write_receipt(results, first)
             b = preflight.write_receipt(results, second)
-            a.pop("checked_at"); b.pop("checked_at")
+            for key in ("started_at", "finished_at"):
+                a.pop(key); b.pop(key)
             self.assertEqual(a, b)
             text = first.read_text(encoding="utf-8")
             self.assertNotIn(str(Path.home()), text)
@@ -113,6 +115,142 @@ class PreflightTests(unittest.TestCase):
                          capture_output=True, text=True, env=environment, cwd=preflight.REPO_ROOT)
         self.assertNotIn("ModuleNotFoundError", done.stderr)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class ReceiptVerificationTests(unittest.TestCase):
+    SHA = "a" * 40
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name)
+        self.site = self.root / "site"
+        self.site.mkdir()
+        (self.site / "index.html").write_text("<p>hi</p>", encoding="utf-8")
+        (self.site / "manifest.json").write_text('{"files": {}}', encoding="utf-8")
+        self.gates = (preflight.Gate("one", ("x",)), preflight.Gate("two", ("x",)),
+                      preflight.Gate("opt", ("x",), required=False))
+        self.path = self.root / "receipt.json"
+        self.state = {"head": self.SHA, "dirty": []}
+        for name, value in (("commit_sha", lambda: self.state["head"]), ("tree_dirty", lambda: self.state["dirty"])):
+            patcher = mock.patch.object(preflight, name, side_effect=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def rows(self, **status):
+        return [{"name": g.name, "status": status.get(g.name, "pass"), "reason": "r", "required": g.required,
+                 "duration_seconds": 0.1} for g in self.gates]
+
+    def write(self, rows=None, **kwargs):
+        return preflight.write_receipt(rows or self.rows(), self.path, site=self.site, **kwargs)
+
+    def check(self, **kwargs):
+        return preflight.verify_receipt(self.path, site=self.site, configured=self.gates, **kwargs)
+
+    def edit(self, **changes):
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        document.update(changes)
+        self.path.write_text(json.dumps(document), encoding="utf-8")
+
+    def test_a_fresh_complete_receipt_is_accepted_and_records_the_evidence(self):
+        started = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        document = self.write(started_at=started, finished_at=started + timedelta(minutes=3))
+        self.assertEqual(document["schema"], "simvltanea.preflight/2")
+        self.assertEqual((document["commit"], document["tree_dirty"]), (self.SHA, False))
+        self.assertEqual((document["started_at"], document["finished_at"]),
+                         ("2026-12-01T10:00:00+00:00", "2026-12-01T10:03:00+00:00"))
+        self.assertEqual(document["selected_gates"], ["one", "two", "opt"])
+        self.assertEqual(document["inputs"]["build_manifest"],
+                         hashlib.sha256(b'{"files": {}}').hexdigest())
+        self.assertIn("not run", document["not_covered"])
+        self.assertEqual(self.check(), [])
+
+    def test_a_different_head_is_refused(self):
+        self.write()
+        self.state["head"] = "b" * 40
+        self.assertTrue(any("HEAD is bbbbbbbbbbbb" in problem for problem in self.check()))
+
+    def test_a_missing_required_gate_is_refused(self):
+        self.write(rows=self.rows()[:1], partial=False)
+        problems = self.check()
+        self.assertTrue(any("required gate two is missing" in problem for problem in problems))
+
+    def test_a_dirty_tree_at_test_time_or_now_is_refused(self):
+        self.state["dirty"] = ["src/x.py"]
+        document = self.write()
+        self.assertTrue(document["tree_dirty"])
+        self.assertTrue(any("was dirty" in problem for problem in self.check()))
+        self.state["dirty"] = []
+        self.write()
+        self.state["dirty"] = ["src/x.py"]
+        self.assertTrue(any("uncommitted changes" in problem for problem in self.check()))
+
+    def test_an_edited_site_manifest_or_config_input_is_refused(self):
+        with mock.patch.object(preflight, "REPO_ROOT", self.root), mock.patch.object(preflight, "CONFIG_INPUTS", ("pyproject.toml",)):
+            (self.root / "pyproject.toml").write_text("a", encoding="utf-8")
+            self.write()
+            self.assertEqual(self.check(), [])
+            (self.root / "pyproject.toml").write_text("b", encoding="utf-8")
+            self.assertTrue(any("configuration input differs" in problem for problem in self.check()))
+            (self.root / "pyproject.toml").write_text("a", encoding="utf-8")
+            (self.site / "index.html").write_text("<p>edited</p>", encoding="utf-8")
+            self.assertTrue(any("staged site differs" in problem for problem in self.check()))
+            (self.site / "index.html").write_text("<p>hi</p>", encoding="utf-8")
+            (self.site / "manifest.json").write_text('{"files": {"x": 1}}', encoding="utf-8")
+            self.assertTrue(any("build manifest differs" in problem for problem in self.check()))
+
+    def test_a_failed_skipped_or_partial_result_is_refused(self):
+        self.write(rows=self.rows(one="fail"))
+        self.assertTrue(any("gate one failed" in problem for problem in self.check()))
+        self.write(rows=self.rows(two="skipped"))
+        self.assertTrue(any("required gate two was skipped" in problem for problem in self.check()))
+        self.write(partial=True)
+        self.assertTrue(any("PARTIAL-PASS" in problem for problem in self.check()))
+
+    def test_the_old_schema_is_refused_with_an_upgrade_message(self):
+        self.path.write_text(json.dumps({"schema": "simvltanea.preflight/1", "commit": self.SHA,
+                                         "verdict": "GO", "gates": []}), encoding="utf-8")
+        problems = self.check()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("re-run", problems[0])
+        self.assertIn("preflight/1", problems[0])
+
+    def test_malformed_receipts_are_refused_without_crashing(self):
+        self.path.write_text("{not json", encoding="utf-8")
+        self.assertTrue(self.check())
+        self.path.write_text("[]", encoding="utf-8")
+        self.assertTrue(any("malformed" in problem for problem in self.check()))
+        self.assertTrue(preflight.verify_receipt(self.root / "absent.json", site=self.site))
+        self.write()
+        for change in ({"gates": "nope"}, {"commit": 5}, {"tree_dirty": "no"}, {"inputs": []},
+                       {"finished_at": "yesterday"}, {"started_at": "2026-12-01T10:00:00"},
+                       {"started_at": "2026-12-01T10:00:00+02:00"},
+                       {"started_at": "2026-12-02T10:00:00+00:00", "finished_at": "2026-12-01T10:00:00+00:00"}):
+            self.write()
+            self.edit(**change)
+            self.assertTrue(any("malformed" in problem for problem in self.check()), change)
+
+    def test_age_is_enforced_only_when_a_policy_is_given(self):
+        finished = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        self.write(finished_at=finished)
+        later = finished + timedelta(hours=30)
+        self.assertEqual(self.check(now=later), [])
+        self.assertEqual(self.check(max_age=timedelta(hours=48), now=later), [])
+        self.assertTrue(any("old, over the allowed" in problem for problem in self.check(max_age=timedelta(hours=24), now=later)))
+
+    def test_the_command_verifies_a_receipt_and_never_runs_gates_or_the_network(self):
+        self.write()
+        with mock.patch.object(preflight, "run", side_effect=AssertionError("gates must not run")), \
+                mock.patch.object(preflight, "SITE", self.site), mock.patch.object(preflight, "gates", return_value=self.gates), \
+                mock.patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(preflight.main(["--verify-receipt", str(self.path)]), 0)
+            self.state["head"] = "c" * 40
+            self.assertEqual(preflight.main(["--verify-receipt", str(self.path), "--max-age-hours", "1"]), 1)
+        self.assertIn("REFUSED", out.getvalue())
+
+    def test_age_policy_without_verify_is_a_usage_error(self):
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
+            preflight.main(["--max-age-hours", "2"])
 
 
 class StudioFeedsTests(unittest.TestCase):

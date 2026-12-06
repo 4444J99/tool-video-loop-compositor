@@ -245,7 +245,14 @@ run one gate.
 
 ```bash
 python3 -m tools.verification.preflight
+python3 -m tools.verification.preflight --verify-receipt --max-age-hours 24
 ```
+
+The receipt names the tested commit, whether the tree was dirty, UTC start and end times, the gates run
+and each result, and digests of the staged site, its build manifest and the configuration files.
+`--verify-receipt` (offline, runs no gates) refuses a receipt for a different commit, a dirty or edited
+input, a failed, skipped or missing required gate, a malformed or old-schema receipt, and, with
+`--max-age-hours`, a stale one. It does not mean owner-only device checks ran.
 
 Physical locations and placement policy use a [configurable layout](docs/governance/LAYOUT.md).
 Authoring templates refer to logical paths such as `@samples/inaugural`.

@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -21,6 +22,9 @@ RECEIPT = REPO_ROOT / "var/proofs/preflight/receipt.json"
 PARTIAL_RECEIPT = REPO_ROOT / "var/proofs/preflight/partial-receipt.json"
 LOG_DIR = REPO_ROOT / "var/proofs/preflight/logs"
 SITE = REPO_ROOT / "var/site/preflight"
+SCHEMA = "simvltanea.preflight/2"
+# Configuration a build or deploy reads; an edit after the run makes the receipt stale.
+CONFIG_INPUTS = ("pyproject.toml", "package.json", "wrangler.toml", "wrangler.jsonc")
 
 
 @dataclass(frozen=True)
@@ -110,26 +114,158 @@ def is_go(results: Sequence[dict[str, object]]) -> bool:
                    (row["status"] == "skipped" and row["required"]) for row in results)
 
 
+def tree_dirty() -> list[str]:
+    """Repo-relative paths that differ from HEAD (tracked edits and untracked, unignored files)."""
+    done = retry.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=REPO_ROOT,
+                     capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        raise RuntimeError("cannot determine whether the working tree is clean")
+    return sorted(line[3:] for line in done.stdout.splitlines() if line.strip())
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def site_digest(site: Path) -> str | None:
+    """One digest over every file name and content of a staged site, or None if it is absent."""
+    if not site.is_dir():
+        return None
+    outer = hashlib.sha256()
+    for path in sorted(site.rglob("*")):
+        if path.is_file() and not path.is_symlink():
+            outer.update(path.relative_to(site).as_posix().encode("utf-8") + b"\0" + _digest(path).encode() + b"\n")
+    return outer.hexdigest()
+
+
+def input_digests(site: Path = SITE, root: Path | None = None) -> dict[str, object]:
+    root = root or REPO_ROOT
+    manifest = site / "manifest.json"
+    return {"site": site_digest(site),
+            "build_manifest": _digest(manifest) if manifest.is_file() else None,
+            "config": {name: _digest(root / name) for name in CONFIG_INPUTS if (root / name).is_file()}}
+
+
+def _utc(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
 def write_receipt(results: Sequence[dict[str, object]], path: Path = RECEIPT,
-                  *, partial: bool = False) -> dict[str, object]:
+                  *, partial: bool = False, started_at: datetime | None = None,
+                  finished_at: datetime | None = None, site: Path | None = None) -> dict[str, object]:
     verdict = "GO" if is_go(results) else "NO-GO"
     if partial:
         # A subset of the gates can never be a go-live verdict.
         verdict = "PARTIAL-PASS" if verdict == "GO" else "NO-GO"
-    document = {"schema": "simvltanea.preflight/1", "commit": commit_sha(),
-                "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "verdict": verdict, "gates": list(results)}
+    finished = finished_at or datetime.now(timezone.utc)
+    started = started_at or finished
+    dirty = tree_dirty()
+    document = {"schema": SCHEMA, "commit": commit_sha(),
+                "tree_dirty": bool(dirty), "dirty_paths": dirty[:50],
+                "started_at": _utc(started), "finished_at": _utc(finished),
+                "selected_gates": [row["name"] for row in results],
+                "inputs": input_digests(site if site is not None else SITE),
+                "verdict": verdict, "gates": list(results),
+                "not_covered": "owner-only device and physical-Mac checks were not run by preflight"}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return document
+
+
+def verify_receipt(path: Path = RECEIPT, *, max_age: timedelta | None = None, now: datetime | None = None,
+                   site: Path | None = None, configured: Sequence[Gate] | None = None) -> list[str]:
+    """Return one reason per way the receipt is not proof for this checkout, or []. Never networks."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return [f"{path}: cannot read the receipt ({type(error).__name__}); run preflight to write one"]
+    if not isinstance(document, dict):
+        return [f"{path}: malformed receipt (root must be an object)"]
+    schema = document.get("schema")
+    if schema != SCHEMA:
+        return [f"{path}: receipt schema {schema!r} is not {SCHEMA}; it predates commit, input and timing "
+                "proof, so re-run `python3 -m tools.verification.preflight` to upgrade it"]
+    problems: list[str] = []
+    gates_field = document.get("gates")
+    if not isinstance(gates_field, list) or not all(isinstance(row, dict) and isinstance(row.get("name"), str)
+                                                    and isinstance(row.get("status"), str) for row in gates_field):
+        return [f"{path}: malformed receipt (gates must be a list of named results)"]
+    for key in ("commit", "started_at", "finished_at", "verdict"):
+        if not isinstance(document.get(key), str) or not document[key]:
+            problems.append(f"malformed receipt: {key} must be a non-empty string")
+    if not isinstance(document.get("tree_dirty"), bool):
+        problems.append("malformed receipt: tree_dirty must be true or false")
+    inputs = document.get("inputs")
+    if not isinstance(inputs, dict) or not isinstance(inputs.get("config"), dict):
+        problems.append("malformed receipt: inputs must record the site, build manifest and config digests")
+    times: dict[str, datetime] = {}
+    for key in ("started_at", "finished_at"):
+        try:
+            moment = datetime.fromisoformat(str(document.get(key)))
+            if moment.tzinfo is None or moment.utcoffset() != timedelta(0):
+                raise ValueError("not UTC")
+            times[key] = moment
+        except ValueError:
+            problems.append(f"malformed receipt: {key} must be an ISO-8601 UTC timestamp")
+    if len(times) == 2 and times["finished_at"] < times["started_at"]:
+        problems.append("malformed receipt: finished_at is before started_at")
+    if problems:
+        return [f"{path}: {problem}" for problem in problems]
+
+    if document["verdict"] != "GO":
+        problems.append(f"verdict is {document['verdict']}, not GO (a partial or failed run is not go-live proof)")
+    for row in gates_field:
+        if row["status"] == "fail":
+            problems.append(f"gate {row['name']} failed")
+        if row["status"] == "skipped" and row.get("required"):
+            problems.append(f"required gate {row['name']} was skipped")
+    present = {row["name"] for row in gates_field}
+    for gate in (configured if configured is not None else gates()):
+        if gate.required and gate.name not in present:
+            problems.append(f"required gate {gate.name} is missing from the receipt")
+    try:
+        head = commit_sha()
+        if document["commit"] != head:
+            problems.append(f"receipt tests commit {document['commit'][:12]}, but HEAD is {head[:12]}")
+        if document["tree_dirty"]:
+            problems.append("the tested tree was dirty, so no commit names what was proven")
+        if tree_dirty():
+            problems.append("the working tree has uncommitted changes since the receipt")
+    except RuntimeError as error:
+        problems.append(str(error))
+    current = input_digests(site if site is not None else SITE)
+    if current["site"] != inputs.get("site"):
+        problems.append("the staged site differs from the one the receipt tested (edited or missing)")
+    if current["build_manifest"] != inputs.get("build_manifest"):
+        problems.append("the build manifest differs from the one the receipt tested")
+    if current["config"] != inputs["config"]:
+        problems.append("a configuration input differs from the one the receipt tested")
+    if max_age is not None:
+        age = (now or datetime.now(timezone.utc)) - times["finished_at"]
+        if age > max_age:
+            problems.append(f"the receipt is {age} old, over the allowed {max_age}")
+    return [f"{path}: {problem}" for problem in problems]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="list gate names without running them")
     parser.add_argument("--only", metavar="NAME", help="run one named gate (never a go-live verdict; writes partial-receipt.json)")
+    parser.add_argument("--verify-receipt", nargs="?", const=str(RECEIPT), metavar="PATH",
+                        help="check an existing receipt against this checkout instead of running gates (no network)")
+    parser.add_argument("--max-age-hours", type=float, metavar="H",
+                        help="with --verify-receipt: refuse a receipt finished longer ago than this")
     parser.add_argument("--live", metavar="URL", help="also check this deployed site and Studio")
     args = parser.parse_args(argv)
+    if args.max_age_hours is not None and not args.verify_receipt:
+        parser.error("--max-age-hours needs --verify-receipt")
+    if args.verify_receipt:
+        age = timedelta(hours=args.max_age_hours) if args.max_age_hours is not None else None
+        problems = verify_receipt(Path(args.verify_receipt), max_age=age)
+        for problem in problems:
+            print(f"REFUSED: {problem}")
+        print("receipt is NOT valid proof" if problems else "receipt ok: GO for this exact commit and its inputs")
+        return 1 if problems else 0
     configured = gates(args.live)
     if args.list:
         for gate in configured:
@@ -138,13 +274,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.only and args.only not in {gate.name for gate in configured}:
         parser.error(f"unknown gate: {args.only}")
     selected = tuple(gate for gate in configured if not args.only or gate.name == args.only)
+    started = datetime.now(timezone.utc)
     results = run(selected)
     print(f"{'GATE':<20} {'RESULT':<8} REASON")
     for row in results:
         print(f"{row['name']:<20} {str(row['status']).upper():<8} {row['reason']}")
     partial = bool(args.only)
     target = PARTIAL_RECEIPT if partial else RECEIPT
-    document = write_receipt(results, target, partial=partial)
+    document = write_receipt(results, target, partial=partial, started_at=started)
     for row in results:
         if row["status"] == "fail":
             log = LOG_DIR / f"{row['name']}.log"

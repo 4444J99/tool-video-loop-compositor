@@ -221,7 +221,7 @@ function capabilityGate(capability) {
 }
 
 // A rerun into a reused output directory must not leave an earlier run's verdicts beside this run's receipt.
-const EVIDENCE_FILE = /^(receipt|playback-capability|seeded|fresh|controls|audio)\.json$|^(held-source|seek-cohort)-.*\.json$/;
+const EVIDENCE_FILE = /^(receipt|playback-capability|seeded|fresh|controls|audio|held-sources)\.json$|^(held-source|seek-cohort)-.*\.json$/;
 function clearPriorEvidence(out) {
   for (const name of fs.readdirSync(out)) if (EVIDENCE_FILE.test(name)) fs.rmSync(path.join(out, name));
 }

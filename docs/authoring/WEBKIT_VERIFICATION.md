@@ -10,8 +10,8 @@ fails. There is no Linux, Chromium, synthetic-media, or mathematical fallback.
 ## Hosted-runner playback availability
 
 Beginning 2026-12-03 at 12:10 UTC, every `main` run through
-`e3ea6c24ffbc3a8bb0e9d9b7dc54583c3bf07155` failed on the hosted `macos-15`
-Playwright WebKit runner without producing decoded video progress. The cause is
+`e3ea6c24ffbc3a8bb0e9d9b7dc54583c3bf07155` failed with WebKit playback stalls
+and readiness timeouts on the hosted `macos-15` Playwright WebKit runner. The cause is
 recorded in the incident section below (`StageGuard` readback starving the decoder);
 a standalone staged MP4 can still play on those runners, as the probe's `available`
 result in run `47465555210` shows. The receipts do not distinguish a missing codec

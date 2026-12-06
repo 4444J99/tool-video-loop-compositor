@@ -406,10 +406,18 @@ class PlaybackProbeOrchestrationTests(unittest.TestCase):
             "const {clearPriorEvidence} = require(process.argv[1]);"
             "const out = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-'));"
             "for (const name of ['receipt.json', 'playback-capability.json', 'seeded.json', 'fresh.json', 'controls.json',"
-            " 'audio.json', 'held-source-origin.json', 'seek-cohort-candidate.json', 'notes.txt']) "
+            " 'audio.json', 'held-sources.json', 'held-source-origin.json', 'seek-cohort-candidate.json', 'notes.txt']) "
             "fs.writeFileSync(path.join(out, name), '{}');"
             "clearPriorEvidence(out); process.stdout.write(JSON.stringify(fs.readdirSync(out)));")
         self.assertEqual(left, ['notes.txt'])
+
+    def test_hosted_runner_summary_describes_stalls_and_timeouts(self):
+        document = (VERIFIER.parents[3] / 'docs' / 'authoring' / 'WEBKIT_VERIFICATION.md').read_text(
+            encoding='utf-8')
+        summary = document[document.index('## Hosted-runner playback availability'):
+                           document.index('The verifier now performs')]
+        self.assertRegex(summary, r'failed with WebKit playback stalls\s+and readiness timeouts')
+        self.assertNotIn('without producing decoded video progress', summary)
 
 
 def classify_resources(mutation: str) -> dict:

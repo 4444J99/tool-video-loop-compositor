@@ -14,7 +14,7 @@ make. It then applies the same rules as the static gate, from ``config/site-budg
 * a kind may carry ``rendered_max_bytes`` (with a ``rendered_reason``) when its pages load more than the static scan
   can see; the rendered check uses it in place of ``max_bytes``;
 * every request must go to the site's own origin. A request to any other host fails, whether or not the host is in
-  ``hosts.allowed``: that list covers links a visitor may follow, never a load. Foreign requests are aborted, so
+  ``hosts.allowed``: that list covers links a visitor may follow, never a load. Foreign requests and WebSocket connections are aborted, so
   nothing leaves the machine.
 
 ``data:`` and ``blob:`` URLs are not network requests and are not counted. A request to the site's own origin that
@@ -79,7 +79,16 @@ def render_page(browser, origin: str, page_name: str) -> dict:
         if urlsplit(resp.url).netloc == local and resp.status >= 400:
             failed.append(f"{resp.url} (HTTP {resp.status})")
 
+    def socket(web_socket):
+        # A WebSocket is not an HTTP request, so context.route never sees it; it is held to the same host policy.
+        if urlsplit(web_socket.url).netloc == local:
+            web_socket.connect_to_server()
+        else:
+            foreign.append(web_socket.url)
+            web_socket.close()
+
     context.route("**/*", route)
+    context.route_web_socket("**/*", socket)
     page.on("requestfinished", finished)
     page.on("requestfailed", request_failed)
     page.on("response", response)

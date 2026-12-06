@@ -73,6 +73,11 @@ class RenderedBudgetTests(unittest.TestCase):
         _, findings = render({"index.html": PAGE, "app.js": script})
         self.assertTrue(any("cdn.invalid" in f and "not loads" in f for f in findings), findings)
 
+    def test_a_foreign_websocket_fails_and_is_not_opened(self):
+        script = "try { new WebSocket('wss://' + 'sock.invalid' + '/feed'); } catch (e) {}"
+        _, findings = render({"index.html": PAGE, "app.js": script})
+        self.assertTrue(any("sock.invalid" in f for f in findings), findings)
+
     def test_an_allowed_host_is_still_a_foreign_load(self):
         script = "fetch('https://www.w3.org/x').catch(() => {});"
         _, findings = render({"index.html": PAGE, "app.js": script})

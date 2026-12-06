@@ -171,6 +171,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Tooling
 
+- A bounded command compares two verified release candidates and explains the first differences in their archives, metadata and SBOM ([#516](https://github.com/4444J99/tool-video-loop-compositor/pull/516))
 - The release candidate's wheel check refuses RECORD digests weaker than sha256 and rows without a size ([#515](https://github.com/4444J99/tool-video-loop-compositor/pull/515))
 - The release candidate carries a deterministic CycloneDX software bill of materials as a fourth deliverable, verified offline against its own wheel, site and sdist ([#505](https://github.com/4444J99/tool-video-loop-compositor/pull/505))
 - One go-live preflight command runs every launch gate, reports `GO` or `NO-GO`, and writes a privacy-safe receipt ([#450](https://github.com/4444J99/tool-video-loop-compositor/pull/450)). Its feeds gate checks the Studio build (`verify_studio_feeds`); `--only` runs never write a go-live verdict; failing gates keep their output in `var/proofs/preflight/logs`. The gates run from an uninstalled checkout, stale failure logs are discarded, and a real built-site fixture covers feed verification ([#458](https://github.com/4444J99/tool-video-loop-compositor/pull/458))

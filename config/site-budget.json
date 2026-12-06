@@ -84,8 +84,8 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 82944,
-      "reason": "The Iterations catalog: one page, one script, the catalog data and the version cards for tags and editions."
+      "max_bytes": 110592,
+      "reason": "The Iterations catalog: one page, one script, the catalog data and the version cards for tags and editions, with each card's permanent link, copyable caption, how-to list and plain milestone description."
     },
     {
       "name": "about",

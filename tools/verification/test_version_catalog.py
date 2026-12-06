@@ -148,6 +148,17 @@ class VersionCatalogTest(unittest.TestCase):
         expected = render_markdown(list(ENGINEERED_ITERATIONS))
         self.assertEqual((REPO_ROOT / "VERSIONS.md").read_text(), expected)
 
+    def test_every_version_has_a_unique_slug_derived_permanent_link(self):
+        slugs = [item["slug"] for item in ENGINEERED_ITERATIONS]
+        self.assertEqual(len(slugs), len(set(slugs)))
+        rendered = render_markdown(list(ENGINEERED_ITERATIONS))
+        links = [f"https://loop-compositor-studio.pages.dev/iterations.html#v-{slug}"
+                 for slug in slugs]
+        self.assertEqual(sum(rendered.count(link) for link in links), len(slugs))
+        self.assertTrue(all(rendered.count(link) == 1 for link in links))
+        for slug in iteration_slugs():
+            self.assertIn(f"iterations.html#v-{slug}", rendered)
+
     def test_generated_files_are_current(self):
         generate(check=True)
 

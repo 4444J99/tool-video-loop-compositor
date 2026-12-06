@@ -140,7 +140,13 @@ def verify(wheel: Artifact, sdist: Artifact) -> None:
 
 def verify_directory(dist_dir: Path) -> None:
     wheels = list(dist_dir.glob("*.whl"))
-    sdists = list(dist_dir.glob("**/*.tar.gz"))
+    # The sdist lives in dist_dir or dist_dir/sdist; source.tar.gz is the CI source snapshot, not an sdist.
+    sdists = [
+        path
+        for pattern in ("*.tar.gz", "sdist/*.tar.gz")
+        for path in dist_dir.glob(pattern)
+        if path.name != "source.tar.gz"
+    ]
     if len(wheels) != 1 or len(sdists) != 1:
         raise MetadataError(
             f"expected one wheel and one sdist under {dist_dir}; "

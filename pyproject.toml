@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -28,7 +28,7 @@ Documentation = "https://github.com/4444J99/simvltanea/blob/main/README.md"
 independent-loop-compositor = "independent_loop_compositor.cli:main"
 
 [project.optional-dependencies]
-verification = ["Pillow==13.0.0", "playwright==1.57.0", "pytest>=8,<10", "pytest-timeout>=2.4,<3", "PyYAML>=6,<7", "setuptools>=68"]
+verification = ["Pillow==13.0.0", "playwright==1.57.0", "pytest>=8,<10", "pytest-timeout>=2.4,<3", "PyYAML>=6,<7", "setuptools>=77"]
 analysis = ["anthropic>=2.5,<3", "Pillow==13.0.0"]
 
 [tool.pytest.ini_options]

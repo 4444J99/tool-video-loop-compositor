@@ -22,6 +22,21 @@ receipt; see [WebKit verification](WEBKIT_VERIFICATION.md#physical-iphone-the-de
 
 ## Deterministic build and the site manifest
 
+Package Verification independently builds the wheel, source distribution and
+public-site zip twice from clean `git archive` exports outside the checkout. It
+sets `SOURCE_DATE_EPOCH=946684800` (2000-01-01 00:00:00 UTC), uses no network,
+and compares both the outer SHA-256 and every ordered archive member's bytes and
+metadata. On a mismatch it reports the first member and field that changed. The
+command emits a compact receipt bound to `HEAD`; CI keeps that receipt only in
+its temporary directory and deletes both build trees rather than uploading
+duplicate release archives:
+
+```bash
+python3 -m tools.verification.reproducible_release --receipt /tmp/reproducible-release.json
+```
+
+Setuptools writes its transient staging mtime into the sdist, so the raw sdist is not reproducible. Every sdist the pipeline builds is passed through `python -m tools.publishing.deterministic_sdist` (build epoch 2000-01-01 UTC), which rewrites timestamps only; the reproducibility check builds the same way and compares those files unchanged. Remove that step and the check fails with the differing member and field.
+
 The build is deterministic: files are staged in a fixed order, nothing in the
 output carries a build timestamp or an absolute path, and the only version stamp
 is the source commit recorded in `build.json`. Building the same commit twice

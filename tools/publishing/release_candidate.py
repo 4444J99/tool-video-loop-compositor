@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Build one release candidate: wheel, sdist, staged public site and a machine-readable manifest.
+
+``python3 -m tools.publishing.release_candidate [--library DIR] [--output-dir DIR]``
+
+The command exports the committed tree, builds the wheel and sdist from it (fixed ``SOURCE_DATE_EPOCH``),
+stages the public site, runs the existing version, changelog, privacy, site-manifest, static-budget and
+rendered-budget checks, zips the site, and writes ``release-candidate.json`` with the SHA-256, byte size,
+version and source commit of every deliverable. Everything is assembled in a hidden sibling directory and
+renamed into place only when every child step passed and the result verifies, so a failed step leaves no
+candidate (its output goes to ``failures/``). It refuses a dirty tree, a commit that moved during the
+run, an existing candidate for this version and commit, and a leftover partial directory.
+
+It never uploads, tags, signs or deploys, and it decides nothing for the owner. The manifest carries no
+clock, host or absolute path: the same tree and library give the same wheel and sdist (see
+``tools.verification.reproducible_release``) and the same site bytes, hence the same manifest.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Callable, Sequence
+
+from tools.paths import PACKAGES_DIR, REPO_ROOT, require_in_var  # first: it puts src/ on sys.path
+from tools.publishing.deterministic_sdist import BUILD_EPOCH, stamp_sdist
+from tools.publishing.package_deployment import (DeploymentPackageError, build_archive, forbidden_name,
+                                                 git_state, project_version, sha256_file)
+from tools.verification.release_candidate import MANIFEST_NAME, SCHEMA, verify_candidate
+from tools.verification.reproducible_release import _export
+from tools.verification.verify_site_manifest import MANIFEST_FILE
+
+DEFAULT_OUTPUT_DIR = PACKAGES_DIR / "release-candidates"
+STEP_TIMEOUT = 1800
+# What the receipt says it does not prove. Recorded verbatim in every manifest.
+LIMITATIONS = (
+    "Nothing is uploaded, tagged, signed or deployed; the owner decides whether to release.",
+    "Owner-only device and physical-Mac checks (WebKit playback, the Mac app) are not run here.",
+    "Live-site checks need a deployed URL and are not part of a candidate.",
+    "The site is staged from the library given with --library, or the pinned public library URL; "
+    "a different library gives different site bytes.",
+)
+DETERMINISM = (
+    "No clock, host or absolute path enters this manifest. The same commit, version, build tools and "
+    "library give the same bytes; a different build-tool version, Python or library can change them."
+)
+
+
+class CandidateError(Exception):
+    """No release candidate was written."""
+
+
+Runner = Callable[[Sequence[str], Path, dict], "subprocess.CompletedProcess[str]"]
+
+
+def run_child(command: Sequence[str], cwd: Path, env: dict) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(list(command), cwd=cwd, env=env, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, timeout=STEP_TIMEOUT)
+
+
+def child_env(source: Path, commit: str) -> dict:
+    env = os.environ.copy()
+    env.update(SOURCE_DATE_EPOCH=str(BUILD_EPOCH), PYTHONHASHSEED="0", GITHUB_SHA=commit,
+               PYTHONPATH=os.pathsep.join((str(source), str(source / "src"))))
+    return env
+
+
+def steps(library: Path | None) -> list[dict]:
+    """The ordered child steps. ``{site}``, ``{dist}`` and ``{library}`` are filled in at run time.
+
+    ``where`` is ``source`` (the exported tree: builds) or ``checkout`` (the repository: gates that read
+    its history or documents). The receipt records these templates, never a path from this machine.
+    """
+    py = "python3"
+    site_build = [py, "-m", "tools.publishing.build_studio_site", "--output", "{site}", "--commit", "{commit}"]
+    if library is not None:
+        site_build += ["--library", "{library}"]
+    return [
+        {"name": "version", "where": "checkout", "command": [py, "-m", "tools.verification.verify_version"]},
+        {"name": "changelog", "where": "checkout", "command": [py, "-m", "tools.verification.verify_changelog"]},
+        {"name": "build-sdist", "where": "source", "build": True,
+         "command": [py, "-m", "build", "--no-isolation", "--sdist", "--outdir", "{dist}"]},
+        {"name": "build-wheel", "where": "source", "build": True,
+         "command": [py, "-m", "build", "--no-isolation", "--wheel", "--outdir", "{dist}"]},
+        {"name": "site-build", "where": "source", "command": site_build},
+        {"name": "privacy", "where": "checkout",
+         "command": [py, "-m", "tools.verification.verify_privacy", "--site", "{site}"]},
+        {"name": "site-manifest", "where": "checkout",
+         "command": [py, "-m", "tools.verification.verify_site_manifest", "{site}"]},
+        {"name": "site-budget", "where": "checkout",
+         "command": [py, "-m", "tools.verification.verify_site_budget", "--site-dir", "{site}"]},
+        {"name": "rendered-budget", "where": "checkout",
+         "command": [py, "-m", "tools.verification.verify_rendered_budget", "--site-dir", "{site}"]},
+    ]
+
+
+def _fill(command: Sequence[str], values: dict[str, str]) -> list[str]:
+    result = []
+    for token in command:
+        for key, value in values.items():
+            token = token.replace("{" + key + "}", value)
+        result.append("python3" == token and sys.executable or token)
+    return result
+
+
+def candidate_name(version: str, commit: str) -> str:
+    return f"release-{version}-{commit[:12]}"
+
+
+def _one(directory: Path, pattern: str, label: str) -> Path:
+    found = sorted(directory.glob(pattern))
+    if len(found) != 1:
+        raise CandidateError(f"the build must produce exactly one {label}, found {len(found)}")
+    return found[0]
+
+
+def _site_zip(site: Path, destination: Path) -> None:
+    try:
+        manifest = json.loads((site / MANIFEST_FILE).read_text(encoding="utf-8"))
+        names = sorted(manifest["files"]) + [MANIFEST_FILE]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise CandidateError(f"the staged site has no readable {MANIFEST_FILE} ({type(error).__name__})") from error
+    for name in names:
+        reason = forbidden_name(name)
+        if reason:
+            raise CandidateError(reason)
+        if not (site / name).is_file() or (site / name).is_symlink():
+            raise CandidateError(f"{name} is listed by the site manifest but is not a regular file")
+    build_archive(site, names, destination)
+
+
+def build_candidate(output_dir: Path = DEFAULT_OUTPUT_DIR, *, library: Path | None = None,
+                    runner: Runner = run_child, state=git_state, export=_export,
+                    version: str | None = None, root: Path = REPO_ROOT) -> Path:
+    """Build and return the candidate directory, or raise ``CandidateError`` leaving none."""
+    output_dir = require_in_var(Path(output_dir), "output")
+    head, dirty = state()
+    if dirty:
+        raise CandidateError("the working tree is dirty: " + ", ".join(dirty[:5]))
+    try:
+        version = version or project_version(root)
+    except DeploymentPackageError as error:
+        raise CandidateError(str(error)) from error
+    name = candidate_name(version, head)
+    final, partial = output_dir / name, output_dir / f".{name}.partial"
+    if final.exists() or final.is_symlink():
+        raise CandidateError(f"{final.name} already exists; refusing to overwrite a candidate "
+                             "(move it aside, or bump the version or commit)")
+    if partial.exists() or partial.is_symlink():
+        raise CandidateError(f"{partial.name} is left over from an interrupted run; remove it and run again")
+    if library is not None and not Path(library).is_dir():
+        raise CandidateError(f"{library}: the library directory is missing")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    failures = output_dir / "failures"
+    partial.mkdir()
+    try:
+        with tempfile.TemporaryDirectory(prefix="release-candidate-") as scratch_name:
+            scratch = Path(scratch_name)
+            source, dist, site = scratch / "source", scratch / "dist", scratch / "site"
+            source.mkdir(); dist.mkdir()
+            if export(root, source) != head:
+                raise CandidateError("the exported tree is not the checked-out commit")
+            values = {"site": str(site), "dist": str(dist), "commit": head,
+                      "library": str(library) if library else ""}
+            recorded = []
+            for step in steps(Path(library) if library else None):
+                cwd = source if step["where"] == "source" else root
+                try:
+                    done = runner(_fill(step["command"], values), cwd, child_env(source, head))
+                except (OSError, subprocess.SubprocessError) as error:
+                    failures.mkdir(exist_ok=True)
+                    (failures / f"{name}-{step['name']}.log").write_text(f"could not run: {error!r}\n", encoding="utf-8")
+                    raise CandidateError(f"step {step['name']} could not run ({type(error).__name__})") from error
+                if done.returncode != 0:
+                    failures.mkdir(exist_ok=True)
+                    log = failures / f"{name}-{step['name']}.log"
+                    log.write_text(done.stdout if isinstance(done.stdout, str) else "", encoding="utf-8")
+                    raise CandidateError(f"step {step['name']} exited with status {done.returncode}; "
+                                         f"output in {log.relative_to(output_dir).as_posix()}")
+                recorded.append({"name": step["name"], "command": step["command"], "status": "pass"})
+            sdist = _one(dist, "*.tar.gz", "sdist")
+            stamp_sdist(sdist, BUILD_EPOCH)
+            wheel = _one(dist, "*.whl", "wheel")
+            site_zip = partial / f"simvltanea-site-{version}-{head[:12]}.zip"
+            _site_zip(site, site_zip)
+            shutil.copyfile(wheel, partial / wheel.name)
+            shutil.copyfile(sdist, partial / sdist.name)
+        deliverables = []
+        for kind, path in (("wheel", partial / wheel.name), ("sdist", partial / sdist.name),
+                           ("public-site", site_zip)):
+            deliverables.append({"name": path.name, "kind": kind, "sha256": sha256_file(path),
+                                 "bytes": path.stat().st_size, "version": version, "source_commit": head})
+        document = {"schema": SCHEMA, "version": version, "source_commit": head,
+                    "source_date_epoch": BUILD_EPOCH, "deliverables": deliverables, "gates": recorded,
+                    "limitations": list(LIMITATIONS), "determinism": DETERMINISM}
+        (partial / MANIFEST_NAME).write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        problems = verify_candidate(partial)
+        if problems:
+            raise CandidateError("the candidate did not verify: " + "; ".join(problems[:5]))
+        if state() != (head, []):
+            raise CandidateError("the checkout changed while the candidate was built; no candidate was kept")
+        if final.exists():
+            raise CandidateError(f"{final.name} appeared while building; refusing to overwrite it")
+        partial.rename(final)
+        return final
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Directory under var/.")
+    parser.add_argument("--library", type=Path, help="Admitted public library to stage (default: the pinned public URL).")
+    args = parser.parse_args(argv)
+    try:
+        final = build_candidate(args.output_dir, library=args.library)
+    except (CandidateError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"release candidate refused: {error}", file=sys.stderr)
+        return 1
+    print(f"release candidate ok: {final}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

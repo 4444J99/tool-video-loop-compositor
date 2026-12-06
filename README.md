@@ -324,6 +324,17 @@ a local sheet of the version, commit, artifact hashes, passed gates, the owner's
 commands to verify again. It refuses a receipt for another version or commit, or a changelog without that
 release section, and it never tags, deploys or decides to release.
 
+To build the distributable bundle in one step, run `python3 -m tools.publishing.release_candidate`
+(add `--library DIR` to stage an already admitted library instead of the pinned public one). It exports the
+committed tree, builds the wheel and sdist, stages the public site, runs the version, changelog, privacy,
+site-manifest, static-budget and rendered-budget checks, and writes
+`var/packages/release-candidates/release-X.Y.Z-<commit>/` holding the three deliverables and
+`release-candidate.json` (SHA-256, byte size, version and source commit of each, the exact gate commands,
+and the limitations). The directory is assembled aside and renamed into place only when every step passed;
+a failed step leaves no candidate (its output goes to `failures/`), and a dirty tree, an existing candidate
+or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Check a directory again
+with `python3 -m tools.verification.release_candidate DIR`.
+
 Generate the synthetic Artifact 001 family:
 
 ```bash

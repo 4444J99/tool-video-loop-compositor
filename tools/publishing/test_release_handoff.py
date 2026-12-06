@@ -69,6 +69,7 @@ class HandoffTests(unittest.TestCase):
         self.path.write_text(json.dumps(document), encoding="utf-8")
 
     def build(self, **kwargs):
+        kwargs.setdefault("dirty", [])
         return handoff.build(self.path, root=self.root, commit=kwargs.pop("commit", COMMIT), **kwargs)
 
     def refused(self, fragment, **kwargs):
@@ -136,8 +137,8 @@ Optional gates not run (they prove nothing):
             self.assertNotIn(claim, sheet.lower())
 
     def test_links_resolve_from_where_the_sheet_is_written(self):
-        default = handoff.build(self.path, root=self.root, commit=COMMIT, output_dir=self.root / "var/handoff")
-        custom = handoff.build(self.path, root=self.root, commit=COMMIT, output_dir=self.root / "var/a/b/c")
+        default = handoff.build(self.path, root=self.root, commit=COMMIT, dirty=[], output_dir=self.root / "var/handoff")
+        custom = handoff.build(self.path, root=self.root, commit=COMMIT, dirty=[], output_dir=self.root / "var/a/b/c")
         self.assertEqual(len(handoff.GUIDES), 3)
         for sheet, base in ((default, "../.."), (custom, "../../../..")):
             for _, target in handoff.GUIDES:
@@ -155,14 +156,27 @@ Optional gates not run (they prove nothing):
         other = self.root / "var/other.json"
         other.parent.mkdir()
         other.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
-        self.assertIn("--verify-receipt var/other.json\n", handoff.build(other, root=self.root, commit=COMMIT))
+        self.assertIn("--verify-receipt var/other.json\n", handoff.build(other, root=self.root, commit=COMMIT, dirty=[]))
+
+    def test_a_receipt_path_with_spaces_is_shell_quoted(self):
+        spaced = self.root / "var/receipt copy.json"
+        spaced.parent.mkdir(exist_ok=True)
+        spaced.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+        sheet = handoff.build(spaced, root=self.root, commit=COMMIT, dirty=[])
+        self.assertIn("--verify-receipt 'var/receipt copy.json'\n", sheet)
+
+    def test_uncommitted_changes_since_the_receipt_are_refused(self):
+        self.refused("uncommitted changes", dirty=["CHANGELOG.md"])
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG.replace("- Third", "- Third\n- Fourth"), encoding="utf-8")
+        with self.assertRaises(handoff.Refused):
+            handoff.build(self.path, root=self.root, commit=COMMIT, dirty=["CHANGELOG.md"])
 
     def test_a_receipt_outside_the_repository_is_refused(self):
         with tempfile.TemporaryDirectory() as elsewhere:
             outside = Path(elsewhere) / "r.json"
             outside.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
             with self.assertRaises(handoff.Refused):
-                handoff.build(outside, root=self.root, commit=COMMIT)
+                handoff.build(outside, root=self.root, commit=COMMIT, dirty=[])
 
     def test_a_rollback_artifact_in_the_receipt_is_named(self):
         self.mutate(lambda d: d.update(rollback={"name": "site-1.2.2.zip", "sha256": "d" * 64}))

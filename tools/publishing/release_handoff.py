@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 from datetime import date
 from pathlib import Path
@@ -188,7 +189,7 @@ def render(document: dict, *, version: str, released: str, body: Sequence[str],
     else:
         out.append("- No rollback artifact is recorded in this receipt. Name the previous release's archive "
                    "before deploying anything.")
-    out += ["", "## Verify again", "", "```", f"python3 -m tools.verification.preflight --verify-receipt {receipt_ref}",
+    out += ["", "## Verify again", "", "```", f"python3 -m tools.verification.preflight --verify-receipt {shlex.quote(receipt_ref)}",
             "python3 -m tools.verification.verify_version",
             "python3 -m tools.verification.verify_changelog",
             "python3 -m tools.verification.launch_checklist --owner", "```", "", "## Guides", ""]
@@ -197,7 +198,8 @@ def render(document: dict, *, version: str, released: str, body: Sequence[str],
 
 
 def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_ROOT,
-          commit: str | None = None, output_dir: Path = OUTPUT_DIR) -> str:
+          commit: str | None = None, output_dir: Path = OUTPUT_DIR,
+          dirty: Sequence[str] | None = None) -> str:
     """The sheet for this receipt, or raise Refused naming every way the inputs do not match."""
     try:
         document = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
@@ -217,6 +219,15 @@ def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_R
             commit = preflight.commit_sha()
         except RuntimeError as error:
             raise Refused(str(error)) from None
+    if dirty is None:
+        try:
+            dirty = preflight.tree_dirty()
+        except RuntimeError as error:
+            raise Refused(str(error)) from None
+    if dirty:
+        # An edit after the run (the changelog, say) was never checked by the receipt's gates.
+        raise Refused(f"the working tree has uncommitted changes since the receipt ({len(dirty)} paths, "
+                      f"first: {dirty[0]}); commit or discard them and re-run preflight")
     digests = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
                for name in preflight.CONFIG_INPUTS if (root / name).is_file()}
     problems = check_receipt(document, version=version, commit=commit, config_digests=digests)

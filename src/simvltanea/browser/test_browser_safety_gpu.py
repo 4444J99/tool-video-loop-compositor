@@ -240,13 +240,16 @@ class GpuSafetyBrowserTests(unittest.TestCase):
           guard.sample(1016);                       // arrived: measured (a newer sample may follow on the same frame)
           const {width, height} = guard.canvas, first = seen[0], pixels = first.rgba;
           const at = (x, y) => Array.from(pixels.slice((y * width + x) * 4, (y * width + x) * 4 + 3));
-          const result = {begun, at: first.t, panel: at(Math.floor(width / 4), Math.floor(height / 2)),
+          const result = {begun, at: first.t, times: seen.map(entry => entry.t), panel: at(Math.floor(width / 4), Math.floor(height / 2)),
             video: at(Math.floor(3 * width / 4), Math.floor(height / 2))};
           guard.stop(); host.remove();
           return result;
         }""")
         self.assertTrue(result['begun'], result)
-        self.assertEqual(result['at'], 1016, result)  # the read begun at 1000 is the first measurement
+        # The read begun at 1000 is measured first, at the time its scene was shown; any newer picture measured
+        # on the same frame comes after it, so no two observations share a time.
+        self.assertEqual(result['at'], 1000, result)
+        self.assertEqual(result['times'], sorted(set(result['times'])), result)
         # The panel as it was when the videos were uploaded (white), not as it is when the read arrived (black).
         self.assertTrue(all(value >= 250 for value in result['panel']), result)
         self.assertTrue(all(100 <= value <= 156 for value in result['video']), result)  # the grey video

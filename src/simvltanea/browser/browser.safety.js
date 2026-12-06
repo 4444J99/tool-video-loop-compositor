@@ -893,11 +893,14 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       const pictures = this.gpu.finish(begun);
       if (!pictures) { this.leaveGpu(); this.lastSample = -Infinity; return; }
       this.keepTiles(wanted, pictures, at);
-      // The scene as it was when the read began, so its videos and everything else are of the same moment.
-      this.measure(now, scene);
+      // The scene as it was when the read began, so its videos and everything else are of the same moment,
+      // observed at that moment.
+      this.measure(now, scene, at);
     }
-    // Compose (or draw) the picture, read the measuring canvas and feed the limiter.
-    measure(now, scene) {
+    /* Compose (or draw) the picture, read it and feed the limiter, which is told the picture was shown at
+     * `shownAt` (by default now): a GPU read's frozen scene is observed at the time it was captured, so a
+     * newer picture measured on the same frame is never given the same time and both edges of a flash count. */
+    measure(now, scene, shownAt = now) {
       let pixels;
       try {
         if (this.unreadable) throw new Error('A video frame cannot be read');
@@ -908,7 +911,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         this.measurable = false; this.stop(); this.onChange?.(this.state()); return;
       }
       this.samples++;
-      const contrast = this.limiter.observe(now, pixels, this.canvas.width, this.canvas.height);
+      const contrast = this.limiter.observe(shownAt, pixels, this.canvas.width, this.canvas.height);
       if (contrast !== this.applied) {
         this.applied = contrast;
         if (contrast >= 1) this.target.style.removeProperty('filter');

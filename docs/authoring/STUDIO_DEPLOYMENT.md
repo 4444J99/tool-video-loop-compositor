@@ -417,7 +417,7 @@ default Git build continues using the earlier forward-only library.
 After a site build passes `python3 -m tools.verification.verify_site_manifest`,
 keep a restorable copy of exactly the public bytes you launch:
 
-```
+```sh
 python3 -m tools.publishing.package_deployment
 ```
 

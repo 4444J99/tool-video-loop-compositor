@@ -111,8 +111,8 @@ def _iteration_cards(items) -> str:
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
         caption = item.get('caption')
         still_alt = VERSION_STILL_ALT.get(item['slug'])
-        still = (f'<img class="iteration-still" src="visual-proof/versions/{escape(item["slug"], quote=True)}.png" '
-                 f'width="480" height="270" loading="lazy" alt="{escape(still_alt, quote=True)}">') if still_alt else ''
+        still = (f'<img class="iteration-still" src="visual-proof/versions/{escape(item["slug"], quote=True)}.webp" '
+                 f'width="104" height="59" loading="lazy" alt="{escape(still_alt, quote=True)}">') if still_alt else ''
         caption_html = (f'<details class="caption-details"><summary>Caption</summary>'
                         f'<pre class="caption-text">{escape(caption)}</pre></details>'
                         f'<div class="caption-tools"><button class="copy-link copy-caption" type="button">Copy caption</button>'

@@ -11,39 +11,59 @@ import argparse
 import hashlib
 import json
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
 from tools.paths import LAYOUT, REPO_ROOT, WORK_DIR
 from tools.publishing.build_studio_site import assemble_release
-from tools.publishing.launch_captures import (CaptureError, make_library, png_size,
-                                               serve)
+from tools.publishing.launch_captures import (CaptureError, make_library, serve)
 from tools.verification.verify_library_playback import Unprepared, browser_executable
 from simvltanea.browser import ARCHIVED_ITERATIONS, EARLY_ITERATIONS, silent_launch
 
 OUTPUT = LAYOUT.path('evidence') / 'visual-proof' / 'versions'
 ALT_FILE = REPO_ROOT / 'src' / 'simvltanea' / 'browser' / 'version_still_alt.json'  # packaged with the browser
 WORK = WORK_DIR / 'version-stills'
-WIDTH, HEIGHT = 480, 270
-MAX_BYTES = 180_000
+CAPTURE_WIDTH, CAPTURE_HEIGHT = 480, 270
+WIDTH, HEIGHT = 104, 59
+MAX_BYTES = 4_000
 
-# These sentences describe the fixed replay plans/current public-library adaptation,
-# not unavailable historical media.  The distinguishing phrase in each sentence is
-# also present in that replay's catalog description.
-ALT_TEXT = {
-    'authored-loops': 'Several independent video loops appear side by side in the authored landscape layout.',
-    'seamed-slices': 'Several cropped video loops appear as side-by-side seamed slices.',
-    'spatial-audio': 'Several synchronized video loops appear side by side in the spatial-audio replay.',
-    'viewport-composition': 'Several video loops appear side by side in their assigned viewport panels.',
-    'studio-authored': 'Several public-library loops appear in the authored Studio layout.',
-    'studio-strips': 'Several public-library loops appear as full-bleed vertical strips.',
-    'studio-instant': 'Several public-library loops appear in the minimal immediate-play Studio.',
-    'studio-library': 'Several public-library loops appear side by side in the library Studio.',
-    'modular-lab': 'Several public-library loops appear in the modular Lab instrument.',
-    'modular-continuous': 'Several public-library loops appear in the Lab continuous-playback layout.',
-    'modular-preload': 'Several public-library loops appear in the Lab prepared-successor layout.',
-    'modular-integrated': 'Several public-library loops appear in the integrated modular Lab layout.',
+# The packaged JSON is the single reviewed source for card text.  Each check phrase
+# is copied verbatim from the corresponding catalog description.
+DESCRIPTION_PHRASE = {
+    'authored-loops': 'independent loops',
+    'seamed-slices': 'cropped windows',
+    'spatial-audio': 'synchronized soundtrack',
+    'viewport-composition': 'assigned panels',
+    'studio-authored': 'authored portrait and landscape arrangements',
+    'studio-strips': 'strips interface',
+    'studio-instant': 'minimal, immediate-play interface',
+    'studio-library': 'published clip library',
+    'modular-lab': 'rack of controls',
+    'modular-continuous': 'continuous-playback foundation',
+    'modular-preload': 'prepares a new video',
+    'modular-integrated': 'integrated',
 }
+
+
+def alt_text() -> dict[str, str]:
+    return json.loads(ALT_FILE.read_text(encoding='utf-8'))
+
+
+VARIABLE_CAPTURE_SLUGS = frozenset({
+    'studio-instant', 'studio-library', 'modular-lab', 'modular-continuous',
+    'modular-preload', 'modular-integrated',
+})
+
+
+def verify_reproduction(first: Path, second: Path) -> None:
+    """Reject rerun differences outside the documented archived-interface boundary."""
+    changed = {item['slug'] for item in records()
+               if (first / f"{item['slug']}.webp").read_bytes() !=
+                  (second / f"{item['slug']}.webp").read_bytes()}
+    unexpected = changed - VARIABLE_CAPTURE_SLUGS
+    if unexpected:
+        raise CaptureError('unexpected non-reproducible stills: ' + ', '.join(sorted(unexpected)))
 
 
 def records() -> tuple[dict, ...]:
@@ -71,24 +91,45 @@ def _freeze(page, slug: str):
     else:
         frame = page.locator('#original')
         target = frame
-        page.wait_for_function("() => { const f=document.querySelector('#original'); const d=f?.contentDocument; "
-                               "return d && (d.querySelectorAll('video').length >= 3 || "
-                               "document.querySelector('#status')?.textContent.includes('loaded')); }", timeout=60000)
-    # A fixed box makes every recorded PNG's dimensions explicit. Hiding the wrapper
+        if slug in {'studio-authored', 'studio-strips'}:
+            page.wait_for_function("() => document.querySelector('#status')?.textContent.includes('loaded')", timeout=60000)
+            start = page.frame_locator('#original').locator('#start')
+            start.wait_for(state='visible', timeout=60000)
+            start.click()
+        else:
+            page.wait_for_function("() => document.querySelector('#original')?.contentDocument?.querySelectorAll('video').length >= 3 || document.querySelector('#status')?.textContent.includes('loaded')", timeout=60000)
+        page.wait_for_function("() => { const d=document.querySelector('#original')?.contentDocument; "
+                               "return d && [...d.querySelectorAll('video')].filter(v => "
+                               "v.offsetWidth && v.offsetHeight && v.readyState >= 2).length >= 3; }", timeout=60000)
+    # A fixed box makes every source capture's dimensions explicit. Hiding the wrapper
     # makes an archived still the preserved interface alone.
     page.add_style_tag(content=(
-        'html,body{margin:0!important;width:480px!important;height:270px!important;overflow:hidden!important}'
-        '#stage,#original{position:fixed!important;inset:0!important;width:480px!important;height:270px!important;'
+        f'html,body{{margin:0!important;width:{CAPTURE_WIDTH}px!important;height:{CAPTURE_HEIGHT}px!important;overflow:hidden!important}}'
+        f'#stage,#original{{position:fixed!important;inset:0!important;width:{CAPTURE_WIDTH}px!important;height:{CAPTURE_HEIGHT}px!important;'
         'max-width:none!important;aspect-ratio:auto!important;margin:0!important;border:0!important}'
         'body>header,body>main>header,#status,.intro,.transport,.hint,details{display:none!important}'))
-    page.evaluate("""() => {
+    instant = 1.5 if slug == 'spatial-audio' else 1
+    page.evaluate("""instant => {
       const docs=[document,document.querySelector('#original')?.contentDocument].filter(Boolean);
+      for(const d of docs) for(let timer=1;timer<10000;timer++) { d.defaultView.clearTimeout(timer); d.defaultView.clearInterval(timer); }
       for(const d of docs) for(const v of d.querySelectorAll('video')) {
-        v.pause(); if(Number.isFinite(v.duration)&&v.duration>0) v.currentTime=Math.min(1,v.duration/2);
+        v.pause(); if(Number.isFinite(v.duration)&&v.duration>0) v.currentTime=Math.min(instant,v.duration/2);
       }
-    }""")
-    page.wait_for_timeout(1200)
+    }""", instant)
+    page.wait_for_timeout(500)
     return target
+
+
+def _webp(png: bytes, work: Path) -> bytes:
+    """Downscale a capture through FFmpeg's deterministic still-image encoder."""
+    source, destination = work / 'capture.png', work / 'capture.webp'
+    work.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(png)
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', str(source), '-vf',
+                    f'scale={WIDTH}:{HEIGHT}:flags=lanczos', '-frames:v', '1', '-c:v',
+                    'libwebp', '-quality', '42', '-compression_level', '6', str(destination)],
+                   check=True)
+    return destination.read_bytes()
 
 
 def make_stills(output: Path, work: Path = WORK) -> list[Path]:
@@ -103,13 +144,12 @@ def make_stills(output: Path, work: Path = WORK) -> list[Path]:
                                       '--font-render-hinting=none', '--force-color-profile=srgb'])
         try:
             for item in records():
-                page = browser.new_page(viewport={'width': WIDTH, 'height': HEIGHT}, device_scale_factor=1,
+                page = browser.new_page(viewport={'width': CAPTURE_WIDTH, 'height': CAPTURE_HEIGHT}, device_scale_factor=1,
                                         locale='en-GB', timezone_id='UTC', color_scheme='dark')
                 page.goto(f"{origin}/iterations/{item['slug']}/")
                 target = _freeze(page, item['slug'])
-                data = target.screenshot(type='png', animations='disabled', caret='hide')
-                if png_size(data) != (WIDTH, HEIGHT):
-                    raise CaptureError(f"{item['slug']}: expected {WIDTH}x{HEIGHT}, got {png_size(data)}")
+                png = target.screenshot(type='png', animations='disabled', caret='hide')
+                data = _webp(png, work / 'encode' / item['slug'])
                 if len(data) > MAX_BYTES:
                     raise CaptureError(f"{item['slug']}: {len(data)} bytes exceeds {MAX_BYTES}")
                 pictures[item['slug']] = data
@@ -119,11 +159,10 @@ def make_stills(output: Path, work: Path = WORK) -> list[Path]:
     output.mkdir(parents=True, exist_ok=True)
     written = []
     for item in records():
-        destination = output / f"{item['slug']}.png"
-        with tempfile.NamedTemporaryFile(dir=output, suffix='.png', delete=False) as handle:
+        destination = output / f"{item['slug']}.webp"
+        with tempfile.NamedTemporaryFile(dir=output, suffix='.webp', delete=False) as handle:
             handle.write(pictures[item['slug']]); temporary = Path(handle.name)
         temporary.replace(destination); written.append(destination)
-    ALT_FILE.write_text(json.dumps(ALT_TEXT, indent=2, ensure_ascii=False, sort_keys=True) + '\n')
     return written
 
 

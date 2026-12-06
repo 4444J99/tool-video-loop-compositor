@@ -1,14 +1,14 @@
 {
-  "authored-loops": "Several independent video loops appear side by side in the authored landscape layout.",
-  "modular-continuous": "Several public-library loops appear in the Lab continuous-playback layout.",
-  "modular-integrated": "Several public-library loops appear in the integrated modular Lab layout.",
-  "modular-lab": "Several public-library loops appear in the modular Lab instrument.",
-  "modular-preload": "Several public-library loops appear in the Lab prepared-successor layout.",
-  "seamed-slices": "Several cropped video loops appear as side-by-side seamed slices.",
-  "spatial-audio": "Several synchronized video loops appear side by side in the spatial-audio replay.",
-  "studio-authored": "Several public-library loops appear in the authored Studio layout.",
-  "studio-instant": "Several public-library loops appear in the minimal immediate-play Studio.",
-  "studio-library": "Several public-library loops appear side by side in the library Studio.",
-  "studio-strips": "Several public-library loops appear as full-bleed vertical strips.",
-  "viewport-composition": "Several video loops appear side by side in their assigned viewport panels."
+  "authored-loops": "Three independent loops appear side by side in the authored landscape layout.",
+  "modular-continuous": "Three public-library loops appear in the continuous-playback foundation layout.",
+  "modular-integrated": "Three public-library loops appear side by side in the integrated modular Lab.",
+  "modular-lab": "Three public-library loops appear beside the rack of controls in the modular Lab.",
+  "modular-preload": "Three public-library loops appear in the layout that prepares a new video before the current one finishes.",
+  "seamed-slices": "Three video loops appear side by side as cropped windows with seamed joins.",
+  "spatial-audio": "Three video loops appear side by side with the synchronized soundtrack controls.",
+  "studio-authored": "Three public-library loops appear in the authored portrait and landscape arrangements.",
+  "studio-instant": "Three public-library loops appear side by side in the minimal, immediate-play interface.",
+  "studio-library": "Three loops from the published clip library appear side by side in the Studio.",
+  "studio-strips": "Three public-library loops appear as full-bleed panels in the strips interface.",
+  "viewport-composition": "Three video loops appear side by side in their assigned panels."
 }

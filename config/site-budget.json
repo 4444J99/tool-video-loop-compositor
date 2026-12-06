@@ -84,8 +84,8 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 2273280,
-      "reason": "The Iterations catalog plus twelve generated 480x270 replay stills. Measured in #511; this 2.17 MiB ceiling includes at least 25% headroom over the first-load total."
+      "max_bytes": 122880,
+      "reason": "The Iterations catalog plus twelve lazy 104x59 WebP replay stills; keep this at the owner-set 120 KiB ceiling now that per-version pages carry the detail."
     },
     {
       "name": "about",

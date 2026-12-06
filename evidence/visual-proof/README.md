@@ -46,6 +46,17 @@ them twice and compares.
 ## Version stills
 
 `python3 -m tools.publishing.version_stills` builds all twelve local replays with
-FFmpeg-generated media, fixes playback at a repeatable instant, and captures only
-the 480x270 replay player. `src/simvltanea/browser/version_still_alt.json` (packaged with the browser) supplies the reviewed, unique alt
-text used by the Iterations cards. Each PNG is limited to 180,000 bytes.
+FFmpeg-generated media, starts the two archived Studios that wait for their Play
+button, fixes playback at a slug-specific instant, and captures only the replay
+player. FFmpeg deterministically downsizes each capture to a 104x59 WebP of at
+most 4,000 bytes. Six captures are byte-identical on rerun with fixed Chromium
+and FFmpeg versions: the four early engines and the two Studios that wait for
+Play. The other six preserved interfaces (`studio-instant`, `studio-library`,
+and the four `modular-*` Labs) choose a clip or advance original UI state before
+the wrapper can freeze them, so their pixels are the only tolerated
+nondeterministic part. `verify_reproduction` rejects changes to any capture
+outside that explicit set; the codec test repeats the deterministic WebP
+encoding. Browser rasterization changes after tool upgrades require review via
+the committed hashes. `src/simvltanea/browser/version_still_alt.json`
+(packaged with the browser) is the single source of the reviewed, unique alt text
+used by the Iterations cards.

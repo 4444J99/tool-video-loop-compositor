@@ -66,10 +66,10 @@ def require_tag_descriptions(snapshot: dict) -> None:
     """Reject tag metadata that has not received a visitor-facing review."""
     tags = snapshot["tags"]
     problems = []
-    descriptions = [item.get("description", "").strip() for item in tags]
+    descriptions = [(item.get("description") or "").strip() for item in tags]
     jargon = ("ambient Git", "inherited read-only snapshot descriptors", "projections", "atom")
     for item, description in zip(tags, descriptions):
-        title = item.get("title", "").strip()
+        title = (item.get("title") or "").strip()
         if not title or title == item["name"]:
             problems.append(f"{item['name']}: visitor-facing title required")
         if not description or description == DESCRIPTION_PLACEHOLDER:

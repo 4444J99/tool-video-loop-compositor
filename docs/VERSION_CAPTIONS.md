@@ -9,7 +9,7 @@ Each caption is limited to 280 characters excluding its final permanent link. Wh
 ```text
 Authored independent loops (2026-09-10)
 
-The first recovered N-loop browser engine, with independent clocks and paired orientation layouts. It established distinct loop identities that survive orientation changes without restart.
+The first recovered browser engine for any number of loops, with a separate clock for each video and layouts for both screen orientations. Videos keep their places when the screen turns instead of restarting.
 
 https://loop-compositor-studio.pages.dev/iterations.html#v-authored-loops
 ```
@@ -29,7 +29,7 @@ https://loop-compositor-studio.pages.dev/iterations.html#v-seamed-slices
 ```text
 Spatial audio v1.1 (2026-09-13)
 
-The opt-in audio engine, replayed with sound from the selected public video clips. It extended the silent schema with synchronized soundtrack and spatial loop-mix routing.
+The first version where visitors can turn on sound for selected public videos. It added a synchronized soundtrack and the option to place each loop’s sound across the speakers.
 
 https://loop-compositor-studio.pages.dev/iterations.html#v-spatial-audio
 ```
@@ -39,7 +39,7 @@ https://loop-compositor-studio.pages.dev/iterations.html#v-spatial-audio
 ```text
 Viewport composition (2026-10-25)
 
-The October browser renderer with recoverable playback and multi-panel viewport composition. It added playback recovery while retaining simultaneous multi-panel placement.
+The October browser player can recover when a video stops unexpectedly. It continues to show several videos together in their assigned panels.
 
 https://loop-compositor-studio.pages.dev/iterations.html#v-viewport-composition
 ```
@@ -139,7 +139,7 @@ https://loop-compositor-studio.pages.dev/iterations.html#v-adjustable-filters
 ```text
 Modular Lab — prepared successors (2026-11-07)
 
-The next Lab iteration: prepare the next source before the outgoing clip finishes. It moved source loading ahead of the succession boundary to avoid waiting after a clip ends.
+The next Lab version prepares a new video before the current one finishes. This reduces the wait between videos.
 
 https://loop-compositor-studio.pages.dev/iterations.html#v-modular-preload
 ```

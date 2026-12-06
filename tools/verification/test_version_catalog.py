@@ -43,7 +43,7 @@ class VersionCatalogTest(unittest.TestCase):
     def test_refresh_records_new_tags_with_a_placeholder_the_checks_reject(self):
         candidate = {"schema": "simvltanea.git-tags/1", "repository": "example", "tags": [
             {"name": "new-tag", "revision": "a" * 40, "committed_at": "2026-12-01T00:00:00Z",
-             "message": "subject", "description": None},
+             "message": "subject", "title": None, "description": None},
         ]}
         with tempfile.TemporaryDirectory() as directory:
             snapshot = Path(directory) / "version-tags.json"

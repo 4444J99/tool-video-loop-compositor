@@ -13,8 +13,9 @@ actionable differences (exit 1), sorted and stable, for each deliverable whose b
 * sdist (tar.gz): the same for tar members (mode, owner, mtime, type) plus the gzip header;
 * SBOM (CycloneDX JSON): components added, removed or changed, and the document's top-level fields.
 
-This is diagnostic only. It never extracts a file, never writes, never normalises, repairs or blesses a
-mismatch. Archives are streamed, never unpacked: a member name is only ever printed, never opened as a
+This is diagnostic only. It never writes, normalises, repairs or blesses a mismatch. Archive headers are
+checked against the bounds before the canonical verifier (which unpacks into a scratch directory) runs,
+and the comparison itself streams archives and never unpacks them: a member name is only ever printed, never opened as a
 path, and printed names escape control characters. Reading is bounded (``MAX_MEMBERS``, ``MAX_MEMBER_BYTES``
 and ``MAX_TOTAL_BYTES``); an archive over a bound is refused, not truncated. Output carries digests,
 sizes and member names, never file content, and candidates are named OLD and NEW rather than by path.
@@ -98,7 +99,7 @@ def tar_members(path: Path) -> tuple[list[str], dict[str, dict], dict]:
                 if info.name in members:
                     raise CompareError(f"a tar repeats member {_safe(info.name)}")
                 facts = {"mode": info.mode, "uid": info.uid, "gid": info.gid, "uname": info.uname, "gname": info.gname,
-                         "mtime": int(info.mtime), "type": chr(info.type[0]) if info.type else "?"}
+                         "mtime": info.mtime, "type": chr(info.type[0]) if info.type else "?"}
                 if info.isfile():
                     stream = archive.extractfile(info)
                     facts["sha256"], facts["size"] = _digest(stream, budget) if stream else ("", 0)
@@ -141,12 +142,23 @@ def compare_members(label: str, old: tuple, new: tuple) -> list[str]:
     return lines
 
 
-def _components(document: dict) -> dict[str, tuple]:
+def _components(document: dict) -> dict[str, dict]:
     found = {}
     for component in document.get("components", []):
-        hashes = tuple(sorted((h.get("alg", ""), h.get("content", "")[:SHORT]) for h in component.get("hashes", [])))
-        found[str(component.get("bom-ref"))] = (component.get("version"), hashes, component.get("purl"))
+        found[str(component.get("bom-ref"))] = component
     return found
+
+
+def _changed_fields(before: dict, after: dict) -> list[str]:
+    """Field names (and ``property:NAME`` for each changed property) that differ between two components."""
+    changed = []
+    for key in sorted((set(before) | set(after)) - {"properties"}):
+        if before.get(key) != after.get(key):
+            changed.append(key)
+    old_props = {p.get("name"): p.get("value") for p in before.get("properties", []) if isinstance(p, dict)}
+    new_props = {p.get("name"): p.get("value") for p in after.get("properties", []) if isinstance(p, dict)}
+    changed += [f"property:{name}" for name in sorted(set(old_props) | set(new_props), key=str) if old_props.get(name) != new_props.get(name)]
+    return changed
 
 
 def compare_sbom(old: bytes, new: bytes) -> list[str]:
@@ -162,7 +174,9 @@ def compare_sbom(old: bytes, new: bytes) -> list[str]:
         lines.append(f"sbom: component added: {_safe(ref)}")
     for ref in sorted(set(old_components) & set(new_components)):
         if old_components[ref] != new_components[ref]:
-            lines.append(f"sbom: component differs: {_safe(ref)} ({old_components[ref][0]} -> {new_components[ref][0]})")
+            fields = ", ".join(_safe(f) for f in _changed_fields(old_components[ref], new_components[ref])) or "order"
+            lines.append(f"sbom: component differs: {_safe(ref)} ({fields}; version "
+                         f"{_safe(old_components[ref].get('version'))} -> {_safe(new_components[ref].get('version'))})")
     for key in sorted((set(before) | set(after)) - {"components"}):
         if before.get(key) != after.get(key):
             lines.append(f"sbom: field differs: {_safe(key)}")
@@ -177,12 +191,56 @@ def _by_kind(document: dict) -> dict[str, dict]:
     return {row["kind"]: row for row in document["deliverables"]}
 
 
+def _redact(text: str, directory: Path, label: str) -> str:
+    for form in {str(directory), str(Path(directory).absolute()), str(Path(directory).resolve())}:
+        text = text.replace(form, label)
+    return text
+
+
+def precheck(directory: Path) -> None:
+    """Refuse an archive over the bounds from its headers alone, before anything unpacks it.
+
+    The canonical verifier unpacks archives into a scratch directory, so the bounds are enforced first.
+    A candidate whose manifest or files are unreadable is left for the verifier to name.
+    """
+    try:
+        rows = json.loads((directory / MANIFEST_NAME).read_text(encoding="utf-8"))["deliverables"]
+        names = [(row["kind"], row["name"]) for row in rows]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    total = 0
+    for kind, name in names:
+        path = directory / name
+        if kind not in ("wheel", "public-site", "sdist") or not isinstance(name, str) or path.is_symlink() or not path.is_file():
+            continue
+        count = 0
+        try:
+            if kind == "sdist":
+                with tarfile.open(path, "r|gz") as archive:
+                    sizes = (member.size for member in archive)
+                    for size in sizes:
+                        count, total = count + 1, total + size
+                        if count > MAX_MEMBERS or size > MAX_MEMBER_BYTES or total > MAX_TOTAL_BYTES:
+                            raise CompareError(f"{kind} is larger than the comparison bound")
+            else:
+                with zipfile.ZipFile(path) as archive:
+                    for info in archive.infolist():
+                        count, total = count + 1, total + info.file_size
+                        if count > MAX_MEMBERS or info.file_size > MAX_MEMBER_BYTES or total > MAX_TOTAL_BYTES:
+                            raise CompareError(f"{kind} is larger than the comparison bound")
+        except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, RuntimeError):
+            continue  # unreadable: the canonical verifier names it
+
+
 def compare(old_dir: Path, new_dir: Path) -> list[str]:
     """Differences between two verified candidates; ``[]`` when they are identical. Raises ``CompareError``."""
+    for directory in (old_dir, new_dir):
+        precheck(directory)
     for label, directory in (("OLD", old_dir), ("NEW", new_dir)):
         problems = verify_candidate(directory)
         if problems:
-            raise CompareError(f"{label} is not a verified candidate: " + "; ".join(_safe(p) for p in problems[:5]))
+            raise CompareError(f"{label} is not a verified candidate: "
+                               + "; ".join(_redact(_safe(p), directory, label) for p in problems[:5]))
     old_doc, new_doc = _read_manifest(old_dir), _read_manifest(new_dir)
     lines: list[str] = []
     for key in ("version", "source_commit"):
@@ -219,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         lines = compare(args.old, args.new)
     except (CompareError, OSError, ValueError, KeyError) as error:
-        print(f"release candidates not compared: {_safe(error)}", file=sys.stderr)
+        text = _redact(_redact(_safe(error), args.old, "OLD"), args.new, "NEW")
+        print(f"release candidates not compared: {text}", file=sys.stderr)
         return 2
     if not lines:
         print("release candidates identical")

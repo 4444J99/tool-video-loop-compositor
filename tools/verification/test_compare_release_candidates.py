@@ -21,17 +21,18 @@ INFO = "simvltanea-0.1.0.dist-info"
 
 
 def candidate(directory: Path, *, wheel: bytes | None = None, sdist: bytes | None = None, site_files: dict | None = None,
-              version: str = "0.1.0", commit: str = COMMIT, site: bytes | None = None, gates: list | None = None) -> Path:
+              version: str = "0.1.0", commit: str = COMMIT, site: bytes | None = None, gates: list | None = None,
+              pyproject: str = PYPROJECT) -> Path:
     directory.mkdir(parents=True)
     wheel = wheel if wheel is not None else build_wheel(version=version)
-    sdist = sdist if sdist is not None else build_sdist(version=version)
+    sdist = sdist if sdist is not None else build_sdist(version=version, extra={"pyproject.toml": pyproject.encode()})
     site = site if site is not None else build_site(commit=commit, files=site_files)
     with zipfile.ZipFile(io.BytesIO(wheel)) as archive:
         packages = release_sbom.wheel_packages(archive.namelist())
     with zipfile.ZipFile(io.BytesIO(site)) as archive:
         manifest = archive.read("manifest.json")
     assets = release_sbom.site_assets(manifest.decode(), hashlib.sha256(manifest).hexdigest())
-    sbom = release_sbom.build_sbom(version=version, commit=commit, pyproject_text=PYPROJECT, constraints_text=CONSTRAINTS,
+    sbom = release_sbom.build_sbom(version=version, commit=commit, pyproject_text=pyproject, constraints_text=CONSTRAINTS,
                                    packages=packages, assets=assets)
     rows = []
     for kind, name, body in (("wheel", f"p-{version}-py3-none-any.whl", wheel), ("sdist", f"p-{version}.tar.gz", sdist),
@@ -269,3 +270,50 @@ def test_the_diagnostic_never_writes_or_changes_a_candidate(tmp_path, capsys):
     run(old, new, capsys)
     after = {p.name: p.read_bytes() for d in (old, new) for p in d.iterdir()}, sorted(p.name for p in tmp_path.iterdir())
     assert before == after
+
+
+def test_over_bound_archives_are_refused_before_the_verifier_unpacks_anything(tmp_path, monkeypatch, capsys):
+    old, new = candidate(tmp_path / "a"), candidate(tmp_path / "b")  # byte-identical deliverables
+    called = []
+    from tools.verification import release_candidate
+    monkeypatch.setattr(cmp, "verify_candidate", lambda directory: called.append(directory) or [])
+    monkeypatch.setattr(cmp, "MAX_MEMBER_BYTES", 3)
+    code, out, err = run(old, new, capsys)
+    assert code == 2 and "larger than the comparison bound" in err and called == []
+    monkeypatch.setattr(cmp, "MAX_MEMBER_BYTES", 10_000)
+    monkeypatch.setattr(cmp, "MAX_MEMBERS", 1)
+    assert run(old, new, capsys)[0] == 2 and called == []
+    monkeypatch.setattr(cmp, "MAX_MEMBERS", 100)
+    monkeypatch.setattr(cmp, "MAX_TOTAL_BYTES", 1)
+    assert run(old, new, capsys)[0] == 2 and called == []
+    assert release_candidate  # the real verifier is untouched elsewhere
+
+
+def test_an_sbom_range_change_with_the_same_pins_is_explained(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    new = candidate(tmp_path / "b", pyproject=PYPROJECT.replace("pytest>=8,<10", "pytest>=8,<11"))
+    _, out, _ = run(old, new, capsys)
+    assert "sbom: component differs: verification-direct:pytest (property:simvltanea:declared-range; version 9.2.0 -> 9.2.0)" in out
+
+
+def test_paths_are_redacted_from_every_refusal(tmp_path, capsys):
+    old = candidate(tmp_path / "a")
+    code, _, err = run(old, tmp_path / "private-place" / "missing", capsys)
+    assert code == 2 and str(tmp_path) not in err and "NEW" in err
+    code, _, err = run(tmp_path / "private-place" / "gone", old, capsys)
+    assert code == 2 and str(tmp_path) not in err and "OLD" in err
+
+
+def test_fractional_tar_times_are_kept(tmp_path, capsys):
+    def stamped(mtime: float) -> bytes:
+        raw = gzip.decompress(build_sdist())
+        out_buffer = io.BytesIO()
+        with tarfile.open(fileobj=io.BytesIO(raw)) as source, tarfile.open(fileobj=out_buffer, mode="w", format=tarfile.PAX_FORMAT) as target:
+            for member in source.getmembers():
+                member.mtime = mtime
+                target.addfile(member, source.extractfile(member) if member.isfile() else None)
+        return gzip.compress(out_buffer.getvalue(), mtime=0)
+    old = candidate(tmp_path / "a", sdist=stamped(1700000000.1))
+    new = candidate(tmp_path / "b", sdist=stamped(1700000000.9))
+    _, out, _ = run(old, new, capsys)
+    assert "mtime 1700000000.1 -> 1700000000.9" in out and "only the archive encoding" not in out

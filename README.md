@@ -340,7 +340,7 @@ Both must pass the verifier above (otherwise it refuses with that verifier's rea
 candidates print one success line (exit 0); otherwise it prints the first sorted, stable differences (exit 1):
 manifest version, commit and gates, then for each deliverable whose bytes differ the archive members added,
 removed or reordered, content digests and sizes, modes, dates, owners, compression and the gzip header, and
-for the SBOM the components that changed. It streams archives within fixed bounds without extracting them,
+for the SBOM the components that changed. It checks archive headers against fixed bounds before verifying and streams archives without extracting them,
 prints digests and member names but never file content or a private path, and never normalises, repairs or
 blesses a mismatch.
 

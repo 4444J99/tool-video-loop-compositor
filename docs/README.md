@@ -2,6 +2,7 @@
 
 - [About SIMVLTANEA](ABOUT.md): the plain-language public introduction, Studio captures, privacy statement and guide links
 - [Process and proof](PROCESS.md): how the public account separates test-proven behaviour from owner-only review
+- [Command-line troubleshooting](authoring/TROUBLESHOOTING.md): every doctor and media-tool diagnostic, with exact macOS and Windows fixes
 - [Quick start](authoring/QUICK_START.md): your own clips playing in the Studio in ten minutes on a Mac or Windows PC, then play modes and saved sessions
 - [Process](PROCESS.md): a curated chronology of the lineage, decisions, handoffs, evidence, Studio, library demo, and launch
 - [Launch readiness](LAUNCH.md): every thing the owner asked for, its proof, and what only the owner can do

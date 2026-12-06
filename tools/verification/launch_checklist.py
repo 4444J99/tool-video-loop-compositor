@@ -764,8 +764,9 @@ OWNER_ONLY: tuple[tuple[str, str], ...] = (
                         "messages."),
     ("Design approval", "Approve or change the strips, the zoom curve and the authored layouts; all are "
                         "engineering presets, not artist-approved designs."),
-    ("Announcement", "Choose the go-live date for announcing the public Studio. Publishing or redeploying "
-                     "the site is the owner's step; no automated run here publishes."),
+    ("Announcement", "The day before posting, run `python3 -m tools.verification.preflight --live URL` and "
+                     "continue only when it prints `GO`; then choose the go-live date. Publishing or "
+                     "redeploying the site is the owner's step; the preflight never publishes."),
     ("Historical originals", "The TripTicks source MOV is still missing; only the owner can supply it."),
 )
 

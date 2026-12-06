@@ -504,19 +504,19 @@ webkitPage.target.getBoundingClientRect = () => webkitRect;
 const webkitGuard = webkitPage.guard({liveReads: false});
 webkitGuard.draw(0);
 const hiddenWebkit = {fullyMeasured: webkitGuard.fullyMeasured,
-  cut: webkitGuard.cutSeconds(.2), unread: webkitGuard.unreadVideosShown};
+  cut: webkitGuard.cutSeconds(.2), unread: webkitGuard.untracedShown};
 
 const livePage = fakePage(S, () => [0, 0, 0]);
 livePage.target.getBoundingClientRect = () => ({left: 0, top: 0, width: 0, height: 0});
 const liveGuard = livePage.guard({liveReads: true});
 liveGuard.draw(0);
-const hiddenLive = {fullyMeasured: liveGuard.fullyMeasured, unread: liveGuard.unreadVideosShown};
+const hiddenLive = {fullyMeasured: liveGuard.fullyMeasured, unread: liveGuard.untracedShown};
 
 // Once layout has a size, only videos that can actually paint are counted.
 webkitPage.videos[0].videoWidth = 0;
 webkitRect = {left: 0, top: 0, width: 720, height: 540};
 webkitGuard.draw(1);
-const visibleWebkit = {fullyMeasured: webkitGuard.fullyMeasured, unread: webkitGuard.unreadVideosShown};
+const visibleWebkit = {fullyMeasured: webkitGuard.fullyMeasured, unread: webkitGuard.untracedShown};
 process.stdout.write(JSON.stringify({hiddenWebkit, hiddenLive, visibleWebkit}));''')
         self.assertEqual(out['hiddenWebkit'], {'fullyMeasured': False, 'cut': 1, 'unread': 4})
         self.assertEqual(out['hiddenLive'], {'fullyMeasured': True, 'unread': 0})

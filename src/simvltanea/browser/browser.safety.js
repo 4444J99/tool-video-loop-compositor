@@ -636,7 +636,6 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
-      this.untracedShown = 0;
       for (const media of [...this.frames.keys()]) this.forget(media);
       this.gpu?.release(); this.gpu = null; this.pending = null;
     }

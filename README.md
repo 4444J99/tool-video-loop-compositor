@@ -303,7 +303,7 @@ again and must match (`tools/mac-app/release_app.sh` also stamps it into a relea
    `CFBundleShortVersionString` in `tools/mac-app/app_info.plist`.
 2. In `CHANGELOG.md`, move the entries under `## [Unreleased]` into a new
    `## [X.Y.Z] - YYYY-MM-DD` section directly below it, and leave `## [Unreleased]` empty above it.
-3. Run the check, then the full suite:
+3. Commit the version and changelog edits, then run the check and the full suite on that commit:
 
 ```bash
 python3 -m tools.verification.verify_version # must print "version ok: X.Y.Z"

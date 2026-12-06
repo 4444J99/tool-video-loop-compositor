@@ -215,6 +215,29 @@ Optional gates not run (they prove nothing):
                                                 encoding="utf-8")
         self.refused("marked unreleased")
 
+    def test_ordinary_mention_of_unreleased_is_allowed_and_unbracketed_headings_work(self):
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG.replace("- First", "- Fix the Unreleased section parser"),
+                                                encoding="utf-8")
+        self.assertIn("Studio: 2 entries", self.build())
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG.replace("## [1.2.3] - 2026-12-01", "## 1.2.3 - 2026-12-01"),
+                                                encoding="utf-8")
+        self.assertIn("released 2026-12-01", self.build())
+
+    def test_the_version_is_read_from_the_project_table(self):
+        self.assertEqual(handoff.pyproject_version('[tool.x]\nversion = "9.9.9"\n[project]\nversion = "1.2.3"\n'), "1.2.3")
+        with self.assertRaises(handoff.Refused):
+            handoff.pyproject_version('[tool.x]\nversion = "9.9.9"\n')
+
+    def test_output_may_not_replace_the_receipt_or_enter_the_staged_site(self):
+        for target in (handoff.REPO_ROOT / "var/proofs/x-receipt.json", preflight.SITE / "handoff.md"):
+            with self.subTest(target=target.name):
+                receipt_copy = target if target.suffix == ".json" else handoff.REPO_ROOT / "var/proofs/y.json"
+                receipt_copy.parent.mkdir(parents=True, exist_ok=True)
+                self.addCleanup(lambda p=receipt_copy: p.unlink(missing_ok=True))
+                receipt_copy.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+                self.assertEqual(handoff.main(["--receipt", str(receipt_copy), "--output", str(target)]), 1)
+                self.assertFalse(target.exists() and target.suffix == ".md")
+
     def test_empty_or_duplicate_sections_are_refused(self):
         (self.root / "CHANGELOG.md").write_text("## [1.2.3] - 2026-12-01\n\n## [1.2.2] - 2026-11-01\n- a\n",
                                                 encoding="utf-8")

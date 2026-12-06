@@ -27,7 +27,7 @@ SCHEMA = preflight.SCHEMA
 DEFAULT_RECEIPT = preflight.RECEIPT
 OUTPUT_DIR = REPO_ROOT / "var/handoff"
 VERSION = re.compile(r"\d+\.\d+\.\d+")
-SECTION = re.compile(r"^## \[(?P<name>[^\]]+)\](?: - (?P<date>\S+))?\s*$")
+SECTION = re.compile(r"^## (?P<bracket>\[)?(?P<name>[^\]\s]+)(?(bracket)\])(?: - (?P<date>\S+))?\s*$")
 HEX = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # Repository-relative guides the sheet links; each must exist (the tests check).
@@ -43,7 +43,8 @@ class Refused(ValueError):
 
 
 def pyproject_version(text: str) -> str:
-    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    table = re.search(r"^\[project\]\s*$(.*?)(?=^\[|\Z)", text, re.MULTILINE | re.DOTALL)
+    match = re.search(r'^version\s*=\s*"([^"]+)"', table.group(1) if table else "", re.MULTILINE)
     if not match or not VERSION.fullmatch(match.group(1)):
         raise Refused("pyproject.toml has no X.Y.Z version")
     return match.group(1)
@@ -71,7 +72,8 @@ def changelog_section(text: str, version: str) -> tuple[str, list[str]]:
         if line.startswith("## "):
             break
         body.append(line)
-    if "unreleased" in " ".join(body).lower():
+    # Only an explicit marker counts; an entry may mention the Unreleased section in passing.
+    if any(re.match(r"-\s*(\[?unreleased\]?\s*[:\-\u2014]|\(unreleased\))", line, re.IGNORECASE) for line in body):
         raise Refused(f"the CHANGELOG.md section for {version} contains text marked unreleased")
     if not any(line.startswith("- ") for line in body):
         raise Refused(f"the CHANGELOG.md section for {version} has no entries")
@@ -261,6 +263,10 @@ def main(argv: list[str] | None = None) -> int:
         version = args.version or pyproject_version((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         output = require_in_var(args.output or OUTPUT_DIR / f"release-{version}.md", "handoff sheet")
         sheet = build(args.receipt, version=args.version, output_dir=output.parent)
+        if output == args.receipt.resolve():
+            raise Refused("the output would replace the receipt")
+        if output.is_relative_to(preflight.SITE.resolve()):
+            raise Refused("the output must stay outside the staged site the receipt covers")
     except (Refused, ValueError, OSError) as error:
         print(f"REFUSED: {error}", file=sys.stderr)
         return 1

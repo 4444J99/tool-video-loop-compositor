@@ -792,7 +792,7 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 | Listening | An audible review of four panels of real footage, including clipping, and of one exported video. |
 | MIDI controller | Play the lab's performance mode with a real MIDI controller; the tests use synthetic messages. |
 | Design approval | Approve or change the strips, the zoom curve and the authored layouts; all are engineering presets, not artist-approved designs. |
-| Announcement | Choose the go-live date for announcing the public Studio. Publishing or redeploying the site is the owner's step; no automated run here publishes. |
+| Announcement | The day before posting, run `python3 -m tools.verification.preflight --live URL` and continue only when it prints `GO`; then choose the go-live date. Publishing or redeploying the site is the owner's step; the preflight never publishes. |
 | Historical originals | The TripTicks source MOV is still missing; only the owner can supply it. |
 
 ## Asked and still being built

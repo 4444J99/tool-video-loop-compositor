@@ -168,6 +168,12 @@ class GenerationTests(unittest.TestCase):
             ft._bounded_output([str(fake)], 'endless.mp4')
         self.assertIn('larger than a published file', str(raised.exception))
 
+    def test_a_decoder_that_closes_stdout_then_exits_normally_is_not_killed(self):
+        fake = self.folder / 'slow-exit'
+        fake.write_text('#!/bin/sh\nhead -c 100 /dev/zero\nexec >&-\nsleep 1\nexit 0\n')
+        fake.chmod(0o755)
+        self.assertEqual(len(ft._bounded_output([str(fake)], 'slow.mp4')), 100)
+
     def library(self) -> tuple[Path, list[dict]]:
         library = self.folder / 'library'
         (library / 'clips').mkdir(parents=True)

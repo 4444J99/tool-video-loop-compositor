@@ -37,6 +37,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 TRACE_VERSION = 1
@@ -107,6 +108,7 @@ def _bounded_output(command: list[str], name: str, timeout: float = 300) -> byte
         raise TraceError(f'{name}: ffmpeg could not run ({type(error).__name__})') from None
     chunks: list[bytes] = []
     size = 0
+    started = time.monotonic()
     # stderr is drained on a thread so a chatty ffmpeg cannot block on a full pipe while stdout is read.
     errors: list[bytes] = []
     def drain() -> None:
@@ -127,6 +129,12 @@ def _bounded_output(command: list[str], name: str, timeout: float = 300) -> byte
                 process.kill()
                 raise TraceError(f'{name}: trace is larger than a published file may be')
             chunks.append(chunk)
+        # Normal end of output: ffmpeg may still be tearing down, so wait for it within the time left
+        # instead of killing a decoder that has already produced a complete trace.
+        try:
+            process.wait(timeout=max(1.0, timeout - (time.monotonic() - started)))
+        except subprocess.TimeoutExpired:
+            raise TraceError(f'{name}: ffmpeg did not exit in time') from None
     finally:
         timer.cancel()
         process.stdout.close()

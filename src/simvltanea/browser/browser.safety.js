@@ -416,7 +416,28 @@
   }
   // The frame on show at media time `seconds`: a video holds each frame until the next, so the lookup holds
   // too (floor), clamped to the trace; tools/media/flash_traces.py frame_index is the same.
-  function traceFrameIndex(trace, seconds) {
+  /* The share of its picture a video shows and where the crop sits, from its computed object-fit and
+ * object-position (object-fit: cover is the only framing the trace crop reproduces). Returns null for any
+ * other framing, so that video is treated as unmeasured and never measured against a different crop. */
+function coverFraming(style, natural, rect) {
+  const fit = style && style.objectFit;
+  if (fit && fit !== 'cover') return null;
+  const scale = Math.max(rect.width / natural[0], rect.height / natural[1]);
+  const free = [rect.width - natural[0] * scale, rect.height - natural[1] * scale];  // <= 0 along the cropped axis
+  const tokens = String((style && style.objectPosition) || '50% 50%').trim().split(/\s+/);
+  if (tokens.length !== 2) return null;
+  const at = [];
+  for (let axis = 0; axis < 2; axis++) {
+    const token = tokens[axis], value = parseFloat(token);
+    if (!Number.isFinite(value)) return null;
+    if (token.endsWith('%')) at.push(Math.min(1, Math.max(0, value / 100)));
+    else if (token.endsWith('px')) at.push(free[axis] < -1e-6 ? Math.min(1, Math.max(0, value / free[axis])) : 0.5);
+    else return null;
+  }
+  return {fw: rect.width / scale / natural[0], fh: rect.height / scale / natural[1], px: at[0], py: at[1]};
+}
+
+function traceFrameIndex(trace, seconds) {
     if (!(seconds > 0)) return 0;
     return Math.min(trace.frames - 1, Math.floor(seconds * trace.fps + 1e-6));
   }
@@ -692,7 +713,8 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
       this.tracedShown = 0; this.untracedShown = unready;  // an unready video's picture is unmeasured while it shows
       for (const part of parts) {
         if (part.media.tagName !== 'VIDEO') { live.push(part); continue; }
-        const trace = this.traceFor?.(part.media) || null;
+        part.framing = coverFraming(part.style, part.natural, part.rect);
+        const trace = part.framing ? this.traceFor?.(part.media) || null : null;
         if (trace) { traced.set(part.media, this.traceTile(part.media, trace)); this.tracedShown++; }
         else { this.untracedShown++; if (this.liveReads) live.push(part); }
       }
@@ -740,11 +762,10 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         let source = media, natural = part.natural, crop = null;
         const tile = traced.get(media);
         if (tile) {
-          // object-fit: cover on the video's own size, taken as fractions of the trace picture.
-          const scale = Math.max(rect.width / natural[0], rect.height / natural[1]);
-          const fw = rect.width / scale / natural[0], fh = rect.height / scale / natural[1];
+          // object-fit: cover at the video's own object-position, taken as fractions of the trace picture.
+          const {fw, fh, px, py} = part.framing;
           const {width: tw, height: th} = tile.trace;
-          source = tile.canvas; crop = [(1 - fw) / 2 * tw, (1 - fh) / 2 * th, fw * tw, fh * th];
+          source = tile.canvas; crop = [(1 - fw) * px * tw, (1 - fh) * py * th, fw * tw, fh * th];
         } else if (part.still) {
           source = part.still.canvas; crop = [0, 0, part.still.w, part.still.h];
         } else if (media.tagName === 'VIDEO' && !this.liveReads) {
@@ -1012,7 +1033,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
     WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, GPU_WAIT_MS, MODES,
     videoSourceFor, VideoTileReader, relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
-    FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA};
+    FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA, coverFraming};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

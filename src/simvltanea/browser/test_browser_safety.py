@@ -477,6 +477,20 @@ function fakePage(S, colourAt, {count = 4} = {}) {
 '''
 
 
+class TraceFramingTests(unittest.TestCase):
+    def test_the_trace_crop_follows_the_displayed_object_position_and_fit(self):
+        out = node_json(FAKE_PAGE + r'''
+const clipSize = [1920, 1080], shownBox = {width: 100, height: 100};
+const framing = position => S.coverFraming({objectFit: 'cover', objectPosition: position}, clipSize, shownBox);
+process.stdout.write(JSON.stringify({centre: framing('50% 50%'), left: framing('0% 50%'), right: framing('100% 0%'),
+  contain: S.coverFraming({objectFit: 'contain', objectPosition: '50% 50%'}, clipSize, shownBox),
+  keyword: framing('left top')}));''')
+        self.assertAlmostEqual(out['centre']['fw'], 0.5625)
+        self.assertEqual((out['centre']['px'], out['left']['px'], out['right']['px'], out['right']['py']), (0.5, 0, 1, 0))
+        self.assertIsNone(out['contain'])
+        self.assertIsNone(out['keyword'])
+
+
 class StageGuardElementPathTests(unittest.TestCase):
     """The element path (no VideoFrame) measured deterministically: frames at exactly 60 Hz."""
 

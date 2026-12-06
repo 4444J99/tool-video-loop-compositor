@@ -83,7 +83,8 @@ def test_success_writes_one_verified_candidate_with_a_complete_manifest(out):
     assert verify_candidate(final) == []
     document = json.loads((final / MANIFEST_NAME).read_text(encoding="utf-8"))
     assert document["version"] == VERSION and document["source_commit"] == COMMIT
-    assert [row["kind"] for row in document["deliverables"]] == ["wheel", "sdist", "public-site", "sbom"]
+    assert [row["kind"] for row in document["deliverables"]] == [
+        "wheel", "sdist", "public-site", "sbom", "verifier", "instructions"]
     for row in document["deliverables"]:
         assert row["version"] == VERSION and row["source_commit"] == COMMIT
         assert row["bytes"] == (final / row["name"]).stat().st_size
@@ -92,6 +93,9 @@ def test_success_writes_one_verified_candidate_with_a_complete_manifest(out):
         "version", "changelog", "build-sdist", "build-wheel", "site-build", "privacy",
         "site-manifest", "site-budget", "rendered-budget"]
     assert document["limitations"]
+    assert (final / "verify.py").read_bytes() == Path(rc.offline_release_candidate.__file__).read_bytes()
+    guide = (final / "VERIFY.md").read_text(encoding="utf-8")
+    assert VERSION in guide and COMMIT in guide and "Trust boundary" in guide
     assert not list(out.glob(".*.partial"))
 
 

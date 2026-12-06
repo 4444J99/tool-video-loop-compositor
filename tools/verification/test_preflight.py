@@ -318,13 +318,17 @@ class CandidateBindingTests(ReceiptVerificationTests):
         rows = []
         bodies = {"p.whl": rc.build_wheel(version=version), "p.tar.gz": rc.build_sdist(version=version),
                   "s.zip": rc.build_site(commit=commit), "p.cdx.json": rc.build_sbom(version=version, commit=commit)}
-        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip"), ("sbom", "p.cdx.json")):
+        from tools.verification import offline_release_candidate
+        bodies["verify.py"] = Path(offline_release_candidate.__file__).read_bytes()
+        bodies["VERIFY.md"] = b"# Verify\n"
+        for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip"), ("sbom", "p.cdx.json"),
+                           ("verifier", "verify.py"), ("instructions", "VERIFY.md")):
             body = bodies[name]
             (self.candidate / name).write_bytes(body)
             rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
                          "version": version, "source_commit": commit})
         manifest = {"schema": preflight.release_candidate.SCHEMA, "version": version, "source_commit": commit,
-                    "deliverables": rows, "gates": [{"name": "v", "command": ["x"], "status": "pass"}],
+                    "source_date_epoch": 0, "determinism": "fixed inputs", "deliverables": rows, "gates": [{"name": "v", "command": ["x"], "status": "pass"}],
                     "limitations": ["none"]}
         self.write_manifest(manifest)
 
@@ -344,7 +348,7 @@ class CandidateBindingTests(ReceiptVerificationTests):
         self.assertEqual(document["schema"], preflight.SCHEMA_CANDIDATE)
         record = document["candidate"]
         self.assertEqual((record["version"], record["source_commit"]), ("0.1.0", self.SHA))
-        self.assertEqual([row["kind"] for row in record["deliverables"]], ["public-site", "sbom", "sdist", "wheel"])
+        self.assertEqual([row["kind"] for row in record["deliverables"]], ["instructions", "public-site", "sbom", "sdist", "verifier", "wheel"])
         self.assertNotIn(str(self.root), json.dumps(document))
         self.assertEqual(self.verify(), [])
 

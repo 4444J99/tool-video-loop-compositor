@@ -142,6 +142,7 @@ def render_markdown(records: list[dict]) -> str:
                       item["description"], ""]
             if item.get("source_id"):
                 lines += [f"Source: `{item['source_id']}`", ""]
+            lines += [f"[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-{item['slug']})", ""]
             if item.get("url"):
                 url = item["url"]
                 if url.startswith("iterations/"):

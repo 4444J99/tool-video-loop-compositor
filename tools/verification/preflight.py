@@ -18,7 +18,7 @@ from typing import Callable, Sequence
 
 from tools.paths import REPO_ROOT  # first: it puts src/ on sys.path for a checkout without an install
 from simvltanea import subprocess_retry as retry
-from tools.verification import release_candidate
+from tools.verification import offline_release_candidate, release_candidate
 
 RECEIPT = REPO_ROOT / "var/proofs/preflight/receipt.json"
 PARTIAL_RECEIPT = REPO_ROOT / "var/proofs/preflight/partial-receipt.json"
@@ -185,7 +185,7 @@ def _valid_candidate_record(record: object) -> bool:
             and isinstance(record.get("version"), str) and bool(release_candidate.VERSION.fullmatch(record["version"]))
             and isinstance(record.get("source_commit"), str) and bool(release_candidate.COMMIT.fullmatch(record["source_commit"]))
             and isinstance(rows, list) and all(isinstance(r, dict) and isinstance(r.get("kind"), str) for r in rows)
-            and sorted(r["kind"] for r in rows) == sorted(release_candidate.KINDS)
+            and sorted(r["kind"] for r in rows) == sorted(offline_release_candidate.REQUIRED_KINDS)
             and all(isinstance(r.get("name"), str) and isinstance(r.get("bytes"), int)
                     and isinstance(r.get("sha256"), str) and release_candidate.HEX.fullmatch(r["sha256"])
                     for r in rows))

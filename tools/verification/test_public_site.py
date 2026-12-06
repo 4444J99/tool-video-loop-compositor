@@ -105,6 +105,20 @@ class PrivatePathScanTests(unittest.TestCase):
                             status.get("aria-live") == "polite"
                             for status in controls.statuses))
 
+    def test_external_version_pages_offer_plain_permanent_catalog_fallbacks(self):
+        from simvltanea.browser import ENGINEERED_ITERATIONS, version_page_files
+
+        files = version_page_files()
+        external = [item for item in ENGINEERED_ITERATIONS if item["kind"] == "deployment"]
+        self.assertEqual(len(external), 8)
+        for item in external:
+            page = files[f'versions/{item["slug"]}/index.html'].decode()
+            expected = f'../../iterations.html#v-{item["slug"]}'
+            self.assertIn(expected, page)
+            self.assertIn("If the external preview is unavailable", page)
+            self.assertIn("preserved external site", page)
+            self.assertIn("Last manually verified", page)
+
 
 class OfflineStudioTests(unittest.TestCase):
     """A site carrying the Studio's offline worker is refused when the worker's cache name is not its content's."""

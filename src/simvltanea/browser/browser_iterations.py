@@ -1,5 +1,8 @@
 """Named, source-pinned versions of the artwork and its software."""
 
+import json
+from pathlib import Path
+
 from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 
 PUBLIC_ITERATIONS_URL = "https://loop-compositor-studio.pages.dev/iterations.html"
@@ -126,12 +129,18 @@ DEPLOYED_ITERATIONS = (
 )
 
 
+def _deployment_availability():
+    path = Path(__file__).resolve().parents[3] / "config/preserved-deployments.json"
+    return {item["slug"]: item for item in json.loads(path.read_text(encoding="utf-8"))["deployments"]}
+
+
 def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
     """Build the one canonical catalog used by both the Studio and Markdown."""
     records = list(sorted(
         [dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"])
          for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
-        + [dict(item, source_id=item["slug"]) for item in DEPLOYED_ITERATIONS]
+        + [dict(item, source_id=item["slug"], availability=_deployment_availability()[item["slug"]])
+           for item in DEPLOYED_ITERATIONS]
         + list(tags) + list(editions),
         key=lambda item: (item["committed_at"], item["kind"], item["title"])))
     return [dict(item, caption=version_caption(item)) if item.get("url") else item

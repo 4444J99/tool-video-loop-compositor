@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+from datetime import date
 
 
 from simvltanea.browser import ENGINEERED_ITERATIONS
@@ -11,9 +12,41 @@ from simvltanea.browser.browser_iterations import catalog_counts, catalog_groups
 from tools.paths import REPO_ROOT
 from tools.publishing.version_catalog import (DESCRIPTION_PLACEHOLDER, require_tag_descriptions, generate, iteration_slugs, refresh_tag_snapshot,
                                               render_markdown, verify_inputs)
+from tools.verification.verify_preserved_deployments import load as load_availability, validate as validate_availability
 
 
 class VersionCatalogTest(unittest.TestCase):
+    def test_preserved_deployment_record_has_one_current_entry_per_external_version(self):
+        self.assertEqual(validate_availability(load_availability(), today=date(2026, 12, 6)), [])
+        external = {item["slug"] for item in ENGINEERED_ITERATIONS if item["kind"] == "deployment"}
+        recorded = {item["slug"] for item in load_availability()["deployments"]}
+        self.assertEqual(recorded, external)
+        self.assertTrue(all("availability" not in item for item in ENGINEERED_ITERATIONS
+                            if item["kind"] != "deployment"))
+
+    def test_preserved_deployment_checker_rejects_unknown_hosts_missing_records_and_duplicates(self):
+        record = load_availability()
+        unknown = json.loads(json.dumps(record))
+        unknown["deployments"][0]["url"] = "https://example.org/"
+        self.assertTrue(any("allowlisted" in error for error in
+                            validate_availability(unknown, today=date(2026, 12, 6))))
+
+        missing = json.loads(json.dumps(record))
+        missing["deployments"].pop()
+        self.assertTrue(any("missing availability" in error for error in
+                            validate_availability(missing, today=date(2026, 12, 6))))
+
+        duplicate = json.loads(json.dumps(record))
+        duplicate["deployments"].append(dict(duplicate["deployments"][0]))
+        self.assertTrue(any("duplicate deployment slugs" in error for error in
+                            validate_availability(duplicate, today=date(2026, 12, 6))))
+
+    def test_preserved_deployment_checker_explains_stale_manual_review(self):
+        record = load_availability()
+        record["deployments"][0]["last_verified"] = "2026-01-01"
+        errors = validate_availability(record, today=date(2026, 12, 6))
+        self.assertTrue(any("manually verify it and update last_verified" in error for error in errors))
+
     def test_every_source_appears_exactly_once(self):
         by_kind = {}
         for item in ENGINEERED_ITERATIONS:

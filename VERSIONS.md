@@ -120,6 +120,8 @@ Persistent video decks, overlapping arrivals, finite clip lives and competing so
 
 Source: `continuous-studio`
 
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
+
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-continuous-studio)
 
 [Open the playable replay](https://c1054351.loop-compositor-studio.pages.dev/)
@@ -144,6 +146,8 @@ The first per-clip audiovisual presence and filter implementation. It added inde
 
 Source: `presence-filters`
 
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
+
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-presence-filters)
 
 [Open the playable replay](https://33af4610.loop-compositor-studio.pages.dev/)
@@ -155,6 +159,8 @@ Source: `presence-filters`
 The version that exposed synchronized image and audio filter adjustments. It made the previously fixed filter processing adjustable in the interface.
 
 Source: `adjustable-filters`
+
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
 
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-adjustable-filters)
 
@@ -180,6 +186,8 @@ The original effects experiment with independent picture and sound timing. It ad
 
 Source: `effects-lab`
 
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
+
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-effects-lab)
 
 [Open the playable replay](https://3d678bfa.loop-compositor-studio.pages.dev/lab.html)
@@ -191,6 +199,8 @@ Source: `effects-lab`
 The first direct timeline editor, replacing the slider-only Effects Lab. It changed effect arrangement from indirect sliders to timeline manipulation.
 
 Source: `arrangement-editor`
+
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
 
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-arrangement-editor)
 
@@ -204,6 +214,8 @@ The editing workspace combined with adjustable clip filters and source restorati
 
 Source: `integrated-filters`
 
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
+
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-integrated-filters)
 
 [Open the playable replay](https://6061fab7.loop-compositor-studio.pages.dev/lab.html)
@@ -216,6 +228,8 @@ The editor with visible panels, per-panel clip queues and spatial assignment. It
 
 Source: `panel-workspace`
 
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
+
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-panel-workspace)
 
 [Open the playable replay](https://fafae868.loop-compositor-studio.pages.dev/lab.html)
@@ -227,6 +241,8 @@ Source: `panel-workspace`
 Compose becomes its own environment alongside the generative Studio. It separated manual composition from the generative playback interface.
 
 Source: `parallel-workspace`
+
+**preserved external site** — last manually verified 2026-12-06. This dated review does not guarantee playback.
 
 [Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-parallel-workspace)
 

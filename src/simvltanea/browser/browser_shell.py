@@ -39,6 +39,7 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
 .iteration-help summary{font-weight:600}.iteration-help ul{margin:2px 0 12px;padding-left:20px}
 .iteration-help li{line-height:1.45;margin:7px 0;overflow-wrap:anywhere}
+.availability{margin:-6px 0 14px!important;padding:9px 11px;border-left:3px solid #78987f;background:#202c25;font-size:13px}.availability strong{color:#d6f7dc}
 .iteration-open{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:auto;
 padding:10px 12px;border:1px solid #46594b;border-radius:6px;background:#202c25;text-decoration:none;font-weight:600}
 .iteration-open:hover{background:#293b2f;border-color:#78987f}.source{font-size:11px;color:#a5a8b1;margin-top:12px}
@@ -120,6 +121,10 @@ def _iteration_cards(items) -> str:
         fragment = 'v-' + item['slug']
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
         caption = item.get('caption')
+        availability = item.get('availability')
+        availability_html = (f'<p class="availability"><strong>{escape(availability["status"])}</strong><br>'
+                             f'Last manually verified <time datetime="{availability["last_verified"]}">{availability["last_verified"]}</time>. '
+                             'This dated review does not guarantee playback.</p>') if availability else ''
         still_alt = VERSION_STILL_ALT.get(item['slug'])
         still = (f'<img class="iteration-still" src="visual-proof/versions/{escape(item["slug"], quote=True)}.png" '
                  f'width="480" height="270" loading="lazy" alt="{escape(still_alt, quote=True)}">') if still_alt else ''
@@ -135,7 +140,7 @@ def _iteration_cards(items) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}<p>{escape(item["description"])}</p>{how_to}{open_link}'
+            f'{heading}{still}<p>{escape(item["description"])}</p>{availability_html}{how_to}{open_link}'
             f'{caption_html}'
             + (f'<small class="source">'
                f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'
@@ -154,6 +159,7 @@ body>header{display:flex;align-items:center;justify-content:space-between;gap:16
 a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800px;margin:auto;padding:56px 24px 72px}
 .eyebrow{color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}h1{font-size:clamp(32px,7vw,56px);line-height:1.05;letter-spacing:-.04em;margin:10px 0 18px}
 .description{font-size:19px;line-height:1.65;color:#c8cad0}.open-version{display:inline-block;margin:14px 0 28px;padding:14px 18px;border:1px solid #78987f;border-radius:7px;background:#202c25;font-weight:700;text-decoration:none}
+.availability{padding:12px;border-left:3px solid #78987f;background:#202c25;color:#c8cad0}.availability strong{color:#d6f7dc}
 .source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
 .neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
 @media(max-width:560px){body>header{align-items:flex-start;flex-direction:column}main{padding:38px 18px}.neighbours{grid-template-columns:1fr}.next{text-align:left}}
@@ -175,6 +181,12 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             f'{"← Previous" if relation == "prev" else "Next →"}<br><strong>{escape(record["title"])}</strong></a>')
         source = f'{REPOSITORY}/tree/{item["revision"]}'
         open_url = item['url'] if '://' in item['url'] else '../../' + item['url']
+        availability = item.get('availability')
+        availability_html = (f'<p class="availability"><strong>{escape(availability["status"])}</strong><br>'
+                             f'Last manually verified <time datetime="{availability["last_verified"]}">{availability["last_verified"]}</time>. '
+                             'This dated review does not guarantee playback.</p>') if availability else ''
+        back_text = ('If the external preview is unavailable, return to its permanent catalog card'
+                     if availability else '← Back to all versions')
         body = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -183,13 +195,13 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
-            f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>'
+            f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>{availability_html}'
             f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'
             f'<p class="source">Pinned source: <a href="{source}"><code>{item["revision"]}</code></a></p>'
             '<!-- version-still: reserved for a future still image -->'
             '<!-- version-controls: reserved for a future controls guide -->'
             f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
-            f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main></body></html>')
+            f'<a class="back" href="../../iterations.html#v-{slug}">{back_text}</a></main></body></html>')
         result[f'versions/{item["slug"]}/index.html'] = body.encode()
     return result
 

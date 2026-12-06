@@ -238,6 +238,15 @@ for the version contract, synthetic examples, and verification boundaries.
 
 ## Verify
 
+Run the complete go-live preflight the day before an announcement. It runs every local launch gate,
+prints one `GO` or `NO-GO` verdict, and writes `var/proofs/preflight/receipt.json`; add `--live URL`
+to include the deployed-site and live-Studio checks, or use `--list` / `--only NAME` to inspect or
+run one gate.
+
+```bash
+python3 -m tools.verification.preflight
+```
+
 Physical locations and placement policy use a [configurable layout](docs/governance/LAYOUT.md).
 Authoring templates refer to logical paths such as `@samples/inaugural`.
 

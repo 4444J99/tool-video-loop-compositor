@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from tools.paths import REPO_ROOT, VAR_DIR
 from tools.publishing import release_handoff as handoff
@@ -277,6 +278,11 @@ class BoundCandidateTests(unittest.TestCase):
 
     def setUp(self):
         HandoffTests.setUp(self)
+        # The deep check compares the archives' metadata with this repository's own version; these tests
+        # use their own 1.2.3 project, so that comparison is out of scope here (release_candidate tests cover it).
+        patcher = mock.patch("tools.verification.release_candidate.verify_metadata")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.candidate = self.root / "cand"
         self.make_candidate()
         record, problems = preflight.candidate_record(self.candidate)
@@ -291,11 +297,15 @@ class BoundCandidateTests(unittest.TestCase):
         import shutil
         shutil.rmtree(self.candidate, ignore_errors=True)
         self.candidate.mkdir()
+        from tools.verification import test_release_candidate as rc
         rows = []
+        bodies = {"p.whl": rc.build_wheel(version=version), "p.tar.gz": rc.build_sdist(version=version),
+                  "s.zip": rc.build_site(commit=COMMIT)}
         for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip")):
-            (self.candidate / name).write_bytes(name.encode())
-            rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(name.encode()).hexdigest(),
-                         "bytes": len(name), "version": version, "source_commit": COMMIT})
+            body = bodies[name]
+            (self.candidate / name).write_bytes(body)
+            rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(),
+                         "bytes": len(body), "version": version, "source_commit": COMMIT})
         (self.candidate / "release-candidate.json").write_text(json.dumps(
             {"schema": "simvltanea.release-candidate/1", "version": version, "source_commit": COMMIT,
              "deliverables": rows, "gates": [{"name": "v", "command": ["x"], "status": "pass"}],
@@ -322,6 +332,13 @@ class BoundCandidateTests(unittest.TestCase):
         self.refused("not a valid release candidate", candidate=self.candidate)
         self.make_candidate(version="9.9.9")
         self.refused("differ", candidate=self.candidate)
+
+    def test_a_candidate_record_on_a_schema_2_receipt_is_refused_not_rendered(self):
+        document = receipt()
+        document["candidate"] = self.record
+        self.write(document)
+        self.refused("carries a candidate record", candidate=None)
+        self.refused("carries a candidate record", candidate=self.candidate)
 
     def test_an_unbound_receipt_cannot_vouch_for_a_candidate_and_says_so_otherwise(self):
         self.write(receipt())

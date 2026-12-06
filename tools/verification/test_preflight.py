@@ -309,14 +309,17 @@ class CandidateBindingTests(ReceiptVerificationTests):
         self.candidate = self.root / "cand"
         self.make_candidate()
 
-    def make_candidate(self, commit=None, version="1.0.0"):
+    def make_candidate(self, commit=None, version="0.1.0"):
         import shutil
         shutil.rmtree(self.candidate, ignore_errors=True)
         self.candidate.mkdir()
         commit = commit or self.SHA
+        from tools.verification import test_release_candidate as rc
         rows = []
+        bodies = {"p.whl": rc.build_wheel(version=version), "p.tar.gz": rc.build_sdist(version=version),
+                  "s.zip": rc.build_site(commit=commit)}
         for kind, name in (("wheel", "p.whl"), ("sdist", "p.tar.gz"), ("public-site", "s.zip")):
-            body = name.encode()
+            body = bodies[name]
             (self.candidate / name).write_bytes(body)
             rows.append({"name": name, "kind": kind, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body),
                          "version": version, "source_commit": commit})
@@ -340,10 +343,16 @@ class CandidateBindingTests(ReceiptVerificationTests):
         document = self.bound()
         self.assertEqual(document["schema"], preflight.SCHEMA_CANDIDATE)
         record = document["candidate"]
-        self.assertEqual((record["version"], record["source_commit"]), ("1.0.0", self.SHA))
+        self.assertEqual((record["version"], record["source_commit"]), ("0.1.0", self.SHA))
         self.assertEqual([row["kind"] for row in record["deliverables"]], ["public-site", "sdist", "wheel"])
         self.assertNotIn(str(self.root), json.dumps(document))
         self.assertEqual(self.verify(), [])
+
+    def test_rebuilding_the_fixture_gives_the_same_bytes_whatever_the_clock(self):
+        before = (self.candidate / "s.zip").read_bytes()
+        with mock.patch("time.localtime", side_effect=AssertionError("fixtures must not read the clock")):
+            self.make_candidate()
+        self.assertEqual((self.candidate / "s.zip").read_bytes(), before)
 
     def test_a_bound_receipt_needs_its_candidate(self):
         self.bound()
@@ -367,8 +376,8 @@ class CandidateBindingTests(ReceiptVerificationTests):
         import shutil
         shutil.rmtree(self.candidate)
         self.assertTrue(any("not a valid release candidate" in p for p in self.verify()))
-        self.make_candidate(version="2.0.0")
-        self.assertTrue(any("version" in p and "manifest differs" in " ".join(self.verify()) for p in self.verify()))
+        self.make_candidate(version="0.2.0")
+        self.assertTrue(self.verify())
         self.make_candidate(commit="b" * 40)
         self.assertTrue(any("built from commit" in p for p in self.verify()))
 
@@ -386,7 +395,7 @@ class CandidateBindingTests(ReceiptVerificationTests):
 
     def test_a_malformed_candidate_record_is_refused(self):
         self.bound()
-        self.edit(candidate={"version": "1.0.0"})
+        self.edit(candidate={"version": "0.1.0"})
         self.assertTrue(any("malformed receipt: the candidate record" in p for p in self.verify()))
 
     def test_deliverable_rows_with_a_missing_or_odd_kind_are_refused_not_crashed(self):

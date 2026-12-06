@@ -1,14 +1,14 @@
 {
-  "authored-loops": "Several independent video loops appear side by side in the authored landscape layout.",
-  "modular-continuous": "Several public-library loops appear in the Lab continuous-playback layout.",
-  "modular-integrated": "Several public-library loops appear in the integrated modular Lab layout.",
-  "modular-lab": "Several public-library loops appear in the modular Lab instrument.",
-  "modular-preload": "Several public-library loops appear in the Lab prepared-successor layout.",
-  "seamed-slices": "Several cropped video loops appear as side-by-side seamed slices.",
-  "spatial-audio": "Several synchronized video loops appear side by side in the spatial-audio replay.",
-  "studio-authored": "Several public-library loops appear in the authored Studio layout.",
-  "studio-instant": "Several public-library loops appear in the minimal immediate-play Studio.",
-  "studio-library": "Several public-library loops appear side by side in the library Studio.",
-  "studio-strips": "Several public-library loops appear as full-bleed vertical strips.",
-  "viewport-composition": "Several video loops appear side by side in their assigned viewport panels."
+  "authored-loops": "Three videos side by side in equal columns, filling one landscape layout.",
+  "modular-continuous": "Four tall video strips side by side, with Start sound and Settings buttons over them, in the continuous-playback Lab.",
+  "modular-integrated": "Four tall video strips side by side, with Start sound and Settings buttons over them, in the integrated modular Lab.",
+  "modular-lab": "Four tall video strips side by side, with Start sound and Settings buttons over them, in the original modular instrument.",
+  "modular-preload": "Four tall video strips side by side, with Start sound and Settings buttons over them, in the Lab that prepares successors.",
+  "seamed-slices": "Three cropped videos side by side in equal columns; the same picture as Spatial audio, which differs only in sound.",
+  "spatial-audio": "Three videos side by side in equal columns; the same picture as Seamed slice field, which differs only in the sound a still cannot show.",
+  "studio-authored": "Three videos in a row in the authored arrangement, above Pause and Restart buttons and layout options.",
+  "studio-instant": "Three videos side by side with a notice reading \"3 loops added. Nothing was uploaded.\" in the immediate-play interface.",
+  "studio-library": "Four tall video strips side by side behind a control bar with play, shuffle, count, layout, sound and camera buttons in the library Studio.",
+  "studio-strips": "Three video panels in a row, above Pause and Restart buttons and layout options, in the strips interface.",
+  "viewport-composition": "Three videos side by side, each in its own panel of one landscape frame."
 }

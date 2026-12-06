@@ -2,13 +2,18 @@
 from datetime import date
 from html import escape
 import json
+from pathlib import Path
 
 from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
+from .browser_process_generated import PROCESS_TIMELINE
 from .browser_share_meta import feed_links, page_meta, share_meta
 
 
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
+_controls_data = json.loads(
+    (Path(__file__).resolve().parent / 'version_controls.json').read_text(encoding='utf-8'))
+VERSION_CONTROLS = {entry['slug']: entry for entry in _controls_data['versions']}
 
 STYLE = """
 *{box-sizing:border-box}html,body{height:100%;margin:0;background:#101114;color:#eee;font:14px system-ui}
@@ -28,6 +33,9 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
 .iteration:target,.iteration.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
+.iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
+.iteration-help summary{font-weight:600}.iteration-help ul{margin:2px 0 12px;padding-left:20px}
+.iteration-help li{line-height:1.45;margin:7px 0;overflow-wrap:anywhere}
 .iteration-open{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:auto;
 padding:10px 12px;border:1px solid #46594b;border-radius:6px;background:#202c25;text-decoration:none;font-weight:600}
 .iteration-open:hover{background:#293b2f;border-color:#78987f}.source{font-size:11px;color:#a5a8b1;margin-top:12px}
@@ -60,46 +68,21 @@ REPOSITORY = 'https://github.com/4444J99/tool-video-loop-compositor'
 
 def _process_html(hidden: str) -> str:
     """Return the public, curated history; links deliberately point to reviewable records."""
-    entries = (
-        ('2017-08-17', 'TripTicks establishes the lineage',
-         'TripTicks, published by ETCETER4, is the verified historical three-panel instantiation. Its surviving encode establishes a lineage, not the full present system or its unavailable original media. The project manifest records what is verified and what remains missing; the surviving video is the public artifact.',
-         (('project manifest', 'archive/PROJECT_MANIFEST.md'), ('surviving video', 'https://www.youtube.com/watch?v=PHP7mOJT60I'))),
-        ('2026-09-05', 'The Portvs incubator becomes an N-loop engine',
-         'Work in the Portvs triptych-video-canon incubator separated the reusable composition engine from any one artwork. THRD-001 records the paired-layout invariant, THRD-002 and HNDF-002 bound the move from recovered sources to an executable Artifact 001, and Portvs PR #9 is the incubator milestone.',
-         (('THRD-001', 'archive/chatgpt/threads/THRD-001_pr9-verification-and-paired-layouts.md'), ('THRD-002', 'archive/chatgpt/threads/THRD-002_handoff-located-sources-to-composition-engine.md'), ('HNDF-002', 'archive/chatgpt/handoffs/HNDF-002_visual-form-canon-next-tranche-handoff.md'), ('Portvs PR #9', 'https://github.com/organvm/portvs/pull/9'))),
-        ('2026-09-06', 'Continuity is proved and handed off',
-         'The implementation moved from model tests to native-browser evidence. THRD-007 describes the independent orientation-continuity probe, RCPT-001 records its result, and HNDF-001 hands the verified N-loop work onward as a rendered system.',
-         (('THRD-007', 'archive/chatgpt/threads/THRD-007_independent-browser-continuity-proof-c3fbae7d.md'), ('RCPT-001', 'archive/chatgpt/receipts/RCPT-001_browser-continuity-receipt-2026-09-06.md'), ('HNDF-001', 'archive/chatgpt/handoffs/HNDF-001_autonomous-handoff-nloop-to-rendered-system.md'))),
-        ('2026-09-10', 'SIMVLTANEA becomes the canonical home',
-         'The closeout plan records extraction from Portvs into a governed repository, while identity migration keeps TripTicks as an historical instantiation and Portvs as incubator. The project manifest names the resulting lineage: TripTicks (2017), Portvs incubation, and SIMVLTANEA (2026).',
-         (('closeout plan', 'docs/plans/2026-09-10-closeout.md'), ('identity migration', 'docs/governance/IDENTITY_MIGRATION.md'), ('project manifest', 'archive/PROJECT_MANIFEST.md'))),
-        ('2026-11-06', 'The Browser Studio is published',
-         'The Studio made independent clocks and authored layouts directly playable in a client-only browser page, then publishing staged that page with a pinned public library rather than private source media. PR #51 is the Studio milestone, PR #87 is the staged-library publishing milestone, and the Browser Studio guide describes the result.',
-         (('PR #51', REPOSITORY + '/pull/51'), ('PR #87', REPOSITORY + '/pull/87'), ('Browser Studio guide', 'docs/authoring/BROWSER_STUDIO.md'))),
-        ('2026-11-07', 'The library demo becomes a living field',
-         'The public demo grew from a staged clip set into continuous playback with deliberate succession and recovery. PR #88 joined the Studio, library, and playback ecology while retaining reviewed, reproducible public media; the public demo guide and playback record preserve those boundaries.',
-         (('PR #88', REPOSITORY + '/pull/88'), ('public demo guide', 'docs/authoring/PUBLIC_DEMO.md'), ('playback record', 'docs/authoring/STUDIO_PLAYBACK.md'))),
-        ('2026-12-01', 'Launch work turns features into a public path',
-         'A first-minute welcome, an end-to-end browser journey, a launch ledger, and captures made from the running Studio turned the engineering system into a legible public release. These landed in PR #201, PR #199, PR #204, and PR #249. The launch record ties each ask to proof and separates automated evidence from checks only the owner can make.',
-         (('PR #201', REPOSITORY + '/pull/201'), ('PR #199', REPOSITORY + '/pull/199'), ('PR #204', REPOSITORY + '/pull/204'), ('PR #249', REPOSITORY + '/pull/249'), ('The launch record', 'docs/LAUNCH.md'))),
-        ('2026-12-02', 'The deployed Studio is checked end to end',
-         'Launch closed with a check of the same deployed Studio visitors receive, complementing the repository build, browser journey, accessibility, and public-media checks rather than treating an upload as proof of playback. PR #335 is the live-check milestone; the deployment guide and launch record give its operational context.',
-         (('PR #335', REPOSITORY + '/pull/335'), ('deployment guide', 'docs/authoring/STUDIO_DEPLOYMENT.md'), ('launch record', 'docs/LAUNCH.md'))),
-    )
     rows = []
-    for stamp, title, account, links in entries:
-        public_links = ((label, url if url.startswith('http') else f'{REPOSITORY}/blob/main/{url}')
-                        for label, url in links)
+    for entry in PROCESS_TIMELINE:
+        links = ((link['label'], link['url'] if '://' in link['url'] else
+                  f"{REPOSITORY}/blob/main/{link['url']}") for link in entry['evidence'])
         linked = ' · '.join(f'<a href="{escape(url, quote=True)}">{escape(label)}</a>'
-                            for label, url in public_links)
-        rows.append(f'<li><time datetime="{stamp}">{stamp}</time><h2>{escape(title)}</h2>'
-                    f'<p>{escape(account)}</p><p class="links">{linked}</p></li>')
+                            for label, url in links)
+        rows.append(f'<li><time datetime="{entry["date"]}">{entry["date"]}</time>'
+                    f'<h2>{escape(entry["title"])}</h2>'
+                    f'<p>{escape(entry["body"].replace("`", ""))}</p>'
+                    f'<p class="links">{linked}</p></li>')
     return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
             'It links to the records that explain the work; archived conversations are summarized, not reproduced.</p>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
-
 
 def _iteration_cards(items) -> str:
     labels = {'replay': 'Early engine', 'studio': 'Studio',
@@ -116,6 +99,11 @@ def _iteration_cards(items) -> str:
             'Open version <span aria-hidden="true">↗</span></a>') if item.get('url') else (
                 '<strong class="not-playable">Not playable here</strong>'
                 f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
+        guide = VERSION_CONTROLS.get(item['slug'], {})
+        controls = guide.get('controls')
+        how_to = (f'<details class="iteration-help"><summary>How to use it</summary><ul>'
+                  + ''.join(f'<li>{escape(control["text"])}</li>' for control in controls)
+                  + '</ul></details>') if controls else ''
         fragment = 'v-' + item['slug']
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
         caption = item.get('caption')
@@ -129,9 +117,11 @@ def _iteration_cards(items) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{open_link}'
+            f'<h2>{title}</h2><p>{escape(item["description"])}</p>{how_to}{open_link}'
             f'{caption_html}'
-            + (f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
+            + (f'<small class="source">'
+               f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'
+               f'<code title="{revision}">{revision[:7]}</code></small>'
                if item.get('source_id') else '') +
             f'<div class="permalink-tools"><button class="copy-link" type="button" data-permalink="{escape(permalink, quote=True)}">Copy link</button>'
             '<span class="copy-status" role="status" aria-live="polite"></span></div>'

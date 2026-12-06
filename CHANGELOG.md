@@ -171,6 +171,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Tooling
 
+- A bounded command compares two verified release candidates and explains the first differences in their archives, metadata and SBOM ([#516](https://github.com/4444J99/tool-video-loop-compositor/pull/516))
 - The release candidate's wheel check refuses RECORD digests weaker than sha256 and rows without a size ([#515](https://github.com/4444J99/tool-video-loop-compositor/pull/515))
 - The release candidate carries a deterministic CycloneDX software bill of materials as a fourth deliverable, verified offline against its own wheel, site and sdist ([#505](https://github.com/4444J99/tool-video-loop-compositor/pull/505))
 - Release candidates carry deterministic offline verification instructions and a standard-library-only verifier that checks their manifest, exact file set, sizes and hashes without executing deliverables ([#497](https://github.com/4444J99/tool-video-loop-compositor/pull/497))

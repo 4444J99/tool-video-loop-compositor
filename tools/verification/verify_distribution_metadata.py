@@ -114,12 +114,15 @@ def normalized(message: Message) -> dict[str, object]:
     }
 
 
-def verify(wheel: Artifact, sdist: Artifact) -> None:
+def verify(wheel: Artifact, sdist: Artifact, version: str | None = None) -> None:
+    """Check the pair; ``version`` overrides the checkout's own version for a candidate of another release."""
     wheel_fields, sdist_fields = normalized(wheel.metadata), normalized(sdist.metadata)
     if wheel_fields != sdist_fields:
         differing = sorted(key for key in wheel_fields if wheel_fields[key] != sdist_fields[key])
         raise MetadataError(f"wheel and sdist metadata drift: {', '.join(differing)}")
     for field, expected in EXPECTED.items():
+        if field == "Version" and version is not None:
+            expected = version
         if wheel_fields[field] != expected:
             raise MetadataError(f"{field} must be {expected!r}, got {wheel_fields[field]!r}")
     if wheel_fields["Project-URL"] != EXPECTED_URLS:

@@ -1,0 +1,476 @@
+{
+  "versions": [
+    {
+      "slug": "authored-loops",
+      "controls": [
+        {
+          "text": "Click the replay field or focus it and press Space to start playback.",
+          "source": "browser_runtime.js"
+        }
+      ]
+    },
+    {
+      "slug": "seamed-slices",
+      "controls": [
+        {
+          "text": "Click the replay field or focus it and press Space to start playback.",
+          "source": "browser_runtime.js"
+        }
+      ]
+    },
+    {
+      "slug": "spatial-audio",
+      "controls": [
+        {
+          "text": "Click the field or press Space to play; use the same control to pause or resume.",
+          "source": "browser_runtime.js"
+        }
+      ]
+    },
+    {
+      "slug": "viewport-composition",
+      "controls": [
+        {
+          "text": "Click the field or press Space to play; use the same control to pause or resume.",
+          "source": "browser_runtime.js"
+        }
+      ]
+    },
+    {
+      "slug": "studio-authored",
+      "controls": [
+        {
+          "text": "Choose video files to add them; the files stay on your device.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Use Up and Down to set each loop’s panel order, or Remove to take it out.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Press Start when the required number of loops is ready.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Use Play or Pause, click the stage, or press Space to control playback.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        }
+      ]
+    },
+    {
+      "slug": "studio-strips",
+      "controls": [
+        {
+          "text": "Choose a layout family and a supported panel count.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose a layout JSON file to add your own layout family.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose video files to add loops; the files stay on your device.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Use Up and Down to reorder loops, or Remove to take one out.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Use Play or Pause, click the stage, or press Space to control playback.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        }
+      ]
+    },
+    {
+      "slug": "studio-instant",
+      "controls": [
+        {
+          "text": "Shuffle (or R) picks another composition.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "The minus and plus controls—or the arrow keys—change the panel count.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose a layout-family button; use its arrow-key navigation when it has focus.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Play/Pause or Space controls playback.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "The speaker button or M toggles sound; the volume control sets its level.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Fullscreen or F enters or leaves fullscreen.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose video files to replace the supplied clips with your own.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose a layout JSON file to add your own layout family.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Click or tap a panel to replace just that panel’s clip.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Open Help/About for the control guide; Escape closes it.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        }
+      ]
+    },
+    {
+      "slug": "studio-library",
+      "controls": [
+        {
+          "text": "Shuffle (or R) picks another composition.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "The minus and plus controls—or the arrow keys—change the panel count.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose a layout-family button; use its arrow-key navigation when it has focus.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Play/Pause or Space controls playback.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "The speaker button or M toggles sound; the volume control sets its level.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Fullscreen or F enters or leaves fullscreen.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose video files to replace the supplied clips with your own.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Choose a layout JSON file to add your own layout family.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Click or tap a panel to replace just that panel’s clip.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        },
+        {
+          "text": "Open Help/About for the control guide; Escape closes it.",
+          "source": "src/simvltanea/browser/browser.studio.js"
+        }
+      ]
+    },
+    {
+      "slug": "modular-lab",
+      "controls": [
+        {
+          "text": "Start sound enables audio; Pause or Space pauses and resumes; Reshuffle chooses a new seeded arrangement.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "SOURCE controls choose which clips are allowed, including safety, privacy, dates, tags, and seed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ORDER and PATH controls choose how clips are ranked and how panels travel through that order.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "RELATION controls set attraction, randomness, independence, similarity weights, and contrast preferences.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "TIMING controls set hold lengths, synchronization, recurrence, swapping, and playback speed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "LAYOUT controls set panel count, strip direction and sizes, overlap, corners, and movement.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ZOOM and FRAMING controls set crop scale, focal movement, window choice, variation, and memory.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "AUDIO controls set speech handling, gain, spatial pan, normalization, panel mute/solo, fades, and limiting.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "REVEAL controls choose what opening a panel shows and how that view behaves.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "Choose a preset, or randomize/reset the rack; LOCK preserves a control from randomization and MOD adds an LFO.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Save, load, or delete a named patch; import/export patch JSON or copy a share URL.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "BYP bypasses a module, RST resets it, and module headings or the collapse-all button fold controls.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Dock the settings left, bottom, or right; Hide or H conceals them and Show restores them.",
+          "source": "src/simvltanea/lab/app/index.html"
+        },
+        {
+          "text": "Click a panel or press Enter on it to reveal the original; Escape closes the reveal.",
+          "source": "src/simvltanea/lab/app/player.js"
+        },
+        {
+          "text": "Use M and S on a panel to mute or solo that panel.",
+          "source": "src/simvltanea/lab/app/player.js"
+        }
+      ]
+    },
+    {
+      "slug": "modular-continuous",
+      "controls": [
+        {
+          "text": "Start sound enables audio; Pause or Space pauses and resumes; Reshuffle chooses a new seeded arrangement.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "SOURCE controls choose which clips are allowed, including safety, privacy, dates, tags, and seed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ORDER and PATH controls choose how clips are ranked and how panels travel through that order.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "RELATION controls set attraction, randomness, independence, similarity weights, and contrast preferences.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "TIMING controls set hold lengths, synchronization, recurrence, swapping, and playback speed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "LAYOUT controls set panel count, strip direction and sizes, overlap, corners, and movement.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ZOOM and FRAMING controls set crop scale, focal movement, window choice, variation, and memory.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "AUDIO controls set speech handling, gain, spatial pan, normalization, panel mute/solo, fades, and limiting.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "REVEAL controls choose what opening a panel shows and how that view behaves.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "Choose a preset, or randomize/reset the rack; LOCK preserves a control from randomization and MOD adds an LFO.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Save, load, or delete a named patch; import/export patch JSON or copy a share URL.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "BYP bypasses a module, RST resets it, and module headings or the collapse-all button fold controls.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Dock the settings left, bottom, or right; Hide or H conceals them and Show restores them.",
+          "source": "src/simvltanea/lab/app/index.html"
+        },
+        {
+          "text": "Click a panel or press Enter on it to reveal the original; Escape closes the reveal.",
+          "source": "src/simvltanea/lab/app/player.js"
+        },
+        {
+          "text": "Use M and S on a panel to mute or solo that panel.",
+          "source": "src/simvltanea/lab/app/player.js"
+        }
+      ]
+    },
+    {
+      "slug": "modular-preload",
+      "controls": [
+        {
+          "text": "Start sound enables audio; Pause or Space pauses and resumes; Reshuffle chooses a new seeded arrangement.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "SOURCE controls choose which clips are allowed, including safety, privacy, dates, tags, and seed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ORDER and PATH controls choose how clips are ranked and how panels travel through that order.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "RELATION controls set attraction, randomness, independence, similarity weights, and contrast preferences.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "TIMING controls set hold lengths, synchronization, recurrence, swapping, and playback speed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "LAYOUT controls set panel count, strip direction and sizes, overlap, corners, and movement.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ZOOM and FRAMING controls set crop scale, focal movement, window choice, variation, and memory.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "AUDIO controls set speech handling, gain, spatial pan, normalization, panel mute/solo, fades, and limiting.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "REVEAL controls choose what opening a panel shows and how that view behaves.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "Choose a preset, or randomize/reset the rack; LOCK preserves a control from randomization and MOD adds an LFO.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Save, load, or delete a named patch; import/export patch JSON or copy a share URL.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "BYP bypasses a module, RST resets it, and module headings or the collapse-all button fold controls.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Dock the settings left, bottom, or right; Hide or H conceals them and Show restores them.",
+          "source": "src/simvltanea/lab/app/index.html"
+        },
+        {
+          "text": "Click a panel or press Enter on it to reveal the original; Escape closes the reveal.",
+          "source": "src/simvltanea/lab/app/player.js"
+        },
+        {
+          "text": "Use M and S on a panel to mute or solo that panel.",
+          "source": "src/simvltanea/lab/app/player.js"
+        }
+      ]
+    },
+    {
+      "slug": "modular-integrated",
+      "controls": [
+        {
+          "text": "Start sound enables audio; Pause or Space pauses and resumes; Reshuffle chooses a new seeded arrangement.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "SOURCE controls choose which clips are allowed, including safety, privacy, dates, tags, and seed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ORDER and PATH controls choose how clips are ranked and how panels travel through that order.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "RELATION controls set attraction, randomness, independence, similarity weights, and contrast preferences.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "TIMING controls set hold lengths, synchronization, recurrence, swapping, and playback speed.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "LAYOUT controls set panel count, strip direction and sizes, overlap, corners, and movement.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "ZOOM and FRAMING controls set crop scale, focal movement, window choice, variation, and memory.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "AUDIO controls set speech handling, gain, spatial pan, normalization, panel mute/solo, fades, and limiting.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "REVEAL controls choose what opening a panel shows and how that view behaves.",
+          "source": "src/simvltanea/lab/app/params.js"
+        },
+        {
+          "text": "Choose a preset, or randomize/reset the rack; LOCK preserves a control from randomization and MOD adds an LFO.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Save, load, or delete a named patch; import/export patch JSON or copy a share URL.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "BYP bypasses a module, RST resets it, and module headings or the collapse-all button fold controls.",
+          "source": "src/simvltanea/lab/app/ui.js"
+        },
+        {
+          "text": "Dock the settings left, bottom, or right; Hide or H conceals them and Show restores them.",
+          "source": "src/simvltanea/lab/app/index.html"
+        },
+        {
+          "text": "Click a panel or press Enter on it to reveal the original; Escape closes the reveal.",
+          "source": "src/simvltanea/lab/app/player.js"
+        },
+        {
+          "text": "Use M and S on a panel to mute or solo that panel.",
+          "source": "src/simvltanea/lab/app/player.js"
+        }
+      ]
+    },
+    {
+      "slug": "continuous-studio",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    },
+    {
+      "slug": "presence-filters",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    },
+    {
+      "slug": "adjustable-filters",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    },
+    {
+      "slug": "effects-lab",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    },
+    {
+      "slug": "arrangement-editor",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    },
+    {
+      "slug": "panel-workspace",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    },
+    {
+      "slug": "integrated-filters",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    },
+    {
+      "slug": "parallel-workspace",
+      "controls": null,
+      "reason": "deployed build; source not preserved in this repository"
+    }
+  ]
+}

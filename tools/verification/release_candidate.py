@@ -247,7 +247,7 @@ def _deep_verify(paths: dict[str, Path], version: str, commit: str) -> list[str]
                     problems.append(f"wheel: missing {dist_info[0].name}/{required}")
             problems += _wheel_contents(wheel_root, dist_info[0])
         try:
-            verify_metadata(read_wheel(paths["wheel"]), read_sdist(paths["sdist"]))
+            verify_metadata(read_wheel(paths["wheel"]), read_sdist(paths["sdist"]), version=version)
         except (MetadataError, OSError, KeyError, EOFError, zipfile.BadZipFile, tarfile.TarError) as error:
             problems.append(f"distribution metadata: {error}")
         roots = [path for path in sdist_root.iterdir() if path.is_dir()]

@@ -343,6 +343,17 @@ copy. Authenticating only one of the script or manifest is insufficient because 
 either execute malicious code or make altered deliverables appear valid. The deeper authoritative repository check remains
 `python3 -m tools.verification.release_candidate DIR`.
 
+To see why two candidates differ, run `python3 -m tools.verification.compare_release_candidates OLD NEW`.
+Both must pass the verifier above (otherwise it refuses with that verifier's reasons, exit 2). Identical
+candidates print one success line (exit 0); otherwise it prints the first differences in a fixed order, manifest lines before deliverable lines (exit 1):
+manifest version, commit and gates, then for each deliverable whose bytes differ the archive members added,
+removed or reordered, content digests and sizes, modes, dates, owners, compression and the gzip header, and
+for the SBOM the components that changed. It checks archive headers against fixed bounds before verifying. The verifier it calls unpacks the wheel,
+sdist and site into a temporary scratch directory; only the comparison itself streams archives without
+extracting them. It prints digests and member names but never file content, and it redacts the candidate
+directories from its own messages (a differing archive owner name is printed as recorded). It never normalises, repairs or
+blesses a mismatch.
+
 The SBOM (`simvltanea-sbom-X.Y.Z-<commit>.cdx.json`, CycloneDX 1.5 JSON) is an inventory, nothing more. It
 names the project, version and source commit; the verification dependencies, direct from `pyproject.toml`
 (with the declared range) and resolved from `constraints/verification.txt`, each an exact pin; the Python

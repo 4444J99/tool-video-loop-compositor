@@ -130,11 +130,12 @@ class ProductionHeaderTests(unittest.TestCase):
         self.headers[ROOT + 'library/' + self.clip] = {
             **security, 'Cache-Control': live.launch_files.IMMUTABLE_CACHE}
 
-    def get(self, url):
+    def get(self, url, *, read_body=True):
         message = Message()
         for name, value in self.headers[url].items():
             message[name] = value
-        return 200, message, self.bodies.get(url, b'asset')
+        body = self.bodies.get(url, b'asset') if read_body else b''
+        return 200, message, body, url
 
     def verify(self):
         return live.verify_production_headers(
@@ -159,14 +160,56 @@ class ProductionHeaderTests(unittest.TestCase):
 
     def test_duplicate_wire_header_is_rejected_without_echoing_its_value(self):
         original = self.get
-        def duplicate(url):
-            status, headers, body = original(url)
+        def duplicate(url, *, read_body=True):
+            status, headers, body, final_url = original(url, read_body=read_body)
             if url == ROOT:
                 headers['Referrer-Policy'] = live.launch_files.REFERRER_POLICY
-            return status, headers, body
+            return status, headers, body, final_url
         result = live.verify_production_headers(ROOT, [ROOT], get=duplicate)
         self.assertTrue(any('Referrer-Policy' in problem for problem in result['problems']))
         self.assertFalse(any(live.launch_files.REFERRER_POLICY in problem for problem in result['problems']))
+
+    def test_html_and_offline_files_must_revalidate_while_clip_is_immutable(self):
+        self.headers[ROOT]['Cache-Control'] = live.launch_files.IMMUTABLE_CACHE
+        self.headers[ROOT + live.launch_files.OFFLINE_REVALIDATED[0]]['Cache-Control'] = live.launch_files.IMMUTABLE_CACHE
+        self.headers[ROOT + 'library/' + self.clip]['Cache-Control'] = live.launch_files.REVALIDATE_CACHE
+        problems = '\n'.join(self.verify()['problems'])
+        self.assertIn(f'{ROOT}: Cache-Control', problems)
+        self.assertIn(f'{ROOT}{live.launch_files.OFFLINE_REVALIDATED[0]}: Cache-Control', problems)
+        self.assertIn(f'{ROOT}library/{self.clip}: Cache-Control', problems)
+
+    def test_response_csp_must_match_the_single_meta_policy(self):
+        self.headers[ROOT]['Content-Security-Policy'] = "default-src *"
+        self.assertTrue(any('Content-Security-Policy' in problem for problem in self.verify()['problems']))
+
+    def test_multiple_meta_policies_are_rejected(self):
+        self.bodies[ROOT] += (b'<meta http-equiv="Content-Security-Policy" '
+                              b'content="default-src *">')
+        del self.headers[ROOT]['Content-Security-Policy']
+        result = self.verify()
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('multiple Content-Security-Policy' in problem for problem in result['problems']))
+
+    def test_manifest_must_select_a_content_addressed_clip(self):
+        self.bodies[ROOT + 'library/manifest.json'] = json.dumps({'clips': []}).encode()
+        result = self.verify()
+        self.assertFalse(result['clean'])
+        self.assertTrue(any('cannot select a content-addressed clip' in problem for problem in result['problems']))
+
+    def test_large_clip_body_is_not_read_for_a_header_probe(self):
+        large = b'x' * (live.MAX_HEADER_BODY_BYTES + 1)
+        self.bodies[ROOT + 'library/' + self.clip] = large
+        self.assertTrue(self.verify()['clean'])
+
+    def test_cross_origin_redirect_destination_is_rejected(self):
+        original = self.get
+        def redirected(url, *, read_body=True):
+            status, headers, body, final_url = original(url, read_body=read_body)
+            if url == ROOT:
+                final_url = 'https://example.invalid/'
+            return status, headers, body, final_url
+        with self.assertRaisesRegex(live.LiveSiteError, 'redirected outside'):
+            live.verify_production_headers(ROOT, [ROOT], get=redirected)
 
 
 @FFMPEG

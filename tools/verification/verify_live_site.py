@@ -417,17 +417,18 @@ def _page_fetch(url: str) -> tuple[int, str, bytes]:
         raise LiveSiteError(f'{url}: {error}') from error
 
 
-def _header_fetch(url: str) -> tuple[int, Any, bytes]:
+def _header_fetch(url: str, *, read_body: bool = True) -> tuple[int, Any, bytes, str]:
     """Bounded, read-only GET used to prove what the hosting platform serves."""
     try:
         with urlopen(Request(url, headers={'User-Agent': USER_AGENT}, method='GET'),
                      timeout=HEADER_TIMEOUT) as response:
-            data = response.read(MAX_HEADER_BODY_BYTES + 1)
+            data = response.read(MAX_HEADER_BODY_BYTES + 1) if read_body else b''
             if len(data) > MAX_HEADER_BODY_BYTES:
                 raise LiveSiteError(f'{url}: header-check response exceeds 2 MiB')
-            return response.status, response.headers, data
+            return response.status, response.headers, data, response.geturl()
     except HTTPError as error:
-        return error.code, error.headers, error.read(MAX_HEADER_BODY_BYTES + 1)
+        data = error.read(MAX_HEADER_BODY_BYTES + 1) if read_body else b''
+        return error.code, error.headers, data, error.geturl()
     except (URLError, TimeoutError, ConnectionError, OSError) as error:
         raise LiveSiteError(f'{url}: {error}') from error
 
@@ -441,7 +442,7 @@ def _header_values(headers: Any, name: str) -> list[str]:
 
 
 def verify_production_headers(root: str, page_urls: list[str], *,
-                              get: Callable[[str], tuple[int, Any, bytes]] = _header_fetch) -> dict[str, Any]:
+                              get: Callable[..., tuple[int, Any, bytes, str]] = _header_fetch) -> dict[str, Any]:
     """Prove security/cache policy on live, same-origin representative responses.
 
     Diagnostics deliberately name the URL and header but not the received value: a
@@ -459,10 +460,17 @@ def verify_production_headers(root: str, page_urls: list[str], *,
         parsed = urlparse(url)
         return parsed.scheme == origin.scheme and parsed.netloc == origin.netloc
 
-    def probe(url: str, expected: dict[str, str], *, body: bytes | None = None) -> bytes:
+    def fetch(url: str, *, read_body: bool = True) -> tuple[int, Any, bytes]:
+        status, headers, body, final_url = get(url, read_body=read_body)
+        if not same_origin(final_url):
+            raise LiveSiteError(f'{url}: header probe redirected outside the configured origin')
+        return status, headers, body
+
+    def probe(url: str, expected: dict[str, str], *, result=None,
+              read_body: bool = True) -> bytes:
         if not same_origin(url):
             raise LiveSiteError(f'{url}: header probe left the configured origin')
-        status, headers, received_body = get(url) if body is None else (200, {}, body)
+        status, headers, received_body = result or fetch(url, read_body=read_body)
         failures: list[str] = []
         if status != 200:
             problems.append(f'{url}: HTTP {status} during header check')
@@ -485,7 +493,7 @@ def verify_production_headers(root: str, page_urls: list[str], *,
     for url in sorted(set(page_urls)):
         if not same_origin(url) or url in seen:
             continue
-        status, headers, body = get(url)
+        status, headers, body = fetch(url)
         expected = dict(security)
         if status == 200 and (urlparse(url).path.endswith(('.html', '.htm', '/')) or
                               not PurePosixPath(urlparse(url).path).suffix):
@@ -495,24 +503,18 @@ def verify_production_headers(root: str, page_urls: list[str], *,
                 policies = []
             if len(policies) == 1:
                 expected['Content-Security-Policy'] = policies[0]
+            elif len(policies) > 1:
+                problems.append(f'{url}: multiple Content-Security-Policy meta declarations')
             expected['Cache-Control'] = launch_files.REVALIDATE_CACHE
-        # Reuse this response while preserving the same validation/reporting path.
-        def supplied(_url: str, result=(status, headers, body)):
-            return result
-        old_get = get
-        try:
-            get = supplied
-            probe(url, expected)
-        finally:
-            get = old_get
+        probe(url, expected, result=(status, headers, body))
 
     for path in (*launch_files.OFFLINE_REVALIDATED, 'library/manifest.json'):
         url = urljoin(root, path)
         if url not in seen:
-            probe(url, {**security, 'Cache-Control': launch_files.REVALIDATE_CACHE})
+            probe(url, {**security, 'Cache-Control': launch_files.REVALIDATE_CACHE}, read_body=False)
 
     manifest_url = urljoin(root, 'library/manifest.json')
-    _status, _headers, manifest_body = get(manifest_url)
+    _status, _headers, manifest_body = fetch(manifest_url)
     try:
         manifest = json.loads(manifest_body)
         clip_path = manifest['clips'][0]['file']
@@ -525,7 +527,7 @@ def verify_production_headers(root: str, page_urls: list[str], *,
                 or not urlparse(clip_url).path.startswith('/library/clips/')):
             problems.append(f'{manifest_url}: first clip is not a same-origin content-addressed library clip')
         else:
-            probe(clip_url, {**security, 'Cache-Control': launch_files.IMMUTABLE_CACHE})
+            probe(clip_url, {**security, 'Cache-Control': launch_files.IMMUTABLE_CACHE}, read_body=False)
 
     return {'responses': rows, 'problems': problems, 'clean': not problems}
 

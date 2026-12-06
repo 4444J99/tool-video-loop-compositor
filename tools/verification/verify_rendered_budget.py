@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tools.paths import SITE_DIR  # first: it puts src/ on sys.path for a checkout without an install
 from simvltanea.browser import silent_launch
 from tools.verification.verify_library_playback import Unprepared, browser_executable
 from tools.verification.verify_site_budget import CLIP_MEDIA, config_path, kind_of, load_config
@@ -67,9 +68,10 @@ def render_page(browser, origin: str, page_name: str) -> dict:
         streamed = request.resource_type == "media" or Path(urlsplit(request.url).path).suffix.lower() in CLIP_MEDIA
         into = media if streamed else requests
         try:
-            into[request.url] = into.get(request.url, 0) + request.sizes()["responseBodySize"]
+            size = request.sizes()["responseBodySize"]  # a Playwright call: other handlers run while it waits
         except Exception:  # noqa: BLE001 - a request that went away mid-measure is counted by its failure below
-            into.setdefault(request.url, 0)
+            size = 0
+        into[request.url] = into.get(request.url, 0) + size  # read and write with no call between them
 
     def request_failed(request):
         if urlsplit(request.url).netloc == local:
@@ -127,7 +129,7 @@ def judge(page_name: str, result: dict, config: dict) -> list[str]:
 
 def check(site: Path, config: dict, executable: str | None = None, pages: list[str] | None = None) -> tuple[list[dict], list[str]]:
     """Render ``pages`` (every page of ``site`` by default); return the table rows and the findings."""
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
     names = pages if pages is not None else page_names(site)
     if not names:
@@ -136,8 +138,11 @@ def check(site: Path, config: dict, executable: str | None = None, pages: list[s
     rows: list[dict] = []
     findings: list[str] = []
     with served(site) as origin, sync_playwright() as playwright:
-        browser = silent_launch(playwright.chromium, executable_path=executable, headless=True,
-                                args=["--no-sandbox", "--disable-dev-shm-usage"])
+        try:
+            browser = silent_launch(playwright.chromium, executable_path=executable, headless=True,
+                                    args=["--no-sandbox", "--disable-dev-shm-usage"])
+        except PlaywrightError as error:
+            raise Unprepared(f"Chromium could not start: {error}") from error
         try:
             for name in names:
                 result = render_page(browser, origin, name)
@@ -157,7 +162,6 @@ def table(rows: list[dict]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from tools.paths import SITE_DIR
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--site-dir", type=Path, default=Path(SITE_DIR), help="the built site (default: SITE_DIR)")
     parser.add_argument("--config", type=Path, default=None, help="budget file (default: config/site-budget.json)")

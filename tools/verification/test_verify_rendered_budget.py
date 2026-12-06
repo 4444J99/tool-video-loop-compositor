@@ -119,6 +119,27 @@ class RenderedBudgetTests(unittest.TestCase):
         _, findings = render({"app.js": "1"})
         self.assertTrue(any("no HTML pages" in f for f in findings), findings)
 
+    def test_a_malformed_rendered_budget_is_refused(self):
+        for bad in (None, True, "10", 0):
+            kinds = [dict(CONFIG["kinds"][1], rendered_max_bytes=bad), CONFIG["kinds"][2]]
+            path = Path(tempfile.mkdtemp()) / "c.json"
+            path.write_text(json.dumps(dict(CONFIG, kinds=kinds)), encoding="utf-8")
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                budget.load_config(path)
+
+    def test_two_responses_for_one_url_both_count(self):
+        script = "for (let n = 0; n < 2; n++) fetch('data.bin?x=1', {cache: 'no-store'});"
+        rows, _ = render({"heavy.html": PAGE, "app.js": script, "data.bin": b"x" * 9000})
+        self.assertGreaterEqual(rows[0]["bytes"], 18000)
+
+    def test_a_browser_that_cannot_start_is_unprepared(self):
+        site = build({"index.html": PAGE, "app.js": "1"})
+        try:
+            with self.assertRaises(Unprepared):
+                rendered.check(site, CONFIG, executable="/nonexistent/chromium")
+        finally:
+            shutil.rmtree(site, ignore_errors=True)
+
     def test_shipped_config_is_valid(self):
         config = budget.load_config(budget.config_path())
         self.assertEqual(rendered.rendered_budget(budget.kind_of("check.html", config["kinds"])), 2882560)

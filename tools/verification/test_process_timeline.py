@@ -54,6 +54,35 @@ class ProcessTimelineTests(unittest.TestCase):
         slugs = [item["slug"] for items in timeline.catalog_links(self.entries) for item in items]
         self.assertEqual(len(slugs), len(set(slugs)))
 
+    def test_same_day_versions_are_cited_under_the_entry_each_is_about(self):
+        links = {entry["title"]: [item["slug"] for item in items]
+                 for entry, items in zip(self.entries, timeline.catalog_links(self.entries))}
+        self.assertEqual(links["The editor becomes a spatial panel workspace"], ["panel-workspace"])
+        self.assertEqual(links["Manual composition gets a parallel workspace"], ["parallel-workspace"])
+        self.assertEqual(links["The two Lab histories are reconciled"], ["modular-integrated"])
+        self.assertIn("modular-lab", links["The Modular Lab exposes the playback instrument"])
+
+    def test_cited_versions_must_exist_be_unique_and_fall_in_the_entry_window(self):
+        index = next(i for i, e in enumerate(self.entries) if "versions" in e)
+        for slugs, message in ((["no-such-version"], "unknown version"),
+                               (["studio-authored"], "outside its date window"),
+                               ([], "non-empty list")):
+            changed = copy.deepcopy(self.entries)
+            changed[index]["versions"] = slugs
+            with self.assertRaisesRegex(ValueError, message):
+                timeline.validate(changed)
+        changed = copy.deepcopy(self.entries)
+        other = next(i for i, e in enumerate(changed) if i != index and "versions" in e)
+        changed[other]["versions"] = changed[index]["versions"][:1]
+        with self.assertRaisesRegex(ValueError, "already cited"):
+            timeline.validate(changed)
+
+    def test_every_catalog_version_is_cited_exactly_once(self):
+        cited = [item["slug"] for items in timeline.catalog_links(self.entries) for item in items]
+        for item in timeline._catalog():
+            if item["date"] >= self.entries[0]["date"]:
+                self.assertEqual(cited.count(item["slug"]), 1, item["slug"])
+
     def test_external_portvs_milestone_link_is_kept_and_other_foreign_pulls_are_refused(self):
         urls = [link["url"] for entry in self.entries for link in entry["evidence"]]
         self.assertIn("https://github.com/organvm/portvs/pull/9", urls)

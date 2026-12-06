@@ -158,6 +158,12 @@
           "label": "playback record",
           "url": "docs/authoring/STUDIO_PLAYBACK.md"
         }
+      ],
+      "versions": [
+        "continuous-studio",
+        "presence-filters",
+        "adjustable-filters",
+        "effects-lab"
       ]
     },
     {
@@ -173,6 +179,11 @@
           "label": "playable-iterations plan",
           "url": "docs/plans/2026-11-08-playable-engineered-iterations.md"
         }
+      ],
+      "versions": [
+        "modular-lab",
+        "modular-continuous",
+        "modular-preload"
       ]
     },
     {
@@ -188,6 +199,10 @@
           "label": "playable-iterations plan",
           "url": "docs/plans/2026-11-08-playable-engineered-iterations.md"
         }
+      ],
+      "versions": [
+        "arrangement-editor",
+        "integrated-filters"
       ]
     },
     {
@@ -199,6 +214,9 @@
           "label": "versions catalog",
           "url": "VERSIONS.md"
         }
+      ],
+      "versions": [
+        "panel-workspace"
       ]
     },
     {
@@ -214,6 +232,9 @@
           "label": "playable-iterations plan",
           "url": "docs/plans/2026-11-08-playable-engineered-iterations.md"
         }
+      ],
+      "versions": [
+        "parallel-workspace"
       ]
     },
     {
@@ -229,6 +250,9 @@
           "label": "playable-iterations plan",
           "url": "docs/plans/2026-11-08-playable-engineered-iterations.md"
         }
+      ],
+      "versions": [
+        "modular-integrated"
       ]
     },
     {

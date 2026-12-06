@@ -126,7 +126,6 @@ def _iteration_cards(items) -> str:
                if item.get('source_id') else '') +
             f'<div class="permalink-tools"><button class="copy-link" type="button" data-permalink="{escape(permalink, quote=True)}">Copy link</button>'
             '<span class="copy-status" role="status" aria-live="polite"></span></div>'
-            f'<input class="permalink-fallback" value="{escape(permalink, quote=True)}" aria-label="Permanent link to {title}" readonly hidden>'
             '</li>')
     return '\n'.join(cards)
 
@@ -239,11 +238,16 @@ function revealPermalink(){
 document.addEventListener('click',async event=>{
  const button=event.target.closest('.copy-link');if(!button)return;
  const card=button.closest('.iteration');const status=card.querySelector('.copy-status');
- const fallback=card.querySelector('.permalink-fallback');
+ let fallback=card.querySelector('.permalink-fallback');
  try{
   await navigator.clipboard.writeText(button.dataset.permalink);
-  fallback.hidden=true;status.textContent='Link copied.';
+  if(fallback)fallback.hidden=true;status.textContent='Link copied.';
  }catch(error){
+  if(!fallback){
+   fallback=document.createElement('input');fallback.className='permalink-fallback';fallback.readOnly=true;
+   fallback.value=button.dataset.permalink;fallback.setAttribute('aria-label','Permanent link to '+card.querySelector('h2').textContent);
+   button.parentNode.after(fallback);
+  }
   fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy unavailable. The link is selected; copy it manually.';
  }
 });

@@ -3,7 +3,7 @@ from datetime import date
 from html import escape
 import json
 
-from .browser_iterations import ENGINEERED_ITERATIONS
+from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_share_meta import feed_links, page_meta, share_meta
 
@@ -24,12 +24,13 @@ section{height:100%;overflow:auto;padding:32px 24px 48px;max-width:1120px;margin
 section a{color:#b3e2be}h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.035em;margin:4px 0 12px}
 h2{font-size:19px;line-height:1.3;letter-spacing:-.02em;margin:10px 0}
 p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{margin:0;color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
-#versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:26px 0;list-style:none}
+.versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:18px 0 30px;list-style:none}
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
 .iteration-open{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:auto;
 padding:10px 12px;border:1px solid #46594b;border-radius:6px;background:#202c25;text-decoration:none;font-weight:600}
 .iteration-open:hover{background:#293b2f;border-color:#78987f}.source{font-size:11px;color:#a5a8b1;margin-top:12px}
+.not-playable{display:inline-block;align-self:flex-start;margin-top:auto;padding:6px 9px;border:1px solid #5d6068;border-radius:999px;color:#eee;font-weight:600}.not-playable-reason{margin:9px 0 0!important;font-size:13px}
 code{font:inherit;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .timeline{list-style:none;margin:28px 0;padding:0;max-width:860px}.timeline li{position:relative;padding:0 0 28px 126px}
 .timeline li::before{content:"";position:absolute;left:102px;top:7px;bottom:-7px;border-left:1px solid #46594b}
@@ -42,7 +43,7 @@ small{display:block;color:#a5a8b1;margin-top:4px}#catalog-about{max-width:800px;
 #catalog-about p{margin:6px 0}.catalog-count{color:#d6f7dc}.noscript{padding:10px 18px;background:#191b20}
 [hidden]{display:none!important}#notice{font-size:11px;margin:0;padding:4px 18px;background:#191b20;pointer-events:none}
 @media(max-width:640px){header{flex-wrap:wrap;padding:8px;gap:4px}.brand{font-size:10px;letter-spacing:.06em}
-nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}#versions{grid-template-columns:1fr}.iteration{padding:18px}
+nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}.versions{grid-template-columns:1fr}.iteration{padding:18px}
 .timeline li{padding-left:0}.timeline li::before{display:none}.timeline time{position:static;display:block;width:auto;margin-bottom:5px}}
 """
 
@@ -92,33 +93,37 @@ def _process_html(hidden: str) -> str:
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
 
 
-def _iteration_cards() -> str:
+def _iteration_cards(items) -> str:
     labels = {'replay': 'Early engine', 'studio': 'Studio',
               'lab': 'Modular Lab', 'deployment': 'Preserved website',
               'tag': 'Git tag', 'edition': 'Edition'}
     cards = []
-    for item in ENGINEERED_ITERATIONS:
+    for item in items:
         title = escape(item['title'])
         stamp = date.fromisoformat(item['date'])
         display_date = f"{stamp.day} {stamp.strftime('%b %Y')}"
         revision = escape(item['revision'])
         open_link = (f'<a class="iteration-open" href="{escape(item["url"], quote=True)}" '
             f'target="_blank" rel="noopener" aria-label="Open {title} in a new tab">'
-            'Open version <span aria-hidden="true">↗</span></a>') if item.get('url') else ''
+            'Open version <span aria-hidden="true">↗</span></a>') if item.get('url') else (
+                '<strong class="not-playable">Not playable here</strong>'
+                f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
         cards.append(
             '<li class="iteration">'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
             f'<h2>{title}</h2><p>{escape(item["description"])}</p>{open_link}'
-            f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
+            + (f'<small class="source">Source <code title="{revision}">{revision[:7]}</code></small>'
+               if item.get('source_id') else '') +
             '</li>')
     return '\n'.join(cards)
 
 
 # The catalog's own description for link previews: what the page lists, in the words of its introduction.
-ITERATIONS_DESCRIPTION = (f'All {len(ENGINEERED_ITERATIONS)} engineered versions of SIMVLTANEA, from the earliest recovered '
-                          'browser engines to the composition workspace, each openable in its own tab.')
+PLAYABLE_COUNT, EDITION_COUNT, MILESTONE_COUNT = catalog_counts()
+ITERATIONS_DESCRIPTION = (f'{PLAYABLE_COUNT} playable versions, {EDITION_COUNT} editions, '
+                          f'{MILESTONE_COUNT} milestones in the SIMVLTANEA iterations catalog.')
 PROCESS_DESCRIPTION = ('How SIMVLTANEA was made: a curated timeline from the 2017 TripTicks lineage to the '
                        'governed repository, covering selected decisions, handoffs, evidence and releases, with links '
                        'to the records behind each step; archived conversations are summarized, not reproduced.')
@@ -153,16 +158,21 @@ def _shell_html(default_view: str) -> str:
         f'<nav aria-label="Main navigation">{navigation}</nav></header><main id="views">'
         f'<section id="iterations" aria-labelledby="iterations-title"{hidden}>'
         '<p class="eyebrow">The project through its versions</p><h1 id="iterations-title">Iterations</h1>'
-        f'<p class="intro"><span class="catalog-count">{len(ENGINEERED_ITERATIONS)} versions</span>, '
-        'including every engineered iteration, Git tag, production edition and preserved website. '
-        'Playable versions link to their replay or original deployment.</p>'
+        f'<p class="intro"><span class="catalog-count">{escape(ITERATIONS_DESCRIPTION)}</span> '
+        'Playable versions link to their replay or original deployment; the other entries are records.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '
         'Their pages explain the source version and any media adaptation. '
         'They do not recreate an unavailable historical media collection.</p>'
         '<p>Dates are source-commit dates in UTC. Versions are ordered from oldest to newest. '
         'Preserved website links open their original published builds.</p></details>'
-        f'<ol id="versions" aria-label="Engineered versions, oldest first">{_iteration_cards()}</ol>'
+        + ''.join((f'<details class="catalog-section"{"" if heading != "Repository milestones" else ""}>'
+                   f'<summary><h2>{heading} ({len(items)})</h2></summary>'
+                   f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></details>'
+                   if heading == "Repository milestones" else
+                   f'<div class="catalog-section"><h2>{heading} ({len(items)})</h2>'
+                   f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></div>')
+                  for heading, items in catalog_groups()) +
         '<details id="deployment-history"><summary>All recorded website deployments '
         f'({len(json.loads(ITERATIONS_JSON))})</summary>'
         '<p>The complete recorded deployment history, newest first. Several builds refine the same '

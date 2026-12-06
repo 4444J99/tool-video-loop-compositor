@@ -111,3 +111,24 @@ def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
 
 
 ENGINEERED_ITERATIONS = tuple(build_iterations())
+
+
+def catalog_groups(records=ENGINEERED_ITERATIONS):
+    """Return the public catalog sections, with membership derived from record data."""
+    records = tuple(records)
+    groups = (
+        ("Playable versions", tuple(item for item in records if item.get("url"))),
+        ("Editions", tuple(item for item in records if item["kind"] == "edition")),
+        ("Repository milestones", tuple(item for item in records if item["kind"] == "tag")),
+    )
+    if any(not items for _, items in groups):
+        raise ValueError("every catalog section must contain at least one entry")
+    grouped = [item for _, items in groups for item in items]
+    if len(grouped) != len(records) or len({id(item) for item in grouped}) != len(records):
+        raise ValueError("every catalog entry must belong to exactly one section")
+    return groups
+
+
+def catalog_counts(records=ENGINEERED_ITERATIONS):
+    """Return counts in the same order as :func:`catalog_groups`."""
+    return tuple(len(items) for _, items in catalog_groups(records))

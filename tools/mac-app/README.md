@@ -36,6 +36,9 @@ Originals in Photos are never modified. The library lives in
 
 ## Build and run
 
+The app requires **macOS 13.0 or newer**, as declared by `LSMinimumSystemVersion` in
+`app_info.plist`.
+
 ```bash
 tools/mac-app/build_app.sh            # writes var/site/mac-app/Simvltanea.app, ad-hoc signed
 open var/site/mac-app/Simvltanea.app
@@ -55,6 +58,25 @@ swift run --build-system native simv-tests          # the Swift suite
 `tools/mac-app/release_app.sh` builds the app in release configuration, stamps
 `CFBundleShortVersionString` and `CFBundleVersion` from `[project] version` in `pyproject.toml`
 (the single version source), and packages it.
+
+Before using an Apple account, run the Linux-safe bundle-input check:
+
+```bash
+python3 -m tools.verification.verify_mac_release
+```
+
+It parses the committed files and checks every notarisation prerequisite the repository can
+prove without Apple credentials:
+
+- the three hardened-runtime entitlements below are present, enabled, and the complete set;
+- every entitlement has a justification in this release-signing section;
+- the Photos usage description is present and plainly says why videos are read;
+- the bundle identifier is `io.github.4444j99.simvltanea`;
+- the bundle version equals `[project] version` in `pyproject.toml`;
+- the minimum supported macOS version is stated in both the plist and this guide;
+- Mac app release inputs contain no developer-machine absolute paths or signing secrets; and
+- Developer ID `codesign` enables the hardened runtime and secure timestamp, while
+  `notarytool submit` waits for Apple's result.
 
 Without a signing identity it ad-hoc signs, as `build_app.sh` does, and writes
 `var/site/mac-app/Simvltanea-<version>-unsigned.zip`. That zip runs on the Mac that built it;

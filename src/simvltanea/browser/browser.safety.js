@@ -620,7 +620,12 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
     // Videos are left out (and counted in unreadVideosShown) when live reads are off.
     collect() {
       const {canvas} = this, bounds = this.target.getBoundingClientRect();
-      if (!(bounds.width > 0 && bounds.height > 0)) { this.unreadVideosShown = 0; return null; }
+      if (!(bounds.width > 0 && bounds.height > 0)) {
+        // With no stage geometry we cannot tell which videos are actually painted. WebKit still cannot
+        // read them, so retain the conservative pre-sample assumption until a visible draw can count them.
+        this.unreadVideosShown = this.liveReads ? 0 : this.countVideos();
+        return null;
+      }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {

@@ -247,6 +247,13 @@ including MD041 titles and MD047 final newlines. See
 [Contributing](.github/CONTRIBUTING.md#verify-before-pr) for pinned tools and local
 governance commands.
 
+Install the verification dependencies from the pinned set, so a new release of a package cannot turn
+main red without a change here: `python3 -m pip install -c constraints/verification.txt -e ".[verification]"`.
+After editing the `verification` extra in `pyproject.toml`, install it in a clean virtual environment and run
+`python3 -m tools.verification.sync_constraints --write` to refresh `constraints/verification.txt`;
+`python3 -m tools.verification.sync_constraints --check` is the gate and fails when the file and
+`pyproject.toml` disagree (a missing, stale or out-of-range pin).
+
 ```bash
 # Run the full unit, media, browser, provenance, and governance suite
 python3 -m unittest discover -s tests
@@ -284,13 +291,17 @@ again and must match (`tools/mac-app/release_app.sh` also stamps it into a relea
 
 ```bash
 python3 -m tools.verification.verify_version # must print "version ok: X.Y.Z"
+python3 -m tools.verification.verify_changelog # every merged PR is recorded or explicitly skipped
 python3 -m pytest -q
 ```
 
-The check fails if the command line, the Mac app or the Studio states a different version,
+The version check fails if the command line, the Mac app or the Studio states a different version,
 or if `CHANGELOG.md` has no section for it, or a newer section sits above it. An installed
 copy reports the version it was installed with, so reinstall (`python3 -m pip install -e .`)
-after a bump.
+after a bump. The changelog check compares its links with the repository's first-parent merge
+history, so a release cannot omit a merged pull request; it skips clearly in a shallow clone whose
+history is incomplete. Every pull request must add its own number to a release entry, or explicitly
+list itself as skipped, in the same change.
 
 Generate the synthetic Artifact 001 family:
 

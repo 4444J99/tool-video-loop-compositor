@@ -114,7 +114,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `tests/test_cross_platform_paths.py`
   - `tests/test_platform_portability.py`
   - `src/simvltanea/browser/test_webkit_verifier.py`
-- **Only the owner:** Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), or add the ready-made `windows-2025` job from the guide to `.github/workflows/ci.yml` (the automation token cannot write workflow files). Until then Windows is proven only by tests that run unchanged on every system and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` workflow on every pull request.
+- **Only the owner:** Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), or copy `docs/ci/windows-ci.yml` to `.github/workflows/` (the automation token cannot write workflow files). Until then Windows is proven only by tests that run unchanged on every system and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` workflow on every pull request.
 
 <a id="tag-and-screen-album"></a>
 
@@ -655,7 +655,9 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `tests/test_macos_app.py::SwiftLimitsMatchThePythonStager`
   - `tests/test_macos_app.py::SwiftLibraryPassesPythonChecks`
   - `tests/test_macos_release.py::ReleaseScriptDryRun`
+  - `tools/verification/test_verify_mac_release.py::MacReleaseValidatorTests`
 - **Run it:**
+  - `python3 -m tools.verification.verify_mac_release`
   - `cd tools/mac-app && swift run --build-system native simv-tests`
   - `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh`
 - **Only the owner:** Run `simv-tests` on a Mac, open the app window with real Photos access, and watch four decks play in its web view; then decide on Developer ID signing and notarisation.
@@ -746,7 +748,7 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 #### 8. Add the Windows job to CI
 
-- **Do:** Paste the ready-made `windows-2025` job from the Windows guide into `.github/workflows/ci.yml`; the automation token cannot write workflow files. The job then runs on every pull request.
+- **Do:** Copy `docs/ci/windows-ci.yml` to `.github/workflows/`; the automation token cannot write workflow files. The job then runs on every pull request.
 - **Receipt:** no receipt
 - **Recorded in:** [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md#windows-job)
 - **Closes:** in place of step 3 ([Run the Windows checks once and keep the receipt](#owner-windows-check)), the same asks
@@ -784,7 +786,7 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 | Item | What |
 | --- | --- |
-| Windows in CI | Paste the `windows-2025` job from [Windows and macOS](authoring/WINDOWS_AND_MAC.md#windows-job) into `.github/workflows/ci.yml`. The automation token cannot write workflow files. |
+| Windows in CI | Copy `docs/ci/windows-ci.yml` to `.github/workflows/`. The automation token cannot write workflow files. |
 | Mac app on real Photos | Run `simv-tests`, open the app, grant Photos access, import four clips and watch them play with sound. No window has been observed with real Photos access. |
 | Signing | Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` ([Mac app](../tools/mac-app/README.md#release-signing-and-notarisation)). |
 | Physical iPhone | Run the device check page (`check.html`) on an iPhone and record its receipt in [WebKit verification](authoring/WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page); this is all that keeps #89 open. |
@@ -799,10 +801,6 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 These asks have their own open issues; each records its proof when it closes.
 
-- [#212](https://github.com/4444J99/tool-video-loop-compositor/issues/212): When things go wrong: missing clips, slow networks and unsupported video handled plainly
-- [#226](https://github.com/4444J99/tool-video-loop-compositor/issues/226): Export: write MP4 (H.264 + AAC) so exported compositions open in QuickTime, Photos and on iPhone
-- [#227](https://github.com/4444J99/tool-video-loop-compositor/issues/227): Public site: security and cache headers, a 404 page, robots.txt and link previews
-- [#228](https://github.com/4444J99/tool-video-loop-compositor/issues/228): Docs: link every guide from the index and check every relative link and anchor
-- [#229](https://github.com/4444J99/tool-video-loop-compositor/issues/229): Release record: CHANGELOG since 0.1.0 and one version across package, CLI, Studio and Mac app
-- [#230](https://github.com/4444J99/tool-video-loop-compositor/issues/230): Windows: one command that runs the Windows checks on a PC and writes a verifiable receipt
-- [#231](https://github.com/4444J99/tool-video-loop-compositor/issues/231): Device check page: a one-tap iPhone playback check that produces a receipt
+- [#89](https://github.com/4444J99/tool-video-loop-compositor/issues/89): Continuous playback awaiting the owner's device receipt
+- [#71](https://github.com/4444J99/tool-video-loop-compositor/issues/71): Owner decisions pending
+- [#375](https://github.com/4444J99/tool-video-loop-compositor/issues/375): Public-site page-weight and third-party budget

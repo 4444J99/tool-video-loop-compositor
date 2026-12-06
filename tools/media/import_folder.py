@@ -12,8 +12,10 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
 from typing import Any
 
+from independent_loop_compositor.diagnostics import message
 from tools.paths import EXAMPLES_DIR, REPO_ROOT, SAMPLES_DIR, SITE_DIR, WORK_DIR
 
 
@@ -88,7 +90,7 @@ def path_inside(path: Path, parent: Path) -> bool:
 
 def require_inside(path: Path, parent: Path, label: str) -> None:
     if not path_inside(path, parent):
-        raise SystemExit(f"{label} must stay inside the SIMVLTANEA repository root.")
+        raise SystemExit(message("import-outside", label=label))
 
 
 def safe_name(value: str) -> str:
@@ -99,7 +101,7 @@ def safe_name(value: str) -> str:
 
 def collect_videos(source_dir: Path, recursive: bool) -> list[Path]:
     if not source_dir.exists() or not source_dir.is_dir():
-        raise SystemExit(f"Source folder not found: {source_dir}")
+        raise SystemExit(message("import-source", path=source_dir))
     iterator = source_dir.rglob("*") if recursive else source_dir.iterdir()
     return sorted(
         path
@@ -163,7 +165,7 @@ def load_project(path: Path) -> dict[str, Any]:
     keeps machine-specific absolute paths, and Windows backslashes, out of the written JSON.
     """
     if not path.exists():
-        raise SystemExit(f"Base project manifest not found: {path}")
+        raise SystemExit(message("import-base-missing", path=path))
     project = json.loads(path.read_text(encoding="utf-8"))
     resolve_references(project)  # refuses unknown roles and escaping references now, not at render time
     return project
@@ -263,7 +265,7 @@ def main() -> int:
     source_project = args.source_project.expanduser()
 
     if args.limit is not None and args.limit <= 0:
-        raise SystemExit("--limit must be positive when provided.")
+        raise SystemExit(message("import-limit"))
     require_inside(output_dir, SCRIPT_DIR, "output-dir")
     require_inside(project_path, SCRIPT_DIR, "project")
 
@@ -273,7 +275,7 @@ def main() -> int:
         videos = videos[: args.limit]
     if not videos:
         supported = ", ".join(sorted(VIDEO_EXTENSIONS))
-        raise SystemExit(f"No supported videos found. Supported: {supported}")
+        raise SystemExit(message("import-empty", suffixes=supported))
 
     print(f"selected videos: {len(videos)}")
     prepare_output_dir(output_dir, args.keep_existing, args.dry_run)

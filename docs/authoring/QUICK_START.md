@@ -1,5 +1,7 @@
 # Quick start
 
+See [Command-line troubleshooting](TROUBLESHOOTING.md) for every doctor and media-tool message and its exact fix.
+
 This page takes a new person from nothing to their own videos playing in the
 Studio in about ten minutes, on a Mac or a Windows PC. It then introduces the
 play modes and session playlists, which need a prepared library folder.

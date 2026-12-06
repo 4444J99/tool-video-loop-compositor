@@ -21,6 +21,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from independent_loop_compositor.diagnostics import message
 from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS, metadata_problem
 
 PROGRAM = "independent-loop-compositor proxy"
@@ -254,23 +255,23 @@ def collect_inputs(arguments: list[str]) -> list[Path]:
             try:
                 entries = sorted(path.iterdir(), key=lambda item: item.name)
             except OSError as error:
-                raise SystemExit(f"cannot list directory {label}: {error.strerror or error}") from None
+                raise SystemExit(message("proxy-list", name=label, reason=error.strerror or error)) from None
             candidates = [entry for entry in entries if entry.is_file() and is_video(entry)]
         elif path.is_file():
             if path.suffix.lower() not in VIDEO_SUFFIXES:
-                raise SystemExit(f"{label}: not a supported video file (expected {', '.join(VIDEO_SUFFIXES)})")
+                raise SystemExit(message("proxy-suffix", name=label, suffixes=", ".join(VIDEO_SUFFIXES)))
             candidates = [path]
         elif path.exists():
-            raise SystemExit(f"{label}: not a file or directory")
+            raise SystemExit(message("proxy-not-file", name=label))
         else:
-            raise SystemExit(f"input not found: {label}")
+            raise SystemExit(message("proxy-input", name=label))
         for candidate in candidates:
             key = candidate.resolve()
             if key not in seen:
                 seen.add(key)
                 found.append(candidate)
     if not found:
-        raise SystemExit(f"no video files found in the given inputs (looked for {', '.join(VIDEO_SUFFIXES)})")
+        raise SystemExit(message("proxy-empty", suffixes=", ".join(VIDEO_SUFFIXES)))
     return found
 
 
@@ -303,23 +304,22 @@ def _nearest_existing(path: Path) -> Path:
 
 def prepare_output_directory(out: Path, inputs: list[Path], label: str, dry_run: bool) -> None:
     if out.exists() and not out.is_dir():
-        raise SystemExit(f"--out {label} exists and is not a directory")
+        raise SystemExit(message("proxy-out-file", name=label))
     target = out.resolve()
     for parent in {path.parent for path in inputs}:
         if _same_directory(out, parent) if out.exists() else target == parent.resolve():
-            raise SystemExit(f"--out {label} contains input clips; choose a separate directory so proxies "
-                             "are never written next to or over an input")
+            raise SystemExit(message("proxy-out-inputs", name=label))
     if dry_run:
         base = _nearest_existing(out)
         if not os.access(base, os.W_OK | os.X_OK):
-            raise SystemExit(f"--out {label} is not writable")
+            raise SystemExit(message("proxy-out-unwritable", name=label))
         return
     try:
         out.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryFile(dir=out):
             pass
     except OSError as error:
-        raise SystemExit(f"--out {label} is not writable: {error.strerror or error}") from None
+        raise SystemExit(f"{message('proxy-out-unwritable', name=label)}: {error.strerror or error}") from None
 
 
 # -- probing -------------------------------------------------------------------
@@ -327,7 +327,7 @@ def prepare_output_directory(out: Path, inputs: list[Path], label: str, dry_run:
 def require_tools() -> None:
     for tool in ("ffmpeg", "ffprobe"):
         if shutil.which(tool) is None:
-            raise SystemExit(f"{tool} not found on PATH. {DOCTOR_HINT}")
+            raise SystemExit(message(f"proxy-{tool}"))
 
 
 _CONTEXT_PREFIX = re.compile(r"^(?:\[[^\]]*@ 0x[0-9a-f]+\]\s*)+")
@@ -366,11 +366,11 @@ def ffprobe_json(path: Path) -> dict[str, Any]:
         capture_output=True, text=True, encoding="utf-8", errors="replace")
     if completed.returncode != 0:
         detail = _cause_line(completed.stderr).replace(str(path), path.name)
-        raise ClipError(f"not a readable video ({detail or f'ffprobe exit status {completed.returncode}'})")
+        raise ClipError(message("proxy-unreadable", detail=detail or f"ffprobe exit status {completed.returncode}"))
     try:
         return json.loads(completed.stdout)
     except json.JSONDecodeError:
-        raise ClipError("ffprobe returned unreadable output") from None
+        raise ClipError(message("proxy-probe-output")) from None
 
 
 def stream_rotation(stream: dict[str, Any]) -> float:
@@ -396,23 +396,23 @@ def video_duration(stream: dict[str, Any], container: dict[str, Any]) -> float:
             continue
         if seconds > 0:
             return seconds
-    raise ClipError("no positive duration")
+    raise ClipError(message("proxy-no-duration"))
 
 
 def probe_source(path: Path, depths: dict[str, int]) -> Source:
     if not os.access(path, os.R_OK):
-        raise ClipError("cannot read file: permission denied")
+        raise ClipError(message("proxy-permission"))
     data = ffprobe_json(path)
     streams = data.get("streams", [])
     video = [stream for stream in streams if stream.get("codec_type") == "video"
              and not (stream.get("disposition") or {}).get("attached_pic")]
     if not video:
-        raise ClipError("no video stream")
+        raise ClipError(message("proxy-no-video"))
     stream = video[0]
     try:
         width, height = int(stream["width"]), int(stream["height"])
     except (KeyError, TypeError, ValueError):
-        raise ClipError("video stream has no frame size") from None
+        raise ClipError(message("proxy-no-frame-size")) from None
     pix_fmt = stream.get("pix_fmt") or "unknown"
     try:
         aspect = Fraction(str(stream.get("sample_aspect_ratio", "1:1")).replace(":", "/"))
@@ -420,7 +420,7 @@ def probe_source(path: Path, depths: dict[str, int]) -> Source:
         aspect = Fraction(1)
     raw_rotation = stream_rotation(stream)
     if abs(raw_rotation - round(raw_rotation / 90) * 90) > 0.01:
-        raise ClipError(f"refused: rotation {raw_rotation:g} is not a multiple of 90 degrees")
+        raise ClipError(message("proxy-rotation", angle=f"{raw_rotation:g}"))
     rotation = int(round(raw_rotation))
     return Source(
         codec=stream.get("codec_name") or "unknown", width=width, height=height, pix_fmt=pix_fmt,
@@ -438,12 +438,11 @@ def probe_source(path: Path, depths: dict[str, int]) -> Source:
 
 def refusal(source: Source) -> str | None:
     if source.bit_depth > 8:
-        return (f"refused: {source.bit_depth}-bit input ({source.pix_fmt}); HDR/10-bit tone-mapping is "
-                "out of scope, export an 8-bit SDR copy first")
+        return message("proxy-bit-depth", depth=source.bit_depth, pix_fmt=source.pix_fmt)
     if source.color_transfer in HDR_TRANSFERS:
-        return f"refused: HDR transfer {source.color_transfer}; tone-mapping is out of scope"
+        return message("proxy-hdr", transfer=source.color_transfer)
     if source.color_primaries in WIDE_GAMUT or source.color_space in WIDE_GAMUT:
-        return "refused: BT.2020 wide-gamut input; gamut mapping is out of scope"
+        return message("proxy-gamut")
     return None
 
 
@@ -616,12 +615,12 @@ def convert(clip: Clip, out: Path, settings: Settings, size: tuple[int, int], fo
                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
         if completed.returncode != 0:
             detail = _cause_line(completed.stderr).replace(str(clip.path), clip.name).replace(str(temporary), "output")
-            raise ClipError(f"ffmpeg failed with exit status {completed.returncode}" + (f": {detail}" if detail else ""))
+            raise ClipError(message("proxy-encoder", status=completed.returncode) + (f": {detail}" if detail else ""))
         problems, duration = validate_output(temporary, source, size, settings)
         if problems:
-            raise ClipError("output failed validation: " + "; ".join(problems))
+            raise ClipError(message("proxy-validation", problems="; ".join(problems)))
         if final.exists() and not force:
-            raise ClipError(f"{clip.output_name} appeared in --out during encoding; not overwritten")
+            raise ClipError(message("proxy-overwritten", name=clip.output_name))
         os.replace(temporary, final)
     finally:
         temporary.unlink(missing_ok=True)

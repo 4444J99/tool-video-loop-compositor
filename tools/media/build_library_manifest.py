@@ -38,6 +38,7 @@ import tempfile
 from pathlib import Path
 
 from tools import paths as _paths  # noqa: F401  (bootstraps src/ for the standalone module CLI)
+from independent_loop_compositor.diagnostics import message
 from tools.media import build_public_demo as demo
 from tools.media.build_boomerangs import BuildError, audio_facts
 from tools.publishing.stage_library_site import (
@@ -427,17 +428,17 @@ def main(argv: list[str] | None = None) -> int:
         code, report = build(args.source, args.out, cache_path=args.cache, recursive=args.recursive,
                              audio=args.audio, dry_run=args.dry_run)
     except UsageError as error:
-        print(f"refused: {error}", file=sys.stderr)
+        print(message("manifest-refused", detail=error), file=sys.stderr)
         return EXIT_USAGE
     except LibrarySiteError as error:
-        print(f"VERIFICATION FAILED: {error}", file=sys.stderr)
+        print(message("manifest-verify", detail=error), file=sys.stderr)
         return EXIT_VERIFY_FAILED
     except OSError as error:
-        print(f"local file error ({type(error).__name__}).", file=sys.stderr)
+        print(message("manifest-io", error=type(error).__name__), file=sys.stderr)
         return EXIT_IO_ERROR
     print(json.dumps(report, indent=1, sort_keys=True))
     if code == EXIT_VERIFY_FAILED:
-        print("VERIFICATION FAILED: the library does not satisfy the Studio's manifest contract.", file=sys.stderr)
+        print(message("manifest-contract"), file=sys.stderr)
     return code
 
 

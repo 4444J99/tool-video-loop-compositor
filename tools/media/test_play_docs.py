@@ -56,7 +56,9 @@ class GeneratedTablesTests(unittest.TestCase):
             self.assertIn(needle, flat)
         entry = next(p for p in describe_parameters() if p["path"] == "limits.max_render_segments")
         self.assertEqual((entry["default"], entry["max"]), (play_docs.LIMIT, play_docs.LIMIT))
-        self.assertIn("NOT RENDERABLE OFFLINE", Path(play_state.__file__).read_text(encoding="utf-8"))
+        from independent_loop_compositor.diagnostics import BY_CODE
+        self.assertIn("NOT RENDERABLE OFFLINE", BY_CODE["play-unrenderable"].message)
+        self.assertIn('"play-unrenderable"', Path(play_state.__file__).read_text(encoding="utf-8"))
 
     def test_the_seed_text_rule_on_the_page_is_what_the_code_does(self):
         from simvltanea.authoring.play_config import seed_from_text

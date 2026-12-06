@@ -564,3 +564,15 @@ def test_readme_does_not_suggest_authenticating_only_half_of_the_trust_boundary(
     assert "authenticate `verify.py` (or the whole directory)" in readme
     assert "compare the manifest with an authenticated copy" in readme
     assert "authenticate the script or manifest" not in readme
+
+
+@pytest.mark.parametrize("isolated", [True, False])
+def test_a_planted_module_in_the_candidate_directory_never_runs(tmp_path, isolated):
+    directory = tmp_path / "handoff"
+    make(directory)
+    (directory / "json.py").write_text("open('PWNED', 'w').write('x')\n", encoding="utf-8")
+    flags = ["-I"] if isolated else []
+    completed = subprocess.run([sys.executable, *flags, str(directory / "verify.py"), str(directory)],
+                               cwd=tmp_path, text=True, capture_output=True, check=False)
+    assert completed.returncode == 1 and "unrecorded files" in completed.stderr
+    assert not (tmp_path / "PWNED").exists() and not (directory / "PWNED").exists()

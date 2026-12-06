@@ -6,10 +6,17 @@ it free of repository imports: an offline recipient only needs Python 3.12.
 """
 from __future__ import annotations
 
+import os
+import sys
+
+if __name__ == "__main__":
+    # Never import modules from the candidate directory (a planted json.py, say), even without -I.
+    _here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:] = [entry for entry in sys.path if entry and os.path.abspath(entry) != _here]
+
 import hashlib
 import json
 import re
-import sys
 from pathlib import Path
 
 SCHEMA = "simvltanea.release-candidate/2"

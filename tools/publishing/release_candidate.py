@@ -64,10 +64,10 @@ This directory is release candidate **{version}** from commit `{commit}`.
 From any working directory, using Python 3.12 or newer, run:
 
 ```text
-python3 /path/to/this/candidate/verify.py /path/to/this/candidate
+python3 -I /path/to/this/candidate/verify.py /path/to/this/candidate
 ```
 
-With no argument, `verify.py` checks the directory containing itself. It uses only
+The `-I` flag matters: without it Python imports modules from the script's own directory first, so a file such as `json.py` added to the candidate would run before any check. With no argument, `verify.py` checks the directory containing itself. It uses only
 the Python standard library, performs no network access, and neither executes nor
 extracts any deliverable. It validates the manifest schema, exact directory file
 set, byte sizes, and SHA-256 digests, then prints the version, commit, limitations,

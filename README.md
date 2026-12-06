@@ -334,8 +334,8 @@ and the limitations). The directory is assembled aside and renamed into place on
 a failed step leaves no candidate (its output goes to `failures/`), and a dirty tree, an existing candidate
 or a leftover partial directory is refused. It never uploads, tags, signs or deploys. Each candidate also
 contains deterministic `VERIFY.md` instructions and a standard-library-only `verify.py`, both recorded in
-the manifest. An offline recipient can copy the directory anywhere and run `python3 verify.py` inside it (or
-`python3 /path/to/verify.py /path/to/candidate`) with Python 3.12; it checks the manifest schema, exact file
+the manifest. An offline recipient can copy the directory anywhere and run `python3 -I verify.py` inside it (or
+`python3 -I /path/to/verify.py /path/to/candidate`; `-I` stops Python importing modules from the candidate directory) with Python 3.12; it checks the manifest schema, exact file
 set, sizes and SHA-256 values without executing or extracting deliverables, and prints the version, commit and
 limitations. `VERIFY.md` documents the trust boundary: before running anything, the recipient must
 authenticate `verify.py` (or the whole directory) out of band and compare the manifest with an authenticated

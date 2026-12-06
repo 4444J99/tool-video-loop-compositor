@@ -95,8 +95,8 @@ def check_receipt(document: object, *, version: str, commit: str, config_digests
     """Reasons the receipt is not a GO for this version and commit, or []. Reads no file and no network."""
     if not isinstance(document, dict):
         return ["the receipt is not a JSON object"]
-    if document.get("schema") != SCHEMA:
-        return [f"the receipt schema is {document.get('schema')!r}, not {SCHEMA}"]
+    if document.get("schema") not in preflight.SCHEMAS:
+        return [f"the receipt schema is {document.get('schema')!r}, not {SCHEMA} or {preflight.SCHEMA_CANDIDATE}"]
     problems: list[str] = []
     receipt_commit = document.get("commit")
     if not isinstance(receipt_commit, str) or not COMMIT.fullmatch(receipt_commit):
@@ -170,6 +170,16 @@ def render(document: dict, *, version: str, released: str, body: Sequence[str],
             f"| staged site (digest over file names and contents) | `{inputs['site']}` |",
             f"| manifest.json of the staged site | `{inputs['build_manifest']}` |"]
     out += [f"| {name} | `{digest}` |" for name, digest in sorted(inputs["config"].items())]
+    bound = document.get("candidate")
+    if bound:
+        out += ["", "## Release candidate bound to the receipt", "",
+                f"- Candidate manifest `release-candidate.json`: sha256 `{bound['manifest_sha256']}`",
+                f"- Candidate version `{bound['version']}`, source commit `{bound['source_commit']}`", "",
+                "| Deliverable | Name | sha256 |", "| --- | --- | --- |"]
+        out += [f"| {row['kind']} | {row['name']} | `{row['sha256']}` |" for row in bound["deliverables"]]
+    else:
+        out += ["", "No release candidate is bound to this receipt (it predates candidate binding); "
+                "re-run `python3 -m tools.verification.preflight --candidate DIR` to bind one."]
     out += ["", "## Automated gates completed", ""]
     out += [f"- {name}: passed" for name in by_status["pass"]] or ["- none"]
     if by_status["skipped"]:
@@ -189,7 +199,10 @@ def render(document: dict, *, version: str, released: str, body: Sequence[str],
     else:
         out.append("- No rollback artifact is recorded in this receipt. Name the previous release's archive "
                    "before deploying anything.")
-    out += ["", "## Verify again", "", "```", f"python3 -m tools.verification.preflight --verify-receipt {shlex.quote(receipt_ref)}",
+    verify = f"python3 -m tools.verification.preflight --verify-receipt {shlex.quote(receipt_ref)}"
+    if bound:
+        verify += " --candidate DIR"
+    out += ["", "## Verify again", "", "```", verify,
             "python3 -m tools.verification.verify_version",
             "python3 -m tools.verification.verify_changelog",
             "python3 -m tools.verification.launch_checklist --owner", "```", "", "## Guides", ""]
@@ -199,7 +212,8 @@ def render(document: dict, *, version: str, released: str, body: Sequence[str],
 
 def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_ROOT,
           commit: str | None = None, output_dir: Path = OUTPUT_DIR,
-          dirty: Sequence[str] | None = None, site: Path = preflight.SITE) -> str:
+          dirty: Sequence[str] | None = None, site: Path = preflight.SITE,
+          candidate: Path | None = None) -> str:
     """The sheet for this receipt, or raise Refused naming every way the inputs do not match."""
     try:
         document = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
@@ -233,6 +247,18 @@ def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_R
     problems = check_receipt(document, version=version, commit=commit, config_digests=digests)
     if problems:
         raise Refused("; ".join(problems))
+    if document["schema"] == preflight.SCHEMA_CANDIDATE:
+        if candidate is None:
+            raise Refused("the receipt is bound to a release candidate; pass --candidate DIR so it is checked "
+                          "byte for byte")
+        found = preflight.candidate_problems(document.get("candidate"), candidate, document["commit"])
+        if found:
+            raise Refused("; ".join(found))
+        if document["candidate"]["version"] != version:
+            raise Refused(f"the bound candidate is version {document['candidate']['version']}, not {version}")
+    elif candidate is not None:
+        raise Refused(f"the receipt ({document['schema']}) is not bound to a release candidate, so it cannot "
+                      "vouch for one; re-run preflight with --candidate DIR")
     manifest = Path(site) / "manifest.json"
     staged = {"site": preflight.site_digest(Path(site)),
               "build_manifest": hashlib.sha256(manifest.read_bytes()).hexdigest() if manifest.is_file() else None}
@@ -256,11 +282,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", help="release version; default: the one in pyproject.toml")
     parser.add_argument("--receipt", type=Path, default=DEFAULT_RECEIPT)
     parser.add_argument("--output", type=Path, help="default: var/handoff/release-<version>.md")
+    parser.add_argument("--candidate", type=Path, help="the release-candidate directory the receipt is bound to "
+                        "(required for a preflight/3 receipt)")
     args = parser.parse_args(argv)
     try:
         version = args.version or pyproject_version((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         output = require_in_var(args.output or OUTPUT_DIR / f"release-{version}.md", "handoff sheet")
-        sheet = build(args.receipt, version=args.version, output_dir=output.parent)
+        sheet = build(args.receipt, version=args.version, output_dir=output.parent, candidate=args.candidate)
     except (Refused, ValueError, OSError) as error:
         print(f"REFUSED: {error}", file=sys.stderr)
         return 1

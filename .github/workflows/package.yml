@@ -59,6 +59,7 @@ jobs:
         run: |
           python -m pip wheel --no-deps --wheel-dir "$PACKAGE_DIR" .
           python -m tools.verification.verify_installed_wheel --wheel "$PACKAGE_DIR"/*.whl
+          python -m tools.verification.verify_candidate_wheel --dist-dir "$PACKAGE_DIR"
 
       - name: Build sdist and verify isolated consumer
         env:

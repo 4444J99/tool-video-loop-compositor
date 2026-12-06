@@ -136,15 +136,9 @@ def _iteration_cards(items) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-<<<<<<< HEAD
-            f'{heading}<p>{escape(item["description"])}</p>'
+            f'{heading}{still}<p>{escape(item["description"])}</p>'
             + (f'<p class="change"><strong>What changed</strong>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p>' if item.get('url') else '')
             + f'{how_to}{open_link}'
-||||||| 20c2e70
-            f'{heading}<p>{escape(item["description"])}</p>{how_to}{open_link}'
-=======
-            f'{heading}{still}<p>{escape(item["description"])}</p>{how_to}{open_link}'
->>>>>>> origin/main
             f'{caption_html}'
             + (f'<small class="source">'
                f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'

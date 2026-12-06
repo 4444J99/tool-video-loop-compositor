@@ -225,6 +225,13 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                 self.assertEqual(len(history), 1)
                 self.assertNotIn('open', history[0])
 
+    def test_playable_catalog_titles_link_to_their_version_pages(self):
+        page = PageElements(ITERATIONS_HTML)
+        links = [attrs['href'] for tag, attrs in page.elements
+                 if tag == 'a' and attrs.get('class') == 'version-title']
+        self.assertEqual(set(links), {f'versions/{item["slug"]}/'
+                                     for item in ENGINEERED_ITERATIONS if item.get('url')})
+
     def test_catalog_groups_playable_editions_and_collapsed_milestones(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):
             page = PageElements(markup)

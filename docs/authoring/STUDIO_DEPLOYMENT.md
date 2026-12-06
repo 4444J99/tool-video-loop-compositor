@@ -312,7 +312,7 @@ cannot count or check:
 Those are covered by the rendered-page check, which runs every built page in headless
 Chromium (offline worker blocked, no interaction) and records every request it makes:
 
-```
+```sh
 python3 -m tools.verification.verify_rendered_budget            # checks SITE_DIR
 python3 -m tools.verification.verify_rendered_budget --site-dir var/site/release-check --page watch.html
 ```
@@ -321,7 +321,7 @@ It sums the response bytes of the page and everything it loads, frames included,
 page kind's budget in `config/site-budget.json` (a kind may set `rendered_max_bytes` with a
 `rendered_reason` when its pages load more than the static scan can see; the device check does,
 because `check.js` mounts the Studio in an iframe). Any request to a host other than the site's own
-origin fails, even for a host in `hosts.allowed`, and is aborted so nothing leaves the machine; a
+origin fails, even for a host in `hosts.allowed`, and is aborted (WebSockets included) so nothing leaves the machine; a
 failed request to the site's own origin fails too. Clip media is listed in its own column and is not
 counted, as in the static gate, and the local server has no range support, so those byte counts are
 whole files. The static scan remains the cheap first gate; the rendered check is the one that proves

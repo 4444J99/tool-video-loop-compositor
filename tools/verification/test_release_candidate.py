@@ -557,3 +557,10 @@ def test_verify_md_tells_the_recipient_to_authenticate_the_verifier_before_runni
     assert "authenticate `verify.py` (or the whole directory)" in guide
     assert "Before running anything" in guide
     assert "Authenticate at least one of those two files" not in guide
+
+
+def test_readme_does_not_suggest_authenticating_only_half_of_the_trust_boundary():
+    readme = " ".join((Path(__file__).parents[2] / "README.md").read_text(encoding="utf-8").split())
+    assert "authenticate `verify.py` (or the whole directory)" in readme
+    assert "compare the manifest with an authenticated copy" in readme
+    assert "authenticate the script or manifest" not in readme

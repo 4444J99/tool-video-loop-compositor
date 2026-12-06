@@ -337,9 +337,10 @@ contains deterministic `VERIFY.md` instructions and a standard-library-only `ver
 the manifest. An offline recipient can copy the directory anywhere and run `python3 verify.py` inside it (or
 `python3 /path/to/verify.py /path/to/candidate`) with Python 3.12; it checks the manifest schema, exact file
 set, sizes and SHA-256 values without executing or extracting deliverables, and prints the version, commit and
-limitations. `VERIFY.md` documents the trust boundary: the intact script detects its own substitution through
-its manifest entry, but a recipient must authenticate the script or manifest out of band because replacing
-both can create a self-consistent forgery. The deeper authoritative repository check remains
+limitations. `VERIFY.md` documents the trust boundary: before running anything, the recipient must
+authenticate `verify.py` (or the whole directory) out of band and compare the manifest with an authenticated
+copy. Authenticating only one of the script or manifest is insufficient because replacing the other can
+either execute malicious code or make altered deliverables appear valid. The deeper authoritative repository check remains
 `python3 -m tools.verification.release_candidate DIR`.
 
 The SBOM (`simvltanea-sbom-X.Y.Z-<commit>.cdx.json`, CycloneDX 1.5 JSON) is an inventory, nothing more. It

@@ -26,8 +26,11 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 [#152](https://github.com/4444J99/tool-video-loop-compositor/pull/152),
 [#183](https://github.com/4444J99/tool-video-loop-compositor/pull/183),
 [#191](https://github.com/4444J99/tool-video-loop-compositor/pull/191),
-[#205](https://github.com/4444J99/tool-video-loop-compositor/pull/205) and
-[#253](https://github.com/4444J99/tool-video-loop-compositor/pull/253).
+[#205](https://github.com/4444J99/tool-video-loop-compositor/pull/205),
+[#253](https://github.com/4444J99/tool-video-loop-compositor/pull/253),
+[#274](https://github.com/4444J99/tool-video-loop-compositor/pull/274),
+[#275](https://github.com/4444J99/tool-video-loop-compositor/pull/275),
+and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Studio
 
@@ -55,7 +58,13 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Touch and small screens: a wrapping thumb dock, 44 px targets, gestures and first-touch sound ([#235](https://github.com/4444J99/tool-video-loop-compositor/pull/235))
 - When things go wrong the Studio says so plainly and recovers: a clip that will not load or decode is skipped, and a polite trouble panel explains ([#248](https://github.com/4444J99/tool-video-loop-compositor/pull/248), [#258](https://github.com/4444J99/tool-video-loop-compositor/pull/258))
 - Clocking in the Studio: per-panel ratio, phase and drift, a cycle display, composition format 2 and a canon starting point ([#260](https://github.com/4444J99/tool-video-loop-compositor/pull/260))
-- Review fixes to the viewer-safety guard, the trouble panel and its audit, play modes on a one-clip library, and compositions of dropped videos (separate drops, framing, a folder chosen before) ([#315](https://github.com/4444J99/tool-video-loop-compositor/pull/315))
+- Review fixes to the viewer-safety guard, the trouble panel and its audit, play modes on a one-clip library, and compositions of dropped videos (separate drops, framing, a folder chosen before) ([#315](https://github.com/4444J99/tool-video-loop-compositor/pull/315), re-landed with conflict resolution in [#338](https://github.com/4444J99/tool-video-loop-compositor/pull/338))
+- Installable, offline Studio builds that update without serving stale assets ([#272](https://github.com/4444J99/tool-video-loop-compositor/pull/272))
+- The phone control bar stays on one row at every panel count and the first screen fits when it wraps ([#270](https://github.com/4444J99/tool-video-loop-compositor/pull/270))
+- Accessibility coverage for the clocking and trouble dialogs, cycle display, device check and 404 page ([#293](https://github.com/4444J99/tool-video-loop-compositor/pull/293))
+- Review and regression fixes keep welcome, mix, own-library navigation, dropped-video state, play modes and touch behaviour correct ([#291](https://github.com/4444J99/tool-video-loop-compositor/pull/291), [#299](https://github.com/4444J99/tool-video-loop-compositor/pull/299), [#301](https://github.com/4444J99/tool-video-loop-compositor/pull/301), [#310](https://github.com/4444J99/tool-video-loop-compositor/pull/310), [#312](https://github.com/4444J99/tool-video-loop-compositor/pull/312), [#313](https://github.com/4444J99/tool-video-loop-compositor/pull/313), [#320](https://github.com/4444J99/tool-video-loop-compositor/pull/320), [#327](https://github.com/4444J99/tool-video-loop-compositor/pull/327), [#333](https://github.com/4444J99/tool-video-loop-compositor/pull/333), [#356](https://github.com/4444J99/tool-video-loop-compositor/pull/356), [#357](https://github.com/4444J99/tool-video-loop-compositor/pull/357), [#358](https://github.com/4444J99/tool-video-loop-compositor/pull/358); #312 and #313 were re-landed with conflict resolution in [#336](https://github.com/4444J99/tool-video-loop-compositor/pull/336) and [#334](https://github.com/4444J99/tool-video-loop-compositor/pull/334))
+- WebKit playback no longer starves when viewer-safety sampling is active; presented video frames are sampled with bounded reads, stalled playback is rescued, and cuts are softened before the first sample ([#280](https://github.com/4444J99/tool-video-loop-compositor/pull/280), [#292](https://github.com/4444J99/tool-video-loop-compositor/pull/292), [#359](https://github.com/4444J99/tool-video-loop-compositor/pull/359), [#383](https://github.com/4444J99/tool-video-loop-compositor/pull/383), [#425](https://github.com/4444J99/tool-video-loop-compositor/pull/425))
+- A plain-language About page explains the work, with a visible heading, accessible link target and review corrections ([#389](https://github.com/4444J99/tool-video-loop-compositor/pull/389), [#415](https://github.com/4444J99/tool-video-loop-compositor/pull/415), [#423](https://github.com/4444J99/tool-video-loop-compositor/pull/423))
 
 ### Play modes
 
@@ -87,6 +96,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Exported voices already sound at the seeded starting phase, and the export paints live bleed and rounded corners ([#216](https://github.com/4444J99/tool-video-loop-compositor/pull/216))
 - Export writes MP4 (H.264 + AAC) where the browser can encode it, so it opens in QuickTime, Photos and on iPhone, and WebM otherwise ([#255](https://github.com/4444J99/tool-video-loop-compositor/pull/255))
 - Exported videos hold the same flash limit as the screen ([#263](https://github.com/4444J99/tool-video-loop-compositor/pull/263))
+- The export flash limiter measures the rounded bytes actually written, including saturated-red flashes ([#268](https://github.com/4444J99/tool-video-loop-compositor/pull/268), [#271](https://github.com/4444J99/tool-video-loop-compositor/pull/271))
 
 ### Own library
 
@@ -111,6 +121,7 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - GPS, creation and device metadata are stripped from Mac app clips ([#161](https://github.com/4444J99/tool-video-loop-compositor/pull/161))
 - The proxy command strips and verifies private metadata in video proxies ([#162](https://github.com/4444J99/tool-video-loop-compositor/pull/162))
 - A mirror of the live demo that refuses capture metadata in what Pages serves ([#177](https://github.com/4444J99/tool-video-loop-compositor/pull/177))
+- A privacy gate scans tracked publishing sources and the generated site for personal data ([#376](https://github.com/4444J99/tool-video-loop-compositor/pull/376))
 
 ### Mac app
 
@@ -149,8 +160,16 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - The audio screen, lab dataset builder and speech-model fetcher move into the repository ([#74](https://github.com/4444J99/tool-video-loop-compositor/pull/74))
 - The staged Studio deploys with the existing clip library ([#87](https://github.com/4444J99/tool-video-loop-compositor/pull/87))
 - The public site gets security headers, a 404 page, `robots.txt` and link previews ([#262](https://github.com/4444J99/tool-video-loop-compositor/pull/262))
+- A complete versions index and a curated process timeline are published from repository records ([#377](https://github.com/4444J99/tool-video-loop-compositor/pull/377), [#378](https://github.com/4444J99/tool-video-loop-compositor/pull/378))
+- Atom feeds and a sitemap cover versions and process entries ([#381](https://github.com/4444J99/tool-video-loop-compositor/pull/381))
+- Every public page has link-preview metadata and a generated title card and is included in the accessibility audit ([#398](https://github.com/4444J99/tool-video-loop-compositor/pull/398))
+- Site builds are reproducible and publish a SHA-256 manifest of their commit, paths, sizes and contents ([#395](https://github.com/4444J99/tool-video-loop-compositor/pull/395))
+- The live-site check verifies the deployed pages, assets, headers and feeds; a separate browser check exercises the deployed Studio end to end ([#335](https://github.com/4444J99/tool-video-loop-compositor/pull/335), [#384](https://github.com/4444J99/tool-video-loop-compositor/pull/384))
+- Process-page publishing, the public-record allowlist and frame probing were repaired after the timeline landed ([#402](https://github.com/4444J99/tool-video-loop-compositor/pull/402))
 
 ### Tooling
+
+- One go-live preflight command runs every launch gate, reports `GO` or `NO-GO`, and writes a privacy-safe receipt ([#437](https://github.com/4444J99/tool-video-loop-compositor/issues/437)). Its feeds gate checks the Studio build (`verify_studio_feeds`); `--only` runs never write a go-live verdict; failing gates keep their output in `var/proofs/preflight/logs`
 
 - The retained portrait study's archive provenance is corrected ([#11](https://github.com/4444J99/tool-video-loop-compositor/pull/11))
 - Repository naming, structure and Markdown governance are enforced, and file names inside `src/` are checked ([#17](https://github.com/4444J99/tool-video-loop-compositor/pull/17), [#69](https://github.com/4444J99/tool-video-loop-compositor/pull/69))
@@ -175,6 +194,13 @@ requests are not listed: [#6](https://github.com/4444J99/tool-video-loop-composi
 - Every guide is linked from the docs index, and relative links and anchors are checked in the gate ([#254](https://github.com/4444J99/tool-video-loop-compositor/pull/254))
 - The launch checklist records proofs for asks merged since #204 and lists only open work in flight ([#251](https://github.com/4444J99/tool-video-loop-compositor/pull/251))
 - One command runs the Windows checks and writes a verifiable receipt ([#256](https://github.com/4444J99/tool-video-loop-compositor/pull/256))
+- The release record and single-source version check establish the changelog, CLI, Studio and Mac app version contract ([#264](https://github.com/4444J99/tool-video-loop-compositor/pull/264))
+- A one-tap physical-iPhone playback check produces a receipt that can be verified in the repository ([#261](https://github.com/4444J99/tool-video-loop-compositor/pull/261))
+- Browser Studio benchmarks cover large libraries and emulated phones, count failed replacements, wait for the complete first frame, pace long fetches, and enforce budgets ([#269](https://github.com/4444J99/tool-video-loop-compositor/pull/269), [#273](https://github.com/4444J99/tool-video-loop-compositor/pull/273), [#300](https://github.com/4444J99/tool-video-loop-compositor/pull/300), [#304](https://github.com/4444J99/tool-video-loop-compositor/pull/304), [#309](https://github.com/4444J99/tool-video-loop-compositor/pull/309), [#314](https://github.com/4444J99/tool-video-loop-compositor/pull/314), [#339](https://github.com/4444J99/tool-video-loop-compositor/pull/339), re-landed with conflict resolution in [#324](https://github.com/4444J99/tool-video-loop-compositor/pull/324))
+- The owner's launch runbook groups every check by where it runs and verifies its command surface ([#298](https://github.com/4444J99/tool-video-loop-compositor/pull/298))
+- The changelog is checked against squash and merge commits in first-parent history; each pull request records itself ([#430](https://github.com/4444J99/tool-video-loop-compositor/pull/430), [#439](https://github.com/4444J99/tool-video-loop-compositor/pull/439))
+- Test and offline-worker child processes consistently use the retry helper, including launch-checklist and Node children ([#302](https://github.com/4444J99/tool-video-loop-compositor/pull/302), [#363](https://github.com/4444J99/tool-video-loop-compositor/pull/363))
+- Archive integrity verification checks the recorded archive bytes and identifiers ([#386](https://github.com/4444J99/tool-video-loop-compositor/pull/386))
 
 ## 0.1.0
 

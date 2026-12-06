@@ -323,6 +323,13 @@ class BoundCandidateTests(unittest.TestCase):
         self.make_candidate(version="9.9.9")
         self.refused("differ", candidate=self.candidate)
 
+    def test_a_candidate_record_on_a_schema_2_receipt_is_refused_not_rendered(self):
+        document = receipt()
+        document["candidate"] = self.record
+        self.write(document)
+        self.refused("carries a candidate record", candidate=None)
+        self.refused("carries a candidate record", candidate=self.candidate)
+
     def test_an_unbound_receipt_cannot_vouch_for_a_candidate_and_says_so_otherwise(self):
         self.write(receipt())
         self.refused("not bound to a release candidate", candidate=self.candidate)

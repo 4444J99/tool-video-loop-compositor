@@ -256,6 +256,9 @@ def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_R
             raise Refused("; ".join(found))
         if document["candidate"]["version"] != version:
             raise Refused(f"the bound candidate is version {document['candidate']['version']}, not {version}")
+    elif "candidate" in document:
+        raise Refused(f"the receipt ({document['schema']}) carries a candidate record, which only a "
+                      f"{preflight.SCHEMA_CANDIDATE} receipt may; its binding was never checked")
     elif candidate is not None:
         raise Refused(f"the receipt ({document['schema']}) is not bound to a release candidate, so it cannot "
                       "vouch for one; re-run preflight with --candidate DIR")

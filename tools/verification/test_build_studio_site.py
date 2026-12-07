@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES
+from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, link_terms
 from tools.publishing.launch_files import LAUNCH_FILES, pattern_matches
 
 
@@ -111,7 +111,7 @@ class BuildStudioSiteTests(unittest.TestCase):
                          {'library/manifest.json', 'library/flash-traces.json'}   # these clips cannot be traced: empty index
                          | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
-                      if '/' in name and not name.startswith(('about/', 'history/', 'not-recovered/', 'compare/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
+                      if '/' in name and not name.startswith(('about/', 'story/', 'terms/', 'history/', 'not-recovered/', 'compare/', 'iterations-poster/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
@@ -123,7 +123,7 @@ class BuildStudioSiteTests(unittest.TestCase):
                 page_name = f'versions/{item["slug"]}/index.html'
                 self.assertIn(page_name, files)
                 page = (self.output / page_name).read_text(encoding='utf-8')
-                self.assertIn(f'<p class="description">{escape(item["description"])}</p>', page)
+                self.assertIn(f'<p class="description">{link_terms(item["description"], "../../terms/")}</p>', page)
                 self.assertIn(f'/tree/{item["revision"]}', page)
                 self.assertIn(f'../../iterations.html#v-{item["slug"]}', page)
                 expected_open = item['url'] if '://' in item['url'] else '../../' + item['url']

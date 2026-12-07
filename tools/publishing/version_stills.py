@@ -31,12 +31,12 @@ MAX_BYTES = 40_000
 ALT_TEXT = json.loads(ALT_FILE.read_text(encoding='utf-8'))
 PALETTE = 64  # colours per still: keeps twelve stills near 200 KB in all, a deterministic median-cut palette
 
-# Two versions whose visible plan is the same file. Seamed slices and Spatial audio differ in sound, which a
-# still cannot show, so their stills are the same picture and their alt text says so.
 # The Lab keeps animating its own strips on timers the page does not expose, so its three stills match in layout
 # but not byte for byte from one run to the next; every other still is byte-identical when the command is rerun.
 NOT_REPRODUCIBLE = {'modular-lab', 'modular-preload', 'modular-integrated'}
-SAME_PICTURE = ({'seamed-slices', 'spatial-audio'},)
+# Seamed slices and Spatial audio share one visible plan (they differ in sound, which a still cannot show), so
+# Spatial audio is photographed at a different fixed instant: every still is its own capture, never a copy.
+SEEK_SECONDS = {'spatial-audio': 0.4}
 
 
 SEED_SCRIPT = ("(() => { let a = __SEED__; const next = () => { a = (a + 0x6d2b79f5) | 0; "
@@ -107,12 +107,12 @@ def _freeze(page, slug: str):
         '#stage,#original{position:fixed!important;inset:0!important;width:480px!important;height:270px!important;'
         'max-width:none!important;aspect-ratio:auto!important;margin:0!important;border:0!important}'
         'body>header,body>main>header,#status,.intro,.transport,.hint,details{display:none!important}'))
-    page.evaluate("""() => {
+    page.evaluate("""(seek) => {
       const docs=[document,document.querySelector('#original')?.contentDocument].filter(Boolean);
       for(const d of docs) for(const v of d.querySelectorAll('video')) {
-        v.pause(); if(Number.isFinite(v.duration)&&v.duration>0) v.currentTime=Math.min(1,v.duration/2);
+        v.pause(); if(Number.isFinite(v.duration)&&v.duration>0) v.currentTime=Math.min(seek,v.duration/2);
       }
-    }""")
+    }""", SEEK_SECONDS.get(slug, 1))
     page.wait_for_timeout(1200)
     return target
 

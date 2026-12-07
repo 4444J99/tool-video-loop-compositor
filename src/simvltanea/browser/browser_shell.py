@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
+from .terms import link_terms
 from .edition_diagrams import diagram_alt, diagram_path
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_process_generated import PROCESS_TIMELINE
@@ -113,7 +114,8 @@ def _process_html(hidden: str) -> str:
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
             'It links to the records that explain the work; archived conversations are summarized, not reproduced. '
-            'What could not be recovered is listed on <a href="not-recovered/">Not recovered</a>.</p>'
+            'Read the three-minute <a href="/story/">Story</a>, or see what could not be recovered on '
+            '<a href="not-recovered/">Not recovered</a>.</p>'
             '<figure class="process-graphic">' + render_process_graphic(PROCESS_TIMELINE, ENGINEERED_ITERATIONS) +
             '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
@@ -170,7 +172,7 @@ def _iteration_cards(items, *, load_diagrams: bool = True) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}{diagram}<p>{escape(item["description"])}</p>'
+            f'{heading}{still}{diagram}<p>{link_terms(item["description"], "terms/")}</p>'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{how_to}{open_link}'
             f'{caption_html}'
@@ -230,7 +232,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
-            f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>'
+            f'<h1>{title}</h1><p class="description">{link_terms(item["description"], "../../terms/")}</p>'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'
             '<section class="embed" aria-labelledby="embed-title"><h2 id="embed-title">Embed this replay</h2>'
@@ -318,7 +320,9 @@ def _shell_html(default_view: str) -> str:
         '<p class="eyebrow">The project through its versions</p><h1 id="iterations-title">Iterations</h1>'
         f'<p class="intro"><span class="catalog-count">{escape(ITERATIONS_DESCRIPTION)}</span> '
         'Playable versions link to their replay or original deployment; the other entries are records. '
-        'Each version has a permanent link. <a href="/compare/">Compare any two versions</a> to see what changed between them.</p>'
+        'Each version has a permanent link. Read the three-minute <a href="/story/">Story</a>, or '
+        '<a href="/compare/">compare any two versions</a> to see what changed between them, '
+        'or <a href="/iterations-poster/">print the complete playable history as a poster</a>.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '
         'Their pages explain the source version and any media adaptation. '

@@ -92,16 +92,17 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 360448,
-      "reason": "The Iterations catalog plus twelve replay stills and the generated edition configuration SVGs. Raised from 320 KiB to 352 KiB on 2026-12-07 for the edition schematics (each SVG is deterministic and capped at 12,000 bytes). First load measured 345,467 bytes (337 KiB) on that date, so 352 KiB leaves about 4% headroom."
+      "max_bytes": 368640,
+      "reason": "The Iterations catalog plus twelve replay stills and the generated edition configuration SVGs. Raised from 320 KiB to 352 KiB on 2026-12-07 for the edition schematics (each SVG is deterministic and capped at 12,000 bytes), then from 352 KiB to 360 KiB the same day for the key-term links on the catalog cards (about 49 short links, about 2 KB). First load measured 360,202 bytes before the links, so 360 KiB leaves about 2% headroom."
     },
     {
       "name": "about",
       "match": [
-        "about/index.html"
+        "about/index.html",
+        "story/index.html"
       ],
       "max_bytes": 2027520,
-      "reason": "The About page: plain-language text plus three captured screenshots, which are the page's content. Measured 1.6 MB, budget has 25% headroom."
+      "reason": "The About and Story pages: plain-language text plus the same three captured screenshots, which are their content. Measured 1.6 MB, budget has 25% headroom."
     },
     {
       "name": "page",

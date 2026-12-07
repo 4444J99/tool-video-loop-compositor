@@ -128,6 +128,7 @@ def render_not_recovered(catalog=None, entries: list[dict] | None = None) -> byt
         for name, label, href in (("about", "About", "/about/"), ("studio", "Studio", "/#watch"),
                                   ("versions", "Versions", "/iterations.html"),
                                   ("process", "Process", "/process.html"), ("history", "History", "/history/"),
+                                  ("terms", "Terms", "/terms/"),
                                   ("not-recovered", TITLE, "/not-recovered/")))
     csp = f"default-src 'none'; img-src 'self'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'none'"
     intro = (f'{total} catalog entries have media or a replay that is withheld, substituted or unavailable. '

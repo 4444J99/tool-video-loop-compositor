@@ -126,14 +126,12 @@ class VersionStillTests(unittest.TestCase):
             self.assertEqual({path.name for path in output.iterdir()},
                              {f"{item['slug']}.png" for item in vs.records()})
 
-    def test_stills_are_distinct_except_where_the_visible_plan_is_the_same(self):
+    def test_no_two_stills_are_the_same_file(self):
         by_hash = {}
-        for item in vs.records():
-            by_hash.setdefault(hashlib.sha256((vs.OUTPUT / f"{item['slug']}.png").read_bytes()).hexdigest(),
-                               set()).add(item['slug'])
-        for slugs in by_hash.values():
-            if len(slugs) > 1:
-                self.assertIn(slugs, vs.SAME_PICTURE)
+        for path in sorted(vs.OUTPUT.glob('*.png')):
+            by_hash.setdefault(hashlib.sha256(path.read_bytes()).hexdigest(), []).append(path.name)
+        self.assertEqual([names for names in by_hash.values() if len(names) > 1], [])
+        self.assertEqual({path.stem for path in vs.OUTPUT.glob('*.png')}, {item['slug'] for item in vs.records()})
 
     def test_alt_text_is_unique_states_a_count_and_matches_the_replay_description(self):
         alt = json.loads(vs.ALT_FILE.read_text(encoding='utf-8'))
@@ -185,10 +183,10 @@ class VersionStillTests(unittest.TestCase):
         self.assertFalse(panel_dividers_are_visible(instant, (160, 320), (0, 150)))
         self.assertTrue(panel_dividers_are_visible(instant, PANEL_DIVIDERS['studio-instant'], (0, 150)))
 
-    def test_the_two_versions_that_share_a_picture_say_so(self):
+    def test_the_two_versions_that_share_a_layout_say_so(self):
         alt = json.loads(vs.ALT_FILE.read_text(encoding='utf-8'))
-        self.assertIn('same picture', alt['seamed-slices'])
-        self.assertIn('same picture', alt['spatial-audio'])
+        self.assertIn('same layout', alt['seamed-slices'])
+        self.assertIn('same layout', alt['spatial-audio'])
         self.assertEqual(alt['seamed-slices'].split(';', 1)[0],
                          alt['spatial-audio'].split(';', 1)[0])
 

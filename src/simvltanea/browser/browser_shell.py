@@ -514,7 +514,7 @@ document.addEventListener('click',async event=>{
  }
  const button=event.target.closest('.copy-link');if(!button)return;
  const card=button.closest('.iteration, .process-event');const status=card.querySelector('.permalink-tools .copy-status');
- let fallback=card.querySelector('.permalink-fallback');
+ let fallback=card.querySelector('.permalink-fallback:not(.caption-fallback)');
  try{
   await navigator.clipboard.writeText(button.dataset.permalink);
   if(fallback)fallback.hidden=true;status.textContent='Link copied.';

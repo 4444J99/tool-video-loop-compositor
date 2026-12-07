@@ -396,7 +396,7 @@ for(const c of cases){
         self.assertIn('prefers-reduced-motion', ITERATIONS_HTML)
         self.assertIn('The link is selected; copy it manually.', SHELL_JS)
         self.assertIn("card.querySelector('.permalink-tools .copy-status')", SHELL_JS)
-        self.assertIn("card.querySelector('.permalink-fallback')", SHELL_JS)
+        self.assertIn("card.querySelector('.permalink-fallback:not(.caption-fallback)')", SHELL_JS)
         self.assertIn('observeCatalogMedia', SHELL_JS)
         self.assertIn('IntersectionObserver', SHELL_JS)
         self.assertIn('data-history', ITERATIONS_HTML)

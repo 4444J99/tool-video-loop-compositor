@@ -99,16 +99,16 @@ class IterationsPosterChromiumTests(unittest.TestCase):
 
     def _assert_complete_uncut_pdf(self, pdf: Path, *, one_page: bool):
         self.assertGreater(pdf.stat().st_size, 1000)
-        extracted = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True,
+        extracted = subprocess.run(["pdftotext", str(pdf), "-"], check=True,
                                    stdout=subprocess.PIPE, text=True).stdout
-        pages = [" ".join(page.split()) for page in extracted.split("\f")]
+        pages = ["".join(page.split()) for page in extracted.split("\f")]   # drop all whitespace: wrapped titles and links rejoin
         if pages and not pages[-1].strip():
             pages.pop()
         if one_page:
             self.assertEqual(len(pages), 1, f"{pdf.name} must fit one sheet")
         playable = [item for item in ENGINEERED_ITERATIONS if item.get("url")]
         for item in playable:
-            title = " ".join(item["title"].split())   # a long title may wrap on narrow paper
+            title = "".join(item["title"].split())   # a long title may wrap on narrow paper
             title_pages = [i for i, text in enumerate(pages) if title in text]
             link_pages = [i for i, text in enumerate(pages) if f'iterations.html#v-{item["slug"]}' in text]
             self.assertEqual(title_pages, link_pages, f'{item["slug"]} was cut across PDF pages')

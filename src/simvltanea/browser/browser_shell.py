@@ -89,6 +89,7 @@ def _process_html(hidden: str) -> str:
                     f'aria-label="Permanent link to {title}">Permanent link</a>'
                     f'<button class="copy-link process-copy-link" type="button" data-permalink="{escape(permalink, quote=True)}" '
                     f'aria-label="Copy permanent link to {title}">Copy link</button>'
+                    '<button class="copy-link copy-process-caption" type="button">Copy caption</button>'
                     '<span class="copy-status process-copy-status" role="status" aria-live="polite"></span></div>'
                     f'<p class="links">{linked}</p></li>')
     return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
@@ -306,7 +307,29 @@ function revealPermalink(){
  card.focus({preventScroll:true});
  card.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
+function processCaption(row){
+ const head=row.querySelector('h2').textContent+' ('+row.querySelector('time').textContent+')\\n\\n',link='\\n\\n'+row.querySelector('.process-copy-link').dataset.permalink;
+ for(const match of row.querySelector('p').textContent.matchAll(/.+?(?:[.!?](?=\\s|$)|$)/g)){
+  const sentence=match[0].trim();if(sentence&&(head+sentence+link).length<=280)return head+sentence+link;
+ }
+ return head.trim()+link;
+}
 document.addEventListener('click',async event=>{
+ const processButton=event.target.closest('.copy-process-caption');
+ if(processButton){
+  const eventRow=processButton.closest('li');const status=eventRow.querySelector('.process-copy-status');
+  const caption=processCaption(eventRow);let fallback=eventRow.querySelector('.caption-fallback');
+  try{
+   if(!navigator.clipboard?.writeText)throw Error('Clipboard API unavailable');
+   await navigator.clipboard.writeText(caption);
+   if(fallback)fallback.hidden=true;status.textContent='Caption copied.';
+  }catch(error){
+   if(!fallback){fallback=document.createElement('textarea');fallback.className='permalink-fallback caption-fallback';
+    fallback.readOnly=true;fallback.value=caption;fallback.setAttribute('aria-label','Caption for '+eventRow.querySelector('h2').textContent);processButton.parentNode.after(fallback);}
+   fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy unavailable. The caption is selected; copy it manually.';
+  }
+  return;
+ }
  const captionButton=event.target.closest('.copy-caption');
  if(captionButton){
   const card=captionButton.closest('.iteration');const status=card.querySelector('.caption-status');

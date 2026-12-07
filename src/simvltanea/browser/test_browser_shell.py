@@ -194,6 +194,48 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
 
+    def test_process_caption_copy_success_and_clipboard_fallback(self):
+        self.assertEqual(PROCESS_HTML.count('class="copy-link copy-process-caption"'),
+                         len(load_timeline()))
+        self.assertEqual(PROCESS_HTML.count('id="p-'), len(load_timeline()))
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('process'), made=[];
+ s.context.navigator={clipboard:{writeText:async text=>{s.context.copied=text}}};
+ s.document.createElement=tag=>{const node={hidden:true,focus(){this.focused=true},select(){this.selected=true},setAttribute(){}};made.push(node);return node};
+ const status={textContent:''}, caption={textContent:'Title (2026-01-01)\n\nSentence.\n\nhttps://example.test/process#p-event'};
+ const parent={after(node){this.fallback=node}}, row={querySelector(selector){
+  if(selector==='.process-copy-status')return status;
+  if(selector==='.caption-fallback')return parent.fallback||null;if(selector==='h2')return {textContent:'Title'};
+  if(selector==='time')return {textContent:'2026-01-01'};if(selector==='p')return {textContent:'Sentence. Second.'};
+  if(selector==='.process-copy-link')return {dataset:{permalink:'https://example.test/process#p-event'}};
+ }};
+ const button={parentNode:parent,closest(selector){return selector==='.copy-process-caption'?this:selector==='li'?row:null}};
+ await s.events.click({target:button});assert.equal(s.context.copied,caption.textContent);assert.equal(status.textContent,'Caption copied.');
+ s.context.navigator.clipboard.writeText=async()=>{throw Error('denied')};
+ await s.events.click({target:button});assert.equal(parent.fallback.value,caption.textContent);
+ assert.equal(parent.fallback.focused,true);assert.equal(parent.fallback.selected,true);
+ assert.equal(status.textContent,'Copy unavailable. The caption is selected; copy it manually.');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+    def test_browser_caption_matches_the_generated_caption_for_every_event(self):
+        import json
+        from tools.publishing.process_captions import process_caption
+        cases = [{"title": entry["title"], "date": entry["date"], "body": entry["body"].replace("`", ""),
+                  "permalink": "https://loop-compositor-studio.pages.dev/process.html#" + entry["slug"],
+                  "expected": process_caption(entry)} for entry in load_timeline()]
+        self.run_node("const cases=" + json.dumps(cases) + r""";
+const s=makeShell('process');
+for(const c of cases){
+ const row={querySelector(selector){
+  if(selector==='h2')return {textContent:c.title};if(selector==='time')return {textContent:c.date};
+  if(selector==='p')return {textContent:c.body};if(selector==='.process-copy-link')return {dataset:{permalink:c.permalink}};
+ }};
+ assert.equal(s.context.processCaption(row),c.expected);
+}
+""")
+
     def test_process_page_matches_documented_timeline_and_local_links_exist(self):
         timeline = ProcessTimeline()
         timeline.feed(PROCESS_HTML)

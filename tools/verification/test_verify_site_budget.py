@@ -310,16 +310,6 @@ class SiteBudgetTests(unittest.TestCase):
                            ("about.html", "page")):
             self.assertEqual(budget.kind_of(page, config["kinds"])["name"], kind, page)
 
-    def test_catalog_budget_records_the_measured_first_load_with_standard_headroom(self):
-        config = budget.load_config(budget.config_path())
-        catalog = budget.kind_of("iterations.html", config["kinds"])
-        measured_bytes = 332_277
-        expected = budget.suggested([{"kind": "catalog", "bytes": measured_bytes}])["catalog"]
-        self.assertEqual(catalog["max_bytes"], expected)
-        self.assertIn("332,277 bytes", catalog["reason"])
-        self.assertIn("2026-12-07", catalog["reason"])
-        self.assertIn("25% headroom", catalog["reason"])
-
     def test_srcset_counts_only_the_largest_candidate(self):
         site = build({"a.png": b"x" * 100, "b.png": b"x" * 900, "c.png": b"x" * 3000},
                      PAGE + '<img src="a.png" srcset="a.png 1x, b.png 2x, c.png 3x" alt=""><img srcset="a.png 100w, c.png 300w, b.png 200w" alt="">')

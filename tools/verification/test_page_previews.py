@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
-from simvltanea.browser.edition_diagrams import configuration_svg, diagram_alt, diagram_path
+from simvltanea.browser.edition_diagrams import configuration_png, configuration_svg, diagram_alt, diagram_path
 from simvltanea.browser.browser_iterations import catalog_counts
 from tools.publishing import page_previews as pp
 from tools.publishing.build_studio_site import build_studio_site
@@ -64,12 +64,13 @@ class BuiltSiteTests(unittest.TestCase):
                 self.assertTrue(page.meta['description'][0].strip())
                 self.assertEqual(page.meta['twitter:card'], ['summary_large_image'])
                 image = page.meta['og:image'][0]
-                self.assertTrue(image.startswith(PUBLIC_SITE_URL + pp.PREVIEW_DIR + '/'), image)
+                self.assertTrue(image.startswith(PUBLIC_SITE_URL), image)
                 data = (self.site / image[len(PUBLIC_SITE_URL):]).read_bytes()
                 self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)
 
-    def test_public_edition_cards_use_their_same_origin_diagrams_as_card_metadata(self):
+    def test_public_editions_have_shareable_pages_whose_head_uses_the_diagram(self):
         html = (self.site / "iterations.html").read_text(encoding="utf-8")
+        self.assertIn('.edition-diagram{height:auto;object-fit:contain}', html)
         manifest = __import__("json").loads((self.site / "manifest.json").read_text())["files"]
         public = [item for item in ENGINEERED_ITERATIONS if item.get("configuration")]
         self.assertTrue(public)
@@ -77,8 +78,14 @@ class BuiltSiteTests(unittest.TestCase):
             path = diagram_path(item["slug"])
             self.assertEqual((self.site / path).read_bytes(), configuration_svg(item["configuration"]))
             self.assertIn(path, manifest)
-            self.assertIn(f'content="{PUBLIC_SITE_URL}{path}"', html)
             self.assertIn(f'alt="{diagram_alt(item["configuration"])}"', html)
+            page = pp.read_page(self.site / f'editions/{item["source_id"]}/index.html')
+            preview = diagram_path(item["slug"], "png")
+            self.assertEqual((self.site / preview).read_bytes(), configuration_png(item["configuration"]))
+            self.assertEqual(page.meta["og:image"], [PUBLIC_SITE_URL + preview])
+            self.assertEqual(page.meta["twitter:image"], [PUBLIC_SITE_URL + preview])
+            self.assertEqual(page.meta["og:image:alt"], [diagram_alt(item["configuration"])])
+            self.assertIn(preview, manifest)
         withheld = [item for item in ENGINEERED_ITERATIONS
                     if item["kind"] == "edition" and not item.get("configuration")]
         self.assertTrue(withheld)
@@ -101,7 +108,8 @@ class BuiltSiteTests(unittest.TestCase):
         self.assertTrue(page.meta['description'][0].startswith('The initial silent native-media renderer'))
 
     def test_each_card_is_drawn_from_its_own_page_and_the_same_page_gives_the_same_bytes(self):
-        cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in pp.public_pages(self.site)}
+        names = [name for name in pp.public_pages(self.site) if not name.startswith('editions/')]
+        cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in names}
         # Every page has its own card, except that a replay and its descriptive version page deliberately
         # share a heading and therefore a card; nothing else may share one.
         self.assertTrue(all(cards.values()))

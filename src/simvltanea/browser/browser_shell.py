@@ -34,7 +34,8 @@ h2{font-size:19px;line-height:1.3;letter-spacing:-.02em;margin:10px 0}
 p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{margin:0;color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:18px 0 30px;list-style:none}
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
-.iteration-still,.edition-diagram{display:block;width:480px;height:270px;max-width:100%;object-fit:cover;margin:0 0 16px;border-radius:6px;background:#08090b}
+.iteration-still,.edition-diagram{display:block;width:480px;max-width:100%;margin:0 0 16px;border-radius:6px;background:#08090b}
+.iteration-still{height:270px;object-fit:cover}.edition-diagram{height:auto;object-fit:contain}
 .iteration:target,.iteration.permalink-focus,.process-event:target,.process-event.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
@@ -123,16 +124,12 @@ def _iteration_cards(items, *, load_diagrams: bool = True) -> str:
         caption = item.get('caption')
         still_alt = VERSION_STILL_ALT.get(item['slug'])
         diagram = ''
-        diagram_meta = ''
         if item['kind'] == 'edition' and item.get('configuration'):
             diagram_src = diagram_path(item['slug'])
             diagram_text = diagram_alt(item['configuration'])
             diagram_attribute = 'src' if load_diagrams else 'data-src'
             diagram = (f'<img class="edition-diagram" {diagram_attribute}="{escape(diagram_src, quote=True)}" width="480" height="270" '
                        f'loading="lazy" alt="{escape(diagram_text, quote=True)}">')
-            diagram_meta = (f'<meta itemprop="image" content="https://loop-compositor-studio.pages.dev/'
-                            f'{escape(diagram_src, quote=True)}"><meta itemprop="imageAlt" '
-                            f'content="{escape(diagram_text, quote=True)}">')
         still_attribute = 'src' if load_diagrams else 'data-src'
         still = (f'<img class="iteration-still" {still_attribute}="visual-proof/versions/{escape(item["slug"], quote=True)}.png" '
                  f'width="480" height="270" loading="lazy" alt="{escape(still_alt, quote=True)}">') if still_alt else ''
@@ -142,14 +139,16 @@ def _iteration_cards(items, *, load_diagrams: bool = True) -> str:
                         '<span class="copy-status caption-status" role="status" aria-live="polite"></span></div>') \
             if caption else ''
         heading = (f'<h2><a class="version-title" href="versions/{escape(item["slug"], quote=True)}/">{title}</a></h2>'
-                   if item.get('url') else f'<h2>{title}</h2>')
+                   if item.get('url') else
+                   f'<h2><a class="edition-title" href="editions/{escape(item["source_id"], quote=True)}/">{title}</a></h2>'
+                   if item.get('configuration') else f'<h2>{title}</h2>')
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}{diagram}{diagram_meta}<p>{escape(item["description"])}</p>'
+            f'{heading}{still}{diagram}<p>{escape(item["description"])}</p>'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{how_to}{open_link}'
             f'{caption_html}'
@@ -209,6 +208,36 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
             f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main></body></html>')
         result[f'versions/{item["slug"]}/index.html'] = body.encode()
+    return result
+
+
+def edition_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
+    """Standalone, shareable pages whose head uses each edition's diagram preview."""
+    result = {}
+    for item in records:
+        if item['kind'] != 'edition' or not item.get('configuration'):
+            continue
+        title = escape(item['title'])
+        slug = escape(item['source_id'], quote=True)
+        svg = diagram_path(item['slug'])
+        png = diagram_path(item['slug'], 'png')
+        alt = diagram_alt(item['configuration'])
+        path = f'editions/{item["source_id"]}/'
+        meta = page_meta(path, f'{item["title"]} · SIMVLTANEA edition', item['description'], png, alt)
+        body = (
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
+            f'{meta}<title>{title} · SIMVLTANEA edition</title><style>{VERSION_STYLE}'
+            '.edition-diagram{display:block;width:480px;max-width:100%;height:auto;margin:24px 0;border-radius:6px;background:#08090b}</style></head><body>'
+            '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
+            '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a></nav></header>'
+            f'<main><p class="eyebrow">Edition · <time datetime="{item["date"]}">{item["date"]}</time></p>'
+            f'<h1>{title}</h1><img class="edition-diagram" src="../../{escape(svg, quote=True)}" width="480" height="270" alt="{escape(alt, quote=True)}">'
+            f'<p class="description">{escape(item["description"])}</p>'
+            f'<a class="back" href="../../iterations.html#v-{escape(item["slug"], quote=True)}">← Back to all versions</a>'
+            '</main></body></html>')
+        result[f'{path}index.html'] = body.encode()
     return result
 
 

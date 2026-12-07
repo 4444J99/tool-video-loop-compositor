@@ -131,6 +131,11 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
+        from simvltanea.browser.browser_shell import edition_page_files
+        for name, body in edition_page_files().items():
+            destination = release / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(body)
         # _headers, 404.html, robots.txt and the About page must exist before the public-page walk below.
         write_launch_files(release, clips)
         # Reviewed replay stills are public generated evidence, copied under a site-only path.

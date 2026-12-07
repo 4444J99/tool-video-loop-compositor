@@ -130,9 +130,9 @@ def source_records() -> tuple[list[dict], list[dict]]:
             committed_at=catalog["committed_at"], kind="edition", revision=catalog["revision"],
             description=description)
         if catalog["public"]:
-            from simvltanea.browser.edition_diagrams import validate_configuration
+            from simvltanea.browser.edition_diagrams import derive_configuration
             record["source_id"] = edition["slug"]
-            record["configuration"] = validate_configuration(catalog.get("configuration"))
+            record["configuration"] = derive_configuration(edition)
         edition_records.append(record)
     return tag_records, edition_records
 

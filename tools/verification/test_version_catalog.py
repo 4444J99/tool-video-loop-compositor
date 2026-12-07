@@ -10,7 +10,8 @@ from simvltanea.browser import ENGINEERED_ITERATIONS
 from simvltanea.browser.browser_iterations import (catalog_counts, catalog_groups,
                                                    verify_playable_progression)
 from tools.paths import REPO_ROOT
-from simvltanea.browser.edition_diagrams import (LAYOUT_LABELS, MAX_DIAGRAM_BYTES, configuration_svg, diagram_alt, diagram_path, validate_configuration)
+from simvltanea.browser.edition_diagrams import (MAX_DIAGRAM_BYTES, configuration_svg, derive_configuration,
+                                                 diagram_alt, diagram_path, validate_configuration)
 from tools.publishing.version_catalog import (DESCRIPTION_PLACEHOLDER, require_tag_descriptions, generate, iteration_slugs, refresh_tag_snapshot,
                                               render_markdown, verify_inputs)
 
@@ -112,7 +113,8 @@ class VersionCatalogTest(unittest.TestCase):
                    if item["kind"] == "edition" and "source_id" in item}
         self.assertEqual(set(records), set(public))
         for slug, item in records.items():
-            config = validate_configuration(public[slug]["public_catalog"]["configuration"])
+            self.assertNotIn("configuration", public[slug]["public_catalog"])
+            config = derive_configuration(public[slug])
             self.assertEqual(item["configuration"], config)
             data = configuration_svg(config)
             text = data.decode("utf-8")
@@ -124,8 +126,11 @@ class VersionCatalogTest(unittest.TestCase):
             self.assertNotIn("file:", text)
             self.assertEqual(diagram_path(item["slug"]), f"edition-configuration-{item['slug'].removeprefix('edition-')}.svg")
             self.assertTrue(diagram_alt(config).startswith("Configuration, not replay:"))
-            for label in config["layouts"]:
-                self.assertIn(label, LAYOUT_LABELS)
+        for slug, key in (("accidents", "fracture_cells"), ("ballerina", "score_cells"),
+                          ("glitche", "signal_cells")):
+            expected = [[cell[name] for name in ("x", "y", "width", "height")]
+                        for cell in public[slug]["visual_sketch"][key]]
+            self.assertEqual(records[slug]["configuration"]["layouts"][0]["cells"], expected)
 
     def test_withheld_editions_have_no_configuration_or_diagram_identity(self):
         withheld = [item for item in ENGINEERED_ITERATIONS
@@ -136,10 +141,10 @@ class VersionCatalogTest(unittest.TestCase):
 
     def test_configuration_validation_rejects_unregistered_or_inferred_values(self):
         invalid = (
-            {"panel_counts": [3], "layouts": ["private-name"]},
-            {"panel_counts": [3, 3], "layouts": ["triptych"]},
-            {"panel_counts": [0], "layouts": ["triptych"]},
-            {"panel_counts": [3], "layouts": ["triptych"], "title": "inferred"},
+            {"unit": "panels", "counts": [3], "layouts": []},
+            {"unit": "panels", "counts": [3, 3], "layouts": [{"label": "x", "cells": []}]},
+            {"unit": "panels", "counts": [0], "layouts": [{"label": "x", "cells": []}]},
+            {"unit": "claim", "counts": [3], "layouts": [{"label": "x", "cells": []}]},
         )
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):

@@ -108,7 +108,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
-                      if '/' in name and not name.startswith(('about/', 'history/', 'compare/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
+                      if '/' in name and not name.startswith(('about/', 'history/', 'not-recovered/', 'compare/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())

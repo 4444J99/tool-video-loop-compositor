@@ -106,7 +106,8 @@ def _process_html(hidden: str) -> str:
     return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
-            'It links to the records that explain the work; archived conversations are summarized, not reproduced.</p>'
+            'It links to the records that explain the work; archived conversations are summarized, not reproduced. '
+            'What could not be recovered is listed on <a href="not-recovered/">Not recovered</a>.</p>'
             '<figure class="process-graphic">' + render_process_graphic(PROCESS_TIMELINE, ENGINEERED_ITERATIONS) +
             '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')

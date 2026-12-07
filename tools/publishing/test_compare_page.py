@@ -173,6 +173,10 @@ console.log(JSON.stringify({text:flat(els.result),a:els.a.value,b:els.b.value}))
         self.assertIn("same version", run(f"?a={a}&b={a}")["text"])
         self.assertIn("no playable version", run(f"?a=nope&b={a}")["text"])
         self.assertNotIn("What changed", run("?a=nope&b=" + a)["text"])
+        for inherited in ("constructor", "toString", "__proto__", "hasOwnProperty"):
+            refused = run(f"?a={inherited}&b={a}")["text"]
+            self.assertIn("no playable version", refused, inherited)
+            self.assertNotIn("What changed", refused, inherited)
         default = run("")
         self.assertIn(f"{len(PLAYABLE) - 1} steps", default["text"])
         self.assertEqual((default["a"], default["b"]), (PLAYABLE[0], PLAYABLE[-1]))

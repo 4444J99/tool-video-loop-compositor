@@ -33,7 +33,7 @@ STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
 
 SCRIPT = """
 (function(){
-var d=JSON.parse(document.getElementById('compare-data').textContent),v=d.versions,idx={};
+var d=JSON.parse(document.getElementById('compare-data').textContent),v=d.versions,idx=Object.create(null);
 v.forEach(function(x,i){idx[x.slug]=i;});
 var root=document.getElementById('result'),sa=document.getElementById('a'),sb=document.getElementById('b');
 function t(s){return document.createTextNode(s);}

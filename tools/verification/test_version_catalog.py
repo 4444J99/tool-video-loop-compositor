@@ -10,6 +10,8 @@ from simvltanea.browser import ENGINEERED_ITERATIONS
 from simvltanea.browser.browser_iterations import (catalog_counts, catalog_groups,
                                                    verify_playable_progression)
 from tools.paths import REPO_ROOT
+from simvltanea.browser.edition_diagrams import (MAX_DIAGRAM_BYTES, configuration_svg, derive_configuration,
+                                                 diagram_alt, diagram_path, validate_configuration)
 from tools.publishing.version_catalog import (DESCRIPTION_PLACEHOLDER, require_tag_descriptions, generate, iteration_slugs, refresh_tag_snapshot,
                                               render_markdown, verify_inputs)
 
@@ -103,6 +105,50 @@ class VersionCatalogTest(unittest.TestCase):
         redacted = [item for item in ENGINEERED_ITERATIONS if item["title"] == "Withheld edition"]
         self.assertEqual(len(redacted), len(withheld))
         self.assertTrue(all("source_id" not in item for item in redacted))
+
+    def test_public_editions_have_bounded_media_free_configuration_diagrams(self):
+        registry = json.loads((REPO_ROOT / "editions/registry.json").read_text())["editions"]
+        public = {item["slug"]: item for item in registry if item["public_catalog"]["public"]}
+        records = {item["source_id"]: item for item in ENGINEERED_ITERATIONS
+                   if item["kind"] == "edition" and "source_id" in item}
+        self.assertEqual(set(records), set(public))
+        for slug, item in records.items():
+            self.assertNotIn("configuration", public[slug]["public_catalog"])
+            config = derive_configuration(public[slug])
+            self.assertEqual(item["configuration"], config)
+            data = configuration_svg(config)
+            text = data.decode("utf-8")
+            self.assertLess(len(data), MAX_DIAGRAM_BYTES)
+            self.assertIn("CONFIGURATION, NOT REPLAY", text)
+            self.assertNotIn("<image", text)
+            self.assertNotIn("<script", text)
+            self.assertNotIn("href=", text)
+            self.assertNotIn("file:", text)
+            self.assertEqual(diagram_path(item["slug"]), f"edition-configuration-{item['slug'].removeprefix('edition-')}.svg")
+            self.assertTrue(diagram_alt(config).startswith("Configuration, not replay:"))
+        for slug, key in (("accidents", "fracture_cells"), ("ballerina", "score_cells"),
+                          ("glitche", "signal_cells")):
+            expected = [[cell[name] for name in ("x", "y", "width", "height")]
+                        for cell in public[slug]["visual_sketch"][key]]
+            self.assertEqual(records[slug]["configuration"]["layouts"][0]["cells"], expected)
+
+    def test_withheld_editions_have_no_configuration_or_diagram_identity(self):
+        withheld = [item for item in ENGINEERED_ITERATIONS
+                    if item["kind"] == "edition" and "source_id" not in item]
+        self.assertTrue(withheld)
+        self.assertTrue(all("configuration" not in item for item in withheld))
+        self.assertTrue(all(item["title"] == "Withheld edition" for item in withheld))
+
+    def test_configuration_validation_rejects_unregistered_or_inferred_values(self):
+        invalid = (
+            {"unit": "panels", "counts": [3], "layouts": []},
+            {"unit": "panels", "counts": [3, 3], "layouts": [{"label": "x", "cells": []}]},
+            {"unit": "panels", "counts": [0], "layouts": [{"label": "x", "cells": []}]},
+            {"unit": "claim", "counts": [3], "layouts": [{"label": "x", "cells": []}]},
+        )
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_configuration(value)
 
     def test_groups_and_counts_are_derived_and_no_section_can_be_empty(self):
         groups = catalog_groups()

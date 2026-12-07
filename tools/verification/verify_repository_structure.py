@@ -191,7 +191,12 @@ def path_violation(path: str, layout: Layout = LAYOUT) -> str | None:
             and entry.suffix == ".png"
         ):
             return None
-        return "evidence/ allows visual-proof/README.md, ledger.json, and frames/*.png"
+        if (
+            len(parts) == 4 and parts[1:3] == ("visual-proof", "versions")
+            and entry.suffix == ".png"
+        ):
+            return None
+        return "evidence/ allows visual-proof/README.md, ledger.json, frames/*.png, and versions/*.png"
     return "path is outside the approved folder role; see docs/governance/STRUCTURE.md"
 
 

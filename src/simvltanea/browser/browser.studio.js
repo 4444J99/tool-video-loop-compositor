@@ -5038,8 +5038,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     for (const slot of [...panelLevels.keys()]) if (slot >= count && count) panelLevels.delete(slot);
     if (chosenPanel >= count) chosenPanel = Math.max(0, count - 1);
     for (const node of live.slots.values()) {
-      live.setMuted(node.id, mutedPanels.has(node.ordinal - 1));
-      live.setLevel(node.id, panelLevel(node.ordinal - 1));
+      // Optional: the wrap-plateau diagnostic pairs this Studio with an older live.js that has no mute API.
+      live.setMuted?.(node.id, mutedPanels.has(node.ordinal - 1));
+      live.setLevel?.(node.id, panelLevel(node.ordinal - 1));
     }
     renderPanelVolume();
     const keyboard = studio.dataset.keyboard === 'true';

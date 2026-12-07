@@ -415,6 +415,17 @@ class PlaybackProbeOrchestrationTests(unittest.TestCase):
         self.assertLess(gate, main.index("receipt.seeded = await sustained("))
         self.assertLess(main.index("receipt.seeded = await sustained("), main.index('receipt.controls'))
 
+    def test_controls_stamps_sound_unlock_around_the_speaker_click(self):
+        # Issue 408 clears cancelled blob reads only when phase is sound-unlock; the controls
+        # arm must use that stamp for its speaker click so the same unlock cancel is not unexpected.
+        source = VERIFIER.read_text(encoding='utf-8')
+        controls = source[source.index('async function controls('):source.index('async function main()')]
+        unlock = controls.index("result.phase = 'sound-unlock'")
+        speaker = controls.index("await click(page, '#speaker')")
+        back = controls.index("result.phase = 'controls'", unlock)
+        self.assertLess(unlock, speaker)
+        self.assertLess(speaker, back)
+
     def test_a_rerun_clears_the_evidence_of_the_run_before(self):
         left = run_node(
             "const fs = require('node:fs'), os = require('node:os'), path = require('node:path');"

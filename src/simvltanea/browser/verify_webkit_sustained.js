@@ -1274,8 +1274,12 @@ async function controls(webkit, device, base, out) {
     await page.goto(studioPageUrl(base, '?seed=528316659&mix=s0.1.2.3&evolve=0&proof=1'));
     await documentClock(page, result); await ready(page); result.phase = 'controls';
     stopSampling = sampleControls(page, result);
+    // Same sound-unlock phase stamp as sustained(): a cancelled blob read during unlock that then
+    // plays is cleared by the issue-408 classifier (c963b7c), not treated as unexpected.
+    result.phase = 'sound-unlock';
     await click(page, '#speaker');
     await page.waitForFunction(() => SimvltaneaStudio.snapshot().sound === 'on');
+    result.phase = 'controls';
     await page.evaluate(() => { globalThis.smokeMedia = [...compositionRuntime.nodes.values()].map(node => node.media); });
     const before = await page.evaluate(() => SimvltaneaStudio.snapshot().selection);
     await page.locator('#stage .loop[data-loop-id="loop-1"]').click(); await ready(page);

@@ -81,8 +81,10 @@ def trace_rate(source_fps: float | None) -> int:
 def probe_fps(path: Path, ffmpeg: str | None = None) -> float | None:
     """The video stream's frame rate as ffmpeg reports it, or None when it does not say."""
     try:
-        completed = subprocess.run([ffmpeg_executable(ffmpeg), '-nostdin', '-i', str(path)], capture_output=True,
-                                   check=False, timeout=60)
+        # Same local-file-only whitelist as generate_trace: probing must not open remote URLs.
+        completed = subprocess.run(
+            [ffmpeg_executable(ffmpeg), '-nostdin', '-protocol_whitelist', 'file', '-i', str(path)],
+            capture_output=True, check=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
     found = re.search(r'Video:.*?,\s*([0-9.]+)\s*fps', completed.stderr.decode(errors='replace'))

@@ -160,6 +160,14 @@ class GenerationTests(unittest.TestCase):
             ft.generate_trace(self.folder / 'a.mp4', 64, 48, ffmpeg=str(fake))
         self.assertIn('-protocol_whitelist file', record.read_text())
 
+    def test_probe_fps_is_limited_to_local_files(self):
+        fake = self.folder / 'fake-probe'
+        record = self.folder / 'probe-args.txt'
+        fake.write_text(f"#!/bin/sh\necho \"$@\" > {record}\nexit 1\n")
+        fake.chmod(0o755)
+        self.assertIsNone(ft.probe_fps(self.folder / 'a.mp4', ffmpeg=str(fake)))
+        self.assertIn('-protocol_whitelist file', record.read_text())
+
     def test_output_past_the_trace_limit_is_stopped_not_buffered(self):
         fake = self.folder / 'endless'
         fake.write_text('#!/bin/sh\nexec yes\n')

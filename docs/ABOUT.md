@@ -15,6 +15,7 @@ The Studio is a static, client-only page for watching the public library or choo
 - [Iterations catalog](https://loop-compositor-studio.pages.dev/iterations.html): engineered versions, from recovered early browser engines to the current composition workspace.
 - [Versions list](https://loop-compositor-studio.pages.dev/iterations.html#versions): the dated, source-pinned list behind the catalog.
 - [Process](https://loop-compositor-studio.pages.dev/process.html): how claims, proofs and owner-only checks are recorded.
+- [History](https://loop-compositor-studio.pages.dev/history/): one browsable map of process events and the playable versions they cite.
 - [Quick start](authoring/QUICK_START.md): get your own clips playing on Mac or Windows.
 - [Privacy statement](#privacy): what happens when you choose your own videos.
 

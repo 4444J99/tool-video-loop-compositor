@@ -1,5 +1,7 @@
 """Persistent application frame and the named historical iteration catalog."""
+import base64
 from datetime import date
+import hashlib
 from html import escape
 import json
 from pathlib import Path
@@ -9,9 +11,13 @@ from .edition_diagrams import diagram_alt, diagram_path
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_process_generated import PROCESS_TIMELINE
 from .process_graphic import render_svg as render_process_graphic
-from .browser_share_meta import feed_links, page_meta, share_meta
+from .browser_share_meta import PUBLIC_SITE_URL, feed_links, page_meta, share_meta
 
 
+COPY_SCRIPT = ('document.querySelector(".copy-embed").addEventListener("click",async()=>{const box=document.querySelector(".embed-code"),'
+               'status=document.querySelector(".copy-status");try{await navigator.clipboard.writeText(box.value);status.textContent="Copied."}'
+               'catch(error){box.focus();box.select();status.textContent="Select the snippet and copy it."}});')
+COPY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(COPY_SCRIPT.encode()).digest()).decode()
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
 _controls_data = json.loads(
     (Path(__file__).resolve().parent / 'version_controls.json').read_text(encoding='utf-8'))
@@ -107,7 +113,8 @@ def _process_html(hidden: str) -> str:
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
             'It links to the records that explain the work; archived conversations are summarized, not reproduced. '
-            'What could not be recovered is listed on <a href="not-recovered/">Not recovered</a>.</p>'
+            'Read the three-minute <a href="/story/">Story</a>, or see what could not be recovered on '
+            '<a href="not-recovered/">Not recovered</a>.</p>'
             '<figure class="process-graphic">' + render_process_graphic(PROCESS_TIMELINE, ENGINEERED_ITERATIONS) +
             '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
@@ -186,6 +193,9 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 .eyebrow{color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}h1{font-size:clamp(32px,7vw,56px);line-height:1.05;letter-spacing:-.04em;margin:10px 0 18px}
 .description{font-size:19px;line-height:1.65;color:#c8cad0}.open-version{display:inline-block;margin:14px 0 28px;padding:14px 18px;border:1px solid #78987f;border-radius:7px;background:#202c25;font-weight:700;text-decoration:none}
 .change{margin:28px 0;padding:18px;border-left:3px solid #78987f;background:#151a17;line-height:1.6}.change h2{margin:0 0 8px;font-size:19px;color:#d6f7dc}.change p{margin:0;color:#c8cad0}
+.embed{margin:30px 0;padding-top:24px;border-top:1px solid #343840}.embed h2{margin:0 0 8px;font-size:22px}.embed p{color:#c8cad0;line-height:1.55}
+.embed-code{display:block;width:100%;min-height:132px;resize:vertical;padding:12px;border:1px solid #4a4d55;border-radius:6px;background:#090a0c;color:#e8e9ec;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+.copy-embed{margin-top:10px;padding:10px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:700;cursor:pointer}.copy-embed:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}.copy-status{margin-left:10px;color:#b3e2be}
 .source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
 .neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
 @media(max-width:560px){body>header{align-items:flex-start;flex-direction:column}main{padding:38px 18px}.neighbours{grid-template-columns:1fr}.next{text-align:left}}
@@ -207,10 +217,16 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             f'{"← Previous" if relation == "prev" else "Next →"}<br><strong>{escape(record["title"])}</strong></a>')
         source = f'{REPOSITORY}/tree/{item["revision"]}'
         open_url = item['url'] if '://' in item['url'] else '../../' + item['url']
+        replay_url = item['url'] if '://' in item['url'] else PUBLIC_SITE_URL + item['url']
+        frame_title = f'{item["title"]} replay · SIMVLTANEA'
+        iframe = (f'<iframe src="{escape(replay_url, quote=True)}" title="{escape(frame_title, quote=True)}" '
+                  'sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen" '
+                  'style="width:100%;aspect-ratio:16/9;border:0" loading="lazy"></iframe>\n'
+                  f'<p><a href="{escape(replay_url, quote=True)}">Open the {escape(item["title"])} replay</a></p>')
         body = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
+            f'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'sha256-{COPY_SCRIPT_HASH}\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
             f'<title>{title} · SIMVLTANEA version</title><style>{VERSION_STYLE}</style></head><body>'
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
@@ -218,11 +234,17 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'
+            '<section class="embed" aria-labelledby="embed-title"><h2 id="embed-title">Embed this replay</h2>'
+            '<p>Paste this responsive frame into a blog or portfolio. The sandbox grants only scripts and same-origin access; the replay may autoplay or enter fullscreen.</p>'
+            f'<textarea class="embed-code" readonly aria-label="Copyable iframe snippet">{escape(iframe)}</textarea>'
+            '<button class="copy-embed" type="button">Copy iframe</button><span class="copy-status" role="status" aria-live="polite"></span></section>'
             f'<p class="source">Pinned source: <a href="{source}"><code>{item["revision"]}</code></a></p>'
             '<!-- version-still: reserved for a future still image -->'
             '<!-- version-controls: reserved for a future controls guide -->'
             f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
-            f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main></body></html>')
+            f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main>'
+            f'<script>{COPY_SCRIPT}</script>'
+            '</body></html>')
         result[f'versions/{item["slug"]}/index.html'] = body.encode()
     return result
 
@@ -297,7 +319,8 @@ def _shell_html(default_view: str) -> str:
         '<p class="eyebrow">The project through its versions</p><h1 id="iterations-title">Iterations</h1>'
         f'<p class="intro"><span class="catalog-count">{escape(ITERATIONS_DESCRIPTION)}</span> '
         'Playable versions link to their replay or original deployment; the other entries are records. '
-        'Each version has a permanent link. <a href="/compare/">Compare any two versions</a> to see what changed between them, '
+        'Each version has a permanent link. Read the three-minute <a href="/story/">Story</a>, or '
+        '<a href="/compare/">compare any two versions</a> to see what changed between them, '
         'or <a href="/iterations-poster/">print the complete playable history as a poster</a>.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '

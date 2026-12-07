@@ -85,6 +85,21 @@ class ProcessTimelineTests(unittest.TestCase):
         slugs = [item["slug"] for items in timeline.catalog_links(self.entries) for item in items]
         self.assertEqual(len(slugs), len(set(slugs)))
 
+    def test_public_history_contains_every_event_and_playable_version_once(self):
+        from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL
+        from tools.publishing.history_page import history_html
+        rendered = history_html(self.entries, ENGINEERED_ITERATIONS).decode()
+        for entry in self.entries:
+            self.assertEqual(rendered.count(f'id="{entry["slug"]}"'), 1)
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get("url")]
+        for item in playable:
+            self.assertEqual(rendered.count(f'id="v-{item["slug"]}"'), 1)
+        self.assertIn(f'<link rel="canonical" href="{PUBLIC_SITE_URL}history/">', rendered)
+        self.assertIn('aria-label="Jump to month"', rendered)
+        self.assertIn(f'{len(self.entries)} process events and {len(playable)} playable versions', rendered)
+        self.assertIn('Versions not cited by a process event (0)', rendered)
+        self.assertNotIn('<script', rendered)
+
     def test_same_day_versions_are_cited_under_the_entry_each_is_about(self):
         links = {entry["title"]: [item["slug"] for item in items]
                  for entry, items in zip(self.entries, timeline.catalog_links(self.entries))}

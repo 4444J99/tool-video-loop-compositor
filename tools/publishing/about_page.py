@@ -133,7 +133,7 @@ def render_page(source: Path, current: str) -> bytes:
         f'<a href="{href}"' + (' aria-current="page"' if name == current else '') + f'>{label}</a>'
         for name, label, href in (("about", "About", "/about/"), ("studio", "Studio", "/#watch"),
                                   ("versions", "Versions", "/iterations.html"),
-                                  ("process", "Process", "/process.html")))
+                                  ("process", "Process", "/process.html"), ("history", "History", "/history/")))
     csp = f"default-src 'none'; img-src 'self'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'none'"
     return (f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">\n'
@@ -144,7 +144,8 @@ def render_page(source: Path, current: str) -> bytes:
 
 
 def public_pages() -> dict[str, bytes]:
-    pages = {"about/index.html": render_page(ABOUT_SOURCE, "about")}
+    from tools.publishing.history_page import history_html
+    pages = {"about/index.html": render_page(ABOUT_SOURCE, "about"), "history/index.html": history_html()}
     capture_root = REPO_ROOT / "evidence" / "visual-proof" / "frames"
     pages.update({f"about/captures/{name}": (capture_root / name).read_bytes() for name in CAPTURES})
     return pages

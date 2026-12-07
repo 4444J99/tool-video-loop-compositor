@@ -208,6 +208,28 @@ class BuiltSiteTests(unittest.TestCase):
 
 
 class TitleCardTests(unittest.TestCase):
+    def test_diagrams_without_recorded_geometry_are_glyphs_and_previews_carry_the_label(self):
+        from simvltanea.browser.edition_diagrams import derive_configuration
+        config = {"unit": "panels", "counts": [3, 4, 5, 6],
+                  "layouts": [{"label": "PORTRAIT RELATIONAL GRID", "cells": []},
+                              {"label": "LANDSCAPE RELATIONAL GRID", "cells": []}]}
+        svg = configuration_svg(config).decode()
+        self.assertEqual(svg.count('class="glyph"'), 2)
+        self.assertNotIn('class="cell"', svg)
+        self.assertIn("3–6", svg)
+        blank = {"unit": "panels", "counts": [3, 4, 5, 6], "layouts": [{"label": "X", "cells": []}]}
+        labelled = configuration_png(config)
+        self.assertEqual(labelled, configuration_png(config))
+        # the notice occupies the top band of the card; a card with no label would leave it empty
+        import struct, zlib
+        width, height = struct.unpack(">II", labelled[16:24])
+        idat = labelled[labelled.index(b"IDAT") + 4:labelled.index(b"IEND") - 8]
+        raw = zlib.decompress(idat)
+        stride = 1 + 3 * width
+        band = [raw[row * stride + 1:(row + 1) * stride] for row in range(40, 90)]
+        self.assertTrue(any(set(line[i:i + 3] for i in range(0, len(line), 3)) != {b"\x10\x11\x14"} for line in band))
+        self.assertNotEqual(configuration_png(blank), labelled)
+
     def test_a_card_is_a_plain_png_of_the_advertised_size(self):
         data = pp.title_card_png('Iterations')
         self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)

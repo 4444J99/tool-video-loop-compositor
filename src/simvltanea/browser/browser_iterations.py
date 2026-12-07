@@ -5,30 +5,30 @@ from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 PUBLIC_ITERATIONS_URL = "https://loop-compositor-studio.pages.dev/iterations.html"
 CAPTION_CHARACTER_LIMIT = 280
 
-# Pairwise summaries are kept separately from the standalone descriptions so a
-# change in catalog ordering cannot silently make a comparison describe the
-# wrong predecessor.  Each statement is supported by the pinned source named on
-# the record; archived replays additionally point at their replay manifest.
+# Each pairwise summary names the chronological predecessor it was reviewed
+# against.  The verifier rejects a stale neighbour when catalog order changes.
+# Each statement is supported by the pinned source named on the record; archived
+# replays additionally point at their replay manifest.
 PLAYABLE_CHANGES = {
-    "seamed-slices": "Added deterministic partial-frame crops, feathered joins and seam controls to the independent-loop field.",
-    "spatial-audio": "Added an optional synchronized soundtrack and spatial sound for individual loops.",
-    "viewport-composition": "Added explicit source viewports and recovery when browser video playback stops unexpectedly.",
-    "studio-authored": "Moved the engine into a Studio where visitors choose loops before playing authored portrait and landscape layouts.",
-    "studio-strips": "Expanded the Studio to one through twelve full-bleed strips while keeping authored layouts as an alternative.",
-    "studio-instant": "Replaced the setup-first Studio with a minimal interface that begins playback immediately.",
-    "studio-library": "Replaced local-only clip selection with clips selected from a published manifest.",
-    "modular-lab": "Introduced a separate instrument with controls for ordering, relationships, timing, framing, sound and reveal.",
-    "continuous-studio": "Changed from a control-rack experiment to a Studio with persistent decks, overlapping arrivals and finite clip lives.",
-    "modular-continuous": "Returned to the modular instrument and added energy, prominence and loop-boundary playback controls.",
-    "presence-filters": "Moved those continuous-playback ideas into per-clip audiovisual presence and filter state.",
-    "adjustable-filters": "Made the previously fixed image and audio filter processing adjustable in the interface.",
-    "modular-preload": "Returned to the modular instrument and prepared each successor video before the current one finishes.",
-    "effects-lab": "Introduced an effects experiment with separate timing paths for picture and sound.",
-    "arrangement-editor": "Replaced the Effects Lab's slider-only arrangement controls with direct timeline editing.",
-    "integrated-filters": "Added the earlier adjustable clip filters and source restoration to the editing workspace.",
-    "panel-workspace": "Added visible panels, a separate clip queue for each panel and spatial assignment.",
-    "parallel-workspace": "Separated manual composition into its own workspace alongside the generative Studio.",
-    "modular-integrated": "Returned to the modular instrument and combined continuous playback with prepared successors.",
+    "seamed-slices": {"previous": "authored-loops", "text": "Added deterministic partial-frame crops, feathered joins and seam controls to the independent-loop field."},
+    "spatial-audio": {"previous": "seamed-slices", "text": "Added an optional synchronized soundtrack and spatial sound for individual loops."},
+    "viewport-composition": {"previous": "spatial-audio", "text": "Added explicit source viewports and recovery when browser video playback stops unexpectedly."},
+    "studio-authored": {"previous": "viewport-composition", "text": "Moved the engine into a Studio where visitors choose loops before playing authored portrait and landscape layouts."},
+    "studio-strips": {"previous": "studio-authored", "text": "Expanded the Studio to one through twelve full-bleed strips while keeping authored layouts as an alternative."},
+    "studio-instant": {"previous": "studio-strips", "text": "Replaced the setup-first Studio with a minimal interface that begins playback immediately."},
+    "studio-library": {"previous": "studio-instant", "text": "Replaced local-only clip selection with clips selected from a published manifest."},
+    "modular-lab": {"previous": "studio-library", "text": "Introduced a separate instrument with controls for ordering, relationships, timing, framing, sound and reveal."},
+    "continuous-studio": {"previous": "modular-lab", "text": "Changed from a control-rack experiment to a Studio with persistent decks, overlapping arrivals and finite clip lives."},
+    "modular-continuous": {"previous": "continuous-studio", "text": "Returned to the modular instrument and added energy, prominence and loop-boundary playback controls."},
+    "presence-filters": {"previous": "modular-continuous", "text": "Added per-clip audio and visual presence filters with independent state for each clip."},
+    "adjustable-filters": {"previous": "presence-filters", "text": "Made the previously fixed image and audio filter processing adjustable in the interface."},
+    "modular-preload": {"previous": "adjustable-filters", "text": "Returned to the modular instrument and prepared each successor video before the current one finishes."},
+    "effects-lab": {"previous": "modular-preload", "text": "Introduced an effects experiment with separate timing paths for picture and sound."},
+    "arrangement-editor": {"previous": "effects-lab", "text": "Replaced the Effects Lab's slider-only arrangement controls with direct timeline editing."},
+    "integrated-filters": {"previous": "arrangement-editor", "text": "Added the earlier adjustable clip filters and source restoration to the editing workspace."},
+    "panel-workspace": {"previous": "integrated-filters", "text": "Added visible panels, a separate clip queue for each panel and spatial assignment."},
+    "parallel-workspace": {"previous": "panel-workspace", "text": "Separated manual composition into its own workspace alongside the generative Studio."},
+    "modular-integrated": {"previous": "parallel-workspace", "text": "Returned to the modular instrument and combined continuous playback with prepared successors."},
 }
 
 
@@ -41,7 +41,11 @@ def verify_playable_progression(records):
     if playable and playable[0].get("changed_from_previous"):
         raise ValueError("first playable version cannot have a previous-version delta")
     deltas = []
-    for item in playable[1:]:
+    for previous, item in zip(playable, playable[1:]):
+        if item.get("previous_playable_slug") != previous["slug"]:
+            raise ValueError(
+                f'{item["slug"]}: previous playable must be {previous["slug"]}'
+            )
         delta = item.get("changed_from_previous", "").strip()
         if not delta:
             raise ValueError(f'{item["slug"]}: changed_from_previous is required')
@@ -189,7 +193,9 @@ def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
             continue
         enriched = dict(item, caption=version_caption(item))
         if playable_index:
-            enriched["changed_from_previous"] = PLAYABLE_CHANGES[item["slug"]]
+            change = PLAYABLE_CHANGES[item["slug"]]
+            enriched["previous_playable_slug"] = change["previous"]
+            enriched["changed_from_previous"] = change["text"]
             enriched["change_evidence"] = (
                 f'archive/engineered-iterations/{item["slug"]}/manifest.json'
                 if item["kind"] in ("studio", "lab") else

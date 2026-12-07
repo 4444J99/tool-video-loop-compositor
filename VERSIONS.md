@@ -188,7 +188,7 @@ The first per-clip audiovisual presence and filter implementation. It added inde
 
 **What changed**
 
-Moved those continuous-playback ideas into per-clip audiovisual presence and filter state.
+Added per-clip audio and visual presence filters with independent state for each clip.
 
 Source: `presence-filters`
 

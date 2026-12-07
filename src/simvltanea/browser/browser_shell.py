@@ -36,7 +36,6 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .iteration-still{display:block;width:480px;height:270px;max-width:100%;object-fit:cover;margin:0 0 16px;border-radius:6px;background:#08090b}
 .iteration:target,.iteration.permalink-focus,.process-event:target,.process-event.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
-.change{padding:12px;border-left:3px solid #78987f;background:#151a17}.change strong{display:block;margin-bottom:5px;color:#d6f7dc}
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
 .iteration-help summary{font-weight:600}.iteration-help ul{margin:2px 0 12px;padding-left:20px}
 .iteration-help li{line-height:1.45;margin:7px 0;overflow-wrap:anywhere}
@@ -137,7 +136,7 @@ def _iteration_cards(items) -> str:
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
             f'{heading}{still}<p>{escape(item["description"])}</p>'
-            + (f'<p class="change"><strong>What changed</strong>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p>' if item.get('url') else '')
+            + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{how_to}{open_link}'
             f'{caption_html}'
             + (f'<small class="source">'

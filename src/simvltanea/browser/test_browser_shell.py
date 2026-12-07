@@ -234,12 +234,13 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertEqual(set(links), {f'versions/{item["slug"]}/'
                                      for item in ENGINEERED_ITERATIONS if item.get('url')})
 
-    def test_playable_cards_show_the_canonical_transition(self):
+    def test_playable_cards_link_to_transition_without_inlining_its_detail(self):
         playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
-        self.assertEqual(ITERATIONS_HTML.count('<strong>What changed</strong>'), len(playable))
-        self.assertIn('First playable version in this chronology.', ITERATIONS_HTML)
+        self.assertEqual(ITERATIONS_HTML.count('class="change-link"'), len(playable))
+        for item in playable:
+            self.assertIn(f'href="versions/{item["slug"]}/#change-title"', ITERATIONS_HTML)
         for item in playable[1:]:
-            self.assertIn(escape(item['changed_from_previous']), ITERATIONS_HTML)
+            self.assertNotIn(escape(item['changed_from_previous']), ITERATIONS_HTML)
 
     def test_version_pages_show_transitions_and_nonwrapping_chronological_neighbours(self):
         playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]

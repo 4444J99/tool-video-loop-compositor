@@ -226,6 +226,10 @@ class VersionCatalogTest(unittest.TestCase):
         self.assertEqual(len({item["changed_from_previous"] for item in playable[1:]}),
                          len(playable) - 1)
         self.assertTrue(all(item["change_evidence"] for item in playable[1:]))
+        self.assertEqual(
+            [item["previous_playable_slug"] for item in playable[1:]],
+            [item["slug"] for item in playable[:-1]],
+        )
 
     def test_playable_transition_verifier_rejects_missing_repeated_and_out_of_order(self):
         playable = [dict(item) for item in ENGINEERED_ITERATIONS if item.get("url")]
@@ -237,6 +241,10 @@ class VersionCatalogTest(unittest.TestCase):
         repeated[2]["changed_from_previous"] = repeated[1]["changed_from_previous"]
         with self.assertRaisesRegex(ValueError, "distinct"):
             verify_playable_progression(repeated)
+        stale_neighbour = [dict(item) for item in playable]
+        stale_neighbour[2]["previous_playable_slug"] = playable[0]["slug"]
+        with self.assertRaisesRegex(ValueError, "previous playable"):
+            verify_playable_progression(stale_neighbour)
         out_of_order = [playable[1], playable[0], *playable[2:]]
         with self.assertRaisesRegex(ValueError, "chronological"):
             verify_playable_progression(out_of_order)

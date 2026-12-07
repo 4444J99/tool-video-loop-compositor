@@ -98,10 +98,11 @@
     {
       "name": "about",
       "match": [
-        "about/index.html"
+        "about/index.html",
+        "story/index.html"
       ],
       "max_bytes": 2027520,
-      "reason": "The About page: plain-language text plus three captured screenshots, which are the page's content. Measured 1.6 MB, budget has 25% headroom."
+      "reason": "The About and Story pages: plain-language text plus the same three captured screenshots, which are their content. Measured 1.6 MB, budget has 25% headroom."
     },
     {
       "name": "page",

@@ -12,6 +12,7 @@ The Studio is a static, client-only page for watching the public library or choo
 
 ## Explore the project
 
+- [Story](https://loop-compositor-studio.pages.dev/story/): a three-minute path from the origin to what to try first.
 - [Iterations catalog](https://loop-compositor-studio.pages.dev/iterations.html): engineered versions, from recovered early browser engines to the current composition workspace.
 - [Versions list](https://loop-compositor-studio.pages.dev/iterations.html#versions): the dated, source-pinned list behind the catalog.
 - [Process](https://loop-compositor-studio.pages.dev/process.html): how claims, proofs and owner-only checks are recorded.

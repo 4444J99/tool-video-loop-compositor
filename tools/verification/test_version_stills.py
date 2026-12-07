@@ -20,6 +20,19 @@ SHARED_WORDS = {
 }
 COUNT_WORDS = {'Three': 3, 'Four': 4}
 
+# Internal edges visible in each committed picture.  Most stills use equal
+# columns; the library Studio has the three staggered edges of its four-cell
+# grid.  Each tuple is (axis, coordinate, range start, range end).
+THREE_COLUMN_BOUNDARIES = (('x', 160, 0, 270), ('x', 320, 0, 270))
+FOUR_COLUMN_BOUNDARIES = (('x', 120, 0, 270), ('x', 240, 0, 270), ('x', 360, 0, 270))
+PANEL_BOUNDARIES = {
+    slug: (FOUR_COLUMN_BOUNDARIES if slug.startswith('modular-') else THREE_COLUMN_BOUNDARIES)
+    for slug in SHARED_WORDS
+}
+PANEL_BOUNDARIES['studio-library'] = (
+    ('x', 240, 0, 270), ('y', 170, 0, 240), ('y', 95, 240, 480),
+)
+
 
 class VersionStillTests(unittest.TestCase):
     def test_every_local_replay_has_one_valid_bounded_png(self):
@@ -56,10 +69,37 @@ class VersionStillTests(unittest.TestCase):
             self.assertIn(word, records[slug]['description'].lower(), slug)
             self.assertIn(word, text.lower(), slug)
 
+    def test_alt_count_matches_visible_panel_boundaries(self):
+        """The count word is backed by edges in the PNG, not merely by prose."""
+        from PIL import Image
+        alt = json.loads(vs.ALT_FILE.read_text(encoding='utf-8'))
+        self.assertEqual(set(PANEL_BOUNDARIES), set(alt))
+        for slug, text in alt.items():
+            picture = Image.open(vs.OUTPUT / f'{slug}.png').convert('RGB')
+            boundaries = PANEL_BOUNDARIES[slug]
+            self.assertEqual(len(boundaries) + 1, COUNT_WORDS[text.split()[0]], slug)
+            for axis, position, start, end in boundaries:
+                # Layout rounding and a gutter can move the actual colour edge a
+                # few pixels away from the mathematical divider.
+                contrasts = []
+                for edge in range(position - 12, position + 13):
+                    if axis == 'x':
+                        pairs = ((picture.getpixel((edge - 1, offset)), picture.getpixel((edge, offset)))
+                                 for offset in range(start, end))
+                    else:
+                        pairs = ((picture.getpixel((offset, edge - 1)), picture.getpixel((offset, edge)))
+                                 for offset in range(start, end))
+                    contrasts.append(sum(sum(abs(left[channel] - right[channel]) for channel in range(3))
+                                         for left, right in pairs) / (end - start))
+                contrast = max(contrasts)
+                self.assertGreater(contrast, 5, f'{slug}: no visible boundary at {axis}={position}')
+
     def test_the_two_versions_that_share_a_picture_say_so(self):
         alt = json.loads(vs.ALT_FILE.read_text(encoding='utf-8'))
         self.assertIn('same picture', alt['seamed-slices'])
         self.assertIn('same picture', alt['spatial-audio'])
+        self.assertEqual(alt['seamed-slices'].split(';', 1)[0],
+                         alt['spatial-audio'].split(';', 1)[0])
 
     def test_the_encoder_is_deterministic_and_keeps_the_committed_pictures(self):
         from PIL import Image

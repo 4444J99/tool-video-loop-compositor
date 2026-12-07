@@ -436,10 +436,10 @@ class CatalogFilterBrowserTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        try:
-            from playwright.sync_api import sync_playwright
-        except ImportError:
-            raise unittest.SkipTest('Playwright required')
+        # Playwright is a verification dependency, not an optional enhancement to
+        # this suite.  Let a missing installation fail CI instead of hiding all of
+        # the browser assertions behind a skip.
+        from playwright.sync_api import sync_playwright
         from simvltanea.browser.silent_browser import silent_launch
         from simvltanea.browser.test_browser_runtime import browser_executable
         cls.pw = sync_playwright().start()

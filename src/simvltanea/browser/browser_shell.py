@@ -137,9 +137,9 @@ def _iteration_cards(items, *, load_diagrams: bool = True) -> str:
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
         caption = item.get('caption')
         availability = item.get('availability')
-        availability_html = (f'<p class="availability"><strong>{escape(availability["status"])}</strong><br>'
-                             f'Last manually verified <time datetime="{availability["last_verified"]}">{availability["last_verified"]}</time>. '
-                             'This dated review does not guarantee playback.</p>') if availability else ''
+        availability_html = (f'<p class="availability"><strong>{escape(availability["status"])}</strong> · manually verified '
+                             f'<time datetime="{availability["last_verified"]}">{availability["last_verified"]}</time></p>'
+                             ) if availability else ''
         still_alt = VERSION_STILL_ALT.get(item['slug'])
         diagram = ''
         if item['kind'] == 'edition' and item.get('configuration'):

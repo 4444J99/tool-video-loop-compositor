@@ -119,6 +119,18 @@ class PrivatePathScanTests(unittest.TestCase):
             self.assertIn("preserved external site", page)
             self.assertIn("Last manually verified", page)
 
+    def test_catalog_cards_carry_a_compact_dated_availability_line(self):
+        from simvltanea.browser import ENGINEERED_ITERATIONS
+        from simvltanea.browser.browser_shell import _iteration_cards
+
+        external = [item for item in ENGINEERED_ITERATIONS if item["kind"] == "deployment"]
+        cards = _iteration_cards(ENGINEERED_ITERATIONS)
+        self.assertEqual(cards.count('class="availability"'), len(external))
+        for item in external:
+            self.assertIn(f'datetime="{item["availability"]["last_verified"]}"', cards)
+        self.assertIn("manually verified", cards)
+        self.assertNotIn("does not guarantee playback", cards)
+
 
 class OfflineStudioTests(unittest.TestCase):
     """A site carrying the Studio's offline worker is refused when the worker's cache name is not its content's."""

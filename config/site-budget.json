@@ -92,8 +92,8 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 360448,
-      "reason": "The Iterations catalog plus twelve replay stills and the generated edition configuration SVGs. Raised from 320 KiB to 352 KiB on 2026-12-07 for the edition schematics (each SVG is deterministic and capped at 12,000 bytes). First load measured 345,467 bytes (337 KiB) on that date, so 352 KiB leaves about 4% headroom."
+      "max_bytes": 368640,
+      "reason": "The Iterations catalog plus twelve replay stills and the generated edition configuration SVGs. Raised from 320 KiB to 352 KiB on 2026-12-07 for the edition schematics (each SVG is deterministic and capped at 12,000 bytes). First load measured 345,467 bytes (337 KiB) on that date, so 352 KiB leaves about 4% headroom. Raised again from 352 KiB to 360 KiB on 2026-12-07 for the one-line availability notice on each of the eight preserved-website cards (about 1.4 KB over main's 360,188 bytes, which was 260 bytes under the old limit)."
     },
     {
       "name": "about",

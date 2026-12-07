@@ -31,7 +31,7 @@
 - [Composition Workspace](authoring/EFFECTS_LAB.md): a media bin, spatial panel preview, arrangement timeline, clip inspector and performance view, opened from Compose in Studio
 - [Optional public media sources](authoring/EFFECTS_LAB_OPEN_MEDIA.md): the fixed catalog of recorded footage and found sound the workspace can fetch, with source and rights records
 - [Public demo package](authoring/PUBLIC_DEMO.md): turn exported, tagged Live Photos clips into small proxies and a manifest the Studio can load
-- [Studio deployment](authoring/STUDIO_DEPLOYMENT.md): the Cloudflare Pages project, its build settings and production branch, and the generated `feed.xml` (Atom, versions and process entries) and `sitemap.xml`
+- [Studio deployment](authoring/STUDIO_DEPLOYMENT.md): the Cloudflare Pages project, its build settings and production branch, and the generated `feed.xml` (Atom, versions and process entries), `versions.json` (the catalog as data) and `sitemap.xml`
 - [macOS WebKit verification](authoring/WEBKIT_VERIFICATION.md): the WebKit playback workflow on macOS, with no Linux or Chromium fallback, and the receipt it records
 - [Windows and macOS](authoring/WINDOWS_AND_MAC.md): what runs where, installing FFmpeg, running the tools from PowerShell, and getting phone clips onto a Windows PC
 - [Configurable layout](governance/LAYOUT.md)

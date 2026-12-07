@@ -47,6 +47,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - Iterations restores a chronological catalogue of playable engineered versions ([#99](https://github.com/4444J99/tool-video-loop-compositor/pull/99))
 - Iterations can search and filter its complete catalog while preserving permanent version links ([#556](https://github.com/4444J99/tool-video-loop-compositor/pull/556))
 - Version still descriptions match their visible panel geometry, and verification checks panel counts and requires its browser dependency ([#565](https://github.com/4444J99/tool-video-loop-compositor/pull/565))
+- A script-free printable poster presents every playable iteration, its change and permanent link on one large sheet, with clean small-sheet pagination ([#608](https://github.com/4444J99/tool-video-loop-compositor/pull/608))
 - Playback accepts media-clock progress while the page is starved of animation frames, measured over the most recent window ([#103](https://github.com/4444J99/tool-video-loop-compositor/pull/103), [#107](https://github.com/4444J99/tool-video-loop-compositor/pull/107))
 - A versioned seeded roll: the Studio offers authored 8 to 12 panels, and existing share links keep their rolls ([#106](https://github.com/4444J99/tool-video-loop-compositor/pull/106))
 - A deferred loop-mode handoff is re-attempted, bounded, and repaired across edits, relaunches and sibling replacement ([#117](https://github.com/4444J99/tool-video-loop-compositor/pull/117), [#136](https://github.com/4444J99/tool-video-loop-compositor/pull/136))

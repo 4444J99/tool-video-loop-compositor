@@ -155,12 +155,50 @@ def make_stills(output: Path, work: Path = WORK) -> list[Path]:
     return written
 
 
+def verify_reproduction(first: Path, second: Path) -> None:
+    """Fail when either real capture set is incomplete or a reproducible still changed."""
+    for item in records():
+        slug = item['slug']
+        left = first / f'{slug}.png'
+        right = second / f'{slug}.png'
+        if not left.is_file() or not right.is_file():
+            raise CaptureError(f'{slug}: reproduction capture is missing')
+        if slug not in NOT_REPRODUCIBLE and left.read_bytes() != right.read_bytes():
+            raise CaptureError(f'{slug}: captures are not byte-identical')
+
+
+def _publish_stills(source: Path, output: Path) -> list[Path]:
+    """Publish a completed temporary capture set without exposing partial files."""
+    output.mkdir(parents=True, exist_ok=True)
+    written = []
+    for item in records():
+        destination = output / f"{item['slug']}.png"
+        with tempfile.NamedTemporaryFile(dir=output, suffix='.png', delete=False) as handle:
+            handle.write((source / destination.name).read_bytes())
+            temporary = Path(handle.name)
+        temporary.replace(destination)
+        written.append(destination)
+    return written
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--verify', action='store_true',
+                        help='capture twice and require every reproducible still to be byte-identical')
     args = parser.parse_args(argv)
     try:
-        for path in make_stills(args.output):
+        if args.verify:
+            with tempfile.TemporaryDirectory(prefix='version-stills-verify-') as folder:
+                root = Path(folder)
+                first, second = root / 'first', root / 'second'
+                make_stills(first, WORK / 'verify-first')
+                make_stills(second, WORK / 'verify-second')
+                verify_reproduction(first, second)
+                paths = _publish_stills(first, args.output)
+        else:
+            paths = make_stills(args.output)
+        for path in paths:
             print(f'{path}  {path.stat().st_size} bytes  sha256 {hashlib.sha256(path.read_bytes()).hexdigest()[:16]}')
     except (CaptureError, Unprepared, OSError) as error:
         print(f'version stills: {error}')

@@ -4,7 +4,9 @@ import hashlib
 import json
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
+from unittest import mock
 
 from tools.paths import REPO_ROOT
 from tools.publishing import version_stills as vs
@@ -79,13 +81,50 @@ def panel_dividers_are_visible(picture, expected, rows=(0, 270)):
 
 class VersionStillTests(unittest.TestCase):
     def test_every_local_replay_has_one_valid_bounded_png(self):
+        from PIL import Image, UnidentifiedImageError
         records = vs.records()
         self.assertEqual(len(records), 12)
         for item in records:
             data = (vs.OUTPUT / f"{item['slug']}.png").read_bytes()
             self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'), item['slug'])
-            self.assertEqual(vs.png_size(data), (vs.WIDTH, vs.HEIGHT), item['slug'])
+            try:
+                with Image.open(BytesIO(data)) as still:
+                    still.load()  # validate the complete image, not only its header
+                    self.assertEqual(still.format, 'PNG', item['slug'])
+                    self.assertEqual(still.size, (vs.WIDTH, vs.HEIGHT), item['slug'])
+            except (UnidentifiedImageError, OSError) as error:
+                self.fail(f"{item['slug']}: invalid PNG: {error}")
             self.assertLessEqual(len(data), vs.MAX_BYTES, item['slug'])
+
+    def test_reproduction_check_uses_complete_real_capture_sets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first, second = Path(folder) / 'first', Path(folder) / 'second'
+            first.mkdir(); second.mkdir()
+            for item in vs.records():
+                source = vs.OUTPUT / f"{item['slug']}.png"
+                (first / source.name).write_bytes(source.read_bytes())
+                (second / source.name).write_bytes(source.read_bytes())
+            vs.verify_reproduction(first, second)
+            changed = next(item['slug'] for item in vs.records() if item['slug'] not in vs.NOT_REPRODUCIBLE)
+            (second / f'{changed}.png').write_bytes(b'changed')
+            with self.assertRaisesRegex(vs.CaptureError, changed):
+                vs.verify_reproduction(first, second)
+
+    def test_verify_option_captures_twice_before_publishing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'published'
+
+            def capture(destination, work):
+                destination.mkdir(parents=True)
+                for item in vs.records():
+                    (destination / f"{item['slug']}.png").write_bytes(item['slug'].encode())
+                return list(destination.iterdir())
+
+            with mock.patch.object(vs, 'make_stills', side_effect=capture) as make:
+                self.assertEqual(vs.main(['--verify', '--output', str(output)]), 0)
+            self.assertEqual(make.call_count, 2)
+            self.assertEqual({path.name for path in output.iterdir()},
+                             {f"{item['slug']}.png" for item in vs.records()})
 
     def test_stills_are_distinct_except_where_the_visible_plan_is_the_same(self):
         by_hash = {}

@@ -29,7 +29,8 @@ import re
 import struct
 import zlib
 
-from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE, WELCOME_LINE, meta_html, share_tags
+from simvltanea.browser import (ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE, WELCOME_LINE,
+                                meta_html, share_tags)
 from tools.publishing.site_feeds import page_url
 
 PREVIEW_DIR = 'previews'
@@ -126,6 +127,92 @@ def title_card_png(title: str) -> bytes:
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
 
+    return (PNG_SIGNATURE + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
+
+
+def _rgb_png(data: bytes) -> tuple[int, int, list[list[tuple[int, int, int]]]]:
+    """Decode the non-interlaced RGB stills emitted by ``version_stills``."""
+    if not data.startswith(PNG_SIGNATURE):
+        raise PagePreviewError('version still is not a PNG')
+    width, height, depth, colour, compression, filtering, interlace = struct.unpack('>IIBBBBB', data[16:29])
+    if depth != 8 or colour not in (2, 3) or (compression, filtering, interlace) != (0, 0, 0):
+        raise PagePreviewError('version still must be an 8-bit non-interlaced RGB or indexed PNG')
+    offset, compressed, palette = 8, bytearray(), []
+    while offset < len(data):
+        length = struct.unpack('>I', data[offset:offset + 4])[0]
+        kind = data[offset + 4:offset + 8]
+        if kind == b'IDAT':
+            compressed.extend(data[offset + 8:offset + 8 + length])
+        elif kind == b'PLTE':
+            payload = data[offset + 8:offset + 8 + length]
+            palette = [tuple(payload[x:x + 3]) for x in range(0, len(payload), 3)]
+        offset += length + 12
+    channels = 3 if colour == 2 else 1
+    raw, stride, rows, previous = zlib.decompress(compressed), width * channels, [], bytearray(width * channels)
+    if len(raw) != height * (stride + 1):
+        raise PagePreviewError('version still has an invalid scanline length')
+    for y in range(height):
+        method = raw[y * (stride + 1)]
+        source = raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)]
+        row = bytearray(stride)
+        for x, value in enumerate(source):
+            left, up = (row[x - channels] if x >= channels else 0), previous[x]
+            upper_left = previous[x - channels] if x >= channels else 0
+            if method == 0:
+                predictor = 0
+            elif method == 1:
+                predictor = left
+            elif method == 2:
+                predictor = up
+            elif method == 3:
+                predictor = (left + up) // 2
+            elif method == 4:
+                estimate = left + up - upper_left
+                distances = abs(estimate - left), abs(estimate - up), abs(estimate - upper_left)
+                predictor = (left, up, upper_left)[distances.index(min(distances))]
+            else:
+                raise PagePreviewError('version still uses an unknown PNG filter')
+            row[x] = (value + predictor) & 255
+        rows.append(([tuple(row[x:x + 3]) for x in range(0, stride, 3)] if colour == 2 else
+                     [palette[index] for index in row]))
+        previous = row
+    return width, height, rows
+
+
+def version_card_png(still: bytes, title: str, date: str) -> bytes:
+    """Compose a deterministic social card from a generated still, title and catalog date."""
+    source_width, source_height, source = _rgb_png(still)
+    width, height = SHARE_PREVIEW_SIZE
+    # Fit the complete still above the text band. Cropping at a fixed source row used to cut controls and status
+    # copy in half, which made the preview misrepresent an otherwise faithful capture.
+    still_height = 380
+    scale = min(width / source_width, still_height / source_height)
+    drawn_width, drawn_height = int(source_width * scale), int(source_height * scale)
+    left, top = (width - drawn_width) // 2, (still_height - drawn_height) // 2
+    pixels = [[BACKGROUND] * width for _ in range(height)]
+    for y in range(drawn_height):
+        source_y = min(source_height - 1, int(y / scale))
+        pixels[top + y][left:left + drawn_width] = [
+            source[source_y][min(source_width - 1, int(x / scale))] for x in range(drawn_width)]
+
+    def draw(string: str, x: int, y: int, scale: int, colour: tuple[int, int, int]) -> None:
+        for index, char in enumerate(drawable(string)):
+            for row, cells in enumerate(GLYPH_ROWS[char]):
+                for column, cell in enumerate(cells):
+                    if cell:
+                        for py in range(y + row * scale, y + (row + 1) * scale):
+                            start = x + (index * 6 + column) * scale
+                            pixels[py][start:start + scale] = [colour] * scale
+
+    draw(date, MARGIN, 420, 5, ACCENT)
+    text = drawable(title)
+    scale = next((size for size in (9, 8, 7, 6) if len(text) * 6 * size <= width - 2 * MARGIN), 5)
+    draw(text, MARGIN, 500, scale, INK)
+    raw = b''.join(b'\x00' + b''.join(bytes(pixel) for pixel in row) for row in pixels)
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return struct.pack('>I', len(payload)) + kind + payload + struct.pack('>I', zlib.crc32(kind + payload) & 0xffffffff)
     return (PNG_SIGNATURE + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
             + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
@@ -262,15 +349,20 @@ def write_page_previews(site: Path) -> list[str]:
         if not page.title:
             raise PagePreviewError(f'{name} has no title to draw a preview from')
         declared_images = page.meta.get('og:image', [])
+        version = next((item for item in ENGINEERED_ITERATIONS
+                        if name == f'versions/{item["slug"]}/index.html' and item.get('url')), None)
         image = (declared_images[0][len(PUBLIC_SITE_URL):]
                  if len(declared_images) == 1 and declared_images[0].startswith(PUBLIC_SITE_URL)
-                 else preview_file(name))
+                 else f'previews/version-{version["slug"]}.png' if version else preview_file(name))
         if image in images:
             raise PagePreviewError(f'{name} and {images[image]} would share the preview {image}')
         images[image] = name
         title = card_title(page)
+        still = (site / 'visual-proof' / 'versions' / f'{version["slug"]}.png') if version else None
+        alt = (f'{SITE_NAME} version {version["title"]}, {version["date"]}, over its captured still.'
+               if still and still.is_file() else f'{SITE_NAME}: {title}.')
         tags = share_tags(page_url(name)[len(PUBLIC_SITE_URL):], title=page.title, description=describe(page), image=image,
-                          alt=f'{SITE_NAME}: {title}.')
+                          alt=alt)
         missing = tuple(tag for tag in tags if tag[1].lower() not in page.meta)
         html = path.read_text(encoding='utf-8')
         lines = [meta_html(missing)] if missing else []
@@ -288,7 +380,13 @@ def write_page_previews(site: Path) -> list[str]:
         if not declared_images or not (site / image).is_file():
             if (site / image).exists() or (site / image).is_symlink():
                 raise PagePreviewError(f'site already holds {image}')
-            card = title_card_png(title)
+            if version:
+                # Only local replays have reproducible, version-specific captures. An external deployment without
+                # reviewed evidence gets an honest title card rather than an unrelated replay image.
+                card = (version_card_png(still.read_bytes(), version['title'], version['date'])
+                        if still and still.is_file() else title_card_png(title))
+            else:
+                card = title_card_png(title)
             if len(card) > MAX_PREVIEW_BYTES:
                 raise PagePreviewError(f'{image} exceeds 1 MiB')
             (site / image).parent.mkdir(exist_ok=True)
@@ -302,6 +400,7 @@ def preview_problems(site: Path) -> list[str]:
     """What is wrong with the preview tags of the built ``site``, one sentence each (empty when it is sound)."""
     site = Path(site)
     problems = []
+    claimed_images: dict[str, str] = {}
     for name in public_pages(site):
         page = read_page(site / name)
         url = page_url(name)
@@ -338,6 +437,10 @@ def preview_problems(site: Path) -> list[str]:
             problems.append(f'{name}: og:image must be an absolute URL on {PUBLIC_SITE_URL}')
             continue
         relative = image[len(PUBLIC_SITE_URL):]
+        if relative in claimed_images:
+            problems.append(f'{name}: og:image duplicates the card declared by {claimed_images[relative]}')
+        else:
+            claimed_images[relative] = name
         file = site / relative
         if PurePosixPath(relative).is_absolute() or '..' in PurePosixPath(relative).parts or not file.is_file():
             problems.append(f'{name}: og:image {image} maps to no built file')
@@ -354,4 +457,5 @@ def preview_problems(site: Path) -> list[str]:
 
 
 __all__ = ['PREVIEW_DIR', 'PagePreviewError', 'card_title', 'describe', 'drawable', 'STUDIO_PAGES', 'is_public_page', 'png_size',
-           'preview_file', 'preview_problems', 'public_pages', 'read_page', 'title_card_png', 'write_page_previews']
+           'preview_file', 'preview_problems', 'public_pages', 'read_page', 'title_card_png', 'version_card_png',
+           'write_page_previews']

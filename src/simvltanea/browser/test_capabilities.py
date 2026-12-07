@@ -86,6 +86,11 @@ class CapabilityTests(unittest.TestCase):
             if not names:
                 self.assertIn('none claimed', html)
 
+    def test_filter_row_wraps_instead_of_overflowing_at_mid_widths(self):
+        rule = re.search(r'\.catalog-filters\{display:grid;grid-template-columns:([^;]+);', ITERATIONS_HTML)
+        self.assertIsNotNone(rule)
+        self.assertTrue(rule.group(1).startswith('repeat(auto-fit,'), rule.group(1))
+
 
 if __name__ == '__main__':
     unittest.main()

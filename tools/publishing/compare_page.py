@@ -164,7 +164,8 @@ def render_compare(entries: list[dict] | None = None, catalog: list[dict] | None
         f'<a href="{href}"' + (' aria-current="page"' if name == "compare" else "") + f'>{label}</a>'
         for name, label, href in (("about", "About", "/about/"), ("studio", "Studio", "/#watch"),
                                   ("versions", "Versions", "/iterations.html"), ("compare", "Compare", "/compare/"),
-                                  ("process", "Process", "/process.html"), ("history", "History", "/history/")))
+                                  ("process", "Process", "/process.html"), ("history", "History", "/history/"),
+                                  ("not-recovered", "Not recovered", "/not-recovered/")))
     csp = (f"default-src 'none'; img-src 'self'; style-src 'sha256-{STYLE_HASH}'; script-src 'sha256-{SCRIPT_HASH}'; "
            "base-uri 'none'; form-action 'none'")
     intro = (f'Choose any two of the {len(items)} playable versions to see both, and every change recorded between '

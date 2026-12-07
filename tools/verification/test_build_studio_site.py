@@ -108,7 +108,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual({name for name in files if name.startswith('library/')},
                          {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
-                      if '/' in name and not name.startswith(('about/', 'history/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
+                      if '/' in name and not name.startswith(('about/', 'compare/', 'history/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
@@ -129,6 +129,57 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)
         self.assertIn('3 library clips', result.stdout)
+
+    def test_version_embed_snippets_resolve_and_only_replays_may_be_framed(self):
+        """Every version supplies the constrained frame, while staged non-replay pages stay denied."""
+        from tools.publishing.launch_files import headers_for, parse_headers
+
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rules = parse_headers((self.output / '_headers').read_text(encoding='utf-8'))
+
+        class EmbedCollector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.in_snippet = False
+                self.snippet = ''
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == 'textarea' and attrs.get('class') == 'embed-code':
+                    self.in_snippet = True
+
+            def handle_endtag(self, tag):
+                if tag == 'textarea':
+                    self.in_snippet = False
+
+            def handle_data(self, data):
+                if self.in_snippet:
+                    self.snippet += data
+
+        for item in (entry for entry in ENGINEERED_ITERATIONS if entry.get('url')):
+            page = self.output / 'versions' / item['slug'] / 'index.html'
+            collector = EmbedCollector()
+            collector.feed(page.read_text(encoding='utf-8'))
+            snippet = collector.snippet
+            self.assertIn('<iframe ', snippet, item['slug'])
+            self.assertIn('sandbox="allow-scripts allow-same-origin"', snippet)
+            self.assertIn('allow="autoplay; fullscreen"', snippet)
+            self.assertIn('aspect-ratio:16/9', snippet)
+            self.assertIn('<a href=', snippet)  # fallback content, not a second hand-kept URL
+            match = re.search(r'<iframe src="([^"]+)"', snippet)
+            self.assertIsNotNone(match, item['slug'])
+            if not item['url'].startswith('http'):
+                expected = 'https://loop-compositor-studio.pages.dev/' + item['url']
+                self.assertEqual(match.group(1), expected)
+                staged = self.output / item['url'] / 'index.html'
+                self.assertTrue(staged.is_file(), item['url'])
+                policy = headers_for(rules, '/' + item['url']).get('content-security-policy', '')
+                self.assertIn('frame-ancestors *', policy)
+
+        for request in ('/', '/watch.html', '/iterations.html', '/versions/authored-loops/'):
+            policy = headers_for(rules, request).get('content-security-policy', '')
+            self.assertIn("frame-ancestors 'none'", policy, request)
 
     def assert_version_page_links_resolve(self):
         """Every relative link on every built version page reaches a file in the built tree (and its fragment)."""

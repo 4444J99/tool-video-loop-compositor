@@ -41,7 +41,8 @@ from pathlib import Path, PurePosixPath
 import struct
 import zlib
 
-from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, WELCOME_LINE
+from simvltanea.browser import (ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_FILE,
+                                SHARE_PREVIEW_SIZE, WELCOME_LINE)
 from tools.paths import LAYOUT, REPO_ROOT
 from tools.publishing.site_feeds import FEED_FILE, SITEMAP_FILE, robots_lines, write_feed_files
 from tools.publishing.about_page import public_pages
@@ -244,11 +245,26 @@ def header_rules(site: Path) -> list[tuple[str, list[tuple[str, str]]]]:
     rules.extend((f'/{name}', [('Cache-Control', REVALIDATE_CACHE)]) for name in OFFLINE_REVALIDATED
                  if (site / name).is_file())
     pages = sorted(path.relative_to(site).as_posix() for path in site.rglob('*.html') if path.is_file())
+    embeddable = {item['url'] + 'index.html' for item in ENGINEERED_ITERATIONS
+                  if item.get('url', '').startswith('iterations/')}
+    # Preserved originals are implementation details nested by a replay. Compact route-shape rules keep
+    # them from becoming independently frameable without spending Pages' 100-rule allowance on every file.
+    rules.extend([
+        ('/iterations/:slug/', [('Content-Security-Policy', 'frame-ancestors *')]),
+        ('/iterations/:slug/index.html', [('Content-Security-Policy', 'frame-ancestors *')]),
+        ('/iterations/:slug/original/*', [('Content-Security-Policy', "frame-ancestors 'none'")]),
+    ])
     for name in pages:
         policies = meta_policies((site / name).read_text(encoding='utf-8'))
         if len(policies) > 1:
             raise LaunchFilesError(f'{name} declares more than one Content-Security-Policy')
-        headers = [('Content-Security-Policy', policies[0])] if policies else []
+        framing = "frame-ancestors *" if name in embeddable else "frame-ancestors 'none'"
+        # The wildcard above supplies framing for nested originals; their own meta policy remains enforced.
+        if '/original/' in name or name in embeddable:
+            headers = []
+        else:
+            policy = (policies[0].rstrip().rstrip(';') + '; ' + framing) if policies else framing
+            headers = [('Content-Security-Policy', policy)]
         if not name.startswith('iterations/'):
             headers.append(('Cache-Control', REVALIDATE_CACHE))
         if headers:

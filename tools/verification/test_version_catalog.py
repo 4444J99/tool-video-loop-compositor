@@ -100,6 +100,18 @@ class VersionCatalogTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no availability record for deployment 'nope'"):
             bi._availability_for("nope", {})
 
+    def test_packaged_availability_rejects_non_string_slugs_without_typeerror(self):
+        from simvltanea.browser import browser_iterations as bi
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preserved_deployments.json"
+            path.write_text(json.dumps({
+                "schema": "simvltanea.preserved-deployments/1",
+                "deployments": [{"slug": [], "url": "https://aaaaaaaa.loop-compositor-studio.pages.dev/",
+                                 "status": "preserved external site", "last_verified": "2026-12-06"}],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "non-string slug"):
+                bi._deployment_availability(path)
+
     def test_preserved_deployment_checker_explains_stale_manual_review(self):
         record = load_availability()
         record["deployments"][0]["last_verified"] = "2026-01-01"

@@ -143,7 +143,21 @@ AVAILABILITY_RECORD = Path(__file__).resolve().parent / "preserved_deployments.j
 
 def _deployment_availability(path=AVAILABILITY_RECORD):
     """Load the packaged availability record, keyed by deployment slug."""
-    return {item["slug"]: item for item in json.loads(path.read_text(encoding="utf-8"))["deployments"]}
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    rows = payload.get("deployments") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("preserved_deployments.json must contain a deployments list; "
+                         "fix it (see tools/verification/verify_preserved_deployments.py)")
+    availability = {}
+    for number, item in enumerate(rows, 1):
+        slug = item.get("slug") if isinstance(item, dict) else None
+        if not isinstance(slug, str):
+            raise ValueError(
+                f"preserved_deployments.json deployment {number} has a non-string slug; "
+                "fix it (see tools/verification/verify_preserved_deployments.py)"
+            )
+        availability[slug] = item
+    return availability
 
 
 def _availability_for(slug, records):

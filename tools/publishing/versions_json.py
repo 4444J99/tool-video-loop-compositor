@@ -10,9 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL
-from simvltanea.browser.browser_shell import VERSION_STILL_ALT
-from simvltanea.browser.edition_diagrams import diagram_alt, diagram_path
+from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, VERSION_STILL_ALT, diagram_alt, diagram_path
 
 VERSIONS_FILE = 'versions.json'
 SCHEMA_VERSION = 1

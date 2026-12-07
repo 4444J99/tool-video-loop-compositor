@@ -142,7 +142,9 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
         still_source = REPO_ROOT / 'evidence' / 'visual-proof' / 'versions'
         still_target = release / 'visual-proof' / 'versions'
         still_target.mkdir(parents=True)
-        for source in still_source.glob('*.png'):
+        from tools.publishing.version_stills import records as still_records
+        recorded_names = {f'{item["slug"]}.png' for item in still_records()}
+        for source in (still_source / name for name in sorted(recorded_names)):
             shutil.copyfile(source, still_target / source.name)
         # Link-preview tags and title cards for every public page outside the Studio, found by walking the tree;
         # before the offline check, because the catalog page is precached by content.

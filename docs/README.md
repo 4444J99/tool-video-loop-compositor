@@ -1,5 +1,6 @@
 # SIMVLTANEA documentation
 
+- [Story](STORY.md): the three-minute, plain-language path from the historical origin through the engineering stages to what to try first
 - [About SIMVLTANEA](ABOUT.md): the plain-language public introduction, Studio captures, privacy statement and guide links
 - [Process and proof](PROCESS.md): how the public account separates test-proven behaviour from owner-only review
 - [Command-line troubleshooting](authoring/TROUBLESHOOTING.md): every doctor and media-tool diagnostic, with exact macOS and Windows fixes

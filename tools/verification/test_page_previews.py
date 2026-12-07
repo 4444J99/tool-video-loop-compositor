@@ -152,6 +152,11 @@ class BuiltSiteTests(unittest.TestCase):
         # Both the first and final source rows survive; the old fixed crop never sampled the lower rows.
         self.assertEqual(card[top][left], source[0][0])
         self.assertEqual(card[top + drawn_height - 1][left], source[int((drawn_height - 1) / scale)][0])
+        # Interior and right-edge columns too: a card that placed the still but sampled the wrong columns fails.
+        for x in (drawn_width // 4, drawn_width // 2, drawn_width - 1):
+            for y in (0, drawn_height // 2, drawn_height - 1):
+                self.assertEqual(card[top + y][left + x], source[min(int(y / scale), source_height - 1)][min(int(x / scale), source_width - 1)],
+                                 (x, y))
 
     def test_a_page_added_later_is_covered_by_the_walk(self):
         site = self.copy()

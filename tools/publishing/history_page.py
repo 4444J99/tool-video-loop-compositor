@@ -119,6 +119,7 @@ def render_history(entries: list[dict] | None = None, catalog: list[dict] | None
         for name, label, href in (("about", "About", "/about/"), ("studio", "Studio", "/#watch"),
                                   ("versions", "Versions", "/iterations.html"),
                                   ("process", "Process", "/process.html"), ("history", "History", "/history/"),
+                                  ("terms", "Terms", "/terms/"),
                                   ("not-recovered", "Not recovered", "/not-recovered/")))
     csp = f"default-src 'none'; img-src 'self'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'none'"
     intro = (f'This map lists {data["events"]} process events and {data["playable"]} playable versions from the '

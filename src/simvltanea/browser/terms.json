@@ -1,0 +1,156 @@
+{
+  "terms": [
+    {
+      "slug": "loop",
+      "term": "Loop",
+      "words": [
+        "loop",
+        "loops"
+      ],
+      "definition": "A short video that plays again from its start each time it ends, so it can run for as long as you like."
+    },
+    {
+      "slug": "independent-clock",
+      "term": "Independent clock",
+      "words": [
+        "clock",
+        "clocks"
+      ],
+      "definition": "Each loop keeps its own timer, so two loops of different lengths drift in and out of step instead of starting and ending together."
+    },
+    {
+      "slug": "panel",
+      "term": "Panel",
+      "words": [
+        "panel",
+        "panels"
+      ],
+      "definition": "One window on the screen that plays one loop. A composition is several panels shown side by side."
+    },
+    {
+      "slug": "slice",
+      "term": "Slice",
+      "words": [
+        "slice",
+        "slices"
+      ],
+      "definition": "A cropped window onto a video, so a panel shows only part of the picture."
+    },
+    {
+      "slug": "crop",
+      "term": "Crop",
+      "words": [
+        "crop",
+        "crops",
+        "cropped"
+      ],
+      "definition": "Cutting a video down to a smaller area of the picture, usually to fit a panel."
+    },
+    {
+      "slug": "seam",
+      "term": "Seam",
+      "words": [
+        "seam",
+        "seams",
+        "seamed"
+      ],
+      "definition": "The edge where two neighbouring panels meet. Seam controls decide how visible that edge is."
+    },
+    {
+      "slug": "feathered-join",
+      "term": "Feathered join",
+      "words": [
+        "feathered",
+        "joins"
+      ],
+      "definition": "A soft, blurred edge between two panels, so the picture fades across the seam instead of stopping at a hard line."
+    },
+    {
+      "slug": "strip",
+      "term": "Strip",
+      "words": [
+        "strip",
+        "strips"
+      ],
+      "definition": "A tall, narrow panel that runs the full height of the screen. Strips sit side by side, from one to twelve."
+    },
+    {
+      "slug": "authored-layout",
+      "term": "Authored layout",
+      "words": [
+        "authored"
+      ],
+      "definition": "A panel arrangement drawn by hand for a particular screen shape, instead of one worked out by a rule."
+    },
+    {
+      "slug": "studio",
+      "term": "Studio",
+      "words": [
+        "studio"
+      ],
+      "definition": "The page where you choose the loops and then watch them play together."
+    },
+    {
+      "slug": "lab",
+      "term": "Lab",
+      "words": [
+        "lab"
+      ],
+      "definition": "A separate instrument made of a rack of controls. Each control changes one thing about how the loops play, such as order, timing or sound."
+    },
+    {
+      "slug": "preload",
+      "term": "Preload",
+      "words": [
+        "preload",
+        "prepares",
+        "prepared"
+      ],
+      "definition": "Getting the next video ready before the current one ends, so there is no pause between them."
+    },
+    {
+      "slug": "edition",
+      "term": "Edition",
+      "words": [
+        "edition",
+        "editions"
+      ],
+      "definition": "A saved configuration of panels and loops. Most editions record a design only and have no replay."
+    },
+    {
+      "slug": "library-and-manifest",
+      "term": "Library and manifest",
+      "words": [
+        "library",
+        "manifest"
+      ],
+      "definition": "The library is the published set of clips the Studio can play. The manifest is its list of contents, with one entry for each clip."
+    },
+    {
+      "slug": "replay",
+      "term": "Replay",
+      "words": [
+        "replay",
+        "replays"
+      ],
+      "definition": "A working copy of an earlier version, rebuilt so you can play it today."
+    },
+    {
+      "slug": "viewport",
+      "term": "Viewport",
+      "words": [
+        "viewport",
+        "viewports"
+      ],
+      "definition": "The part of a source video that a panel shows."
+    },
+    {
+      "slug": "presence-filter",
+      "term": "Presence filter",
+      "words": [
+        "presence"
+      ],
+      "definition": "A setting that decides how strongly one clip is seen and heard compared with the others."
+    }
+  ]
+}

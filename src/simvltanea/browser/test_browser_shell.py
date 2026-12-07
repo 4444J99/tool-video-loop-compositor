@@ -214,6 +214,15 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
 
+    def test_version_caption_is_keyboard_focusable_and_selectable_without_select(self):
+        from .browser_shell import COPY_SCRIPT
+        pages = [v.decode() if isinstance(v, bytes) else v for k, v in version_page_files().items() if k.endswith('.html')]
+        captioned = [p for p in pages if 'class="caption-text"' in p]
+        self.assertTrue(captioned)
+        for page in captioned:
+            self.assertIn('<pre class="caption-text" tabindex="0">', page)
+        self.assertIn('createRange', COPY_SCRIPT)
+
     def test_process_caption_copy_success_and_clipboard_fallback(self):
         self.assertEqual(PROCESS_HTML.count('class="copy-link copy-process-caption"'),
                          len(load_timeline()))

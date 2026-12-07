@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
+from .terms import link_terms
 from .edition_diagrams import diagram_alt, diagram_path
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_process_generated import PROCESS_TIMELINE
@@ -16,7 +17,7 @@ from .browser_share_meta import PUBLIC_SITE_URL, feed_links, page_meta, share_me
 
 COPY_SCRIPT = (
     'async function copyField(box,status,ok,fail){try{await navigator.clipboard.writeText(box.value||box.textContent);'
-    'status.textContent=ok;}catch(error){box.focus();box.select?.();status.textContent=fail;}}'
+    'status.textContent=ok;}catch(error){box.focus();if(box.select)box.select();else{const r=document.createRange();r.selectNodeContents(box);const g=getSelection();g.removeAllRanges();g.addRange(r);}status.textContent=fail;}}'
     'document.querySelector(".copy-embed")?.addEventListener("click",()=>copyField('
     'document.querySelector(".embed-code"),document.querySelector(".embed .copy-status"),'
     '"Copied.","Select the snippet and copy it."));'
@@ -178,7 +179,7 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}{diagram}<p>{escape(_card_blurb(item["description"]))}</p>'
+            f'{heading}{still}{diagram}<p>{link_terms(_card_blurb(item["description"]), "terms/")}</p>'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{detail}{open_link}'
             + (f'<small class="source">'
@@ -240,7 +241,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
                   + '</ul></section>') if controls else ''
         caption = item.get('caption') or ''
         caption_html = (f'<section class="caption" aria-labelledby="caption-title"><h2 id="caption-title">Caption</h2>'
-                        f'<pre class="caption-text">{escape(caption)}</pre>'
+                        f'<pre class="caption-text" tabindex="0">{escape(caption)}</pre>'
                         '<div class="caption-tools"><button class="copy-caption" type="button">Copy caption</button>'
                         '<span class="copy-status" role="status" aria-live="polite"></span></div></section>') if caption else ''
         still_alt = VERSION_STILL_ALT.get(item['slug'])
@@ -254,7 +255,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
-            f'<h1>{title}</h1>{still}<p class="description">{escape(item["description"])}</p>'
+            f'<h1>{title}</h1>{still}<p class="description">{link_terms(item["description"], "../../terms/")}</p>'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'{how_to}'
             f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'

@@ -3,9 +3,9 @@ from html.parser import HTMLParser
 import re
 import unittest
 
-from simvltanea.browser import ENGINEERED_ITERATIONS, version_page_files
+from simvltanea.browser import (
+    ENGINEERED_ITERATIONS, TERMS, earliest_record, link_terms, record_text, terms_used, version_page_files)
 from simvltanea.browser.browser_shell import ITERATIONS_HTML
-from simvltanea.browser.terms import TERMS, earliest_record, link_terms, record_text, terms_used
 from tools.paths import REPO_ROOT
 from tools.publishing.about_page import public_pages
 from tools.publishing.terms_page import (
@@ -145,6 +145,21 @@ class TermsPageTests(unittest.TestCase):
         self.assertIn("/terms/", (REPO_ROOT / "docs" / "ABOUT.md").read_text(encoding="utf-8"))
         for private in ("/home/", "/Users/", "padavano"):
             self.assertNotIn(private, html)
+
+    def test_parse_terms_accepts_blank_lines_and_rejects_malformed_blocks(self):
+        title, intro, terms = parse_terms(
+            "# Key terms\n\nIntro line.\n\n## Loop\n\nWords: loop, loops\n\nRepeats.\n"
+        )
+        self.assertEqual((title, intro), ("Key terms", "Intro line."))
+        self.assertEqual(terms, [{"slug": "loop", "term": "Loop", "words": ["loop", "loops"], "definition": "Repeats."}])
+        for bad in (
+            "## Loop\n\nWords: loop\n\nRepeats.\n",
+            "# Key terms\n\nIntro.\n\n## Loop\n\nloop\n\nRepeats.\n",
+            "# Key terms\n\nIntro.\n\n## Loop\n\nWords: loop\n\nOne.\n\nTwo.\n",
+            "# Key terms\n\nIntro.\n\n## Loop\n\nWords: loop, \n\nRepeats.\n",
+        ):
+            with self.assertRaises(ValueError):
+                parse_terms(bad)
 
 
 def _used(term, record):

@@ -11,8 +11,7 @@ import json
 from pathlib import Path
 import re
 
-from simvltanea.browser import ENGINEERED_ITERATIONS
-from simvltanea.browser.terms import TERMS, earliest_record
+from simvltanea.browser import ENGINEERED_ITERATIONS, TERMS, earliest_record
 from tools.paths import REPO_ROOT
 from tools.publishing.about_page import PUBLIC_ORIGIN, page_shell
 
@@ -25,18 +24,20 @@ TERMS_URL = PUBLIC_ORIGIN + "/terms/"
 def parse_terms(source: str) -> tuple[str, str, list[dict]]:
     """Return the page title, its introduction, and the terms; reject any shape it does not understand."""
     blocks = re.split(r"^## ", source, flags=re.MULTILINE)
-    head = blocks[0].strip().splitlines()
-    if not head or not head[0].startswith("# ") or len(head) < 3:
+    head = [line.strip() for line in blocks[0].strip().splitlines() if line.strip()]
+    if not head or not head[0].startswith("# ") or len(head) < 2:
         raise ValueError("TERMS.md must begin with a level-one heading and an introduction")
     terms = []
     for block in blocks[1:]:
-        lines = [line for line in block.strip().splitlines()]
+        lines = [line.strip() for line in block.strip().splitlines() if line.strip()]
         if len(lines) != 3 or not lines[1].startswith("Words: "):
             raise ValueError(f"each term is a heading, a Words line and one definition paragraph: {lines[0]!r}")
         words = [word.strip() for word in lines[1][len("Words: "):].split(",")]
+        if not words or any(not word for word in words):
+            raise ValueError(f"each term must list at least one non-empty word: {lines[0]!r}")
         slug = re.sub(r"[^a-z0-9]+", "-", lines[0].lower()).strip("-")
-        terms.append({"slug": slug, "term": lines[0].strip(), "words": words, "definition": lines[2].strip()})
-    return head[0][2:].strip(), " ".join(line.strip() for line in head[1:]), terms
+        terms.append({"slug": slug, "term": lines[0], "words": words, "definition": lines[2]})
+    return head[0][2:].strip(), " ".join(head[1:]), terms
 
 
 def terms_json() -> str:

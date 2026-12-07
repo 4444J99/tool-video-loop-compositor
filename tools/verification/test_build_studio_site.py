@@ -18,8 +18,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES
-from simvltanea.browser.terms import link_terms
+from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, link_terms
 from tools.publishing.launch_files import LAUNCH_FILES, pattern_matches
 
 

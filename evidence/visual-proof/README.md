@@ -42,3 +42,24 @@ them twice and compares.
 | `frames/launch-first-visit.png` | 1280x720. Four strips, first-visit card and flashing notice, control bar. |
 | `frames/launch-twelve-strips.png` | 1280x720. Twelve strips, twelve distinct clips, controls faded. |
 | `frames/launch-authored-portrait.png` | 720x1280. Authored five-panel portrait layout: one wide cell over a 2x2 bank. |
+
+## Version stills
+
+`python3 -m tools.publishing.version_stills` builds all twelve local replays with FFmpeg-generated media and
+captures only the 480x270 replay player at a fixed instant, then re-encodes each capture as a 64-colour
+optimised PNG (under 40,000 bytes; 195,745 bytes for all twelve, so `iterations.html` loads 309,574 bytes against a
+320 KiB budget). The archived Studios and Labs open on a setup screen, so the command presses their own start
+control and waits for the videos themselves. Each version gets a fixed random seed derived from its slug
+(`Math.random` and `crypto.getRandomValues` in every frame), so the preserved pages choose the same clips on
+every run without editing them.
+
+`src/simvltanea/browser/version_still_alt.json` (packaged with the browser) is the one copy of the reviewed alt
+text; it states how many loops show and the layout, and a test ties each sentence to a word from that replay's own
+description. Seamed slices and Spatial audio share one visible plan (they differ in sound), so they share one
+picture and say so.
+
+Reproducibility: rerunning the command gives byte-identical files for nine stills. The three Lab stills
+(`modular-lab`, `modular-preload`, `modular-integrated`) keep the same layout but differ in pixels from run to
+run, because the Lab animates its strips on timers the page does not expose. The test checks that the encoder is
+deterministic and that every committed still is already in its final form; it does not claim the Lab stills
+rerun identically.

@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from simvltanea.browser.browser_iterations import DEPLOYED_ITERATIONS
+from simvltanea.browser import DEPLOYED_ITERATIONS
 from tools.paths import REPO_ROOT
 
 RECORD = REPO_ROOT / "src/simvltanea/browser/preserved_deployments.json"
@@ -43,6 +43,10 @@ def validate(record: dict, *, today: date | None = None) -> list[str]:
         where = f"deployment {number}"
         if not isinstance(row, dict) or set(row) != required:
             errors.append(f"{where} must contain exactly {sorted(required)!r}")
+            continue
+        bad = [k for k in ("slug", "url", "status", "last_verified") if not isinstance(row[k], str)]
+        if bad:
+            errors.append(f"{where}: fields must be strings: {bad!r}")
             continue
         slug = row["slug"]
         slugs.append(slug)

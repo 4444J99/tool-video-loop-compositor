@@ -33,6 +33,13 @@ class VersionCatalogTest(unittest.TestCase):
             deployment["last_verified"] = date.today().isoformat()
         self.assertEqual(validate_availability(record), [])
 
+    def test_preserved_deployment_checker_reports_non_string_fields_without_crashing(self):
+        record = load_availability()
+        record["deployments"][0]["slug"] = []
+        record["deployments"][1]["url"] = 5
+        errors = validate_availability(record)
+        self.assertTrue(any("fields must be strings" in e for e in errors))
+
     def test_preserved_deployment_checker_rejects_unknown_hosts_missing_records_and_duplicates(self):
         record = load_availability()
         unknown = json.loads(json.dumps(record))

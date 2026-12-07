@@ -26,7 +26,7 @@ STYLE = BASE_STYLE + """
 .counts{color:var(--dim)}.jump{display:flex;flex-wrap:wrap;gap:8px 18px;padding:0;list-style:none}.jump li{margin:0}
 .jump ul{display:inline;padding:0;list-style:none}.jump ul li{display:inline;margin:0 8px 0 0}
 .archive{list-style:none;padding:0}.archive>li{padding:14px 0;border-bottom:1px solid #34363c}
-.archive time{color:var(--link);font-variant-numeric:tabular-nums}.archive h4{display:inline;margin:0 0 0 .6em;font-size:1.05rem}
+.archive time{color:var(--link);font-variant-numeric:tabular-nums}.archive>li>strong{margin-left:.6em}
 .archive .versions{margin:.4em 0 0;padding-left:1.3em}.empty{color:var(--dim)}
 """.strip()
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -37,7 +37,7 @@ def _event(entry: dict, versions: list[dict]) -> str:
     title = escape(entry["title"])
     nested = "".join(_version(item, "li") for item in versions)
     return (f'<li id="e-{escape(slug, quote=True)}"><time datetime="{entry["date"]}">{entry["date"]}</time>'
-            f'<h4>{title}</h4> <a href="/process.html#{escape(slug, quote=True)}">Process entry</a>'
+            f'<strong>{title}</strong> <a href="/process.html#{escape(slug, quote=True)}" aria-label="Process entry: {title}">Process entry</a>'
             + (f'<ul class="versions">{nested}</ul>' if nested else "") + "</li>")
 
 
@@ -45,8 +45,8 @@ def _version(item: dict, tag: str) -> str:
     slug = escape(item["slug"], quote=True)
     return (f'<{tag} id="v-{slug}"><time datetime="{item["date"]}">{item["date"]}</time> '
             f'<strong>{escape(item["title"])}</strong> '
-            f'<a href="/versions/{slug}/">Version page</a> · '
-            f'<a href="/iterations.html#v-{slug}">Catalog card</a></{tag}>')
+            f'<a href="/versions/{slug}/" aria-label="Version page: {escape(item["title"], quote=True)}">Version page</a> · '
+            f'<a href="/iterations.html#v-{slug}" aria-label="Catalog card: {escape(item["title"], quote=True)}">Catalog card</a></{tag}>')
 
 
 def _grouped(rows: list[tuple[str, str]], prefix: str) -> tuple[str, list[tuple[str, str]]]:

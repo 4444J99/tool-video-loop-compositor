@@ -504,6 +504,17 @@ class CatalogFilterBrowserTests(unittest.TestCase):
         self.assertTrue(page.is_hidden('#catalog-empty'))
         self.assertEqual(page.text_content('#catalog-results'), f'Showing all {total} iterations.')
 
+    def test_searching_for_a_milestone_opens_its_disclosure_and_shows_the_card(self):
+        item = next(item for item in ENGINEERED_ITERATIONS
+                    if item['title'] == 'Installed Package Check')
+        page = self.open_catalog()
+        card = page.locator('#v-' + item['slug'])
+        self.assertFalse(card.is_visible())
+        page.fill('#catalog-search', item['title'])
+        self.assertEqual(self.shown(page), 1)
+        self.assertTrue(card.is_visible())
+        self.assertTrue(card.locator('xpath=ancestor::details').get_attribute('open') is not None)
+
     def test_group_filter_clears_and_enter_does_not_navigate(self):
         page = self.open_catalog()
         page.select_option('#catalog-kind', 'edition')

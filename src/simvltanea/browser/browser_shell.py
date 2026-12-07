@@ -54,7 +54,7 @@ code{font:inherit;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .timeline li::before{content:"";position:absolute;left:102px;top:7px;bottom:-7px;border-left:1px solid #46594b}
 .timeline li:last-child::before{display:none}.timeline time{position:absolute;left:0;top:2px;width:88px;color:#b3e2be;font-size:12px}
 .timeline h2{margin:0 0 6px}.timeline p{margin:0}.timeline .links{margin-top:7px;font-size:13px}
-.timeline .caption-tools{display:flex;align-items:center;gap:9px}.timeline .permalink-tools{margin-top:9px}.permanent-link{font-weight:600}
+.timeline .permalink-tools{margin-top:9px}.permanent-link{font-weight:600}
 #deployment-history{border-top:1px solid #343840;padding:20px 0;margin-top:28px}
 summary{cursor:pointer;line-height:1.5;padding:6px 0}#deployment-history summary{font-size:18px}
 #builds{padding-left:22px}#builds li{padding:12px 0;border-bottom:1px solid #30333b}
@@ -85,16 +85,13 @@ def _process_html(hidden: str) -> str:
                     f'<time datetime="{entry["date"]}">{entry["date"]}</time>'
                     f'<h2>{title}</h2>'
                     f'<p>{escape(entry["body"].replace("`", ""))}</p>'
-                    f'<p class="links">{linked}</p>'
-                    f'<pre class="caption-text" hidden>{escape(entry["caption"])}</pre>'
-                    '<div class="caption-tools"><button class="copy-link copy-process-caption" type="button">Copy caption</button>'
-                    '<span class="process-copy-status" role="status" aria-live="polite"></span></div>'
                     f'<div class="permalink-tools"><a class="permanent-link" href="{escape(permalink, quote=True)}" '
                     f'aria-label="Permanent link to {title}">Permanent link</a>'
                     f'<button class="copy-link process-copy-link" type="button" data-permalink="{escape(permalink, quote=True)}" '
                     f'aria-label="Copy permanent link to {title}">Copy link</button>'
+                    '<button class="copy-link copy-process-caption" type="button">Copy caption</button>'
                     '<span class="copy-status process-copy-status" role="status" aria-live="polite"></span></div>'
-                    '</li>')
+                    f'<p class="links">{linked}</p></li>')
     return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
@@ -306,11 +303,18 @@ function revealPermalink(){
  card.focus({preventScroll:true});
  card.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
+function processCaption(row){
+ const head=row.querySelector('h2').textContent+' ('+row.querySelector('time').textContent+')\\n\\n',link='\\n\\n'+row.querySelector('.process-copy-link').dataset.permalink;
+ for(const match of row.querySelector('p').textContent.matchAll(/.+?(?:[.!?](?=\\s|$)|$)/g)){
+  const sentence=match[0].trim();if(sentence&&(head+sentence+link).length<=280)return head+sentence+link;
+ }
+ return head.trim()+link;
+}
 document.addEventListener('click',async event=>{
  const processButton=event.target.closest('.copy-process-caption');
  if(processButton){
   const eventRow=processButton.closest('li');const status=eventRow.querySelector('.process-copy-status');
-  const caption=eventRow.querySelector('.caption-text').textContent;let fallback=eventRow.querySelector('.caption-fallback');
+  const caption=processCaption(eventRow);let fallback=eventRow.querySelector('.caption-fallback');
   try{
    if(!navigator.clipboard?.writeText)throw Error('Clipboard API unavailable');
    await navigator.clipboard.writeText(caption);

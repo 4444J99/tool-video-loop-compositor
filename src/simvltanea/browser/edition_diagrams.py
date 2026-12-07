@@ -59,7 +59,13 @@ def derive_configuration(edition: object) -> dict:
     folded_role = role.casefold() if isinstance(role, str) else ""
     if not isinstance(model, str):
         raise ValueError("simultaneous field must state its arrangement model")
-    if "N=" in model:
+    structured = composition.get("panel_counts")
+    if structured is not None:
+        if (not isinstance(structured, list) or not structured
+                or any(type(n) is not int for n in structured)):
+            raise ValueError("composition.panel_counts must be a non-empty array of integers")
+        counts = sorted(set(structured))
+    elif "N=" in model:
         match = re.search(r"N=(\d+)\.\.(\d+)", model)
         if not match:
             raise ValueError("edition does not state a derivable panel range")
@@ -69,7 +75,9 @@ def derive_configuration(edition: object) -> dict:
         note = edition.get("note", "")
         counts = sorted({int(value) for value in re.findall(r"\b([1-9]|1[0-2])\b", note)}) if isinstance(note, str) else []
     if not counts or counts[0] < 1 or counts[-1] > 12:
-        raise ValueError("derived panel counts must be from 1 through 12")
+        raise ValueError("derived panel counts must be from 1 through 12; state them as N=a..b in "
+                         "composition.arrangement_model_role or as composition.panel_counts, "
+                         "or withhold the edition from the public catalog")
     if "portrait" in folded_role and "landscape" in folded_role:
         layouts = [{"label": "PORTRAIT RELATIONAL GRID", "cells": []},
                    {"label": "LANDSCAPE RELATIONAL GRID", "cells": []}]

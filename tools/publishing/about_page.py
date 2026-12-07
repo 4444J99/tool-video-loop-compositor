@@ -148,6 +148,8 @@ def public_pages() -> dict[str, bytes]:
     pages = {"about/index.html": render_page(ABOUT_SOURCE, "about")}
     from tools.publishing.history_page import HISTORY_PATH, render_history
     pages[HISTORY_PATH] = render_history()
+    from tools.publishing.compare_page import COMPARE_PATH, render_compare
+    pages[COMPARE_PATH] = render_compare()
     capture_root = REPO_ROOT / "evidence" / "visual-proof" / "frames"
     pages.update({f"about/captures/{name}": (capture_root / name).read_bytes() for name in CAPTURES})
     return pages

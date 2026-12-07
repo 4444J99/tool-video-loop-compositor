@@ -15,7 +15,8 @@ from .browser_studio import (
 )
 from .browser_share_meta import (PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, SHARE_TITLE,
                                  WELCOME_LINE, feed_links, meta_html, share_meta, share_tags)
-from .browser_shell import version_page_files
+from .browser_shell import edition_page_files, version_page_files
+from .edition_diagrams import derive_configuration
 from .silent_browser import silent_launch
 from .browser_executable import browser_executable
 from .layout_bundle import (
@@ -26,6 +27,8 @@ from .layout_bundle import (
 
 __all__ = [
     'DEPLOYED_ITERATIONS',
+    'edition_page_files',
+    'derive_configuration',
     'version_page_files',
     'silent_launch',
     'browser_executable',

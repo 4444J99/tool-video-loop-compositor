@@ -304,7 +304,7 @@ def _shell_html(default_view: str) -> str:
         '<p class="eyebrow">The project through its versions</p><h1 id="iterations-title">Iterations</h1>'
         f'<p class="intro"><span class="catalog-count">{escape(ITERATIONS_DESCRIPTION)}</span> '
         'Playable versions link to their replay or original deployment; the other entries are records. '
-        'Each version has a permanent link.</p>'
+        'Each version has a permanent link. <a href="/compare/">Compare any two versions</a> to see what changed between them.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '
         'Their pages explain the source version and any media adaptation. '
@@ -324,7 +324,7 @@ def _shell_html(default_view: str) -> str:
         '</select></label><button type="reset">Clear results</button>'
         f'<p class="catalog-results" id="catalog-results" role="status" aria-live="polite">Showing all {len(ENGINEERED_ITERATIONS)} iterations.</p>'
         '</form><p class="catalog-empty" id="catalog-empty" hidden>No iterations match these filters. Clear results to see the complete catalog.</p>'
-        + ''.join((f'<details class="catalog-section"{"" if heading != "Repository milestones" else ""}>'
+        + ''.join((f'<details class="catalog-section">'
                    f'<summary><h2>{heading} ({len(items)})</h2></summary>'
                    f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items, load_diagrams=direct)}</ol></details>'
                    if heading == "Repository milestones" else
@@ -401,7 +401,11 @@ function applyCatalogFilters(save=true,reveal=false){
   const visible=catalogMatches(card,filters,fragment);
   card.hidden=!visible;if(visible)shown++;
  }
- for(const section of document.querySelectorAll('.catalog-section'))section.hidden=!section.querySelector('.iteration:not([hidden])');
+ const filtering=filters.search||filters.kind!=='all'||filters.year!=='all';
+ for(const section of document.querySelectorAll('.catalog-section')){
+  const hasMatch=!!section.querySelector('.iteration:not([hidden])');section.hidden=!hasMatch;
+  if(filtering&&hasMatch&&section.matches('details'))section.open=true;
+ }
  const total=catalogCards.length;document.getElementById('catalog-empty').hidden=shown!==0;
  document.getElementById('catalog-results').textContent=shown===total?`Showing all ${total} iterations.`:`Showing ${shown} of ${total} iterations.`;
  if(save){try{globalThis.localStorage?.setItem(filterStorageKey,JSON.stringify(filters));}catch(error){/* Storage may be disabled; filtering remains available. */}}

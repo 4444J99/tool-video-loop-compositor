@@ -53,12 +53,15 @@ control and waits for the videos themselves. Each version gets a fixed random se
 (`Math.random` and `crypto.getRandomValues` in every frame), so the preserved pages choose the same clips on
 every run without editing them.
 
-`src/simvltanea/browser/version_still_alt.json` (packaged with the browser) is the one copy of the reviewed alt
+Issue #511 originally named `evidence/visual-proof/versions/alt.json`; the implemented location is instead
+`src/simvltanea/browser/version_still_alt.json` so the text is packaged with the browser and available when
+the catalog is rendered. It is the one copy of the reviewed alt
 text; it states how many loops show and the layout, and a test ties each sentence to a word from that replay's own
 description. Seamed slices and Spatial audio share one visible plan (they differ in sound), so they share one
 picture and say so.
 
-Reproducibility: rerunning the command gives byte-identical files for nine stills. The three Lab stills
+Reproducibility: running the command with `--verify` captures twice and requires byte-identical files for nine
+stills before publishing either capture set. The three Lab stills
 (`modular-lab`, `modular-preload`, `modular-integrated`) keep the same layout but differ in pixels from run to
 run, because the Lab animates its strips on timers the page does not expose. The test checks that the encoder is
 deterministic and that every committed still is already in its final form; it does not claim the Lab stills

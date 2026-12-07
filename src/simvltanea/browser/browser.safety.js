@@ -698,10 +698,13 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
           const clip = box.getBoundingClientRect(), boxAlpha = layerAlpha * Number(boxStyle.opacity);
           for (const media of box.querySelectorAll('video, canvas, img')) {
             const style = getComputedStyle(media), alpha = boxAlpha * Number(style.opacity);
+            if (!(alpha > 0) || style.display === 'none') continue;
+            // Count unready videos before rejecting missing intrinsic size: readyState 0 often
+            // reports 0×0, and that picture must stay unmeasured (soft cuts) on WebKit.
+            if (media.tagName === 'VIDEO' && media.readyState < 2) { unready++; continue; }
             const natural = media.videoWidth ? [media.videoWidth, media.videoHeight]
               : media.naturalWidth ? [media.naturalWidth, media.naturalHeight] : [media.width, media.height];
-            if (!(alpha > 0) || style.display === 'none' || !(natural[0] > 0 && natural[1] > 0)) continue;
-            if (media.tagName === 'VIDEO' && media.readyState < 2) { unready++; continue; }
+            if (!(natural[0] > 0 && natural[1] > 0)) continue;
             const rect = media.getBoundingClientRect();
             if (!(rect.width > 0 && rect.height > 0)) continue;
             parts.push({media, style, boxStyle, filter: style.filter, zIndex: Number(boxStyle.zIndex) || 0, alpha, clip, rect, natural});

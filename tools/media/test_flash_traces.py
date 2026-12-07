@@ -162,11 +162,33 @@ class GenerationTests(unittest.TestCase):
 
     def test_probe_fps_is_limited_to_local_files(self):
         fake = self.folder / 'fake-probe'
-        record = self.folder / 'probe-args.txt'
-        fake.write_text(f"#!/bin/sh\necho \"$@\" > {record}\nexit 1\n")
+        report = self.folder / 'probe-args.txt'
+        fake.write_text(f"#!/bin/sh\necho \"$@\" > {report}\nexit 1\n")
         fake.chmod(0o755)
         self.assertIsNone(ft.probe_fps(self.folder / 'a.mp4', ffmpeg=str(fake)))
-        self.assertIn('-protocol_whitelist file', record.read_text())
+        self.assertIn('-protocol_whitelist file', report.read_text())
+
+    def test_variable_frame_rate_clips_are_refused(self):
+        self.assertEqual(ft._parse_rational('30/1'), 30.0)
+        self.assertIsNone(ft._parse_rational('0/0'))
+        bin_dir = self.folder / 'bin'
+        bin_dir.mkdir()
+        ffmpeg = bin_dir / 'ffmpeg'
+        ffprobe = bin_dir / 'ffprobe'
+        ffmpeg.write_text('#!/bin/sh\nexit 0\n')
+        ffmpeg.chmod(0o755)
+        # avg 24/1 vs r 60/1 → VFR
+        ffprobe.write_text('#!/bin/sh\necho "24/1,60/1"\n')
+        ffprobe.chmod(0o755)
+        clip = self.folder / 'vfr.mp4'
+        clip.write_bytes(b'not-a-real-clip')
+        self.assertTrue(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
+        with self.assertRaises(ft.TraceError) as raised:
+            ft.generate_trace(clip, 64, 48, ffmpeg=str(ffmpeg))
+        self.assertIn('variable-frame-rate', str(raised.exception))
+        # Matching rates are treated as constant.
+        ffprobe.write_text('#!/bin/sh\necho "30/1,30/1"\n')
+        self.assertFalse(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
 
     def test_output_past_the_trace_limit_is_stopped_not_buffered(self):
         fake = self.folder / 'endless'

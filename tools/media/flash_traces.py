@@ -91,9 +91,52 @@ def probe_fps(path: Path, ffmpeg: str | None = None) -> float | None:
     return float(found.group(1)) if found else None
 
 
+def _parse_rational(text: str) -> float | None:
+    """``num/den`` as a positive float, or None when the ratio is missing or zero."""
+    if not text or '/' not in text:
+        return None
+    try:
+        num, den = text.split('/', 1)
+        value = float(num) / float(den)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return value if value > 0 and value == value else None
+
+
+def is_variable_frame_rate(path: Path, ffmpeg: str | None = None) -> bool:
+    """True when ffprobe reports avg and r frame rates that disagree (VFR), else False.
+
+    A constant-rate ``fps`` filter would drop brief VFR frames between samples, so those clips
+    must not get a trusted trace. Missing probe tools or rates are treated as not-VFR so CFR
+    libraries still build when only ffmpeg is available.
+    """
+    ffprobe = 'ffprobe' if ffmpeg in (None, 'ffmpeg') else str(Path(ffmpeg).with_name('ffprobe'))
+    try:
+        completed = subprocess.run(
+            [ffprobe, '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0',
+             '-show_entries', 'stream=avg_frame_rate,r_frame_rate', '-of', 'csv=p=0', str(path)],
+            capture_output=True, check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if completed.returncode != 0:
+        return False
+    line = completed.stdout.decode(errors='replace').strip().splitlines()[:1]
+    if not line:
+        return False
+    parts = [part.strip() for part in line[0].split(',')]
+    if len(parts) < 2:
+        return False
+    avg, rate = _parse_rational(parts[0]), _parse_rational(parts[1])
+    if not avg or not rate:
+        return False
+    return abs(avg - rate) / max(avg, rate) > 0.02
+
+
 def generate_trace(path: Path, width: int, height: int, ffmpeg: str | None = None) -> bytes:
     """Decode ``path`` into a trace (header and RGB frames) at the clip's own cadence."""
     w, h = trace_size(width, height)
+    if is_variable_frame_rate(path, ffmpeg):
+        raise TraceError(f'{path.name}: variable-frame-rate clip cannot be safely traced')
     rate = trace_rate(probe_fps(path, ffmpeg))
     # Local files only: a playlist disguised as an .mp4 must not make the build runner open other URLs.
     command = [ffmpeg_executable(ffmpeg), '-v', 'error', '-nostdin', '-protocol_whitelist', 'file', '-i', str(path),

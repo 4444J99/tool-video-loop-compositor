@@ -685,6 +685,22 @@ process.stdout.write(JSON.stringify({emptyStage, calmIncoming}));''')
         self.assertEqual(out['emptyStage']['incomingTraced'], .2, out)
         self.assertEqual(out['calmIncoming']['incomingUntraced'], 2, out)
 
+    def test_unready_video_without_dimensions_keeps_cuts_soft(self):
+        """readyState < 2 often reports 0×0; still count it unmeasured before rejecting size."""
+        out = node_json(FAKE_PAGE + r'''
+Object.defineProperty(globalThis, 'navigator', {value: {vendor: 'Apple Computer, Inc.'}, configurable: true});
+const page = fakePage(S, () => [0, 0, 0], {count: 1});
+page.videos[0].readyState = 0;
+page.videos[0].videoWidth = 0;
+page.videos[0].videoHeight = 0;
+const guard = page.guard({liveReads: false});
+guard.draw(0);
+process.stdout.write(JSON.stringify({fullyMeasured: guard.fullyMeasured, untraced: guard.untracedShown,
+  cut: guard.cutSeconds(.2)}));''')
+        self.assertFalse(out['fullyMeasured'], out)
+        self.assertGreaterEqual(out['untraced'], 1, out)
+        self.assertEqual(out['cut'], 1, out)
+
 
 class SafetyBrowserTests(unittest.TestCase):
     """The staged Studio in headless Chrome, through the same harness as test_browser_studio."""

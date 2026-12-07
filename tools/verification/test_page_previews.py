@@ -108,24 +108,37 @@ class BuiltSiteTests(unittest.TestCase):
         self.assertTrue(page.meta['description'][0].startswith('The initial silent native-media renderer'))
 
     def test_each_card_is_drawn_from_its_own_page_and_the_same_page_gives_the_same_bytes(self):
-        names = [name for name in pp.public_pages(self.site) if not name.startswith('editions/')]
+        names = [name for name in pp.public_pages(self.site)
+                 if not name.startswith(('editions/', 'versions/'))]
         cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in names}
-        # Every page has its own card, except that a replay and its descriptive version page deliberately
-        # share a heading and therefore a card; nothing else may share one.
         self.assertTrue(all(cards.values()))
-        by_card = {}
-        for name, card in cards.items():
-            by_card.setdefault(card, []).append(name)
-        for names in by_card.values():
-            if len(names) > 1:
-                slugs = {name.split('/')[1] for name in names}
-                self.assertEqual(len(slugs), 1, names)
-                self.assertEqual(sorted(name.split('/')[0] for name in names), ['iterations', 'versions'], names)
         for name, card in cards.items():
             expected = pp.title_card_png(pp.card_title(pp.read_page(self.site / name)))
             self.assertEqual(card, expected, name)
         again = pp.title_card_png(pp.card_title(pp.read_page(self.site / 'iterations.html')))
         self.assertEqual(again, cards['iterations.html'])
+
+    def test_each_playable_version_has_one_unique_still_card_with_title_date_and_alt(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        images, cards = [], []
+        for item in playable:
+            page = pp.read_page(self.site / f'versions/{item["slug"]}/index.html')
+            image = page.meta['og:image'][0]
+            self.assertEqual(image, page.meta['twitter:image'][0])
+            self.assertEqual(page.meta['og:image:alt'],
+                             [f'SIMVLTANEA version {item["title"]}, {item["date"]}, over its captured still.'])
+            relative = image[len(PUBLIC_SITE_URL):]
+            self.assertEqual(relative, f'previews/version-{item["slug"]}.png')
+            card = (self.site / relative).read_bytes()
+            self.assertEqual(pp.png_size(card), SHARE_PREVIEW_SIZE)
+            self.assertLessEqual(len(card), pp.MAX_PREVIEW_BYTES)
+            expected = pp.version_card_png(
+                (self.site / f'visual-proof/version-pages/{item["slug"]}.png').read_bytes(), item['title'], item['date'])
+            self.assertEqual(card, expected)
+            images.append(image); cards.append(card)
+        self.assertEqual(len(images), len(playable))
+        self.assertEqual(len(set(images)), len(playable))
+        self.assertEqual(len(set(cards)), len(playable))
 
     def test_a_page_added_later_is_covered_by_the_walk(self):
         site = self.copy()
@@ -173,6 +186,16 @@ class BuiltSiteTests(unittest.TestCase):
         problems = pp.preview_problems(site)
         self.assertTrue(any('og:image must be an absolute URL' in problem for problem in problems), problems)
         self.assertTrue(any('exactly one canonical link' in problem for problem in problems), problems)
+
+    def test_two_pages_declaring_the_same_card_fail(self):
+        site = self.copy()
+        pages = [site / f'versions/{item["slug"]}/index.html'
+                 for item in ENGINEERED_ITERATIONS if item.get('url')][:2]
+        first, second = (pp.read_page(path) for path in pages)
+        text = pages[1].read_text(encoding='utf-8')
+        text = text.replace(second.meta['og:image'][0], first.meta['og:image'][0])
+        pages[1].write_text(text, encoding='utf-8')
+        self.assertTrue(any('og:image duplicates the card' in problem for problem in pp.preview_problems(site)))
 
     def test_an_image_that_is_missing_or_not_a_card_fails(self):
         site = self.copy()

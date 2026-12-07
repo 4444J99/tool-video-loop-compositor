@@ -190,6 +190,12 @@ const metadata={id:'v-edition-accidents',textContent:'Accidents 10 Sep 2026 6551
  ];}};
 assert.equal(s.value('catalogMatches')(metadata,{search:'2026-09-10',kind:'all',year:'all'}),true);
 assert.equal(s.value('catalogMatches')(metadata,{search:'65510a93c3b9842b6a6b428964681d5a0aacead4',kind:'all',year:'all'}),true);
+const sound={id:'v-a',textContent:'A',dataset:{kind:'playable',year:'2026',capabilities:'sound keyboard'}};
+const silent={id:'v-b',textContent:'B',dataset:{kind:'playable',year:'2026',capabilities:'keyboard'}};
+const bare={id:'v-c',textContent:'C',dataset:{kind:'playable',year:'2026',capabilities:''}};
+const loud={search:'',kind:'all',year:'all',capability:'sound'};
+assert.deepEqual([sound,silent,bare].map(card=>s.value('catalogMatches')(card,loud)),[true,false,false]);
+assert.equal([sound,silent,bare].filter(card=>s.value('catalogMatches')(card,{search:'',kind:'all',year:'all',capability:'keyboard'})).length,2);
 """)
 
     def test_process_is_a_direct_route_and_navigation_view(self):

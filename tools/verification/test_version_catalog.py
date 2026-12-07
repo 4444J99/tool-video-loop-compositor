@@ -20,12 +20,18 @@ from tools.verification.verify_preserved_deployments import load as load_availab
 
 class VersionCatalogTest(unittest.TestCase):
     def test_preserved_deployment_record_has_one_current_entry_per_external_version(self):
-        self.assertEqual(validate_availability(load_availability(), today=date(2026, 12, 6)), [])
+        self.assertEqual(validate_availability(load_availability()), [])
         external = {item["slug"] for item in ENGINEERED_ITERATIONS if item["kind"] == "deployment"}
         recorded = {item["slug"] for item in load_availability()["deployments"]}
         self.assertEqual(recorded, external)
         self.assertTrue(all("availability" not in item for item in ENGINEERED_ITERATIONS
                             if item["kind"] != "deployment"))
+
+    def test_preserved_deployment_checker_accepts_a_refresh_made_today(self):
+        record = load_availability()
+        for deployment in record["deployments"]:
+            deployment["last_verified"] = date.today().isoformat()
+        self.assertEqual(validate_availability(record), [])
 
     def test_preserved_deployment_checker_rejects_unknown_hosts_missing_records_and_duplicates(self):
         record = load_availability()

@@ -92,8 +92,8 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 327680,
-      "reason": "The Iterations catalog (about 114 KB) plus twelve 480x270 64-colour replay stills (195,745 bytes together, each under 40,000). Measured at 309,574 bytes first load in #511; 320 KiB leaves about 6% headroom. Lower it again once the per-version pages carry the per-version detail."
+      "max_bytes": 360448,
+      "reason": "The Iterations catalog plus twelve replay stills and six small configuration SVGs. The Iterations catalog plus twelve replay stills and the generated edition configuration SVGs. Raised from 320 KiB to 352 KiB on 2026-12-07 for the edition schematics (each SVG is deterministic and capped at 12,000 bytes). First load measured 338,096 bytes (330 KiB) on that date, so 352 KiB leaves about 4% headroom."
     },
     {
       "name": "about",

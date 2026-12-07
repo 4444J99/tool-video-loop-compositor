@@ -299,7 +299,10 @@ def write_page_previews(site: Path) -> list[str]:
         page = read_page(path)
         if not page.title:
             raise PagePreviewError(f'{name} has no title to draw a preview from')
-        image = preview_file(name)
+        declared_images = page.meta.get('og:image', [])
+        image = (declared_images[0][len(PUBLIC_SITE_URL):]
+                 if len(declared_images) == 1 and declared_images[0].startswith(PUBLIC_SITE_URL)
+                 else preview_file(name))
         if image in images:
             raise PagePreviewError(f'{name} and {images[image]} would share the preview {image}')
         images[image] = name
@@ -317,13 +320,17 @@ def write_page_previews(site: Path) -> list[str]:
                 raise PagePreviewError(f'{name} has no </head> to add tags to')
             path.write_text(html[:head_end.start()] + '\n'.join(lines) + '\n' + html[head_end.start():], encoding='utf-8')
             changed.append(name)
-        if (site / image).exists() or (site / image).is_symlink():
-            raise PagePreviewError(f'site already holds {image}')
-        card = title_card_png(title)
-        if len(card) > MAX_PREVIEW_BYTES:
-            raise PagePreviewError(f'{image} exceeds 1 MiB')
-        (site / image).parent.mkdir(exist_ok=True)
-        (site / image).write_bytes(card)
+        # A page may deliberately provide a prebuilt, page-specific preview (edition
+        # diagrams do). Missing metadata still gets filled above, but that image is
+        # preserved rather than silently replaced by a generic title card.
+        if not declared_images or not (site / image).is_file():
+            if (site / image).exists() or (site / image).is_symlink():
+                raise PagePreviewError(f'site already holds {image}')
+            card = title_card_png(title)
+            if len(card) > MAX_PREVIEW_BYTES:
+                raise PagePreviewError(f'{image} exceeds 1 MiB')
+            (site / image).parent.mkdir(exist_ok=True)
+            (site / image).write_bytes(card)
     return changed
 
 

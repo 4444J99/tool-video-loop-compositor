@@ -124,12 +124,12 @@
       "status": "video-ready",
       "work_title": "SIMVLTANEA Seamed Slice Field",
       "family": "simultaneous_field",
-      "note": "Minimum-2 slice field: each source never reveals its full frame — every panel shows a deterministic random crop of a larger video; opposing videos' connecting sides blur/merge/morph via seam.",
+      "note": "Minimum-2 slice field: each source never reveals its full frame \u2014 every panel shows a deterministic random crop of a larger video; opposing videos' connecting sides blur/merge/morph via seam.",
       "composition": {
         "work_title": "SIMVLTANEA Seamed Slice Field",
         "family": "simultaneous_field",
         "arrangement_model_role": "Each N=2..6 panel crops a larger source via deterministic sha256-counter slice (width 1/2, height 2/3) per selection period; full-frame reveal is forbidden.",
-        "panel_arrangement_role": "Panels are arranged via authored N=2..6 pairs with a blur/feather/morph seam bridging connecting sides — every added slice repeats the same slice+seam rule.",
+        "panel_arrangement_role": "Panels are arranged via authored N=2..6 pairs with a blur/feather/morph seam bridging connecting sides \u2014 every added slice repeats the same slice+seam rule.",
         "language": [
           "seamed slice",
           "never full frame",

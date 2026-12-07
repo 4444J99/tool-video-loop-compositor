@@ -49,7 +49,9 @@ not create parallel output trees relative to their own script directories.
 
 Reviewed visual evidence remains under `evidence/visual-proof/`. Its generated
 `media/` and `renders/` children stay local, while the ledger and inspected PNG
-frames may be tracked.
+frames may be tracked. The reviewed, bounded replay-card PNGs are tracked in
+`versions/`; their single packaged alt-text catalog is the registered
+`src/simvltanea/browser/version_still_alt.json` source exception.
 
 ## Approved root
 

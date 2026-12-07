@@ -7,6 +7,7 @@ The public versions catalog records source-pinned engineered versions and identi
 ## Read the records
 
 - [Launch readiness](https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/LAUNCH.md): claims, proof tests and owner-only checks.
+- [Story](https://loop-compositor-studio.pages.dev/story/): a three-minute path through the stages and what to try first.
 - [Iterations catalog](https://loop-compositor-studio.pages.dev/iterations.html): the public version history.
 - [About SIMVLTANEA](https://loop-compositor-studio.pages.dev/about/): a plain-language introduction.
 - [Studio](https://loop-compositor-studio.pages.dev/#watch): the current public Studio.

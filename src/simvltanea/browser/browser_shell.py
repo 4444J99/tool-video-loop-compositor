@@ -107,7 +107,8 @@ def _process_html(hidden: str) -> str:
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
             'It links to the records that explain the work; archived conversations are summarized, not reproduced. '
-            'What could not be recovered is listed on <a href="not-recovered/">Not recovered</a>.</p>'
+            'Read the three-minute <a href="/story/">Story</a>, or see what could not be recovered on '
+            '<a href="not-recovered/">Not recovered</a>.</p>'
             '<figure class="process-graphic">' + render_process_graphic(PROCESS_TIMELINE, ENGINEERED_ITERATIONS) +
             '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
@@ -297,7 +298,8 @@ def _shell_html(default_view: str) -> str:
         '<p class="eyebrow">The project through its versions</p><h1 id="iterations-title">Iterations</h1>'
         f'<p class="intro"><span class="catalog-count">{escape(ITERATIONS_DESCRIPTION)}</span> '
         'Playable versions link to their replay or original deployment; the other entries are records. '
-        'Each version has a permanent link. <a href="/compare/">Compare any two versions</a> to see what changed between them.</p>'
+        'Each version has a permanent link. Read the three-minute <a href="/story/">Story</a>, or '
+        '<a href="/compare/">compare any two versions</a> to see what changed between them.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '
         'Their pages explain the source version and any media adaptation. '

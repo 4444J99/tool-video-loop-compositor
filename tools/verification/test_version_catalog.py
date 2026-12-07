@@ -1,6 +1,8 @@
 """Completeness checks for the generated Versions/Iterations catalog."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -39,6 +41,27 @@ class VersionCatalogTest(unittest.TestCase):
         record["deployments"][1]["url"] = 5
         errors = validate_availability(record)
         self.assertTrue(any("fields must be strings" in e for e in errors))
+
+    def test_preserved_deployment_checker_does_not_construct_the_display_catalog(self):
+        script = (
+            "import sys; sys.modules['simvltanea.browser'] = None; "
+            "import tools.verification.verify_preserved_deployments"
+        )
+        subprocess.run([sys.executable, "-c", script], cwd=REPO_ROOT, check=True)
+
+    def test_preserved_deployment_checker_reports_malformed_urls_and_continues(self):
+        record = load_availability()
+        record["deployments"][0]["url"] = "https://["
+        record["deployments"][1]["status"] = "wrong"
+        errors = validate_availability(record, today=date(2026, 12, 7))
+        self.assertTrue(any("URL must use HTTPS" in error for error in errors))
+        self.assertTrue(any("status must be" in error for error in errors))
+
+    def test_preserved_deployment_checker_rejects_noncanonical_iso_dates(self):
+        record = load_availability()
+        record["deployments"][0]["last_verified"] = "20261207"
+        errors = validate_availability(record, today=date(2026, 12, 7))
+        self.assertTrue(any("ISO date (YYYY-MM-DD)" in error for error in errors))
 
     def test_preserved_deployment_checker_rejects_unknown_hosts_missing_records_and_duplicates(self):
         record = load_availability()

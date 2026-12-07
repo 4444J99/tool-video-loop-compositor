@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from simvltanea.deployment_catalog import DEPLOYED_ITERATIONS
+
 from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 
 PUBLIC_ITERATIONS_URL = "https://loop-compositor-studio.pages.dev/iterations.html"
@@ -135,50 +137,6 @@ EARLY_ITERATIONS = (
          revision="192ccf23728b1ac8b3848539a27520228f63c9f1",
          description="The October browser player can recover when a video stops unexpectedly. It continues to show several videos together in their assigned panels."),
 )
-
-DEPLOYED_ITERATIONS = (
-    dict(slug="continuous-studio", title="Continuous ecosystem Studio", date="2026-11-07",
-         committed_at="2026-11-07T21:22:21Z", kind="deployment",
-         revision="63612a9a7394d8b4e1ec1d375baaa17eaf265eb9",
-         url="https://c1054351.loop-compositor-studio.pages.dev/",
-         description="Persistent video decks, overlapping arrivals, finite clip lives and competing sound. It changed playback from discrete replacement to a continuous population of clips."),
-    dict(slug="presence-filters", title="Clip presence filters", date="2026-11-07",
-         committed_at="2026-11-07T22:47:57Z", kind="deployment",
-         revision="8e3369fe77de4f50fae671a6f77f97f0b1aa7afd",
-         url="https://33af4610.loop-compositor-studio.pages.dev/",
-         description="The first per-clip audiovisual presence and filter implementation. It added independent presence and filter state to each clip."),
-    dict(slug="adjustable-filters", title="Adjustable clip filters", date="2026-11-07",
-         committed_at="2026-11-07T22:58:34Z", kind="deployment",
-         revision="d0ed94586192b398be5bdc458e89620b57e19016",
-         url="https://0fe8f773.loop-compositor-studio.pages.dev/",
-         description="The version that exposed synchronized image and audio filter adjustments. It made the previously fixed filter processing adjustable in the interface."),
-    dict(slug="effects-lab", title="Effects Lab", date="2026-11-07",
-         committed_at="2026-11-07T23:31:45Z", kind="deployment",
-         revision="d81eec6dbebb95975f0120427f085989d5803c20",
-         url="https://3d678bfa.loop-compositor-studio.pages.dev/lab.html",
-         description="The original effects experiment with independent picture and sound timing. It added separate timing paths for visual and audio effects."),
-    dict(slug="arrangement-editor", title="Arrangement editor", date="2026-11-08",
-         committed_at="2026-11-08T00:05:14Z", kind="deployment",
-         revision="191d400fc1ce6347421c6bceeb186bf06c9834f5",
-         url="https://16d63a9f.loop-compositor-studio.pages.dev/lab.html",
-         description="The first direct timeline editor, replacing the slider-only Effects Lab. It changed effect arrangement from indirect sliders to timeline manipulation."),
-    dict(slug="panel-workspace", title="Spatial panel workspace", date="2026-11-08",
-         committed_at="2026-11-08T04:10:34Z", kind="deployment",
-         revision="4998d7389418f555e2d75de0a9e1d3b930fc8335",
-         url="https://fafae868.loop-compositor-studio.pages.dev/lab.html",
-         description="The editor with visible panels, per-panel clip queues and spatial assignment. It added spatial assignment and separate source queues to the timeline editor."),
-    dict(slug="integrated-filters", title="Integrated clip-filter editor", date="2026-11-08",
-         committed_at="2026-11-08T01:54:00Z", kind="deployment",
-         revision="1a2742519fc7829431deb58d459e61345d423d5e",
-         url="https://6061fab7.loop-compositor-studio.pages.dev/lab.html",
-         description="The editing workspace combined with adjustable clip filters and source restoration. It integrated the earlier filter controls and preserved source restoration into editing."),
-    dict(slug="parallel-workspace", title="Parallel composition workspace", date="2026-11-08",
-         committed_at="2026-11-08T18:00:34Z", kind="deployment",
-         revision="e563073312b7a085d88af5f15acb0d332c5391ed",
-         url="https://bf6d702a.loop-compositor-studio.pages.dev/workspace.html",
-         description="Compose becomes its own environment alongside the generative Studio. It separated manual composition from the generative playback interface."),
-)
-
 
 AVAILABILITY_RECORD = Path(__file__).resolve().parent / "preserved_deployments.json"
 

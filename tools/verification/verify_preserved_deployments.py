@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from simvltanea.browser import DEPLOYED_ITERATIONS
+from simvltanea.deployment_catalog import DEPLOYED_ITERATIONS
 from tools.paths import REPO_ROOT
 
 RECORD = REPO_ROOT / "src/simvltanea/browser/preserved_deployments.json"
@@ -23,6 +23,14 @@ ALLOWED_HOST = re.compile(r"[0-9a-f]{8}\.loop-compositor-studio\.pages\.dev")
 def _allowed(parsed) -> bool:
     return (parsed.scheme == "https" and bool(parsed.hostname and ALLOWED_HOST.fullmatch(parsed.hostname))
             and not parsed.username and not parsed.password)
+
+
+def _url_allowed(value: str) -> bool:
+    """Return False for both disallowed and syntactically malformed URLs."""
+    try:
+        return _allowed(urlsplit(value))
+    except ValueError:
+        return False
 
 
 def validate(record: dict, *, today: date | None = None) -> list[str]:
@@ -52,10 +60,9 @@ def validate(record: dict, *, today: date | None = None) -> list[str]:
         slugs.append(slug)
         if row["status"] != STATUS:
             errors.append(f"{slug}: status must be {STATUS!r}")
-        parsed = urlsplit(row["url"])
-        if not _allowed(parsed):
+        if not _url_allowed(row["url"]):
             errors.append(f"{slug}: URL must use HTTPS on an allowlisted historical deployment host")
-        if slug in catalog and not _allowed(urlsplit(catalog[slug]["url"])):
+        if slug in catalog and not _url_allowed(catalog[slug]["url"]):
             errors.append(f"{slug}: catalog URL is not on an allowlisted historical deployment host")
         if slug in catalog and row["url"] != catalog[slug]["url"]:
             errors.append(f"{slug}: URL does not match the catalog")
@@ -64,6 +71,9 @@ def validate(record: dict, *, today: date | None = None) -> list[str]:
         except (TypeError, ValueError):
             errors.append(f"{slug}: last_verified must be an ISO date (YYYY-MM-DD)")
         else:
+            if row["last_verified"] != verified.isoformat():
+                errors.append(f"{slug}: last_verified must be an ISO date (YYYY-MM-DD)")
+                continue
             age = (today - verified).days
             if age < 0:
                 errors.append(f"{slug}: last_verified is in the future")

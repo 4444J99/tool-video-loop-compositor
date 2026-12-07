@@ -16,6 +16,7 @@ from .browser_studio import (
 from .browser_share_meta import (PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, SHARE_TITLE,
                                  WELCOME_LINE, feed_links, meta_html, share_meta, share_tags)
 from .browser_shell import VERSION_STILL_ALT, edition_page_files, version_page_files
+from .bitmap_font import GLYPHS, GLYPH_ROWS, SUBSTITUTES, drawable
 from .edition_diagrams import derive_configuration, diagram_alt, diagram_path
 from .silent_browser import silent_launch
 from .browser_executable import browser_executable
@@ -26,6 +27,10 @@ from .layout_bundle import (
 )
 
 __all__ = [
+    'GLYPHS',
+    'GLYPH_ROWS',
+    'SUBSTITUTES',
+    'drawable',
     'VERSION_STILL_ALT',
     'diagram_alt',
     'diagram_path',

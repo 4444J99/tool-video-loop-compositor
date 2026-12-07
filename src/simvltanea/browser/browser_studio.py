@@ -45,6 +45,7 @@ from simvltanea.browser.browser_check import CHECK_FILES, check_files
 from simvltanea.browser.browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, OFFLINE_FILES, offline_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
 from simvltanea.browser.browser_iterations import ENGINEERED_ITERATIONS
+from simvltanea.browser.process_graphic import PNG_PATH as PROCESS_PNG_PATH, render_png as process_png
 from simvltanea.browser.edition_diagrams import configuration_png, configuration_svg, diagram_path
 from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, feed_links, share_meta
 
@@ -57,7 +58,7 @@ STUDIO_TITLE = SHARE_TITLE
 STUDIO_VERSION = get_version()
 EDITION_DIAGRAM_FILES = tuple(path for item in ENGINEERED_ITERATIONS if item.get('configuration')
                               for path in (diagram_path(item['slug']), diagram_path(item['slug'], 'png')))
-STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', 'engineered-iterations.json',
+STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', PROCESS_PNG_PATH, 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
                 'studio.js', 'layouts.json', 'starting-points.json', *EDITION_DIAGRAM_FILES, *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES)
 
@@ -625,6 +626,7 @@ def studio_files() -> dict[str, bytes]:
         'shell.js': SHELL_JS.encode(),
         'iterations.html': ITERATIONS_HTML.encode(),
         'process.html': PROCESS_HTML.encode(),
+        PROCESS_PNG_PATH: process_png(),
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),
         'runtime.js': b'\n'.join((HERE / name).read_bytes() for name in

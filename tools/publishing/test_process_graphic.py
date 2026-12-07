@@ -7,10 +7,9 @@ import unittest
 from simvltanea.browser import ENGINEERED_ITERATIONS
 from simvltanea.browser.browser_process_generated import PROCESS_TIMELINE
 from simvltanea.browser.browser_shell import _process_html
-from simvltanea.browser.process_graphic import layout, render_svg
-from tools.publishing.about_page import public_pages
+from simvltanea.browser.browser_studio import studio_files
+from simvltanea.browser.process_graphic import PNG_PATH, PNG_WIDTH, layout, render_png, render_svg
 from tools.publishing.page_previews import png_size
-from tools.publishing.process_graphic import PNG_PATH, PNG_WIDTH, render_png
 from tools.publishing.process_timeline import load_timeline
 
 
@@ -50,7 +49,7 @@ class ProcessGraphicTests(unittest.TestCase):
     def test_the_same_data_gives_the_same_bytes(self):
         self.assertEqual(render_svg(PROCESS_TIMELINE, ENGINEERED_ITERATIONS), render_svg(PROCESS_TIMELINE, ENGINEERED_ITERATIONS))
         self.assertEqual(render_png(), render_png())
-        self.assertEqual(public_pages()[PNG_PATH], render_png())
+        self.assertEqual(studio_files()[PNG_PATH], render_png())
 
     def test_the_generated_browser_data_matches_the_source(self):
         self.assertEqual([e['slug'] for e in PROCESS_TIMELINE], [e['slug'] for e in load_timeline()])
@@ -100,6 +99,17 @@ class ProcessGraphicTests(unittest.TestCase):
         html = _process_html('')
         self.assertIn(render_svg(PROCESS_TIMELINE, ENGINEERED_ITERATIONS), html)
         self.assertIn('href="process-timeline.png"', html)
+
+    def test_stems_sit_behind_the_markers_and_ignore_the_pointer(self):
+        svg = render_svg(PROCESS_TIMELINE, ENGINEERED_ITERATIONS)
+        stems = svg.index('<path d="M')
+        self.assertIn('pointer-events="none"', svg[stems:svg.index('/>', stems)])
+        self.assertLess(stems, svg.index('<a id="tl-e-'))
+        self.assertNotRegex(svg[svg.index('<a id="tl-e-'):], r'<a id="tl-e-[^>]*>(?:(?!</a>).)*<(line|path)')
+
+    def test_the_staged_studio_carries_the_png_the_process_page_links(self):
+        self.assertIn('href="%s"' % PNG_PATH, studio_files()['process.html'].decode())
+        self.assertIn(PNG_PATH, studio_files())
 
     def test_the_png_is_a_valid_share_sized_image(self):
         data = render_png()

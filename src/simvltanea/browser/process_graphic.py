@@ -9,12 +9,18 @@ visible break. A numbered legend repeats every event as text.
 
 The output is plain inline SVG: no script, no external font, no image, no ``style`` attribute (presentation
 attributes only), and the same bytes for the same data. ``layout`` is the geometry alone, so the PNG preview
-(``tools.publishing.process_graphic``) draws exactly what the SVG draws.
+(``render_png``, below) draws exactly what the SVG draws.
 """
 from __future__ import annotations
 
 from datetime import date
 from html import escape
+import struct
+import zlib
+
+from .bitmap_font import GLYPH_ROWS, drawable
+from .browser_iterations import ENGINEERED_ITERATIONS
+from .browser_process_generated import PROCESS_TIMELINE
 
 WIDTH = 960
 BACKGROUND = '#0a0a0b'
@@ -38,6 +44,10 @@ TITLE = 'From TripTicks to today: the SIMVLTANEA timeline'
 BREAK_NOTE = 'not to scale'
 PROCESS_PAGE = 'process.html'
 CATALOG_PAGE = 'iterations.html'
+PNG_PATH = 'process-timeline.png'
+PNG_WIDTH = 1200
+FACTOR = PNG_WIDTH / WIDTH
+_PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
 def _day(stamp: str) -> int:
@@ -144,13 +154,15 @@ def render_svg(entries: list[dict], catalog: list[dict], *, ids: str = 'process-
         out.append(f'<line x1="{_number(month["x"])}" y1="{axis}" x2="{_number(month["x"])}" y2="{axis + 8}" '
                    f'stroke="{MUTED}"/><text x="{_number(month["x"])}" y="{axis + 20}" font-size="11" '
                    f'text-anchor="middle" fill="{MUTED}">{month["label"]}</text>')
+    # Stems go first and ignore the pointer, so a later event's stem never covers an earlier event's marker.
+    stems = ''.join(f'M{_number(event["x"])} {axis}V{_number(axis - 20 - event["lane"] * LANE)}' for event in g['events'])
+    out.append(f'<path d="{stems}" fill="none" stroke="{EVENT}" stroke-width="1.5" pointer-events="none"/>')
     for event in g['events']:
         cy = axis - 20 - event['lane'] * LANE - EVENT_RADIUS
         label = f'Event {event["number"]}, {event["date"]}: {event["title"]}'
         out.append(f'<a id="tl-e-{escape(event["slug"], quote=True)}" href="#{escape(event["slug"], quote=True)}" '
                    f'stroke="{EVENT}" stroke-width="1.5">'
                    f'<title>{escape(label)}</title>'
-                   f'<line x1="{_number(event["x"])}" y1="{axis}" x2="{_number(event["x"])}" y2="{_number(cy + EVENT_RADIUS)}"/>'
                    f'<circle cx="{_number(event["x"])}" cy="{_number(cy)}" r="{EVENT_RADIUS}" fill="{BACKGROUND}"/>'
                    f'<text x="{_number(event["x"])}" y="{_number(cy + 3.5)}" font-size="10" text-anchor="middle" '
                    f'fill="{EVENT}" stroke="none">{event["number"]}</text></a>')
@@ -168,3 +180,89 @@ def render_svg(entries: list[dict], catalog: list[dict], *, ids: str = 'process-
                    f'<text x="54" y="{y}" font-size="13" fill="{INK}">{event["date"]}  {escape(event["title"])}</text>')
     out.append('</svg>')
     return ''.join(out)
+
+
+# ---- the PNG preview: the same geometry painted with the bitmap font ----------------------------------
+
+def _rgb(colour: str) -> bytes:
+    return bytes(int(colour[index:index + 2], 16) for index in (1, 3, 5))
+
+
+class Canvas:
+    def __init__(self, width: int, height: int, background: str) -> None:
+        self.width, self.height = width, height
+        self.rows = [bytearray(_rgb(background) * width) for _ in range(height)]
+
+    def rect(self, x: float, y: float, w: float, h: float, colour: str) -> None:
+        left, right = max(0, round(x)), min(self.width, round(x + w))
+        paint = _rgb(colour) * max(0, right - left)
+        for row in range(max(0, round(y)), min(self.height, round(y + h))):
+            self.rows[row][left * 3:right * 3] = paint
+
+    def line(self, x1: float, y1: float, x2: float, y2: float, colour: str, width: float = 2) -> None:
+        steps = max(1, round(max(abs(x2 - x1), abs(y2 - y1))))
+        for step in range(steps + 1):
+            x, y = x1 + (x2 - x1) * step / steps, y1 + (y2 - y1) * step / steps
+            self.rect(x - width / 2, y - width / 2, width, width, colour)
+
+    def circle(self, cx: float, cy: float, radius: float, fill: str | None, stroke: str | None) -> None:
+        for row in range(max(0, int(cy - radius - 2)), min(self.height, int(cy + radius + 3))):
+            for column in range(max(0, int(cx - radius - 2)), min(self.width, int(cx + radius + 3))):
+                distance = ((column + .5 - cx) ** 2 + (row + .5 - cy) ** 2) ** .5
+                colour = stroke if stroke and radius - 1.5 <= distance <= radius else (fill if distance < radius - 1.5 or (stroke is None and distance <= radius) else None)
+                if colour:
+                    self.rows[row][column * 3:column * 3 + 3] = _rgb(colour)
+
+    def text(self, string: str, x: float, y: float, scale: int, colour: str, *, centre: bool = False) -> None:
+        string = drawable(string)
+        left = x - (len(string) * 6 - 1) * scale / 2 if centre else x
+        for index, char in enumerate(string):
+            for row, cells in enumerate(GLYPH_ROWS[char]):
+                for column, cell in enumerate(cells):
+                    if cell:
+                        self.rect(left + (index * 6 + column) * scale, y + row * scale, scale, scale, colour)
+
+    def png(self) -> bytes:
+        raw = b''.join(b'\x00' + bytes(row) for row in self.rows)
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+        return (_PNG_SIGNATURE + chunk(b'IHDR', struct.pack('>IIBBBBB', self.width, self.height, 8, 2, 0, 0, 0))
+                + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
+
+
+def render_png(entries: list[dict] | None = None, catalog: list[dict] | None = None) -> bytes:
+    entries = PROCESS_TIMELINE if entries is None else entries
+    catalog = ENGINEERED_ITERATIONS if catalog is None else catalog
+    g = layout(entries, catalog)
+    f = FACTOR
+    canvas = Canvas(PNG_WIDTH, round(g['height'] * f), BACKGROUND)
+    axis = g['axis'] * f
+    canvas.text(TITLE, 24 * f, 22 * f, 3, INK)
+    pieces = [(LEFT - 40, GAP_FROM - 10), (GAP_TO + 10, SCALE_TO)] if g['broken'] else [(24, SCALE_TO)]
+    for left, right in pieces:
+        canvas.line(left * f, axis, right * f, axis, MUTED)
+    if g['broken']:
+        mid = (GAP_FROM + GAP_TO) / 2
+        for offset in (-6, 6):
+            canvas.line((mid + offset - 5) * f, axis + 12 * f, (mid + offset + 5) * f, axis - 12 * f, INK)
+        canvas.text(f'{BREAK_YEARS[0]}-{BREAK_YEARS[1]}', mid * f, axis - 40 * f, 2, MUTED, centre=True)
+        canvas.text(BREAK_NOTE, mid * f, axis + 14 * f, 2, MUTED, centre=True)
+    for month in g['months']:
+        canvas.line(month['x'] * f, axis, month['x'] * f, axis + 8 * f, MUTED, 1)
+        canvas.text(month['label'], month['x'] * f, axis + 14 * f, 2, MUTED, centre=True)
+    for event in g['events']:
+        cy = (g['axis'] - 20 - event['lane'] * LANE - EVENT_RADIUS) * f
+        canvas.line(event['x'] * f, axis, event['x'] * f, cy, EVENT, 2)
+        canvas.circle(event['x'] * f, cy, EVENT_RADIUS * f, BACKGROUND, EVENT)
+        canvas.text(str(event['number']), event['x'] * f, cy - 3, 1, EVENT, centre=True)
+    for version in g['versions']:
+        canvas.circle(version['x'] * f, (g['axis'] + VERSION_TOP + version['lane'] * STACK) * f,
+                      VERSION_RADIUS * f, VERSION, None)
+    canvas.text(KEY, 24 * f, (g['legend_top'] - 22) * f, 2, MUTED)
+    for event in g['events']:
+        y = (g['legend_top'] + (event['number'] - 1) * LEGEND_ROW) * f
+        canvas.text(f'{event["number"]}.', 24 * f, y - 4, 2, EVENT)
+        canvas.text(f'{event["date"]}  {event["title"]}', 54 * f, y - 4, 2, INK)
+    return canvas.png()

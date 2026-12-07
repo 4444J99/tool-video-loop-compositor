@@ -239,7 +239,7 @@ same data). Its events come from `config/process-timeline.json` and its marks fr
 catalog; there is no second list. Events are numbered ticks above a time axis and link to their Process entries,
 playable versions are marks below it, stacked by date, each linking to its catalog card. The axis is drawn to true
 scale from the first 2026 event; the 2017 to 2026 gap is shown as a break marked "not to scale". The same geometry
-is painted into `process-timeline.png` (1200 pixels wide, built by `tools/publishing/process_graphic.py`) for posting.
+is painted into `process-timeline.png` (1200 pixels wide, built by `render_png` in the same module and staged with the Studio files) for posting.
 The graphic rides in the page's first load, so it counts toward the `catalog` budget of `iterations.html`.
 
 ## Offline worker and cache headers

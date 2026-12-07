@@ -41,15 +41,17 @@ from pathlib import Path, PurePosixPath
 import struct
 import zlib
 
-from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, WELCOME_LINE
+from simvltanea.browser import (ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_FILE,
+                                SHARE_PREVIEW_SIZE, WELCOME_LINE)
 from tools.paths import LAYOUT, REPO_ROOT
 from tools.publishing.site_feeds import FEED_FILE, SITEMAP_FILE, robots_lines, write_feed_files
 from tools.publishing.about_page import public_pages
+from tools.publishing.versions_json import VERSIONS_FILE, write_versions_file
 
 HEADERS_FILE = '_headers'
 NOT_FOUND_FILE = '404.html'
 ROBOTS_FILE = 'robots.txt'
-LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE)
+LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE, VERSIONS_FILE)
 # Cloudflare Pages reads at most 100 header rules; more is a build error, not a silent truncation.
 MAX_HEADER_RULES = 100
 # Cloudflare Pages rejects a _headers line longer than 2,000 characters.
@@ -243,11 +245,28 @@ def header_rules(site: Path) -> list[tuple[str, list[tuple[str, str]]]]:
     rules.extend((f'/{name}', [('Cache-Control', REVALIDATE_CACHE)]) for name in OFFLINE_REVALIDATED
                  if (site / name).is_file())
     pages = sorted(path.relative_to(site).as_posix() for path in site.rglob('*.html') if path.is_file())
+    embeddable = {item['url'] + 'index.html' for item in ENGINEERED_ITERATIONS
+                  if item.get('url', '').startswith('iterations/')}
+    # Preserved originals are implementation details nested by a replay. Compact route-shape rules keep
+    # them from becoming independently frameable without spending Pages' 100-rule allowance on every file.
+    rules.extend([
+        ('/iterations/:slug/', [('Content-Security-Policy', 'frame-ancestors *')]),
+        ('/iterations/:slug/index.html', [('Content-Security-Policy', 'frame-ancestors *')]),
+        # An external embed nests the replay, which nests its original, so every ancestor must be allowed.
+        ('/iterations/:slug/original/*', [('Content-Security-Policy', 'frame-ancestors *')]),
+    ])
     for name in pages:
         policies = meta_policies((site / name).read_text(encoding='utf-8'))
         if len(policies) > 1:
             raise LaunchFilesError(f'{name} declares more than one Content-Security-Policy')
-        headers = [('Content-Security-Policy', policies[0])] if policies else []
+        # Same-origin framing stays open (the shell mounts Watch and Compose); external framing is denied.
+        framing = "frame-ancestors 'self'"
+        # The wildcard above supplies framing for nested originals; their own meta policy remains enforced.
+        if '/original/' in name or name in embeddable:
+            headers = []
+        else:
+            policy = (policies[0].rstrip().rstrip(';') + '; ' + framing) if policies else framing
+            headers = [('Content-Security-Policy', policy)]
         if not name.startswith('iterations/'):
             headers.append(('Cache-Control', REVALIDATE_CACHE))
         if headers:
@@ -292,7 +311,15 @@ def pattern_matches(pattern: str, path: str) -> bool:
     """Pages path matching: literal segments, ``*`` splat (any characters) and ``:name`` placeholders."""
     if '*' in pattern:
         head, _, tail = pattern.partition('*')
-        return path.startswith(head) and path.endswith(tail) and len(path) >= len(head) + len(tail)
+        head_parts = head.split('/')
+        # The head may hold ``:name`` placeholders; they match one non-empty segment each, as without a splat.
+        if len(path.split('/')) < len(head_parts) or not all(
+                part == actual or (part.startswith(':') and actual)
+                for part, actual in zip(head_parts[:-1], path.split('/'))):
+            return False
+        last = path.split('/', len(head_parts) - 1)[len(head_parts) - 1]
+        rest = path[len(path) - len(last):]
+        return rest.startswith(head_parts[-1]) and path.endswith(tail) and len(rest) >= len(head_parts[-1]) + len(tail)
     pattern_parts, path_parts = pattern.split('/'), path.split('/')
     return len(pattern_parts) == len(path_parts) and all(
         part == actual or (part.startswith(':') and actual) for part, actual in zip(pattern_parts, path_parts))
@@ -349,6 +376,7 @@ def write_launch_files(site: Path, clips: list[dict]) -> None:
     # The Atom feed and the sitemap read the staged pages and the version and process data; ``process_md`` is the
     # curated timeline (absent until it exists).
     write_feed_files(site, REPO_ROOT / LAYOUT.relative('docs') / 'PROCESS.md')
+    write_versions_file(site)
     # The header rules are derived from the pages, the 404 page included, so _headers is written last.
     rules = header_rules(site)
     check_single_sources(site, rules)

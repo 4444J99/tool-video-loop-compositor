@@ -118,7 +118,7 @@ asset-preflight API.
 
 ## Launch files
 
-The build writes four more files into the deploy directory, all derived from what
+The build writes more files into the deploy directory, all derived from what
 it has just staged (`tools/publishing/launch_files.py`), so they cannot drift
 from the pages they describe. A file of the same name already in the staging
 tree stops the build.
@@ -129,6 +129,7 @@ tree stops the build.
 | `404.html` | The page Pages serves, with status 404, for any path that does not exist. It uses the Studio's colours, carries its own Content-Security-Policy and links back to the Studio at `/`. |
 | `robots.txt` | Allows every crawler and names the sitemap. Link-preview fetchers read the pages and `share-preview.png`. |
 | `feed.xml` | An Atom 1.0 feed, newest first, with one entry per version in the Iterations catalog and one per dated section of `docs/PROCESS.md` (stable id from the slug, title, date, the text already on the site, absolute link). It is generated from that data, never from a second list, so a new version or process entry appears on the next build. Every page's `<head>` links it. |
+| `versions.json` | A schema-versioned JSON export of the whole Iterations catalog for reuse in a README, a talk or another site: for every version, edition and milestone its `slug`, `kind`, `date`, `title`, `description`, `changed_from_previous`, `permalink`, `replay_url` and `still` (`url` and `alt`). Absolute URLs on the public origin only; `null` where a record has none (a milestone has no replay, and the preserved external websites have no still). Generated from the same catalog as `feed.xml` by `tools/publishing/versions_json.py`, byte-stable across rebuilds. |
 | `sitemap.xml` | Every public page of the build (a page that says `noindex`, and `404.html`, are left out). `python3 -m tools.verification.verify_public_site` fails when a sitemap URL maps to no built file. The generator is `tools/publishing/site_feeds.py`. |
 | `share-preview.png` | The 1200 x 630 image a shared link shows. |
 | `previews/<page>.png` | The title card of every other public page, described under [Preview tags](#preview-tags). |
@@ -229,6 +230,17 @@ checks each file, each header value, the policy comparison and that two builds
 give the same bytes. `tests/test_launch_site_headers.py` serves the staged site
 with its `_headers` applied and checks in headless Chromium that the Studio
 plays four panels with no policy violation.
+
+## Process timeline graphic
+
+The Process page opens with one drawn timeline from TripTicks (2017) to the newest version, written by
+`src/simvltanea/browser/process_graphic.py` as plain inline SVG (no script, font or image; the same bytes for the
+same data). Its events come from `config/process-timeline.json` and its marks from the playable records of the
+catalog; there is no second list. Events are numbered ticks above a time axis and link to their Process entries,
+playable versions are marks below it, stacked by date, each linking to its catalog card. The axis is drawn to true
+scale from the first 2026 event; the 2017 to 2026 gap is shown as a break marked "not to scale". The same geometry
+is painted into `process-timeline.png` (1200 pixels wide, built by `render_png` in the same module and staged with the Studio files) for posting.
+The graphic rides in the page's first load, so it counts toward the `catalog` budget of `iterations.html`.
 
 ## Offline worker and cache headers
 

@@ -132,6 +132,24 @@ class VersionCatalogTest(unittest.TestCase):
                         for cell in public[slug]["visual_sketch"][key]]
             self.assertEqual(records[slug]["configuration"]["layouts"][0]["cells"], expected)
 
+    def test_panel_counts_are_pinned_per_edition_and_prefer_structured_fields(self):
+        registry = json.loads((REPO_ROOT / "editions/registry.json").read_text())["editions"]
+        for item in registry:
+            if item["public_catalog"]["public"] and item.get("family") == "simultaneous_field":
+                if item["slug"] == "simvltanea-inaugural":
+                    self.assertEqual(derive_configuration(item)["counts"], [3, 4, 5, 6])
+        base = {"family": "simultaneous_field", "note": "shown in 2 rooms over 3 nights",
+                "composition": {"panel_arrangement_role": "authored pairs", "arrangement_model_role": "x",
+                                "panel_counts": [6, 4, 4]}}
+        self.assertEqual(derive_configuration(base)["counts"], [4, 6])
+        base["composition"]["panel_counts"] = [4, "6"]
+        with self.assertRaisesRegex(ValueError, "panel_counts"):
+            derive_configuration(base)
+        del base["composition"]["panel_counts"]
+        base["note"] = "no numbers here"
+        with self.assertRaisesRegex(ValueError, "panel_counts"):
+            derive_configuration(base)
+
     def test_withheld_editions_have_no_configuration_or_diagram_identity(self):
         withheld = [item for item in ENGINEERED_ITERATIONS
                     if item["kind"] == "edition" and "source_id" not in item]

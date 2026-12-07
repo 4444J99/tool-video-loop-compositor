@@ -303,7 +303,11 @@ class StageStudioTests(unittest.TestCase):
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
                                            'lab_compiler.js', 'lab_layouts.js', 'check.html', 'check.js',
                                            'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png',
-                                           'offline.js', 'sw.js'})
+                                           'offline.js', 'sw.js',
+                                           'edition-configuration-accidents.svg', 'edition-configuration-ballerina.svg',
+                                           'edition-configuration-glitche.svg', 'edition-configuration-noonlight.svg',
+                                           'edition-configuration-simvltanea-inaugural.svg',
+                                           'edition-configuration-simvltanea-slice.svg'})
         self.assertTrue(all(path.is_file() and not path.is_symlink() for path in output.iterdir()))
         runtime_bytes = (output / 'runtime.js').read_bytes()
         self.assertIn(b'SimvltaneaLive', runtime_bytes)
@@ -405,6 +409,10 @@ class StageStudioTests(unittest.TestCase):
         }
         for name in ('index.html', 'iterations.html', 'engineered-iterations.json'):
             lab_https_urls[name] = iteration_urls
+        diagram_urls = {'https://loop-compositor-studio.pages.dev/' + name for name in STUDIO_FILES
+                        if name.startswith('edition-configuration-')}
+        for name in ('index.html', 'iterations.html', 'process.html'):
+            lab_https_urls[name] |= diagram_urls
         # Link previews need absolute URLs: the page's public address and its preview image (#227).
         preview = 'https://loop-compositor-studio.pages.dev/share-preview.png'
         # The catalog names its own address and title card the same way (#373).

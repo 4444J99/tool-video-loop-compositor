@@ -44,6 +44,8 @@ from simvltanea.browser.browser_lab import LAB_FILES, lab_files
 from simvltanea.browser.browser_check import CHECK_FILES, check_files
 from simvltanea.browser.browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, OFFLINE_FILES, offline_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
+from simvltanea.browser.browser_iterations import ENGINEERED_ITERATIONS
+from simvltanea.browser.edition_diagrams import configuration_svg, diagram_path
 from simvltanea.browser.browser_share_meta import SHARE_TITLE, WELCOME_LINE, feed_links, share_meta
 
 HERE = Path(__file__).resolve().parent
@@ -53,9 +55,10 @@ STUDIO_TITLE = SHARE_TITLE
 # The help overlay names the build. It comes from the one version source (pyproject.toml, through the
 # installed metadata), read when the page is staged, so the page and `independent-loop-compositor --version` agree.
 STUDIO_VERSION = get_version()
+EDITION_DIAGRAM_FILES = tuple(diagram_path(item['slug']) for item in ENGINEERED_ITERATIONS if item.get('configuration'))
 STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
-                'studio.js', 'layouts.json', 'starting-points.json', *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES)
+                'studio.js', 'layouts.json', 'starting-points.json', *EDITION_DIAGRAM_FILES, *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES)
 
 STYLE = '''
 :root{color-scheme:dark;--bg:#0a0a0b;--fg:rgba(255,255,255,.88);--dim:rgba(255,255,255,.55);
@@ -634,6 +637,7 @@ def studio_files() -> dict[str, bytes]:
                                 ('browser.export.js', 'browser.boomerang.js', 'browser.play.js', 'browser.studio.js')),
         'layouts.json': layouts.encode(),
         'starting-points.json': starting_points_gallery(),
+        **{diagram_path(item['slug']): configuration_svg(item['configuration']) for item in ENGINEERED_ITERATIONS if item.get('configuration')},
         **lab_files(),
         **check_files(),
     }
@@ -664,6 +668,7 @@ def stage_studio(output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     for name in STUDIO_FILES:
         target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
         if not target.is_file() or target.read_bytes() != files[name]:
             target.write_bytes(files[name])
 

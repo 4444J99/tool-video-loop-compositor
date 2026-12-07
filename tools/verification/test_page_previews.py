@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
+from simvltanea.browser.edition_diagrams import configuration_svg, diagram_alt, diagram_path
 from simvltanea.browser.browser_iterations import catalog_counts
 from tools.publishing import page_previews as pp
 from tools.publishing.build_studio_site import build_studio_site
@@ -66,6 +67,23 @@ class BuiltSiteTests(unittest.TestCase):
                 self.assertTrue(image.startswith(PUBLIC_SITE_URL + pp.PREVIEW_DIR + '/'), image)
                 data = (self.site / image[len(PUBLIC_SITE_URL):]).read_bytes()
                 self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)
+
+    def test_public_edition_cards_use_their_same_origin_diagrams_as_card_metadata(self):
+        html = (self.site / "iterations.html").read_text(encoding="utf-8")
+        manifest = __import__("json").loads((self.site / "manifest.json").read_text())["files"]
+        public = [item for item in ENGINEERED_ITERATIONS if item.get("configuration")]
+        self.assertTrue(public)
+        for item in public:
+            path = diagram_path(item["slug"])
+            self.assertEqual((self.site / path).read_bytes(), configuration_svg(item["configuration"]))
+            self.assertIn(path, manifest)
+            self.assertIn(f'content="{PUBLIC_SITE_URL}{path}"', html)
+            self.assertIn(f'alt="{diagram_alt(item["configuration"])}"', html)
+        withheld = [item for item in ENGINEERED_ITERATIONS
+                    if item["kind"] == "edition" and not item.get("configuration")]
+        self.assertTrue(withheld)
+        for item in withheld:
+            self.assertNotIn(f'edition-configuration-{item["slug"]}', html)
 
     def test_the_catalog_keeps_the_tags_written_in_its_own_source(self):
         page = pp.read_page(self.site / 'iterations.html')

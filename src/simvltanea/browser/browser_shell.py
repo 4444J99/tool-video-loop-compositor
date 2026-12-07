@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
+from .edition_diagrams import diagram_alt, diagram_path
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_process_generated import PROCESS_TIMELINE
 from .browser_share_meta import feed_links, page_meta, share_meta
@@ -33,7 +34,7 @@ h2{font-size:19px;line-height:1.3;letter-spacing:-.02em;margin:10px 0}
 p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{margin:0;color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:18px 0 30px;list-style:none}
 .iteration{display:flex;flex-direction:column;padding:22px;border:1px solid #343840;border-radius:10px;background:#191b20;min-width:0}
-.iteration-still{display:block;width:480px;height:270px;max-width:100%;object-fit:cover;margin:0 0 16px;border-radius:6px;background:#08090b}
+.iteration-still,.edition-diagram{display:block;width:480px;height:270px;max-width:100%;object-fit:cover;margin:0 0 16px;border-radius:6px;background:#08090b}
 .iteration:target,.iteration.permalink-focus,.process-event:target,.process-event.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
@@ -97,7 +98,7 @@ def _process_html(hidden: str) -> str:
             'It links to the records that explain the work; archived conversations are summarized, not reproduced.</p>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
 
-def _iteration_cards(items) -> str:
+def _iteration_cards(items, *, load_diagrams: bool = True) -> str:
     labels = {'replay': 'Early engine', 'studio': 'Studio',
               'lab': 'Modular Lab', 'deployment': 'Preserved website',
               'tag': 'Git tag', 'edition': 'Edition'}
@@ -121,7 +122,19 @@ def _iteration_cards(items) -> str:
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
         caption = item.get('caption')
         still_alt = VERSION_STILL_ALT.get(item['slug'])
-        still = (f'<img class="iteration-still" src="visual-proof/versions/{escape(item["slug"], quote=True)}.png" '
+        diagram = ''
+        diagram_meta = ''
+        if item['kind'] == 'edition' and item.get('configuration'):
+            diagram_src = diagram_path(item['slug'])
+            diagram_text = diagram_alt(item['configuration'])
+            diagram_attribute = 'src' if load_diagrams else 'data-src'
+            diagram = (f'<img class="edition-diagram" {diagram_attribute}="{escape(diagram_src, quote=True)}" width="480" height="270" '
+                       f'loading="lazy" alt="{escape(diagram_text, quote=True)}">')
+            diagram_meta = (f'<meta itemprop="image" content="https://loop-compositor-studio.pages.dev/'
+                            f'{escape(diagram_src, quote=True)}"><meta itemprop="imageAlt" '
+                            f'content="{escape(diagram_text, quote=True)}">')
+        still_attribute = 'src' if load_diagrams else 'data-src'
+        still = (f'<img class="iteration-still" {still_attribute}="visual-proof/versions/{escape(item["slug"], quote=True)}.png" '
                  f'width="480" height="270" loading="lazy" alt="{escape(still_alt, quote=True)}">') if still_alt else ''
         caption_html = (f'<details class="caption-details"><summary>Caption</summary>'
                         f'<pre class="caption-text">{escape(caption)}</pre></details>'
@@ -131,11 +144,12 @@ def _iteration_cards(items) -> str:
         heading = (f'<h2><a class="version-title" href="versions/{escape(item["slug"], quote=True)}/">{title}</a></h2>'
                    if item.get('url') else f'<h2>{title}</h2>')
         cards.append(
-            f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1">'
+            f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1"'
+            + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}<p>{escape(item["description"])}</p>'
+            f'{heading}{still}{diagram}{diagram_meta}<p>{escape(item["description"])}</p>'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{how_to}{open_link}'
             f'{caption_html}'
@@ -247,10 +261,10 @@ def _shell_html(default_view: str) -> str:
         'Preserved website links open their original published builds.</p></details>'
         + ''.join((f'<details class="catalog-section"{"" if heading != "Repository milestones" else ""}>'
                    f'<summary><h2>{heading} ({len(items)})</h2></summary>'
-                   f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></details>'
+                   f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items, load_diagrams=direct)}</ol></details>'
                    if heading == "Repository milestones" else
                    f'<div class="catalog-section"><h2>{heading} ({len(items)})</h2>'
-                   f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></div>')
+                   f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items, load_diagrams=direct)}</ol></div>')
                   for heading, items in catalog_groups()) +
         '<details id="deployment-history"><summary>All recorded website deployments '
         f'({len(json.loads(ITERATIONS_JSON))})</summary>'
@@ -291,6 +305,7 @@ function navigate(){
  if(active && active!==name)pause(active);
  active=name;
  if(name==='watch'||name==='compose')mount(name);
+ if(name==='iterations')document.querySelectorAll('.iteration-still[data-src],.edition-diagram[data-src]').forEach(image=>{image.src=image.dataset.src;image.removeAttribute('data-src');});
  frames.forEach((frame,key)=>{frame.hidden=key!==name;});
  document.getElementById('iterations').hidden=name!=='iterations';document.getElementById('process').hidden=name!=='process';
  document.querySelectorAll('[data-view]').forEach(link=>{if(link.dataset.view===name)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');});

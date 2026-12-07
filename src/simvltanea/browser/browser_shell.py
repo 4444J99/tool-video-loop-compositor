@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
+from .terms import link_terms
 from .edition_diagrams import diagram_alt, diagram_path
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_process_generated import PROCESS_TIMELINE
@@ -176,7 +177,7 @@ def _iteration_cards(items, *, load_diagrams: bool = True) -> str:
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}{diagram}<p>{escape(item["description"])}</p>'
+            f'{heading}{still}{diagram}<p>{link_terms(item["description"], "terms/")}</p>'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{availability_html}{how_to}{open_link}'
             f'{caption_html}'
@@ -243,7 +244,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
-            f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>{availability_html}'
+f'<h1>{title}</h1><p class="description">{link_terms(item["description"], "../../terms/")}</p>{availability_html}'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'<a class="open-version" href="{escape(open_url, quote=True)}">Open this version <span aria-hidden="true">↗</span></a>'
             '<section class="embed" aria-labelledby="embed-title"><h2 id="embed-title">Embed this replay</h2>'

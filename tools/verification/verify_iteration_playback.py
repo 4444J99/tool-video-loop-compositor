@@ -235,6 +235,13 @@ def probe(page, url: str, public_clips: dict[int, dict[str, str]], deadline: flo
         return milliseconds
 
     page.add_init_script(f"({PROVENANCE_SCRIPT})({json.dumps(public_clips)})")
+    def page_problem():
+        if failed_assets:
+            return "missing asset: " + failed_assets[0]
+        if runtime_errors:
+            return "runtime error: " + runtime_errors[0]
+        return None
+
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=remaining())
         _start_real_controls(page, public_urls, remaining() - SAMPLE_INTERVALS * SAMPLE_INTERVAL_MS)
@@ -245,11 +252,16 @@ def probe(page, url: str, public_clips: dict[int, dict[str, str]], deadline: flo
             page.wait_for_timeout(SAMPLE_INTERVAL_MS)
             samples.append(page.evaluate(VIDEO_STATE))
         remaining()
-    finally:
-        if failed_assets:
-            raise GateFailure("missing asset: " + failed_assets[0])
-        if runtime_errors:
-            raise GateFailure("runtime error: " + runtime_errors[0])
+    except GateFailure as failure:
+        # The probe itself failed first: report that cause, and only add what
+        # the page logged, so the real reason is never replaced by it.
+        problem = page_problem()
+        if problem:
+            raise GateFailure(f"{failure} (the page also reported: {problem})") from failure
+        raise
+    problem = page_problem()
+    if problem:
+        raise GateFailure(problem)
     return assess_progress(samples, public_urls)
 
 

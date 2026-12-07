@@ -41,6 +41,26 @@ class VersionCatalogTest(unittest.TestCase):
         self.assertTrue(any("duplicate deployment slugs" in error for error in
                             validate_availability(duplicate, today=date(2026, 12, 6))))
 
+    def test_preserved_deployment_checker_rejects_a_foreign_catalog_host(self):
+        from tools.verification import verify_preserved_deployments as checker
+        record = load_availability()
+        foreign = [dict(item) for item in checker.DEPLOYED_ITERATIONS]
+        foreign[0]["url"] = "https://evil.example.org/"
+        record = json.loads(json.dumps(record))
+        record["deployments"][0]["url"] = "https://evil.example.org/"
+        with mock.patch.object(checker, "DEPLOYED_ITERATIONS", tuple(foreign)):
+            errors = checker.validate(record, today=date(2026, 12, 6))
+        self.assertTrue(any("allowlisted" in error for error in errors))
+
+    def test_availability_record_ships_in_the_package_and_missing_slug_is_actionable(self):
+        from simvltanea.browser import browser_iterations as bi
+        self.assertTrue(bi.AVAILABILITY_RECORD.is_file())
+        self.assertEqual(bi.AVAILABILITY_RECORD.parent.name, "browser")
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("preserved_deployments.json", pyproject)
+        with self.assertRaisesRegex(ValueError, "no availability record for deployment 'nope'"):
+            bi._availability_for("nope", {})
+
     def test_preserved_deployment_checker_explains_stale_manual_review(self):
         record = load_availability()
         record["deployments"][0]["last_verified"] = "2026-01-01"

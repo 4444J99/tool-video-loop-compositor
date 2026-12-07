@@ -5,17 +5,24 @@ from __future__ import annotations
 import argparse
 from datetime import date
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from simvltanea.browser.browser_iterations import DEPLOYED_ITERATIONS
 from tools.paths import REPO_ROOT
 
-RECORD = REPO_ROOT / "config/preserved-deployments.json"
+RECORD = REPO_ROOT / "src/simvltanea/browser/preserved_deployments.json"
 SCHEMA = "simvltanea.preserved-deployments/1"
 STATUS = "preserved external site"
 MAX_AGE_DAYS = 90
-ALLOWED_HOSTS = frozenset(urlsplit(item["url"]).hostname for item in DEPLOYED_ITERATIONS)
+# Pinned independently of the data it checks: one Cloudflare Pages deployment hash per host.
+ALLOWED_HOST = re.compile(r"[0-9a-f]{8}\.loop-compositor-studio\.pages\.dev")
+
+
+def _allowed(parsed) -> bool:
+    return (parsed.scheme == "https" and bool(parsed.hostname and ALLOWED_HOST.fullmatch(parsed.hostname))
+            and not parsed.username and not parsed.password)
 
 
 def validate(record: dict, *, today: date | None = None) -> list[str]:
@@ -42,8 +49,10 @@ def validate(record: dict, *, today: date | None = None) -> list[str]:
         if row["status"] != STATUS:
             errors.append(f"{slug}: status must be {STATUS!r}")
         parsed = urlsplit(row["url"])
-        if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS or parsed.username or parsed.password:
+        if not _allowed(parsed):
             errors.append(f"{slug}: URL must use HTTPS on an allowlisted historical deployment host")
+        if slug in catalog and not _allowed(urlsplit(catalog[slug]["url"])):
+            errors.append(f"{slug}: catalog URL is not on an allowlisted historical deployment host")
         if slug in catalog and row["url"] != catalog[slug]["url"]:
             errors.append(f"{slug}: URL does not match the catalog")
         try:

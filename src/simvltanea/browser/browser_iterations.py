@@ -129,17 +129,29 @@ DEPLOYED_ITERATIONS = (
 )
 
 
-def _deployment_availability():
-    path = Path(__file__).resolve().parents[3] / "config/preserved-deployments.json"
+AVAILABILITY_RECORD = Path(__file__).resolve().parent / "preserved_deployments.json"
+
+
+def _deployment_availability(path=AVAILABILITY_RECORD):
+    """Load the packaged availability record, keyed by deployment slug."""
     return {item["slug"]: item for item in json.loads(path.read_text(encoding="utf-8"))["deployments"]}
+
+
+def _availability_for(slug, records):
+    try:
+        return records[slug]
+    except KeyError:
+        raise ValueError(f"preserved_deployments.json has no availability record for deployment {slug!r}; "
+                         "add one (see tools/verification/verify_preserved_deployments.py)") from None
 
 
 def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
     """Build the one canonical catalog used by both the Studio and Markdown."""
+    availability = _deployment_availability()
     records = list(sorted(
         [dict(item, url="iterations/"+item["slug"]+"/", source_id=item["slug"])
          for item in (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)]
-        + [dict(item, source_id=item["slug"], availability=_deployment_availability()[item["slug"]])
+        + [dict(item, source_id=item["slug"], availability=_availability_for(item["slug"], availability))
            for item in DEPLOYED_ITERATIONS]
         + list(tags) + list(editions),
         key=lambda item: (item["committed_at"], item["kind"], item["title"])))

@@ -165,6 +165,7 @@ def render_compare(entries: list[dict] | None = None, catalog: list[dict] | None
         for name, label, href in (("about", "About", "/about/"), ("studio", "Studio", "/#watch"),
                                   ("versions", "Versions", "/iterations.html"), ("compare", "Compare", "/compare/"),
                                   ("process", "Process", "/process.html"), ("history", "History", "/history/"),
+                                  ("terms", "Terms", "/terms/"),
                                   ("not-recovered", "Not recovered", "/not-recovered/")))
     csp = (f"default-src 'none'; img-src 'self'; style-src 'sha256-{STYLE_HASH}'; script-src 'sha256-{SCRIPT_HASH}'; "
            "base-uri 'none'; form-action 'none'")

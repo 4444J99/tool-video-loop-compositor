@@ -130,6 +130,10 @@ def markdown_body(source: str, *, share_anchors: bool = False) -> tuple[str, str
 
 def render_page(source: Path, current: str) -> bytes:
     title, body = markdown_body(Path(source).read_text(encoding="utf-8"), share_anchors=current == "story")
+    return page_shell(title, body, current)
+
+
+def page_shell(title: str, body: str, current: str) -> bytes:
     nav = "".join(
         f'<a href="{href}"' + (' aria-current="page"' if name == current else '') + f'>{label}</a>'
         for name, label, href in (("about", "About", "/about/"), ("studio", "Studio", "/#watch"),
@@ -137,6 +141,7 @@ def render_page(source: Path, current: str) -> bytes:
                                   ("versions", "Versions", "/iterations.html"),
                                   ("process", "Process", "/process.html"),
                                   ("history", "History", "/history/"),
+                                  ("terms", "Terms", "/terms/"),
                                   ("not-recovered", "Not recovered", "/not-recovered/")))
     csp = f"default-src 'none'; img-src 'self'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'none'"
     return (f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
@@ -152,6 +157,8 @@ def public_pages() -> dict[str, bytes]:
              "story/index.html": render_page(STORY_SOURCE, "story")}
     from tools.publishing.iterations_poster import POSTER_PATH, render_poster
     pages[POSTER_PATH] = render_poster()
+    from tools.publishing.terms_page import TERMS_PATH, render_terms
+    pages[TERMS_PATH] = render_terms()
     from tools.publishing.history_page import HISTORY_PATH, render_history
     pages[HISTORY_PATH] = render_history()
     from tools.publishing.not_recovered_page import NOT_RECOVERED_PATH, render_not_recovered

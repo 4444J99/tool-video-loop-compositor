@@ -26,7 +26,7 @@ padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid #34363c;b
 .brand{letter-spacing:.12em;font-size:12px}nav{display:flex;flex-wrap:wrap;gap:4px}
 nav a{padding:10px 14px;border-radius:6px;text-decoration:none;color:#b9bcc5}
 nav a[aria-current]{background:#343a40;color:#d6f7dc}
-a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}
 main{position:relative;min-height:0}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 section{height:100%;overflow:auto;padding:32px 24px 48px;max-width:1120px;margin:auto}
 section a{color:#b3e2be}h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.035em;margin:4px 0 12px}
@@ -37,6 +37,12 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .iteration-still,.edition-diagram{display:block;width:480px;max-width:100%;margin:0 0 16px;border-radius:6px;background:#08090b}
 .iteration-still{height:270px;object-fit:cover}.edition-diagram{height:auto;object-fit:contain}
 .iteration:target,.iteration.permalink-focus,.process-event:target,.process-event.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
+.catalog-filters{display:grid;grid-template-columns:minmax(180px,2fr) minmax(130px,1fr) minmax(110px,1fr) auto;
+gap:12px;align-items:end;margin:22px 0;padding:16px;border:1px solid #343840;border-radius:10px;background:#191b20}
+.catalog-filters label{display:grid;gap:6px;color:#d7d9df;font-weight:600}.catalog-filters input,.catalog-filters select{
+width:100%;min-height:44px;padding:9px 10px;border:1px solid #686c75;border-radius:6px;background:#101114;color:#eee;font:inherit}
+.catalog-filters button{min-height:44px;padding:9px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:600;cursor:pointer}
+.catalog-results{grid-column:1/-1;margin:0;color:#d6f7dc}.catalog-empty{padding:24px;border:1px dashed #686c75;border-radius:10px;text-align:center;color:#d7d9df}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
 .iteration-help{margin:0 0 16px;border-top:1px solid #343840;border-bottom:1px solid #343840}
 .iteration-help summary{font-weight:600}.iteration-help ul{margin:2px 0 12px;padding-left:20px}
@@ -66,6 +72,7 @@ small{display:block;color:#a5a8b1;margin-top:4px}#catalog-about{max-width:800px;
 @media(prefers-reduced-motion:no-preference){.iteration{transition:border-color .2s,box-shadow .2s,background .2s}html{scroll-behavior:smooth}}
 @media(max-width:640px){header{flex-wrap:wrap;padding:8px;gap:4px}.brand{font-size:10px;letter-spacing:.06em}
 nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}.versions{grid-template-columns:1fr}.iteration{padding:18px}
+.catalog-filters{grid-template-columns:1fr}.catalog-results{grid-column:1}
 .timeline li{padding-left:0}.timeline li::before{display:none}.timeline time{position:static;display:block;width:auto;margin-bottom:5px}}
 """
 
@@ -91,6 +98,7 @@ def _process_html(hidden: str) -> str:
                     f'aria-label="Permanent link to {title}">Permanent link</a>'
                     f'<button class="copy-link process-copy-link" type="button" data-permalink="{escape(permalink, quote=True)}" '
                     f'aria-label="Copy permanent link to {title}">Copy link</button>'
+                    '<button class="copy-link copy-process-caption" type="button">Copy caption</button>'
                     '<span class="copy-status process-copy-status" role="status" aria-live="polite"></span></div>'
                     f'<p class="links">{linked}</p></li>')
     return (f'<section id="process" aria-labelledby="process-title"{hidden}>'
@@ -138,12 +146,15 @@ def _iteration_cards(items, *, load_diagrams: bool = True) -> str:
                         f'<div class="caption-tools"><button class="copy-link copy-caption" type="button">Copy caption</button>'
                         '<span class="copy-status caption-status" role="status" aria-live="polite"></span></div>') \
             if caption else ''
+        group = ('playable' if item.get('url') else
+                 'edition' if item['kind'] == 'edition' else 'milestone')
         heading = (f'<h2><a class="version-title" href="versions/{escape(item["slug"], quote=True)}/">{title}</a></h2>'
                    if item.get('url') else
                    f'<h2><a class="edition-title" href="editions/{escape(item["source_id"], quote=True)}/">{title}</a></h2>'
                    if item.get('configuration') else f'<h2>{title}</h2>')
         cards.append(
-            f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1"'
+            f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1" '
+            f'data-kind="{group}" data-year="{stamp.year}"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
@@ -197,7 +208,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
             f'<title>{title} · SIMVLTANEA version</title><style>{VERSION_STYLE}</style></head><body>'
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
-            '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a></nav></header>'
+            '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
             f'<h1>{title}</h1><p class="description">{escape(item["description"])}</p>'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
@@ -288,6 +299,19 @@ def _shell_html(default_view: str) -> str:
         'They do not recreate an unavailable historical media collection.</p>'
         '<p>Dates are source-commit dates in UTC. Versions are ordered from oldest to newest. '
         'Preserved website links open their original published builds.</p></details>'
+        '<form class="catalog-filters" id="catalog-filters" role="search">'
+        '<label for="catalog-search">Search iterations<input id="catalog-search" name="search" type="search" '
+        'autocomplete="off" placeholder="Name, description, date, or revision"></label>'
+        '<label for="catalog-kind">Group<select id="catalog-kind" name="kind">'
+        '<option value="all">All groups</option><option value="playable">Playable versions</option>'
+        '<option value="edition">Editions</option><option value="milestone">Repository milestones</option>'
+        '</select></label><label for="catalog-year">Date<select id="catalog-year" name="year">'
+        '<option value="all">All dates</option>'
+        + ''.join(f'<option value="{year}">{year}</option>' for year in sorted(
+            {item['date'][:4] for item in ENGINEERED_ITERATIONS})) +
+        '</select></label><button type="reset">Clear results</button>'
+        f'<p class="catalog-results" id="catalog-results" role="status" aria-live="polite">Showing all {len(ENGINEERED_ITERATIONS)} iterations.</p>'
+        '</form><p class="catalog-empty" id="catalog-empty" hidden>No iterations match these filters. Clear results to see the complete catalog.</p>'
         + ''.join((f'<details class="catalog-section"{"" if heading != "Repository milestones" else ""}>'
                    f'<summary><h2>{heading} ({len(items)})</h2></summary>'
                    f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items, load_diagrams=direct)}</ol></details>'
@@ -341,6 +365,48 @@ function navigate(){
  document.title='SIMVLTANEA · '+({watch:'Watch',compose:'Compose',iterations:'Iterations',process:'Process'}[name]);
 }
 let permalinkCard=null;
+const filterForm=document.getElementById('catalog-filters');
+const filterStorageKey='simvltanea:iteration-filters';
+let catalogCards=[];
+function filterValues(){return {search:document.getElementById('catalog-search').value.trim().toLocaleLowerCase(),
+ kind:document.getElementById('catalog-kind').value,year:document.getElementById('catalog-year').value};}
+function catalogText(card){
+ if(card.searchText===undefined){
+  const metadata=[...(card.querySelectorAll?.('time[datetime],code[title]')||[])].flatMap(node=>[node.getAttribute('datetime'),node.getAttribute('title')]);
+  card.searchText=((card.textContent||'')+' '+metadata.filter(Boolean).join(' ')).replace(/\\s+/g,' ').toLocaleLowerCase();
+ }
+ return card.searchText;
+}
+function catalogMatches(card,filters,fragment=''){
+ return ((!filters.search||catalogText(card).includes(filters.search))&&
+  (filters.kind==='all'||card.dataset.kind===filters.kind)&&
+  (filters.year==='all'||card.dataset.year===filters.year))||card.id===fragment;
+}
+function applyCatalogFilters(save=true,reveal=false){
+ if(!filterForm)return;
+ const filters=filterValues();const fragment=reveal?location.hash.slice(1):'';let shown=0;
+ for(const card of catalogCards){
+  const visible=catalogMatches(card,filters,fragment);
+  card.hidden=!visible;if(visible)shown++;
+ }
+ for(const section of document.querySelectorAll('.catalog-section'))section.hidden=!section.querySelector('.iteration:not([hidden])');
+ const total=catalogCards.length;document.getElementById('catalog-empty').hidden=shown!==0;
+ document.getElementById('catalog-results').textContent=shown===total?`Showing all ${total} iterations.`:`Showing ${shown} of ${total} iterations.`;
+ if(save){try{globalThis.localStorage?.setItem(filterStorageKey,JSON.stringify(filters));}catch(error){/* Storage may be disabled; filtering remains available. */}}
+}
+if(filterForm){
+ catalogCards=[...document.querySelectorAll('.iteration')];
+ try{
+  const saved=JSON.parse(globalThis.localStorage?.getItem(filterStorageKey)||'null');
+  if(saved&&typeof saved.search==='string')document.getElementById('catalog-search').value=saved.search;
+  if(['all','playable','edition','milestone'].includes(saved?.kind))document.getElementById('catalog-kind').value=saved.kind;
+  if([...document.getElementById('catalog-year').options].some(option=>option.value===saved?.year))document.getElementById('catalog-year').value=saved.year;
+ }catch(error){/* Ignore unavailable storage and malformed old preferences. */}
+ filterForm.addEventListener('input',()=>applyCatalogFilters());
+ filterForm.addEventListener('submit',event=>event.preventDefault());
+ filterForm.addEventListener('reset',()=>setTimeout(()=>applyCatalogFilters(),0));
+ applyCatalogFilters(false,true);
+}
 function revealPermalink(){
  permalinkCard?.classList.remove('permalink-focus');permalinkCard=null;
  const card=document.getElementById(location.hash.slice(1));
@@ -350,7 +416,29 @@ function revealPermalink(){
  card.focus({preventScroll:true});
  card.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
+function processCaption(row){
+ const head=row.querySelector('h2').textContent+' ('+row.querySelector('time').textContent+')\\n\\n',link='\\n\\n'+row.querySelector('.process-copy-link').dataset.permalink;
+ for(const match of row.querySelector('p').textContent.matchAll(/.+?(?:[.!?](?=\\s|$)|$)/g)){
+  const sentence=match[0].trim();if(sentence&&(head+sentence+link).length<=280)return head+sentence+link;
+ }
+ return head.trim()+link;
+}
 document.addEventListener('click',async event=>{
+ const processButton=event.target.closest('.copy-process-caption');
+ if(processButton){
+  const eventRow=processButton.closest('li');const status=eventRow.querySelector('.process-copy-status');
+  const caption=processCaption(eventRow);let fallback=eventRow.querySelector('.caption-fallback');
+  try{
+   if(!navigator.clipboard?.writeText)throw Error('Clipboard API unavailable');
+   await navigator.clipboard.writeText(caption);
+   if(fallback)fallback.hidden=true;status.textContent='Caption copied.';
+  }catch(error){
+   if(!fallback){fallback=document.createElement('textarea');fallback.className='permalink-fallback caption-fallback';
+    fallback.readOnly=true;fallback.value=caption;fallback.setAttribute('aria-label','Caption for '+eventRow.querySelector('h2').textContent);processButton.parentNode.after(fallback);}
+   fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy unavailable. The caption is selected; copy it manually.';
+  }
+  return;
+ }
  const captionButton=event.target.closest('.copy-caption');
  if(captionButton){
   const card=captionButton.closest('.iteration');const status=card.querySelector('.caption-status');
@@ -391,7 +479,7 @@ addEventListener('message', event => {
  if(event.origin!==location.origin || event.source!==frames.get('watch')?.contentWindow || event.data?.type!=='simvltanea:watch-url' || typeof event.data.search!=='string')return;
  const url=new URL(location.href);url.search=event.data.search;history.replaceState(null,'',url);
 });
-addEventListener('hashchange',()=>{navigate();revealPermalink();});
+addEventListener('hashchange',()=>{navigate();applyCatalogFilters(false,true);revealPermalink();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)pause(active);});
 fetch('iterations.json').then(r=>{if(!r.ok)throw Error();return r.json();}).then(items=>{
  const list=document.getElementById('builds');list.textContent='';

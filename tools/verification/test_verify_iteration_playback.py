@@ -139,6 +139,24 @@ class IterationPlaybackGateTests(unittest.TestCase):
             with self.assertRaisesRegex(gate.GateFailure, "runtime error: broken replay"):
                 gate.probe(Page(), "http://host/page", PUBLIC_CLIPS, gate.time.monotonic() + 5)
 
+    def test_probe_reports_the_original_failure_when_the_page_also_logged_errors(self):
+        class Page:
+            def __init__(self): self.handlers = {}
+            def route(self, *args): pass
+            def on(self, event, callback): self.handlers[event] = callback
+            def add_init_script(self, script): pass
+            def goto(self, *args, **kwargs): self.handlers["pageerror"]("broken replay")
+
+        def stall(*args):
+            raise gate.GateFailure("no visible video had a media source")
+
+        with mock.patch.object(gate, "_start_real_controls", side_effect=stall):
+            with self.assertRaises(gate.GateFailure) as caught:
+                gate.probe(Page(), "http://host/page", PUBLIC_CLIPS, gate.time.monotonic() + 5)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("no visible video had a media source"), message)
+        self.assertIn("runtime error: broken replay", message)
+
     def test_main_formats_missing_browser_as_a_gate_failure(self):
         with mock.patch.object(gate, "run", side_effect=gate.Unprepared("Chromium missing")), \
                 mock.patch("sys.stderr", new_callable=__import__("io").StringIO) as stderr:

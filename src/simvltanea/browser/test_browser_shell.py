@@ -448,7 +448,15 @@ for(const c of cases){
                              'edition' if item['kind'] == 'edition' else 'milestone')
             self.assertEqual(card['data-kind'], expected_kind)
             self.assertEqual(card['data-year'], item['date'][:4])
-            self.assertEqual(card.get('data-search'), item['description'])
+            search = card.get('data-search') or ''
+            self.assertIn(item['description'], search)
+            if item.get('caption'):
+                self.assertIn(item['caption'], search)
+            for control in (VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()):
+                self.assertIn(control['text'], search)
+            if not item.get('url') and not item.get('configuration'):
+                # No detail page: the visible card keeps the full description.
+                self.assertIn(item['description'], ITERATIONS_HTML)
 
     def test_catalog_and_original_build_history_are_both_published(self):
         files = studio_files()

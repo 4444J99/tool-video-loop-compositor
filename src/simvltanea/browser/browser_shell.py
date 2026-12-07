@@ -171,15 +171,25 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
                    if item.get('configuration') else f'<h2>{title}</h2>')
         detail = (f'<p><a class="version-detail" href="versions/{escape(item["slug"], quote=True)}/">'
                   'Caption, how to use it, and embed →</a></p>') if item.get('url') else ''
+        # Cards with no detail page keep the full description; others show a one-line blurb.
+        has_detail_page = bool(item.get('url') or item.get('configuration'))
+        card_description = _card_blurb(item['description']) if has_detail_page else item['description']
+        # Keep moved caption and how-to text searchable from the catalog (#641).
+        search_parts = [item['description']]
+        if item.get('caption'):
+            search_parts.append(item['caption'])
+        for control in (VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()):
+            search_parts.append(control['text'])
+        search_text = ' '.join(part for part in search_parts if part)
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1" '
             f'data-kind="{group}" data-year="{stamp.year}"'
-            f' data-search="{escape(item["description"], quote=True)}"'
+            f' data-search="{escape(search_text, quote=True)}"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}{diagram}<p>{link_terms(_card_blurb(item["description"]), "terms/")}</p>'
+            f'{heading}{still}{diagram}<p>{link_terms(card_description, "terms/")}</p>'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{detail}{open_link}'
             + (f'<small class="source">'

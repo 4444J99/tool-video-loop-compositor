@@ -10,7 +10,7 @@ import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
-                            version_page_files)
+                            VERSION_CONTROLS, version_page_files)
 from .browser_studio import studio_files
 from tools.publishing.process_timeline import load_timeline
 
@@ -335,16 +335,35 @@ for(const c of cases){
             self.assertNotIn('simvl-live', markup)
             self.assertNotIn('edition-porn', markup)
 
-    def test_archived_replays_have_collapsed_how_to_guides(self):
+    def test_catalog_defers_per_version_detail_to_version_pages(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):
-            page = PageElements(markup)
-            guides = [attrs for tag, attrs in page.elements
-                      if tag == 'details' and attrs.get('class') == 'iteration-help']
-            self.assertEqual(len(guides), 12)
-            self.assertTrue(all('open' not in guide for guide in guides))
-            self.assertEqual(markup.count('<summary>How to use it</summary>'), 12)
-            self.assertIn('Click the replay field or focus it and press Space', markup)
-            self.assertIn('SOURCE controls choose which clips are allowed', markup)
+            self.assertNotIn('iteration-help', markup)
+            self.assertNotIn('caption-details', markup)
+            self.assertNotIn('<summary>How to use it</summary>', markup)
+            self.assertIn('Caption, how to use it, and embed →', markup)
+            self.assertIn('data-src="visual-proof/versions/', markup)
+            self.assertNotIn('iteration-still" src="', markup)
+            self.assertNotIn('edition-diagram" src="', markup)
+        pages = version_page_files()
+        with_guides = 0
+        for item in ENGINEERED_ITERATIONS:
+            if not item.get('url'):
+                continue
+            markup = pages[f'versions/{item["slug"]}/index.html'].decode()
+            controls = VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()
+            if controls:
+                self.assertIn('How to use it', markup)
+                with_guides += 1
+            else:
+                self.assertNotIn('How to use it', markup)
+            if item.get('caption'):
+                self.assertIn('<section class="caption"', markup)
+                self.assertIn(escape(item['caption']), markup)
+        self.assertEqual(with_guides, 12)
+        self.assertIn('Click the replay field or focus it and press Space',
+                      pages['versions/authored-loops/index.html'].decode())
+        self.assertIn('SOURCE controls choose which clips are allowed',
+                      pages['versions/modular-lab/index.html'].decode())
 
     def test_every_catalog_card_has_a_stable_permalink_and_accessible_copy_control(self):
         page = PageElements(ITERATIONS_HTML)
@@ -367,9 +386,12 @@ for(const c of cases){
                             status.get('aria-live') == 'polite' for status in statuses))
         self.assertIn('prefers-reduced-motion', ITERATIONS_HTML)
         self.assertIn('The link is selected; copy it manually.', SHELL_JS)
-        # The link handler must not pick up the caption's status or fallback textarea.
         self.assertIn("card.querySelector('.permalink-tools .copy-status')", SHELL_JS)
-        self.assertIn("card.querySelector('.permalink-fallback:not(.caption-fallback)')", SHELL_JS)
+        self.assertIn("card.querySelector('.permalink-fallback')", SHELL_JS)
+        self.assertIn('observeCatalogMedia', SHELL_JS)
+        self.assertIn('IntersectionObserver', SHELL_JS)
+        self.assertIn('data-history', ITERATIONS_HTML)
+        self.assertNotIn("fetch('iterations.json')", SHELL_JS)
 
     def test_every_process_event_has_matching_ids_and_accessible_share_controls(self):
         entries = load_timeline()
@@ -417,7 +439,7 @@ for(const c of cases){
                              'edition' if item['kind'] == 'edition' else 'milestone')
             self.assertEqual(card['data-kind'], expected_kind)
             self.assertEqual(card['data-year'], item['date'][:4])
-            self.assertNotIn('data-search', card)
+            self.assertEqual(card.get('data-search'), item['description'])
 
     def test_catalog_and_original_build_history_are_both_published(self):
         files = studio_files()

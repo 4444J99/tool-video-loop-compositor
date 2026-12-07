@@ -158,6 +158,9 @@ def render_markdown(records: list[dict]) -> str:
         for item in items:
             lines += [f"### {item['date']} — {item['title']}", "", f"**{labels[item['kind']]}**", "",
                       item["description"], ""]
+            if item.get("url"):
+                change = item.get("changed_from_previous") or "First playable version in this chronology."
+                lines += ["**What changed**", "", change, ""]
             if item.get("source_id"):
                 lines += [f"Source: `{item['source_id']}`", ""]
             if item.get("availability"):

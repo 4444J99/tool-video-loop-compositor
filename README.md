@@ -289,6 +289,9 @@ python3 -m tools.verification.verify_local_lifecycle
 
 # Verify public archive identifiers and paths resolve
 python3 -m tools.verification.verify_archive_citations
+
+# Stage the pinned public library and prove every local iteration replay starts real media
+python3 -m tools.verification.verify_iteration_playback
 ```
 
 ### Cutting a release

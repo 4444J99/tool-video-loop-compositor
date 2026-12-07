@@ -1,5 +1,6 @@
 """Persistent navigation and a directly reachable historical catalog."""
 import json
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -8,7 +9,8 @@ from simvltanea import subprocess_retry as retry
 import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
-from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS
+from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
+                            version_page_files)
 from .browser_studio import studio_files
 from tools.publishing.process_timeline import load_timeline
 
@@ -192,6 +194,48 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
 
+    def test_process_caption_copy_success_and_clipboard_fallback(self):
+        self.assertEqual(PROCESS_HTML.count('class="copy-link copy-process-caption"'),
+                         len(load_timeline()))
+        self.assertEqual(PROCESS_HTML.count('id="p-'), len(load_timeline()))
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('process'), made=[];
+ s.context.navigator={clipboard:{writeText:async text=>{s.context.copied=text}}};
+ s.document.createElement=tag=>{const node={hidden:true,focus(){this.focused=true},select(){this.selected=true},setAttribute(){}};made.push(node);return node};
+ const status={textContent:''}, caption={textContent:'Title (2026-01-01)\n\nSentence.\n\nhttps://example.test/process#p-event'};
+ const parent={after(node){this.fallback=node}}, row={querySelector(selector){
+  if(selector==='.process-copy-status')return status;
+  if(selector==='.caption-fallback')return parent.fallback||null;if(selector==='h2')return {textContent:'Title'};
+  if(selector==='time')return {textContent:'2026-01-01'};if(selector==='p')return {textContent:'Sentence. Second.'};
+  if(selector==='.process-copy-link')return {dataset:{permalink:'https://example.test/process#p-event'}};
+ }};
+ const button={parentNode:parent,closest(selector){return selector==='.copy-process-caption'?this:selector==='li'?row:null}};
+ await s.events.click({target:button});assert.equal(s.context.copied,caption.textContent);assert.equal(status.textContent,'Caption copied.');
+ s.context.navigator.clipboard.writeText=async()=>{throw Error('denied')};
+ await s.events.click({target:button});assert.equal(parent.fallback.value,caption.textContent);
+ assert.equal(parent.fallback.focused,true);assert.equal(parent.fallback.selected,true);
+ assert.equal(status.textContent,'Copy unavailable. The caption is selected; copy it manually.');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+    def test_browser_caption_matches_the_generated_caption_for_every_event(self):
+        import json
+        from tools.publishing.process_captions import process_caption
+        cases = [{"title": entry["title"], "date": entry["date"], "body": entry["body"].replace("`", ""),
+                  "permalink": "https://loop-compositor-studio.pages.dev/process.html#" + entry["slug"],
+                  "expected": process_caption(entry)} for entry in load_timeline()]
+        self.run_node("const cases=" + json.dumps(cases) + r""";
+const s=makeShell('process');
+for(const c of cases){
+ const row={querySelector(selector){
+  if(selector==='h2')return {textContent:c.title};if(selector==='time')return {textContent:c.date};
+  if(selector==='p')return {textContent:c.body};if(selector==='.process-copy-link')return {dataset:{permalink:c.permalink}};
+ }};
+ assert.equal(s.context.processCaption(row),c.expected);
+}
+""")
+
     def test_process_page_matches_documented_timeline_and_local_links_exist(self):
         timeline = ProcessTimeline()
         timeline.feed(PROCESS_HTML)
@@ -231,6 +275,28 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                  if tag == 'a' and attrs.get('class') == 'version-title']
         self.assertEqual(set(links), {f'versions/{item["slug"]}/'
                                      for item in ENGINEERED_ITERATIONS if item.get('url')})
+
+    def test_playable_cards_link_to_transition_without_inlining_its_detail(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        self.assertEqual(ITERATIONS_HTML.count('class="change-link"'), len(playable))
+        for item in playable:
+            self.assertIn(f'href="versions/{item["slug"]}/#change-title"', ITERATIONS_HTML)
+        for item in playable[1:]:
+            self.assertNotIn(escape(item['changed_from_previous']), ITERATIONS_HTML)
+
+    def test_version_pages_show_transitions_and_nonwrapping_chronological_neighbours(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        pages = version_page_files()
+        for index, item in enumerate(playable):
+            markup = pages[f'versions/{item["slug"]}/index.html'].decode()
+            self.assertIn('<h2 id="change-title">What changed</h2>', markup)
+            self.assertIn(escape(item.get('changed_from_previous') or
+                                 'First playable version in this chronology.'), markup)
+            previous = re.findall(r'class="prev" rel="prev" href="\.\./([^/]+)/"', markup)
+            following = re.findall(r'class="next" rel="next" href="\.\./([^/]+)/"', markup)
+            self.assertEqual(previous, [] if index == 0 else [playable[index - 1]['slug']])
+            self.assertEqual(following, [] if index + 1 == len(playable)
+                             else [playable[index + 1]['slug']])
 
     def test_catalog_groups_playable_editions_and_collapsed_milestones(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):

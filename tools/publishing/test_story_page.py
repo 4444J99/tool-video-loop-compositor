@@ -81,6 +81,39 @@ class StoryPageTests(unittest.TestCase):
                     citations.append(href)
             self.assertTrue(citations, f"uncited paragraph: {text}")
 
+    def test_claims_cite_the_entries_that_support_them(self):
+        needs = {"cropped slices": ("v-seamed-slices",), "spatial sound": ("v-spatial-audio",),
+                 "source viewports": ("v-viewport-composition",),
+                 "Filters then made": ("v-presence-filters", "v-adjustable-filters")}
+        for phrase, anchors in needs.items():
+            paragraph = next(p for p in self.parsed.paragraphs if phrase in "".join(p["text"]))
+            for anchor in anchors:
+                self.assertIn(f"/iterations.html#{anchor}", [l.removeprefix(ORIGIN) for l in paragraph["links"]], phrase)
+
+    def test_story_prose_is_not_inside_the_image_gallery(self):
+        from html.parser import HTMLParser
+        class Gallery(HTMLParser):
+            depth = 0
+            bad = []
+            def handle_starttag(self, tag, attrs):
+                if self.depth:
+                    self.depth += 1
+                    if tag != "img":
+                        self.bad.append(tag)
+                    if tag == "img":
+                        self.depth -= 1
+                elif tag == "div" and dict(attrs).get("class") == "captures":
+                    self.depth = 1
+            def handle_endtag(self, tag):
+                if self.depth and tag != "img":
+                    self.depth -= 1
+        gallery = Gallery()
+        gallery.feed(self.html)
+        self.assertEqual(gallery.bad, [])
+        about = public_pages()["about/index.html"].decode()
+        self.assertEqual(about.count('<div class="captures">'), 1)
+        self.assertEqual(about.count('<img src="captures/'), 3)
+
     def test_every_cited_anchor_and_section_share_anchor_exists(self):
         targets = StoryParser()
         targets.feed(PROCESS_HTML + ITERATIONS_HTML)

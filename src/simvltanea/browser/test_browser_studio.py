@@ -303,7 +303,15 @@ class StageStudioTests(unittest.TestCase):
                                            'starting-points.json', 'workspace.html', 'lab.html', 'lab_model.js', 'lab_engine.js', 'lab_ui.js', 'lab_audio.js',
                                            'lab_compiler.js', 'lab_layouts.js', 'check.html', 'check.js',
                                            'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png',
-                                           'offline.js', 'sw.js'})
+                                           'offline.js', 'sw.js',
+                                           'edition-configuration-accidents.svg', 'edition-configuration-ballerina.svg',
+                                           'edition-configuration-glitche.svg', 'edition-configuration-noonlight.svg',
+                                           'edition-configuration-simvltanea-inaugural.svg',
+                                           'edition-configuration-simvltanea-slice.svg',
+                                           'edition-configuration-accidents.png', 'edition-configuration-ballerina.png',
+                                           'edition-configuration-glitche.png', 'edition-configuration-noonlight.png',
+                                           'edition-configuration-simvltanea-inaugural.png',
+                                           'edition-configuration-simvltanea-slice.png'})
         self.assertTrue(all(path.is_file() and not path.is_symlink() for path in output.iterdir()))
         runtime_bytes = (output / 'runtime.js').read_bytes()
         self.assertIn(b'SimvltaneaLive', runtime_bytes)

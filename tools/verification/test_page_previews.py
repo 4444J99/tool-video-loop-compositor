@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
+from simvltanea.browser.edition_diagrams import configuration_png, configuration_svg, diagram_alt, diagram_path
 from simvltanea.browser.browser_iterations import catalog_counts
 from tools.publishing import page_previews as pp
 from tools.publishing.build_studio_site import build_studio_site
@@ -63,9 +64,33 @@ class BuiltSiteTests(unittest.TestCase):
                 self.assertTrue(page.meta['description'][0].strip())
                 self.assertEqual(page.meta['twitter:card'], ['summary_large_image'])
                 image = page.meta['og:image'][0]
-                self.assertTrue(image.startswith(PUBLIC_SITE_URL + pp.PREVIEW_DIR + '/'), image)
+                self.assertTrue(image.startswith(PUBLIC_SITE_URL), image)
                 data = (self.site / image[len(PUBLIC_SITE_URL):]).read_bytes()
                 self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)
+
+    def test_public_editions_have_shareable_pages_whose_head_uses_the_diagram(self):
+        html = (self.site / "iterations.html").read_text(encoding="utf-8")
+        self.assertIn('.edition-diagram{height:auto;object-fit:contain}', html)
+        manifest = __import__("json").loads((self.site / "manifest.json").read_text())["files"]
+        public = [item for item in ENGINEERED_ITERATIONS if item.get("configuration")]
+        self.assertTrue(public)
+        for item in public:
+            path = diagram_path(item["slug"])
+            self.assertEqual((self.site / path).read_bytes(), configuration_svg(item["configuration"]))
+            self.assertIn(path, manifest)
+            self.assertIn(f'alt="{diagram_alt(item["configuration"])}"', html)
+            page = pp.read_page(self.site / f'editions/{item["source_id"]}/index.html')
+            preview = diagram_path(item["slug"], "png")
+            self.assertEqual((self.site / preview).read_bytes(), configuration_png(item["configuration"]))
+            self.assertEqual(page.meta["og:image"], [PUBLIC_SITE_URL + preview])
+            self.assertEqual(page.meta["twitter:image"], [PUBLIC_SITE_URL + preview])
+            self.assertEqual(page.meta["og:image:alt"], [diagram_alt(item["configuration"])])
+            self.assertIn(preview, manifest)
+        withheld = [item for item in ENGINEERED_ITERATIONS
+                    if item["kind"] == "edition" and not item.get("configuration")]
+        self.assertTrue(withheld)
+        for item in withheld:
+            self.assertNotIn(f'edition-configuration-{item["slug"]}', html)
 
     def test_the_catalog_keeps_the_tags_written_in_its_own_source(self):
         page = pp.read_page(self.site / 'iterations.html')
@@ -83,7 +108,8 @@ class BuiltSiteTests(unittest.TestCase):
         self.assertTrue(page.meta['description'][0].startswith('The initial silent native-media renderer'))
 
     def test_each_card_is_drawn_from_its_own_page_and_the_same_page_gives_the_same_bytes(self):
-        cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in pp.public_pages(self.site)}
+        names = [name for name in pp.public_pages(self.site) if not name.startswith('editions/')]
+        cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in names}
         # Every page has its own card, except that a replay and its descriptive version page deliberately
         # share a heading and therefore a card; nothing else may share one.
         self.assertTrue(all(cards.values()))
@@ -182,6 +208,28 @@ class BuiltSiteTests(unittest.TestCase):
 
 
 class TitleCardTests(unittest.TestCase):
+    def test_diagrams_without_recorded_geometry_are_glyphs_and_previews_carry_the_label(self):
+        from simvltanea.browser.edition_diagrams import derive_configuration
+        config = {"unit": "panels", "counts": [3, 4, 5, 6],
+                  "layouts": [{"label": "PORTRAIT RELATIONAL GRID", "cells": []},
+                              {"label": "LANDSCAPE RELATIONAL GRID", "cells": []}]}
+        svg = configuration_svg(config).decode()
+        self.assertEqual(svg.count('class="glyph"'), 2)
+        self.assertNotIn('class="cell"', svg)
+        self.assertIn("3–6", svg)
+        blank = {"unit": "panels", "counts": [3, 4, 5, 6], "layouts": [{"label": "X", "cells": []}]}
+        labelled = configuration_png(config)
+        self.assertEqual(labelled, configuration_png(config))
+        # the notice occupies the top band of the card; a card with no label would leave it empty
+        import struct, zlib
+        width, height = struct.unpack(">II", labelled[16:24])
+        idat = labelled[labelled.index(b"IDAT") + 4:labelled.index(b"IEND") - 8]
+        raw = zlib.decompress(idat)
+        stride = 1 + 3 * width
+        band = [raw[row * stride + 1:(row + 1) * stride] for row in range(40, 90)]
+        self.assertTrue(any(set(line[i:i + 3] for i in range(0, len(line), 3)) != {b"\x10\x11\x14"} for line in band))
+        self.assertNotEqual(configuration_png(blank), labelled)
+
     def test_a_card_is_a_plain_png_of_the_advertised_size(self):
         data = pp.title_card_png('Iterations')
         self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)

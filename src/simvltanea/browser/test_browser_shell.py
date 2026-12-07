@@ -1,5 +1,6 @@
 """Persistent navigation and a directly reachable historical catalog."""
 import json
+from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -8,7 +9,8 @@ from simvltanea import subprocess_retry as retry
 import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
-from .browser_shell import ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS
+from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
+                            version_page_files)
 from .browser_studio import studio_files
 from tools.publishing.process_timeline import load_timeline
 
@@ -48,7 +50,7 @@ class ProcessTimeline(HTMLParser):
             self._field = 'title'
         elif self._entry is not None and tag == 'p' and attrs.get('class') != 'links':
             self._field = 'account'
-        elif self._entry is not None and tag == 'a':
+        elif self._entry is not None and tag == 'a' and attrs.get('class') != 'permanent-link':
             self._entry['links'].append([attrs['href'], ''])
             self._field = 'link'
 
@@ -170,6 +172,26 @@ s.go('#iterations');assert.deepEqual(s.messages,[compose]);
 assert.equal(s.value('frames.size'),1);
 """)
 
+    def test_catalog_filter_matches_text_kind_and_date_and_keeps_fragment_visible(self):
+        self.run_node(r"""
+const s=makeShell('iterations');
+const playable={id:'v-authored-loops',textContent:'Authored  loops 2026-09-05 replay',dataset:{kind:'playable',year:'2026'}};
+const edition={id:'v-first-edition',textContent:'First edition 2025-03-04',dataset:{kind:'edition',year:'2025'}};
+const filters={search:'authored',kind:'playable',year:'2026'};
+assert.equal(s.value('catalogMatches')(playable,filters),true);
+assert.equal(s.value('catalogMatches')(edition,filters),false);
+const none={search:'missing name',kind:'all',year:'all'};
+assert.equal([playable,edition].filter(card=>s.value('catalogMatches')(card,none)).length,0);
+assert.equal(s.value('catalogMatches')(edition,none,'v-first-edition'),true);
+const metadata={id:'v-edition-accidents',textContent:'Accidents 10 Sep 2026 65510a9',
+ dataset:{kind:'edition',year:'2026'},querySelectorAll(){return [
+  {getAttribute:name=>name==='datetime'?'2026-09-10':null},
+  {getAttribute:name=>name==='title'?'65510a93c3b9842b6a6b428964681d5a0aacead4':null}
+ ];}};
+assert.equal(s.value('catalogMatches')(metadata,{search:'2026-09-10',kind:'all',year:'all'}),true);
+assert.equal(s.value('catalogMatches')(metadata,{search:'65510a93c3b9842b6a6b428964681d5a0aacead4',kind:'all',year:'all'}),true);
+""")
+
     def test_process_is_a_direct_route_and_navigation_view(self):
         self.run_node(r"""
 const s=makeShell('process');
@@ -184,13 +206,55 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         process = next(attrs for tag, attrs in page.elements
                        if tag == 'section' and attrs.get('id') == 'process')
         self.assertNotIn('hidden', process)
-        self.assertEqual(PROCESS_HTML.count('<li><time datetime='),
+        self.assertEqual(PROCESS_HTML.count('<li class="process-event"'),
                          len(load_timeline()))
         for identifier in ('THRD-001', 'THRD-002', 'THRD-007', 'HNDF-001',
                            'HNDF-002', 'RCPT-001'):
             self.assertIn(identifier, PROCESS_HTML)
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
+
+    def test_process_caption_copy_success_and_clipboard_fallback(self):
+        self.assertEqual(PROCESS_HTML.count('class="copy-link copy-process-caption"'),
+                         len(load_timeline()))
+        self.assertEqual(PROCESS_HTML.count('id="p-'), len(load_timeline()))
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('process'), made=[];
+ s.context.navigator={clipboard:{writeText:async text=>{s.context.copied=text}}};
+ s.document.createElement=tag=>{const node={hidden:true,focus(){this.focused=true},select(){this.selected=true},setAttribute(){}};made.push(node);return node};
+ const status={textContent:''}, caption={textContent:'Title (2026-01-01)\n\nSentence.\n\nhttps://example.test/process#p-event'};
+ const parent={after(node){this.fallback=node}}, row={querySelector(selector){
+  if(selector==='.process-copy-status')return status;
+  if(selector==='.caption-fallback')return parent.fallback||null;if(selector==='h2')return {textContent:'Title'};
+  if(selector==='time')return {textContent:'2026-01-01'};if(selector==='p')return {textContent:'Sentence. Second.'};
+  if(selector==='.process-copy-link')return {dataset:{permalink:'https://example.test/process#p-event'}};
+ }};
+ const button={parentNode:parent,closest(selector){return selector==='.copy-process-caption'?this:selector==='li'?row:null}};
+ await s.events.click({target:button});assert.equal(s.context.copied,caption.textContent);assert.equal(status.textContent,'Caption copied.');
+ s.context.navigator.clipboard.writeText=async()=>{throw Error('denied')};
+ await s.events.click({target:button});assert.equal(parent.fallback.value,caption.textContent);
+ assert.equal(parent.fallback.focused,true);assert.equal(parent.fallback.selected,true);
+ assert.equal(status.textContent,'Copy unavailable. The caption is selected; copy it manually.');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+    def test_browser_caption_matches_the_generated_caption_for_every_event(self):
+        import json
+        from tools.publishing.process_captions import process_caption
+        cases = [{"title": entry["title"], "date": entry["date"], "body": entry["body"].replace("`", ""),
+                  "permalink": "https://loop-compositor-studio.pages.dev/process.html#" + entry["slug"],
+                  "expected": process_caption(entry)} for entry in load_timeline()]
+        self.run_node("const cases=" + json.dumps(cases) + r""";
+const s=makeShell('process');
+for(const c of cases){
+ const row={querySelector(selector){
+  if(selector==='h2')return {textContent:c.title};if(selector==='time')return {textContent:c.date};
+  if(selector==='p')return {textContent:c.body};if(selector==='.process-copy-link')return {dataset:{permalink:c.permalink}};
+ }};
+ assert.equal(s.context.processCaption(row),c.expected);
+}
+""")
 
     def test_process_page_matches_documented_timeline_and_local_links_exist(self):
         timeline = ProcessTimeline()
@@ -232,6 +296,28 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertEqual(set(links), {f'versions/{item["slug"]}/'
                                      for item in ENGINEERED_ITERATIONS if item.get('url')})
 
+    def test_playable_cards_link_to_transition_without_inlining_its_detail(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        self.assertEqual(ITERATIONS_HTML.count('class="change-link"'), len(playable))
+        for item in playable:
+            self.assertIn(f'href="versions/{item["slug"]}/#change-title"', ITERATIONS_HTML)
+        for item in playable[1:]:
+            self.assertNotIn(escape(item['changed_from_previous']), ITERATIONS_HTML)
+
+    def test_version_pages_show_transitions_and_nonwrapping_chronological_neighbours(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        pages = version_page_files()
+        for index, item in enumerate(playable):
+            markup = pages[f'versions/{item["slug"]}/index.html'].decode()
+            self.assertIn('<h2 id="change-title">What changed</h2>', markup)
+            self.assertIn(escape(item.get('changed_from_previous') or
+                                 'First playable version in this chronology.'), markup)
+            previous = re.findall(r'class="prev" rel="prev" href="\.\./([^/]+)/"', markup)
+            following = re.findall(r'class="next" rel="next" href="\.\./([^/]+)/"', markup)
+            self.assertEqual(previous, [] if index == 0 else [playable[index - 1]['slug']])
+            self.assertEqual(following, [] if index + 1 == len(playable)
+                             else [playable[index + 1]['slug']])
+
     def test_catalog_groups_playable_editions_and_collapsed_milestones(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):
             page = PageElements(markup)
@@ -265,7 +351,8 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         cards = [attrs for tag, attrs in page.elements
                  if tag == 'li' and attrs.get('class') == 'iteration']
         buttons = [attrs for tag, attrs in page.elements
-                   if tag == 'button' and attrs.get('class') == 'copy-link']
+                   if tag == 'button' and attrs.get('class') == 'copy-link' and
+                   attrs.get('data-permalink', '').find('/iterations.html#') != -1]
         statuses = [attrs for tag, attrs in page.elements
                     if tag == 'span' and attrs.get('class') == 'copy-status']
         expected_ids = {f"v-{item['slug']}" for item in ENGINEERED_ITERATIONS}
@@ -284,6 +371,24 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertIn("card.querySelector('.permalink-tools .copy-status')", SHELL_JS)
         self.assertIn("card.querySelector('.permalink-fallback:not(.caption-fallback)')", SHELL_JS)
 
+    def test_every_process_event_has_matching_ids_and_accessible_share_controls(self):
+        entries = load_timeline()
+        for markup in (SHELL_HTML, PROCESS_HTML):
+            page = PageElements(markup)
+            events = [attrs for tag, attrs in page.elements
+                      if tag == 'li' and attrs.get('class') == 'process-event']
+            buttons = [attrs for tag, attrs in page.elements
+                       if tag == 'button' and attrs.get('data-permalink', '').find('/process.html#') != -1]
+            self.assertEqual([event['id'] for event in events], [entry['slug'] for entry in entries])
+            self.assertTrue(all(event.get('tabindex') == '-1' for event in events))
+            self.assertEqual([button['data-permalink'] for button in buttons], [
+                f"https://loop-compositor-studio.pages.dev/process.html#{entry['slug']}"
+                for entry in entries])
+            self.assertTrue(all(button.get('aria-label', '').startswith('Copy permanent link to ')
+                                for button in buttons))
+        self.assertIn("contains('process-event')", SHELL_JS)
+        self.assertIn("prefers-reduced-motion: reduce", SHELL_JS)
+
     def test_direct_catalog_is_visible_without_javascript(self):
         page = PageElements(ITERATIONS_HTML)
         body = next(attrs for tag, attrs in page.elements if tag == 'body')
@@ -291,6 +396,28 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                        if tag == 'section' and attrs.get('id') == 'iterations')
         self.assertEqual(body['data-default-view'], 'iterations')
         self.assertNotIn('hidden', catalog)
+        self.assertEqual(ITERATIONS_HTML.count('class="iteration"'),
+                         len(ENGINEERED_ITERATIONS))
+
+    def test_catalog_filter_controls_and_derived_card_metadata_are_published(self):
+        page = PageElements(ITERATIONS_HTML)
+        controls = {attrs.get('id'): (tag, attrs) for tag, attrs in page.elements
+                    if attrs.get('id', '').startswith('catalog-')}
+        self.assertEqual(controls['catalog-filters'][0], 'form')
+        self.assertEqual(controls['catalog-filters'][1]['role'], 'search')
+        self.assertEqual(controls['catalog-search'][1]['type'], 'search')
+        self.assertEqual(controls['catalog-results'][1]['aria-live'], 'polite')
+        self.assertIn('catalog-empty', controls)
+        cards = [attrs for tag, attrs in page.elements
+                 if tag == 'li' and 'iteration' in attrs.get('class', '').split()]
+        by_id = {card['id']: card for card in cards}
+        for item in ENGINEERED_ITERATIONS:
+            card = by_id['v-' + item['slug']]
+            expected_kind = ('playable' if item.get('url') else
+                             'edition' if item['kind'] == 'edition' else 'milestone')
+            self.assertEqual(card['data-kind'], expected_kind)
+            self.assertEqual(card['data-year'], item['date'][:4])
+            self.assertNotIn('data-search', card)
 
     def test_catalog_and_original_build_history_are_both_published(self):
         files = studio_files()
@@ -302,6 +429,160 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertEqual(len(history), 57)
         self.assertEqual(history[0]['revision'],
                          'd6b61b72fc197455837c0fd824a9bfd0dcfafb55')
+
+
+class CatalogFilterBrowserTests(unittest.TestCase):
+    """The real catalog page in Chromium: matching, no results, Clear, Enter, fragments."""
+
+    @classmethod
+    def setUpClass(cls):
+        # Playwright is a verification dependency, not an optional enhancement to
+        # this suite.  Let a missing installation fail CI instead of hiding all of
+        # the browser assertions behind a skip.
+        from playwright.sync_api import sync_playwright
+        from simvltanea.browser.silent_browser import silent_launch
+        from simvltanea.browser.test_browser_runtime import browser_executable
+        cls.pw = sync_playwright().start()
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(),
+                                    headless=True, args=['--no-sandbox'])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def open_catalog(self, fragment='', stored=None):
+        files = studio_files()
+        origin = 'http://localhost'
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        if stored is not None:
+            context.add_init_script('localStorage.setItem("simvltanea:iteration-filters",%s)'
+                                    % json.dumps(json.dumps(stored)))
+        page = context.new_page()
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+
+        def serve(route):
+            name = route.request.url.split('?')[0].rsplit('/', 1)[-1] or 'index.html'
+            body = files.get(name)
+            if body is None:
+                route.fulfill(status=404, body=b'')
+                return
+            kind = ('text/html' if name.endswith('.html') else
+                    'application/javascript' if name.endswith('.js') else 'application/octet-stream')
+            route.fulfill(status=200, body=body, content_type=kind)
+        page.route(origin + '/**', serve)
+        page.goto(origin + '/iterations.html' + fragment)
+        page.wait_for_selector('#catalog-results')
+        self.addCleanup(lambda: self.assertEqual(errors, []))
+        return page
+
+    def wait_shown(self, page, count):
+        for _ in range(100):
+            if self.shown(page) == count:
+                return
+            page.wait_for_timeout(25)
+        self.assertEqual(self.shown(page), count)
+
+    def shown(self, page):
+        return page.evaluate('document.querySelectorAll(".iteration:not([hidden])").length')
+
+    def test_search_no_results_and_clear_restore_the_full_catalog(self):
+        total = len(ENGINEERED_ITERATIONS)
+        page = self.open_catalog()
+        self.assertEqual(self.shown(page), total)
+        page.fill('#catalog-search', ENGINEERED_ITERATIONS[0]['title'][:12])
+        self.assertGreaterEqual(self.shown(page), 1)
+        self.assertLess(self.shown(page), total)
+        page.fill('#catalog-search', 'zzzznomatch')
+        self.assertEqual(self.shown(page), 0)
+        self.assertFalse(page.is_hidden('#catalog-empty'))
+        page.click('#catalog-filters button[type=reset]')
+        self.wait_shown(page, total)
+        self.assertEqual(page.input_value('#catalog-search'), '')
+        self.assertTrue(page.is_hidden('#catalog-empty'))
+        self.assertEqual(page.text_content('#catalog-results'), f'Showing all {total} iterations.')
+
+    def test_searching_for_a_milestone_opens_its_disclosure_and_shows_the_card(self):
+        item = next(item for item in ENGINEERED_ITERATIONS
+                    if item['title'] == 'Installed Package Check')
+        page = self.open_catalog()
+        card = page.locator('#v-' + item['slug'])
+        self.assertFalse(card.is_visible())
+        page.fill('#catalog-search', item['title'])
+        self.assertEqual(self.shown(page), 1)
+        self.assertTrue(card.is_visible())
+        self.assertTrue(card.locator('xpath=ancestor::details').get_attribute('open') is not None)
+
+    def test_group_filter_clears_and_enter_does_not_navigate(self):
+        page = self.open_catalog()
+        page.select_option('#catalog-kind', 'edition')
+        self.assertLess(self.shown(page), len(ENGINEERED_ITERATIONS))
+        page.click('#catalog-filters button[type=reset]')
+        self.wait_shown(page, len(ENGINEERED_ITERATIONS))
+        self.assertEqual(page.input_value('#catalog-kind'), 'all')
+        page.evaluate('window.marker = 1')
+        page.focus('#catalog-search')
+        page.keyboard.type('zzzz')
+        page.keyboard.press('Enter')
+        page.wait_for_timeout(200)
+        self.assertEqual(page.evaluate('window.marker'), 1)
+        self.assertNotIn('?', page.url)
+
+    def test_fragment_beats_a_stale_filter_once_then_filters_apply_normally(self):
+        slug = ENGINEERED_ITERATIONS[0]['slug']
+        page = self.open_catalog('#v-' + slug, stored={'search': 'zzzznomatch', 'kind': 'all', 'year': 'all'})
+        self.assertEqual(self.shown(page), 1)
+        self.assertFalse(page.is_hidden('#v-' + slug))
+        page.fill('#catalog-search', 'zzzznomatch')
+        self.assertEqual(self.shown(page), 0)
+        self.assertFalse(page.is_hidden('#catalog-empty'))
+
+    def test_stored_filter_is_restored_without_a_fragment(self):
+        page = self.open_catalog(stored={'search': 'zzzznomatch', 'kind': 'all', 'year': 'all'})
+        self.assertEqual(self.shown(page), 0)
+        page.click('#catalog-filters button[type=reset]')
+        self.wait_shown(page, len(ENGINEERED_ITERATIONS))
+
+    def test_search_includes_full_revisions_and_canonical_dates(self):
+        item = next(item for item in ENGINEERED_ITERATIONS
+                    if item['slug'] == 'edition-accidents')
+        page = self.open_catalog()
+        page.fill('#catalog-search', item['revision'])
+        same_revision = [other for other in ENGINEERED_ITERATIONS
+                         if item['revision'] in other['revision']]
+        # Several cards are built from one revision; every match must come from that set.
+        self.assertGreaterEqual(self.shown(page), 1)
+        self.assertLessEqual(self.shown(page), len(same_revision))
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+        page.fill('#catalog-search', item['date'])
+        self.assertGreaterEqual(self.shown(page), 1)
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+
+    def test_catalog_remains_accessible_with_javascript_disabled(self):
+        files = studio_files()
+        context = self.browser.new_context(java_script_enabled=False)
+        self.addCleanup(context.close)
+        page = context.new_page()
+
+        def serve(route):
+            name = route.request.url.rsplit('/', 1)[-1] or 'index.html'
+            body = files.get(name)
+            route.fulfill(status=200 if body is not None else 404, body=body or b'',
+                          content_type='text/html')
+
+        page.route('http://localhost/**', serve)
+        page.goto('http://localhost/iterations.html')
+        self.assertEqual(page.locator('.iteration').count(), len(ENGINEERED_ITERATIONS))
+        # Closed disclosures hide their cards until opened; the native <summary> works without JavaScript.
+        for summary in page.locator('details.catalog-section > summary').all():
+            self.assertTrue(summary.is_visible())
+            summary.click()
+        self.assertEqual(page.locator('.iteration:visible').count(), len(ENGINEERED_ITERATIONS))
+        first_link = page.locator('.iteration-open').first
+        self.assertTrue(first_link.is_visible())
+        self.assertTrue(first_link.get_attribute('href'))
 
 
 if __name__ == '__main__':

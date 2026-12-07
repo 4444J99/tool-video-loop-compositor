@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import shutil
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -134,8 +135,19 @@ def assemble_release(output: Path, library: Path, commit: str, flash_traces: str
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
+        from simvltanea.browser.browser_shell import edition_page_files
+        for name, body in edition_page_files().items():
+            destination = release / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(body)
         # _headers, 404.html, robots.txt and the About page must exist before the public-page walk below.
         write_launch_files(release, clips)
+        # Reviewed replay stills are public generated evidence, copied under a site-only path.
+        still_source = REPO_ROOT / 'evidence' / 'visual-proof' / 'versions'
+        still_target = release / 'visual-proof' / 'versions'
+        still_target.mkdir(parents=True)
+        for source in still_source.glob('*.png'):
+            shutil.copyfile(source, still_target / source.name)
         # Link-preview tags and title cards for every public page outside the Studio, found by walking the tree;
         # before the offline check, because the catalog page is precached by content.
         write_page_previews(release)

@@ -110,7 +110,7 @@ class BuildStudioSiteTests(unittest.TestCase):
                          {'library/manifest.json', 'library/flash-traces.json'}   # these clips cannot be traced: empty index
                          | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
-                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'versions/', 'previews/'))}
+                      if '/' in name and not name.startswith(('about/', 'history/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
@@ -204,16 +204,26 @@ class BuildStudioSiteTests(unittest.TestCase):
                 self.assertTrue(resolved.is_file(), f'{page.relative_to(self.output)}: broken link {href}')
                 self.assertTrue(resolved.is_relative_to(self.output.resolve()), href)
                 if fragment and resolved.suffix == '.html':
-                    # The catalog page builds its anchors in script; accept the id in the page or its data.
-                    text = resolved.read_text(encoding='utf-8')
-                    self.assertTrue(fragment in parse(resolved).ids or fragment.removeprefix('v-') in text,
-                                    f'{page.relative_to(self.output)}: no anchor {href}')
+                    self.assertIn(fragment, parse(resolved).ids,
+                                  f'{page.relative_to(self.output)}: no anchor {href}')
 
     def test_a_broken_version_page_link_is_caught(self):
         result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stderr)
         page = next((self.output / 'versions').glob('*/index.html'))
         page.write_text(page.read_text(encoding='utf-8').replace('../../watch.html', '../../gone.html'), encoding='utf-8')
+        with self.assertRaises(AssertionError):
+            self.assert_version_page_links_resolve()
+
+    def test_a_missing_version_catalog_anchor_is_caught(self):
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = next((self.output / 'versions').glob('*/index.html'))
+        anchor = f'id="v-{page.parent.name}"'
+        catalog = self.output / 'iterations.html'
+        catalog_text = catalog.read_text(encoding='utf-8')
+        self.assertIn(anchor, catalog_text)
+        catalog.write_text(catalog_text.replace(anchor, '', 1), encoding='utf-8')
         with self.assertRaises(AssertionError):
             self.assert_version_page_links_resolve()
 

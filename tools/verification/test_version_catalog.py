@@ -7,8 +7,11 @@ from unittest import mock
 
 
 from simvltanea.browser import ENGINEERED_ITERATIONS
-from simvltanea.browser.browser_iterations import catalog_counts, catalog_groups
+from simvltanea.browser.browser_iterations import (catalog_counts, catalog_groups,
+                                                   verify_playable_progression)
 from tools.paths import REPO_ROOT
+from simvltanea.browser.edition_diagrams import (MAX_DIAGRAM_BYTES, configuration_svg, derive_configuration,
+                                                 diagram_alt, diagram_path, validate_configuration)
 from tools.publishing.version_catalog import (DESCRIPTION_PLACEHOLDER, require_tag_descriptions, generate, iteration_slugs, refresh_tag_snapshot,
                                               render_markdown, verify_inputs)
 
@@ -102,6 +105,68 @@ class VersionCatalogTest(unittest.TestCase):
         redacted = [item for item in ENGINEERED_ITERATIONS if item["title"] == "Withheld edition"]
         self.assertEqual(len(redacted), len(withheld))
         self.assertTrue(all("source_id" not in item for item in redacted))
+
+    def test_public_editions_have_bounded_media_free_configuration_diagrams(self):
+        registry = json.loads((REPO_ROOT / "editions/registry.json").read_text())["editions"]
+        public = {item["slug"]: item for item in registry if item["public_catalog"]["public"]}
+        records = {item["source_id"]: item for item in ENGINEERED_ITERATIONS
+                   if item["kind"] == "edition" and "source_id" in item}
+        self.assertEqual(set(records), set(public))
+        for slug, item in records.items():
+            self.assertNotIn("configuration", public[slug]["public_catalog"])
+            config = derive_configuration(public[slug])
+            self.assertEqual(item["configuration"], config)
+            data = configuration_svg(config)
+            text = data.decode("utf-8")
+            self.assertLess(len(data), MAX_DIAGRAM_BYTES)
+            self.assertIn("CONFIGURATION, NOT REPLAY", text)
+            self.assertNotIn("<image", text)
+            self.assertNotIn("<script", text)
+            self.assertNotIn("href=", text)
+            self.assertNotIn("file:", text)
+            self.assertEqual(diagram_path(item["slug"]), f"edition-configuration-{item['slug'].removeprefix('edition-')}.svg")
+            self.assertTrue(diagram_alt(config).startswith("Configuration, not replay:"))
+        for slug, key in (("accidents", "fracture_cells"), ("ballerina", "score_cells"),
+                          ("glitche", "signal_cells")):
+            expected = [[cell[name] for name in ("x", "y", "width", "height")]
+                        for cell in public[slug]["visual_sketch"][key]]
+            self.assertEqual(records[slug]["configuration"]["layouts"][0]["cells"], expected)
+
+    def test_panel_counts_are_pinned_per_edition_and_prefer_structured_fields(self):
+        registry = json.loads((REPO_ROOT / "editions/registry.json").read_text())["editions"]
+        for item in registry:
+            if item["public_catalog"]["public"] and item.get("family") == "simultaneous_field":
+                if item["slug"] == "simvltanea-inaugural":
+                    self.assertEqual(derive_configuration(item)["counts"], [3, 4, 5, 6])
+        base = {"family": "simultaneous_field", "note": "shown in 2 rooms over 3 nights",
+                "composition": {"panel_arrangement_role": "authored pairs", "arrangement_model_role": "x",
+                                "panel_counts": [6, 4, 4]}}
+        self.assertEqual(derive_configuration(base)["counts"], [4, 6])
+        base["composition"]["panel_counts"] = [4, "6"]
+        with self.assertRaisesRegex(ValueError, "panel_counts"):
+            derive_configuration(base)
+        del base["composition"]["panel_counts"]
+        base["note"] = "no numbers here"
+        with self.assertRaisesRegex(ValueError, "panel_counts"):
+            derive_configuration(base)
+
+    def test_withheld_editions_have_no_configuration_or_diagram_identity(self):
+        withheld = [item for item in ENGINEERED_ITERATIONS
+                    if item["kind"] == "edition" and "source_id" not in item]
+        self.assertTrue(withheld)
+        self.assertTrue(all("configuration" not in item for item in withheld))
+        self.assertTrue(all(item["title"] == "Withheld edition" for item in withheld))
+
+    def test_configuration_validation_rejects_unregistered_or_inferred_values(self):
+        invalid = (
+            {"unit": "panels", "counts": [3], "layouts": []},
+            {"unit": "panels", "counts": [3, 3], "layouts": [{"label": "x", "cells": []}]},
+            {"unit": "panels", "counts": [0], "layouts": [{"label": "x", "cells": []}]},
+            {"unit": "claim", "counts": [3], "layouts": [{"label": "x", "cells": []}]},
+        )
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_configuration(value)
 
     def test_groups_and_counts_are_derived_and_no_section_can_be_empty(self):
         groups = catalog_groups()
@@ -217,6 +282,36 @@ class VersionCatalogTest(unittest.TestCase):
             self.assertLessEqual(item["description"].count("."), 4, item["title"])
             self.assertNotIn("current admitted public clip library", item["description"])
             self.assertNotIn("preserved at its original deployment URL", item["description"])
+
+    def test_playable_transitions_are_complete_distinct_and_evidenced(self):
+        playable = list(verify_playable_progression(ENGINEERED_ITERATIONS))
+        self.assertNotIn("changed_from_previous", playable[0])
+        self.assertTrue(all(item["changed_from_previous"].strip() for item in playable[1:]))
+        self.assertEqual(len({item["changed_from_previous"] for item in playable[1:]}),
+                         len(playable) - 1)
+        self.assertTrue(all(item["change_evidence"] for item in playable[1:]))
+        self.assertEqual(
+            [item["previous_playable_slug"] for item in playable[1:]],
+            [item["slug"] for item in playable[:-1]],
+        )
+
+    def test_playable_transition_verifier_rejects_missing_repeated_and_out_of_order(self):
+        playable = [dict(item) for item in ENGINEERED_ITERATIONS if item.get("url")]
+        missing = [dict(item) for item in playable]
+        missing[1]["changed_from_previous"] = ""
+        with self.assertRaisesRegex(ValueError, "required"):
+            verify_playable_progression(missing)
+        repeated = [dict(item) for item in playable]
+        repeated[2]["changed_from_previous"] = repeated[1]["changed_from_previous"]
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            verify_playable_progression(repeated)
+        stale_neighbour = [dict(item) for item in playable]
+        stale_neighbour[2]["previous_playable_slug"] = playable[0]["slug"]
+        with self.assertRaisesRegex(ValueError, "previous playable"):
+            verify_playable_progression(stale_neighbour)
+        out_of_order = [playable[1], playable[0], *playable[2:]]
+        with self.assertRaisesRegex(ValueError, "chronological"):
+            verify_playable_progression(out_of_order)
 
 
 if __name__ == "__main__":

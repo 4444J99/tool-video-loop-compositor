@@ -5,6 +5,7 @@ import copy
 import unittest
 
 from tools.publishing import process_timeline as timeline
+from tools.publishing import process_captions
 
 
 class ProcessTimelineTests(unittest.TestCase):
@@ -15,6 +16,36 @@ class ProcessTimelineTests(unittest.TestCase):
         timeline.validate(self.entries)
         self.assertEqual(timeline.MARKDOWN.read_text(encoding="utf-8"),
                          timeline.render_markdown(self.entries))
+
+    def test_slugs_are_explicit_unique_and_stable(self):
+        expected = [
+            "p-tripticks-lineage", "p-portvs-n-loop-engine", "p-continuity-proof-handoff",
+            "p-simvltanea-canonical-home", "p-shared-engine-consumer",
+            "p-functional-public-apis", "p-viewport-browser-renderer",
+            "p-browser-studio-published", "p-library-living-field",
+            "p-modular-lab-instrument", "p-direct-arrangement-editing",
+            "p-spatial-panel-workspace", "p-parallel-composition-workspace",
+            "p-lab-histories-reconciled", "p-launch-public-path",
+            "p-deployed-studio-check",
+        ]
+        self.assertEqual([entry["slug"] for entry in self.entries], expected)
+        rendered = timeline.render_markdown(self.entries)
+        for slug in expected:
+            self.assertIn(f'<a id="{slug}"></a>', rendered)
+        # MD022: every heading needs a blank line above it, including after anchors.
+        lines = rendered.split("\n")
+        for i, line in enumerate(lines):
+            if line.startswith("## "):
+                self.assertEqual(lines[i - 1], "", line)
+
+    def test_duplicate_and_invalid_slugs_are_rejected(self):
+        changed = copy.deepcopy(self.entries)
+        changed[1]["slug"] = changed[0]["slug"]
+        with self.assertRaisesRegex(ValueError, "duplicate slug"):
+            timeline.validate(changed)
+        changed[1]["slug"] = "Mutable Title"
+        with self.assertRaisesRegex(ValueError, "invalid explicit slug"):
+            timeline.validate(changed)
 
     def test_every_entry_has_evidence(self):
         changed = copy.deepcopy(self.entries)
@@ -90,6 +121,39 @@ class ProcessTimelineTests(unittest.TestCase):
                  "evidence": [{"label": "x", "url": "https://github.com/other/repo/pull/1"}]}
         with self.assertRaises(ValueError):
             timeline.validate([entry])
+
+    def test_every_entry_has_one_bounded_caption_and_permanent_link(self):
+        captions = process_captions.process_captions(self.entries)
+        self.assertEqual(len(captions), len(self.entries))
+        self.assertEqual(len({entry["slug"] for entry, _ in captions}), len(self.entries))
+        for entry, caption in captions:
+            self.assertLessEqual(len(caption), process_captions.CAPTION_CHARACTER_LIMIT)
+            self.assertTrue(caption.endswith(process_captions.permanent_url(entry)))
+            sentence = process_captions.caption_sentence(entry)
+            if sentence:
+                self.assertIn(sentence, entry["body"].replace("`", ""))
+                self.assertRegex(sentence, r"[.!?]$")
+            self.assertNotIn("`", caption)
+
+    def test_caption_links_resolve_to_the_anchors_rendered_on_the_page(self):
+        from simvltanea.browser.browser_shell import _process_html
+        page = _process_html("")
+        for entry, caption in process_captions.process_captions(self.entries):
+            fragment = caption.rsplit("#", 1)[1]
+            self.assertEqual(fragment, entry["slug"])
+            self.assertIn(f'id="{fragment}"', page)
+
+    def test_caption_omits_an_overlong_sentence_instead_of_truncating(self):
+        entry = copy.deepcopy(self.entries[0])
+        entry["body"] = "One " + "unbroken " * 300 + "sentence."
+        caption = process_captions.process_caption(entry)
+        self.assertNotIn("unbroken", caption)
+        self.assertLessEqual(len(caption), process_captions.CAPTION_CHARACTER_LIMIT)
+
+    def test_caption_document_and_check_mode_are_current(self):
+        self.assertEqual(process_captions.OUTPUT.read_text(encoding="utf-8"),
+                         process_captions.render(self.entries))
+        process_captions.generate(check=True)
 
 
 if __name__ == "__main__":

@@ -130,7 +130,9 @@ def source_records() -> tuple[list[dict], list[dict]]:
             committed_at=catalog["committed_at"], kind="edition", revision=catalog["revision"],
             description=description)
         if catalog["public"]:
+            from simvltanea.browser.edition_diagrams import derive_configuration
             record["source_id"] = edition["slug"]
+            record["configuration"] = derive_configuration(edition)
         edition_records.append(record)
     return tag_records, edition_records
 
@@ -158,6 +160,9 @@ def render_markdown(records: list[dict]) -> str:
         for item in items:
             lines += [f"### {item['date']} — {item['title']}", "", f"**{labels[item['kind']]}**", "",
                       item["description"], ""]
+            if item.get("url"):
+                change = item.get("changed_from_previous") or "First playable version in this chronology."
+                lines += ["**What changed**", "", change, ""]
             if item.get("source_id"):
                 lines += [f"Source: `{item['source_id']}`", ""]
             lines += [f"[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-{item['slug']})", ""]

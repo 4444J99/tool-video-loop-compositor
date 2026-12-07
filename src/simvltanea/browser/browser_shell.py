@@ -1,5 +1,7 @@
 """Persistent application frame and the named historical iteration catalog."""
+import base64
 from datetime import date
+import hashlib
 from html import escape
 import json
 from pathlib import Path
@@ -12,6 +14,10 @@ from .process_graphic import render_svg as render_process_graphic
 from .browser_share_meta import PUBLIC_SITE_URL, feed_links, page_meta, share_meta
 
 
+COPY_SCRIPT = ('document.querySelector(".copy-embed").addEventListener("click",async()=>{const box=document.querySelector(".embed-code"),'
+               'status=document.querySelector(".copy-status");try{await navigator.clipboard.writeText(box.value);status.textContent="Copied."}'
+               'catch(error){box.focus();box.select();status.textContent="Select the snippet and copy it."}});')
+COPY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(COPY_SCRIPT.encode()).digest()).decode()
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
 _controls_data = json.loads(
     (Path(__file__).resolve().parent / 'version_controls.json').read_text(encoding='utf-8'))
@@ -213,12 +219,12 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
         frame_title = f'{item["title"]} replay · SIMVLTANEA'
         iframe = (f'<iframe src="{escape(replay_url, quote=True)}" title="{escape(frame_title, quote=True)}" '
                   'sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen" '
-                  'style="width:100%;aspect-ratio:16/9;border:0" loading="lazy">'
-                  f'<a href="{escape(replay_url, quote=True)}">Open the {escape(item["title"])} replay</a></iframe>')
+                  'style="width:100%;aspect-ratio:16/9;border:0" loading="lazy"></iframe>\n'
+                  f'<p><a href="{escape(replay_url, quote=True)}">Open the {escape(item["title"])} replay</a></p>')
         body = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
+            f'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'sha256-{COPY_SCRIPT_HASH}\'; style-src \'unsafe-inline\'; img-src \'self\'; base-uri \'none\'">'
             f'<title>{title} · SIMVLTANEA version</title><style>{VERSION_STYLE}</style></head><body>'
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
@@ -235,7 +241,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<!-- version-controls: reserved for a future controls guide -->'
             f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
             f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main>'
-            '<script>document.querySelector(".copy-embed").addEventListener("click",async()=>{const box=document.querySelector(".embed-code"),status=document.querySelector(".copy-status");try{await navigator.clipboard.writeText(box.value);status.textContent="Copied."}catch(error){box.focus();box.select();status.textContent="Select the snippet and copy it."}});</script>'
+            f'<script>{COPY_SCRIPT}</script>'
             '</body></html>')
         result[f'versions/{item["slug"]}/index.html'] = body.encode()
     return result

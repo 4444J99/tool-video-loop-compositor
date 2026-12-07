@@ -1,6 +1,7 @@
 """The Pages build publishes a pinned library and staged code, never repository files."""
 from __future__ import annotations
 
+import base64
 import functools
 import hashlib
 from html import escape
@@ -18,7 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES
-from tools.publishing.launch_files import LAUNCH_FILES
+from tools.publishing.launch_files import LAUNCH_FILES, pattern_matches
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -176,10 +177,23 @@ class BuildStudioSiteTests(unittest.TestCase):
                 self.assertTrue(staged.is_file(), item['url'])
                 policy = headers_for(rules, '/' + item['url']).get('content-security-policy', '')
                 self.assertIn('frame-ancestors *', policy)
+                # A nested original must also be frameable, or the replay (and so the embed) is blank.
+                originals = sorted((self.output / item['url'] / 'original').glob('*.html'))
+                for original in originals:
+                    request = '/' + original.relative_to(self.output).as_posix()
+                    self.assertEqual(headers_for(rules, request).get('content-security-policy'),
+                                     'frame-ancestors *', request)
+        page_text = (self.output / 'versions' / next(entry for entry in ENGINEERED_ITERATIONS if entry.get('url'))['slug'] / 'index.html').read_text(encoding='utf-8')
+        script = re.search(r'<script>(.*?)</script>', page_text, re.S).group(1)
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn(f"script-src 'sha256-{digest}'", page_text)
+        self.assertNotIn("script-src 'unsafe-inline'", page_text)
+        self.assertTrue(pattern_matches('/iterations/:slug/original/*', '/iterations/a/original/index.html'))
+        self.assertFalse(pattern_matches('/iterations/:slug/original/*', '/iterations/a/index.html'))
 
         for request in ('/', '/watch.html', '/iterations.html', '/versions/authored-loops/'):
             policy = headers_for(rules, request).get('content-security-policy', '')
-            self.assertIn("frame-ancestors 'none'", policy, request)
+            self.assertIn("frame-ancestors 'self'", policy, request)
 
     def assert_version_page_links_resolve(self):
         """Every relative link on every built version page reaches a file in the built tree (and its fragment)."""

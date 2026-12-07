@@ -252,13 +252,15 @@ def header_rules(site: Path) -> list[tuple[str, list[tuple[str, str]]]]:
     rules.extend([
         ('/iterations/:slug/', [('Content-Security-Policy', 'frame-ancestors *')]),
         ('/iterations/:slug/index.html', [('Content-Security-Policy', 'frame-ancestors *')]),
-        ('/iterations/:slug/original/*', [('Content-Security-Policy', "frame-ancestors 'none'")]),
+        # An external embed nests the replay, which nests its original, so every ancestor must be allowed.
+        ('/iterations/:slug/original/*', [('Content-Security-Policy', 'frame-ancestors *')]),
     ])
     for name in pages:
         policies = meta_policies((site / name).read_text(encoding='utf-8'))
         if len(policies) > 1:
             raise LaunchFilesError(f'{name} declares more than one Content-Security-Policy')
-        framing = "frame-ancestors *" if name in embeddable else "frame-ancestors 'none'"
+        # Same-origin framing stays open (the shell mounts Watch and Compose); external framing is denied.
+        framing = "frame-ancestors 'self'"
         # The wildcard above supplies framing for nested originals; their own meta policy remains enforced.
         if '/original/' in name or name in embeddable:
             headers = []
@@ -309,7 +311,15 @@ def pattern_matches(pattern: str, path: str) -> bool:
     """Pages path matching: literal segments, ``*`` splat (any characters) and ``:name`` placeholders."""
     if '*' in pattern:
         head, _, tail = pattern.partition('*')
-        return path.startswith(head) and path.endswith(tail) and len(path) >= len(head) + len(tail)
+        head_parts = head.split('/')
+        # The head may hold ``:name`` placeholders; they match one non-empty segment each, as without a splat.
+        if len(path.split('/')) < len(head_parts) or not all(
+                part == actual or (part.startswith(':') and actual)
+                for part, actual in zip(head_parts[:-1], path.split('/'))):
+            return False
+        last = path.split('/', len(head_parts) - 1)[len(head_parts) - 1]
+        rest = path[len(path) - len(last):]
+        return rest.startswith(head_parts[-1]) and path.endswith(tail) and len(rest) >= len(head_parts[-1]) + len(tail)
     pattern_parts, path_parts = pattern.split('/'), path.split('/')
     return len(pattern_parts) == len(path_parts) and all(
         part == actual or (part.startswith(':') and actual) for part, actual in zip(pattern_parts, path_parts))

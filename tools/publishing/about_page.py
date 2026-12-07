@@ -150,6 +150,8 @@ def render_page(source: Path, current: str) -> bytes:
 def public_pages() -> dict[str, bytes]:
     pages = {"about/index.html": render_page(ABOUT_SOURCE, "about"),
              "story/index.html": render_page(STORY_SOURCE, "story")}
+    from tools.publishing.iterations_poster import POSTER_PATH, render_poster
+    pages[POSTER_PATH] = render_poster()
     from tools.publishing.history_page import HISTORY_PATH, render_history
     pages[HISTORY_PATH] = render_history()
     from tools.publishing.not_recovered_page import NOT_RECOVERED_PATH, render_not_recovered

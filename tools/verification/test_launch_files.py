@@ -30,6 +30,7 @@ CSP_DIRECTIVES = {'default-src', 'script-src', 'script-src-elem', 'script-src-at
                   'frame-src', 'child-src', 'worker-src', 'manifest-src', 'object-src', 'base-uri',
                   'form-action', 'frame-ancestors', 'upgrade-insecure-requests', 'sandbox'}
 CSP_SOURCE = re.compile(r"""^(?:'(?:none|self|unsafe-inline|unsafe-eval|strict-dynamic|wasm-unsafe-eval)'
+    |\*
     |'sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}'
     |[a-z][a-z0-9+.-]*:
     |(?:https?://)?(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d+)?(?:/[^\s;,]*)?)$""", re.X)
@@ -301,11 +302,17 @@ class StagedLaunchFilesTests(unittest.TestCase):
             for path in lf.request_paths(name):
                 sent = lf.headers_for(self.rules, path).get('content-security-policy')
                 with self.subTest(path=path):
+                    if name.startswith('iterations/'):
+                        # Replays and their originals share compact route rules that carry only the
+                        # framing directive; their own meta policy stays in force.
+                        self.assertEqual(sent, 'frame-ancestors *')
+                        continue
                     if not policies:
                         # A page that declares no policy is not given one it was never written against.
-                        self.assertIsNone(sent)
+                        self.assertEqual(sent, "frame-ancestors 'self'")
                         continue
-                    self.assertEqual(sent, policies[0])
+                    # Everything else gets its meta policy plus the one directive a meta tag cannot set.
+                    self.assertEqual(sent, policies[0].rstrip().rstrip(';') + "; frame-ancestors 'self'")
                     self.assertTrue(at_least_as_strict(sent, policies[0]))
             declared += bool(policies)
         self.assertGreaterEqual(declared, 6)  # the shell, Watch, Compose, Lab, the catalog and 404

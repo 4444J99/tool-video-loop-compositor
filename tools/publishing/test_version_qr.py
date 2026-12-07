@@ -2,9 +2,18 @@ import re
 import unittest
 
 from simvltanea.browser import ENGINEERED_ITERATIONS, version_page_files
-from tools.publishing.qr_code import encode
 from tools.publishing.test_qr_code import decode
 from tools.publishing.version_qr import MARKER, add_version_qr, version_link
+
+
+def matrix_from_svg(svg):
+    """Rebuild the module matrix from the emitted SVG path (4-module quiet zone removed)."""
+    side = int(re.search(r'viewBox="0 0 (\d+) ', svg).group(1)) - 8
+    matrix = [[False] * side for _ in range(side)]
+    for x, y, width in re.findall(r'M(\d+) (\d+)h(\d+)v1h-\d+z', svg):
+        for i in range(int(width)):
+            matrix[int(y) - 4][int(x) - 4 + i] = True
+    return matrix
 
 
 class VersionQrTests(unittest.TestCase):
@@ -23,7 +32,8 @@ class VersionQrTests(unittest.TestCase):
             self.assertIn(f'QR code for {item["title"].replace("&", "&amp;")}', html.replace('&#x27;', "'"))
             self.assertIn('href="qr.svg" download=', html)
             self.assertIn('>Download SVG</a>', html)
-            self.assertEqual(decode(encode(version_link(item['slug']))), version_link(item['slug']))
+            self.assertEqual(decode(matrix_from_svg(self.pages[f'versions/{item["slug"]}/qr.svg'].decode())),
+                             version_link(item['slug']))
             self.assertTrue(version_link(item['slug']).startswith('https://'))
 
     def test_standalone_svg_matches_the_inline_one_and_is_deterministic(self):

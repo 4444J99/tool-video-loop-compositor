@@ -180,7 +180,7 @@ class StagedLaunchFilesTests(unittest.TestCase):
         # (#374, every published file's hash) are the other top-level files.
         self.assertEqual(top, {*STUDIO_FILES, *lf.LAUNCH_FILES, 'build.json', 'manifest.json'})
         self.assertEqual(set(lf.LAUNCH_FILES), {'_headers', '404.html', 'robots.txt', SHARE_PREVIEW_FILE,
-                                                  'feed.xml', 'sitemap.xml'})
+                                                  'feed.xml', 'sitemap.xml', 'versions.json'})
 
     def test_staging_twice_gives_the_same_bytes(self):
         again = self.temp / 'again'

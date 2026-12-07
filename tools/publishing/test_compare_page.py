@@ -102,6 +102,12 @@ class ComparePageTests(unittest.TestCase):
                 self.assertIn(item["changed_from_previous"].split(".")[0][:40], before_script.replace("&#x27;", "'"))
         self.assertIn(f'<option value="{PLAYABLE[-1]}" selected>', text)
 
+    def test_no_script_visitors_get_a_notice_not_a_dead_submit(self):
+        text = render_compare().decode()
+        self.assertNotIn('type="submit"', text)
+        self.assertNotIn("<button", text)
+        self.assertIn("Without JavaScript this page shows only the first and the latest version", text)
+
     def test_links_land_on_existing_versions(self):
         for href in parsed(render_compare()).hrefs:
             if href.startswith("/versions/"):

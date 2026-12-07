@@ -166,7 +166,7 @@ def render_compare(entries: list[dict] | None = None, catalog: list[dict] | None
                                   ("versions", "Versions", "/iterations.html"), ("compare", "Compare", "/compare/"),
                                   ("process", "Process", "/process.html"), ("history", "History", "/history/")))
     csp = (f"default-src 'none'; img-src 'self'; style-src 'sha256-{STYLE_HASH}'; script-src 'sha256-{SCRIPT_HASH}'; "
-           "base-uri 'none'; form-action 'self'")
+           "base-uri 'none'; form-action 'none'")
     intro = (f'Choose any two of the {len(items)} playable versions to see both, and every change recorded between '
              'them, oldest first. Each pair has its own address, so you can copy it. Every line comes from the Iterations '
              'catalog; nothing here is written by hand. It opens on the first and the latest version.')
@@ -179,10 +179,11 @@ def render_compare(entries: list[dict] | None = None, catalog: list[dict] | None
             f'<title>{COMPARE_TITLE} · SIMVLTANEA</title><style>{STYLE}</style></head>\n'
             f'<body><header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">{nav}</nav></header>\n'
             f'<main><h1>{COMPARE_TITLE}</h1><p>{intro}</p>'
-            '<form class="pick" id="pick" method="get" action="/compare/">'
+            '<form class="pick" id="pick">'
             f'<label for="a">First version<select id="a" name="a">{_options(items, data["first"])}</select></label>'
             f'<label for="b">Second version<select id="b" name="b">{_options(items, data["latest"])}</select></label>'
-            '<noscript><button type="submit">Compare</button></noscript></form>'
+            '<noscript><p class="note">Without JavaScript this page shows only the first and the latest version. '
+            'Choosing another pair needs JavaScript.</p></noscript></form>'
             '<div id="result" aria-live="polite">'
             f'<div class="ends">{_card(chain["earlier"], "Earlier")}{_card(chain["later"], "Later")}</div>'
             f'<h2>What changed ({len(steps)} {"step" if len(steps) == 1 else "steps"})</h2>'

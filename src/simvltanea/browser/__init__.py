@@ -27,10 +27,7 @@ from .layout_bundle import (
 )
 
 __all__ = [
-<<<<<<< HEAD
     'DEPLOYED_ITERATIONS',
-||||||| ff74737
-=======
     'GLYPHS',
     'GLYPH_ROWS',
     'SUBSTITUTES',
@@ -38,7 +35,6 @@ __all__ = [
     'VERSION_STILL_ALT',
     'diagram_alt',
     'diagram_path',
->>>>>>> origin/main
     'edition_page_files',
     'derive_configuration',
     'version_page_files',

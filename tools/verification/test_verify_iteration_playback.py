@@ -41,6 +41,19 @@ class IterationPlaybackGateTests(unittest.TestCase):
             with self.assertRaisesRegex(gate.GateFailure, "omitted from catalog"):
                 gate.validate_site(site, [])
 
+    def test_library_index_uses_content_digest_not_catalog_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            (site / "library").mkdir()
+            (site / "library/a.mp4").write_bytes(b"public")
+            (site / "library/manifest.json").write_text(json.dumps({"clips": [
+                {"id": "descriptive-id", "file": "a.mp4", "bytes": 6}
+            ]}))
+            indexed = gate.validate_site(site, [])
+        digest = hashlib.sha256(b"public").hexdigest()[:12]
+        self.assertEqual(list(indexed), [6])
+        self.assertEqual(list(indexed[6]), [digest])
+
     def test_stalled_current_time_is_rejected(self):
         rows = [{"src": "http://local/library/a.mp4", "time": 1.0, "paused": False, "error": None}]
         with self.assertRaisesRegex(gate.GateFailure, "stalled"):
@@ -139,13 +152,20 @@ class IterationPlaybackGateTests(unittest.TestCase):
         page.evaluate.assert_not_called()
 
     def test_browser_traces_final_blob_bytes_and_ignores_hidden_standby(self):
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import Error as BrowserError, sync_playwright
 
         digest = hashlib.sha256(b"public").hexdigest()[:12]
         clips = {6: {digest: PUBLIC_URL}}
+        try:
+            executable = gate.browser_executable()
+        except gate.Unprepared as error:
+            self.skipTest(str(error))
         with sync_playwright() as playwright:
-            browser = gate.silent_launch(playwright.chromium, executable_path=gate.browser_executable(),
-                                         headless=True, timeout=10000)
+            try:
+                browser = gate.silent_launch(playwright.chromium, executable_path=executable,
+                                             headless=True, timeout=10000)
+            except BrowserError as error:
+                self.skipTest(f"installed browser could not start: {error}")
             try:
                 page = browser.new_page()
                 page.route("http://127.0.0.1/**", lambda route: (
@@ -162,9 +182,11 @@ class IterationPlaybackGateTests(unittest.TestCase):
                   button.disabled = true;
                   const active = doc.createElement('video');
                   active.preload = 'none';
+                  const slow = doc.createElement('video');
+                  slow.preload = 'none';
                   const standby = doc.createElement('video');
                   standby.style.opacity = 0;
-                  doc.body.append(button, active, standby);
+                  doc.body.append(button, active, slow, standby);
 
                   const bytes = await (await fetch(url)).arrayBuffer();
                   const blob = new Blob([bytes]);
@@ -180,12 +202,16 @@ class IterationPlaybackGateTests(unittest.TestCase):
                     fixture.clicks++;
                     active.src = pinned;
                     Object.defineProperty(active, 'paused', {value: false});
+                    slow.src = pinned;
+                    Object.defineProperty(slow, 'paused', {value: true, configurable: true});
+                    setTimeout(() => Object.defineProperty(slow, 'paused', {value: false}), 300);
                   };
                   setTimeout(() => { button.disabled = false; }, 250);
                 }""", PUBLIC_URL)
                 gate._start_real_controls(page, {PUBLIC_URL}, 5000)
                 rows = page.evaluate(gate.VIDEO_STATE)
-                self.assertEqual([row["identity"] for row in rows], [PUBLIC_URL])
+                self.assertEqual([row["identity"] for row in rows], [PUBLIC_URL, PUBLIC_URL])
+                self.assertTrue(all(not row["paused"] for row in rows))
                 self.assertEqual(page.evaluate("fixture.clicks"), 1)
                 self.assertFalse(page.evaluate("""() => {
                   const child = document.querySelector('iframe').contentWindow;

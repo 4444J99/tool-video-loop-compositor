@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import http.server
 import json
 from pathlib import Path
@@ -80,7 +81,11 @@ def validate_site(site: Path, local: list[dict]) -> dict[int, dict[str, str]]:
         asset = site / "library" / clip["file"]
         if not asset.is_file() or asset.stat().st_size != clip.get("bytes"):
             raise GateFailure(f"missing public media asset: {clip['file']}")
-        assets.setdefault(clip["bytes"], {})[clip["id"]] = asset.resolve().as_uri()
+        # The catalog id is descriptive, not a content address.  Bind a blob to
+        # a library clip only after its bytes match the same digest as the staged
+        # asset; size alone is deliberately insufficient.
+        digest = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+        assets.setdefault(clip["bytes"], {})[digest] = asset.resolve().as_uri()
     for record in local:
         if not (site / record["url"] / "index.html").is_file():
             raise GateFailure(f"{record['slug']}: catalog replay page is missing")
@@ -148,7 +153,9 @@ PROVENANCE_SCRIPT = """publicClips => {
   }
 
   function start(publicUrls) {
-    if (state().some(row => !row.paused && publicUrls.includes(row.identity.split(/[?#]/, 1)[0]))) {
+    const presentation = state().filter(row => row.src);
+    if (presentation.length && presentation.every(row =>
+        !row.paused && publicUrls.includes(row.identity.split(/[?#]/, 1)[0]))) {
       return true;
     }
     visit(window, w => {
@@ -257,14 +264,17 @@ def run(site: Path, executable: str | None = None, per_page=PER_PAGE_SECONDS, to
     public = {size: {clip_id: origin + uri.removeprefix(site_uri) for clip_id, uri in clips.items()}
               for size, clips in assets.items()}
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import Error as BrowserError, sync_playwright
         executable = executable or browser_executable()
         with sync_playwright() as playwright:
             launch_timeout = min(30_000, int((deadline - time.monotonic()) * 1000))
             if launch_timeout <= 0:
                 raise GateFailure("total time budget expired before Chromium could start")
-            browser = silent_launch(playwright.chromium, executable_path=executable, timeout=launch_timeout,
-                                    headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            try:
+                browser = silent_launch(playwright.chromium, executable_path=executable, timeout=launch_timeout,
+                                        headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            except BrowserError as error:
+                raise GateFailure(f"Chromium could not start: {error}") from error
             try:
                 for record in local:
                     now = time.monotonic()

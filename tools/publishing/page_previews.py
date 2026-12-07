@@ -184,12 +184,17 @@ def version_card_png(still: bytes, title: str, date: str) -> bytes:
     """Compose a deterministic social card from a generated still, title and catalog date."""
     source_width, source_height, source = _rgb_png(still)
     width, height = SHARE_PREVIEW_SIZE
-    # Sample at half the evidence resolution and enlarge in exact 5-pixel blocks. It remains visibly the version's
-    # still while keeping a card plus its HTML inside the deliberately small version-page budget.
-    pixels = [[source[min(source_height - 1, (y // 5) * 2)]
-               [min(source_width - 1, (x // 5) * 2)] for x in range(width)] for y in range(height)]
-    for y in range(380, height):
-        pixels[y] = [BACKGROUND] * width
+    # Fit the complete still above the text band. Cropping at a fixed source row used to cut controls and status
+    # copy in half, which made the preview misrepresent an otherwise faithful capture.
+    still_height = 380
+    scale = min(width / source_width, still_height / source_height)
+    drawn_width, drawn_height = int(source_width * scale), int(source_height * scale)
+    left, top = (width - drawn_width) // 2, (still_height - drawn_height) // 2
+    pixels = [[BACKGROUND] * width for _ in range(height)]
+    for y in range(drawn_height):
+        source_y = min(source_height - 1, int(y / scale))
+        pixels[top + y][left:left + drawn_width] = [
+            source[source_y][min(source_width - 1, int(x / scale))] for x in range(drawn_width)]
 
     def draw(string: str, x: int, y: int, scale: int, colour: tuple[int, int, int]) -> None:
         for index, char in enumerate(drawable(string)):
@@ -353,8 +358,9 @@ def write_page_previews(site: Path) -> list[str]:
             raise PagePreviewError(f'{name} and {images[image]} would share the preview {image}')
         images[image] = name
         title = card_title(page)
-        alt = (f'{SITE_NAME} version {version["title"]}, {version["date"]}, over its captured still.' if version
-               else f'{SITE_NAME}: {title}.')
+        still = (site / 'visual-proof' / 'versions' / f'{version["slug"]}.png') if version else None
+        alt = (f'{SITE_NAME} version {version["title"]}, {version["date"]}, over its captured still.'
+               if still and still.is_file() else f'{SITE_NAME}: {title}.')
         tags = share_tags(page_url(name)[len(PUBLIC_SITE_URL):], title=page.title, description=describe(page), image=image,
                           alt=alt)
         missing = tuple(tag for tag in tags if tag[1].lower() not in page.meta)
@@ -375,10 +381,10 @@ def write_page_previews(site: Path) -> list[str]:
             if (site / image).exists() or (site / image).is_symlink():
                 raise PagePreviewError(f'site already holds {image}')
             if version:
-                still = site / 'visual-proof' / 'version-pages' / f'{version["slug"]}.png'
-                if not still.is_file():
-                    raise PagePreviewError(f'{name}: generated version still is missing')
-                card = version_card_png(still.read_bytes(), version['title'], version['date'])
+                # Only local replays have reproducible, version-specific captures. An external deployment without
+                # reviewed evidence gets an honest title card rather than an unrelated replay image.
+                card = (version_card_png(still.read_bytes(), version['title'], version['date'])
+                        if still and still.is_file() else title_card_png(title))
             else:
                 card = title_card_png(title)
             if len(card) > MAX_PREVIEW_BYTES:

@@ -118,27 +118,40 @@ class BuiltSiteTests(unittest.TestCase):
         again = pp.title_card_png(pp.card_title(pp.read_page(self.site / 'iterations.html')))
         self.assertEqual(again, cards['iterations.html'])
 
-    def test_each_playable_version_has_one_unique_still_card_with_title_date_and_alt(self):
+    def test_each_playable_version_uses_its_capture_or_an_honest_title_card(self):
         playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
         images, cards = [], []
         for item in playable:
             page = pp.read_page(self.site / f'versions/{item["slug"]}/index.html')
             image = page.meta['og:image'][0]
             self.assertEqual(image, page.meta['twitter:image'][0])
-            self.assertEqual(page.meta['og:image:alt'],
-                             [f'SIMVLTANEA version {item["title"]}, {item["date"]}, over its captured still.'])
+            still = self.site / f'visual-proof/versions/{item["slug"]}.png'
+            expected_alt = (f'SIMVLTANEA version {item["title"]}, {item["date"]}, over its captured still.'
+                            if still.is_file() else f'SIMVLTANEA: {pp.card_title(page)}.')
+            self.assertEqual(page.meta['og:image:alt'], [expected_alt])
             relative = image[len(PUBLIC_SITE_URL):]
             self.assertEqual(relative, f'previews/version-{item["slug"]}.png')
             card = (self.site / relative).read_bytes()
             self.assertEqual(pp.png_size(card), SHARE_PREVIEW_SIZE)
             self.assertLessEqual(len(card), pp.MAX_PREVIEW_BYTES)
-            expected = pp.version_card_png(
-                (self.site / f'visual-proof/version-pages/{item["slug"]}.png').read_bytes(), item['title'], item['date'])
+            expected = (pp.version_card_png(still.read_bytes(), item['title'], item['date'])
+                        if still.is_file() else pp.title_card_png(pp.card_title(page)))
             self.assertEqual(card, expected)
             images.append(image); cards.append(card)
         self.assertEqual(len(images), len(playable))
         self.assertEqual(len(set(images)), len(playable))
         self.assertEqual(len(set(cards)), len(playable))
+
+    def test_version_card_fits_the_entire_still_above_the_text_band(self):
+        still = self.site / 'visual-proof/versions/authored-loops.png'
+        source_width, source_height, source = pp._rgb_png(still.read_bytes())
+        _, _, card = pp._rgb_png(pp.version_card_png(still.read_bytes(), 'A', '2000-01-01'))
+        scale = min(1200 / source_width, 380 / source_height)
+        drawn_width, drawn_height = int(source_width * scale), int(source_height * scale)
+        left, top = (1200 - drawn_width) // 2, (380 - drawn_height) // 2
+        # Both the first and final source rows survive; the old fixed crop never sampled the lower rows.
+        self.assertEqual(card[top][left], source[0][0])
+        self.assertEqual(card[top + drawn_height - 1][left], source[int((drawn_height - 1) / scale)][0])
 
     def test_a_page_added_later_is_covered_by_the_walk(self):
         site = self.copy()

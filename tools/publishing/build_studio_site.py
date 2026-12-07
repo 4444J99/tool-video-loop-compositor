@@ -146,12 +146,6 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
         recorded_names = {f'{item["slug"]}.png' for item in still_records()}
         for source in (still_source / name for name in sorted(recorded_names)):
             shutil.copyfile(source, still_target / source.name)
-        # Later playable deployments also have reviewed stills for their version-page cards. Keep these separate
-        # from the replay-still directory, whose completeness contract is intentionally the local replay set.
-        card_stills = release / 'visual-proof' / 'version-pages'
-        card_stills.mkdir()
-        for source in still_source.glob('*.png'):
-            shutil.copyfile(source, card_stills / source.name)
         # Link-preview tags and title cards for every public page outside the Studio, found by walking the tree;
         # before the offline check, because the catalog page is precached by content.
         write_page_previews(release)

@@ -8,6 +8,7 @@ from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_g
 from .edition_diagrams import diagram_alt, diagram_path
 from .browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, THEME_COLOR
 from .browser_process_generated import PROCESS_TIMELINE
+from .process_graphic import render_svg as render_process_graphic
 from .browser_share_meta import feed_links, page_meta, share_meta
 
 
@@ -61,6 +62,7 @@ code{font:inherit;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .timeline{list-style:none;margin:28px 0;padding:0;max-width:860px}.timeline li{position:relative;padding:0 0 28px 126px}
 .timeline li::before{content:"";position:absolute;left:102px;top:7px;bottom:-7px;border-left:1px solid #46594b}
 .timeline li:last-child::before{display:none}.timeline time{position:absolute;left:0;top:2px;width:88px;color:#b3e2be;font-size:12px}
+.process-graphic{margin:24px 0;max-width:960px}.process-graphic svg{display:block;height:auto}.process-graphic figcaption{margin-top:8px;font-size:13px}
 .timeline h2{margin:0 0 6px}.timeline p{margin:0}.timeline .links{margin-top:7px;font-size:13px}
 .timeline .permalink-tools{margin-top:9px}.permanent-link{font-weight:600}
 #deployment-history{border-top:1px solid #343840;padding:20px 0;margin-top:28px}
@@ -105,6 +107,8 @@ def _process_html(hidden: str) -> str:
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
             'It links to the records that explain the work; archived conversations are summarized, not reproduced.</p>'
+            '<figure class="process-graphic">' + render_process_graphic(PROCESS_TIMELINE, ENGINEERED_ITERATIONS) +
+            '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
 
 def _iteration_cards(items, *, load_diagrams: bool = True) -> str:

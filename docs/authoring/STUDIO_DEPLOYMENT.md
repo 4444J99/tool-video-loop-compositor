@@ -231,6 +231,17 @@ give the same bytes. `tests/test_launch_site_headers.py` serves the staged site
 with its `_headers` applied and checks in headless Chromium that the Studio
 plays four panels with no policy violation.
 
+## Process timeline graphic
+
+The Process page opens with one drawn timeline from TripTicks (2017) to the newest version, written by
+`src/simvltanea/browser/process_graphic.py` as plain inline SVG (no script, font or image; the same bytes for the
+same data). Its events come from `config/process-timeline.json` and its marks from the playable records of the
+catalog; there is no second list. Events are numbered ticks above a time axis and link to their Process entries,
+playable versions are marks below it, stacked by date, each linking to its catalog card. The axis is drawn to true
+scale from the first 2026 event; the 2017 to 2026 gap is shown as a break marked "not to scale". The same geometry
+is painted into `process-timeline.png` (1200 pixels wide, built by `render_png` in the same module and staged with the Studio files) for posting.
+The graphic rides in the page's first load, so it counts toward the `catalog` budget of `iterations.html`.
+
 ## Offline worker and cache headers
 
 Every build carries the Studio's offline worker (`sw.js`), its web app

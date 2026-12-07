@@ -10,13 +10,13 @@ import base64
 import hashlib
 from html import escape
 
-from simvltanea.browser import ENGINEERED_ITERATIONS
-from simvltanea.browser.browser_iterations import catalog_counts, verify_playable_progression
+from simvltanea.browser import ENGINEERED_ITERATIONS, catalog_counts, verify_playable_progression
 from tools.publishing.about_page import PUBLIC_ORIGIN
 from tools.publishing.process_timeline import load_timeline
 
 POSTER_PATH = "iterations-poster/index.html"
 POSTER_URL = PUBLIC_ORIGIN + "/iterations-poster/"
+DESCRIPTION = "A printable one-page poster of every playable SIMVLTANEA version, oldest first, each with its change and a permanent link."
 
 # Physical type sizes and millimetre gutters make the result predictable on a
 # press sheet.  A3/Tabloid has room for the complete grid; smaller paper may
@@ -72,10 +72,11 @@ def render_poster(records=ENGINEERED_ITERATIONS, timeline: list[dict] | None = N
     csp = f"default-src 'none'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'none'"
     return (f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+            f'<meta name="description" content="{escape(DESCRIPTION, quote=True)}">\n'
             f'<meta http-equiv="Content-Security-Policy" content="{csp}">\n'
             f'<link rel="canonical" href="{POSTER_URL}"><link rel="alternate" type="application/atom+xml" href="/feed.xml">\n'
             f'<title>Iterations poster · SIMVLTANEA</title><style>{STYLE}</style></head><body>\n'
-            '<header><p class="eyebrow">SIMVLTANEA / version history</p><h1>Iterations</h1>'
+            '<header><p class="eyebrow">SIMVLTANEA / version history</p><h1>Iterations poster</h1>'
             '<p>Every playable engineered version, oldest first. Print in portrait at actual size; black ink on white paper.</p></header>\n'
             f'<main><ol>{"".join(rows)}</ol></main>\n'
             f'<footer><span>{len(playable)} playable versions · {editions} editions · '

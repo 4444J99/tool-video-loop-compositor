@@ -45,6 +45,12 @@ class IterationsPosterTests(unittest.TestCase):
             self.assertIn(item["title"], text)
             self.assertIn(f'iterations.html#v-{item["slug"]}', text)
 
+    def test_poster_describes_itself_for_link_previews(self):
+        html = render_poster().decode()
+        self.assertIn('<meta name="description"', html)
+        self.assertIn("printable one-page poster", html)
+        self.assertNotIn(ENGINEERED_ITERATIONS[0]["description"][:60], html.split("<main>")[0])
+
     def test_counts_sources_links_and_print_contract(self):
         html = render_poster().decode()
         parser = PosterParser()
@@ -95,14 +101,15 @@ class IterationsPosterChromiumTests(unittest.TestCase):
         self.assertGreater(pdf.stat().st_size, 1000)
         extracted = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True,
                                    stdout=subprocess.PIPE, text=True).stdout
-        pages = extracted.split("\f")
+        pages = [" ".join(page.split()) for page in extracted.split("\f")]
         if pages and not pages[-1].strip():
             pages.pop()
         if one_page:
             self.assertEqual(len(pages), 1, f"{pdf.name} must fit one sheet")
         playable = [item for item in ENGINEERED_ITERATIONS if item.get("url")]
         for item in playable:
-            title_pages = [i for i, text in enumerate(pages) if item["title"] in text]
+            title = " ".join(item["title"].split())   # a long title may wrap on narrow paper
+            title_pages = [i for i, text in enumerate(pages) if title in text]
             link_pages = [i for i, text in enumerate(pages) if f'iterations.html#v-{item["slug"]}' in text]
             self.assertEqual(title_pages, link_pages, f'{item["slug"]} was cut across PDF pages')
             self.assertEqual(len(title_pages), 1, f'{item["slug"]} missing or duplicated in PDF')

@@ -666,6 +666,25 @@ process.stdout.write(JSON.stringify({
         self.assertTrue(out['chromeLiveReads'], out)
         self.assertTrue(out['chromeFullyMeasured'], out)
 
+    def test_incoming_untraced_webkit_clip_keeps_the_cut_floor(self):
+        """A drain cut asks before the incoming clip is visible; without a loaded trace, soften it."""
+        out = node_json(FAKE_PAGE + r'''
+Object.defineProperty(globalThis, 'navigator', {value: {vendor: 'Apple Computer, Inc.'}, configurable: true});
+const page = fakePage(S, () => [0, 0, 0], {count: 0});
+const guard = page.guard({liveReads: false});
+// No videos on show: fully measured, so a bare .2 s request would stand — unless the incoming is untraced.
+const emptyStage = {fullyMeasured: guard.fullyMeasured, bare: guard.cutSeconds(.2),
+  incomingUntraced: guard.cutSeconds(.2, {incomingTraced: false}),
+  incomingTraced: guard.cutSeconds(.2, {incomingTraced: true})};
+guard.setCalm(true);
+const calmIncoming = {incomingUntraced: guard.cutSeconds(.2, {incomingTraced: false})};
+process.stdout.write(JSON.stringify({emptyStage, calmIncoming}));''')
+        self.assertTrue(out['emptyStage']['fullyMeasured'], out)
+        self.assertEqual(out['emptyStage']['bare'], .2, out)
+        self.assertEqual(out['emptyStage']['incomingUntraced'], 1, out)
+        self.assertEqual(out['emptyStage']['incomingTraced'], .2, out)
+        self.assertEqual(out['calmIncoming']['incomingUntraced'], 2, out)
+
 
 class SafetyBrowserTests(unittest.TestCase):
     """The staged Studio in headless Chrome, through the same harness as test_browser_studio."""

@@ -1018,9 +1018,14 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
     }
     // An untraced video that may not be read leaves the picture unmeasured: soften every cut while it shows.
     get fullyMeasured() { return this.measurable && !(this.untracedShown > 0 && !this.liveReads); }
-    cutSeconds(requested) {
+    // `detail.incomingTraced === false` covers a cut whose incoming WebKit clip is not yet visible: the
+    // outgoing picture may still look fully measured, but the short crossfade would reveal an unreadable clip.
+    cutSeconds(requested, detail = null) {
+      const floor = this.limiter.calm ? MODES.calm.cutSeconds : MODES.standard.cutSeconds;
+      if (!this.liveReads && detail && detail.incomingTraced === false)
+        return Math.max(Number(requested) || 0, floor);
       return this.fullyMeasured ? this.limiter.cutSeconds(requested)
-        : Math.max(Number(requested) || 0, this.limiter.calm ? MODES.calm.cutSeconds : MODES.standard.cutSeconds);
+        : Math.max(Number(requested) || 0, floor);
     }
     state() {
       return {...this.limiter.state(), measurable: this.measurable, samples: this.samples, running: this.running,

@@ -1841,7 +1841,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const guard = root.SimvltaneaSafety ? new root.SimvltaneaSafety.StageGuard(ui.frame,
     {layers: [stage, ui.preview], calm, onChange: () => renderSafety(), traceFor}) : null;
   const live = root.compositionRuntime = new root.SimvltaneaLive.Session(stage, {
-    crossfadeSec: 1.2, cutSeconds: requested => (guard ? guard.cutSeconds(requested) : requested),
+    crossfadeSec: 1.2,
+    // Pass the incoming clip's digest so a short drain cut cannot reveal an untraced WebKit video
+    // while the outgoing traced picture still looks fully measured.
+    cutSeconds: (requested, detail = null) => {
+      if (!guard) return requested;
+      const sha256 = detail?.incomingSha256;
+      const incoming = sha256
+        ? {incomingTraced: flashTraces.loaded.has(sha256)}
+        : detail;
+      return guard.cutSeconds(requested, incoming);
+    },
     effects: filtersEnabled, reducedMotion: calm, effectSettings,
     onAudioNode: attachLiveVoice,
     onDeckAudio: attachDeckVoice,

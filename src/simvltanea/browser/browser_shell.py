@@ -197,6 +197,7 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 .embed{margin:30px 0;padding-top:24px;border-top:1px solid #343840}.embed h2{margin:0 0 8px;font-size:22px}.embed p{color:#c8cad0;line-height:1.55}
 .embed-code{display:block;width:100%;min-height:132px;resize:vertical;padding:12px;border:1px solid #4a4d55;border-radius:6px;background:#090a0c;color:#e8e9ec;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
 .copy-embed{margin-top:10px;padding:10px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:700;cursor:pointer}.copy-embed:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}.copy-status{margin-left:10px;color:#b3e2be}
+.qr{margin:30px 0;padding-top:24px;border-top:1px solid #343840}.qr h2{margin:0 0 8px;font-size:22px}.qr p{color:#c8cad0;line-height:1.55}.qr svg{display:block;width:216px;height:216px;max-width:100%;margin:12px 0;border-radius:4px}
 .source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
 .neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
 @media(max-width:560px){body>header{align-items:flex-start;flex-direction:column}main{padding:38px 18px}.neighbours{grid-template-columns:1fr}.next{text-align:left}}
@@ -241,6 +242,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<button class="copy-embed" type="button">Copy iframe</button><span class="copy-status" role="status" aria-live="polite"></span></section>'
             f'<p class="source">Pinned source: <a href="{source}"><code>{item["revision"]}</code></a></p>'
             '<!-- version-still: reserved for a future still image -->'
+            '<!-- version-qr -->'
             '<!-- version-controls: reserved for a future controls guide -->'
             f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
             f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main>'

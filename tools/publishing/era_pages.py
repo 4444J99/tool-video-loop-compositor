@@ -13,8 +13,7 @@ import hashlib
 from html import escape
 import re
 
-from simvltanea.browser import ENGINEERED_ITERATIONS
-from simvltanea.browser.browser_shell import _iteration_cards
+from simvltanea.browser import ENGINEERED_ITERATIONS, iteration_cards
 from tools.publishing.about_page import PUBLIC_ORIGIN, STYLE as BASE_STYLE
 from tools.publishing.process_timeline import load_timeline
 
@@ -74,7 +73,7 @@ def build_eras(entries: list[dict] | None = None, catalog: list[dict] | None = N
 
 
 def _cards(records: list[dict]) -> str:
-    html = _iteration_cards(records)
+    html = iteration_cards(records)
     html = _COPY_TOOL.sub("", html)
     html = _RELATIVE.sub(lambda m: f'{m["attr"]}="/', html)
     html = re.sub(r' data-src="', ' src="', html)

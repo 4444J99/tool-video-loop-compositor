@@ -159,6 +159,8 @@ def public_pages() -> dict[str, bytes]:
     pages[POSTER_PATH] = render_poster()
     from tools.publishing.terms_page import TERMS_PATH, render_terms
     pages[TERMS_PATH] = render_terms()
+    from tools.publishing.safety_page import SAFETY_PATH, render_safety
+    pages[SAFETY_PATH] = render_safety()
     from tools.publishing.history_page import HISTORY_PATH, render_history
     pages[HISTORY_PATH] = render_history()
     from tools.publishing.not_recovered_page import NOT_RECOVERED_PATH, render_not_recovered

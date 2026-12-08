@@ -115,19 +115,19 @@ ARCHIVED_ITERATIONS = (
 )
 
 EARLY_ITERATIONS = (
-    dict(slug="authored-loops", title="Authored independent loops", date="2026-09-10",
+    dict(slug="authored-loops", sound="silent", title="Authored independent loops", date="2026-09-10",
          committed_at="2026-09-10T15:59:51Z", kind="replay",
          revision="65510a93c3b9842b6a6b428964681d5a0aacead4",
          description="The first recovered browser engine for multiple independent loops, with a separate clock for each video and layouts for both screen orientations. Videos keep their places when the screen turns instead of restarting."),
-    dict(slug="seamed-slices", title="Seamed slice field", date="2026-09-10",
+    dict(slug="seamed-slices", sound="silent", title="Seamed slice field", date="2026-09-10",
          committed_at="2026-09-10T23:58:12Z", kind="replay",
          revision="7577a9ce36052d7f0d966206a02d06eff216f68f",
          description="The early slice experiment: cropped windows and the original seam-processing controls. It added deterministic partial-frame crops and feathered joins to the independent-loop field."),
-    dict(slug="spatial-audio", title="Spatial audio v1.1", date="2026-09-13",
+    dict(slug="spatial-audio", sound="gesture", title="Spatial audio v1.1", date="2026-09-13",
          committed_at="2026-09-13T15:22:22Z", kind="replay",
          revision="c638a25d5c863f28b13188a50799ecbc3d723dc7",
          description="The first version where visitors can turn on sound for selected public videos. It added a synchronized soundtrack and the option to place each loop’s sound across the speakers."),
-    dict(slug="viewport-composition", title="Viewport composition", date="2026-10-25",
+    dict(slug="viewport-composition", sound="gesture", title="Viewport composition", date="2026-10-25",
          committed_at="2026-10-25T03:26:01Z", kind="replay",
          revision="192ccf23728b1ac8b3848539a27520228f63c9f1",
          description="The October browser player can recover when a video stops unexpectedly. It continues to show several videos together in their assigned panels."),
@@ -177,6 +177,12 @@ DEPLOYED_ITERATIONS = (
 )
 
 
+# How a playable version treats sound when it opens, read from its pinned source: "silent" has no audio at all,
+# "gesture" starts silent and plays sound only after the visitor turns it on, "unrecorded" is a preserved external
+# site whose sound behaviour this repository does not record.  Early replays state theirs on the record itself.
+SOUND_BY_KIND = {"studio": "gesture", "lab": "gesture", "deployment": "unrecorded"}
+
+
 def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
     """Build the one canonical catalog used by both the Studio and Markdown."""
     records = list(sorted(
@@ -191,7 +197,8 @@ def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
         if not item.get("url"):
             built.append(item)
             continue
-        enriched = dict(item, caption=version_caption(item))
+        enriched = dict(item, caption=version_caption(item),
+                        sound=item.get("sound") or SOUND_BY_KIND[item["kind"]])
         if playable_index:
             change = PLAYABLE_CHANGES[item["slug"]]
             enriched["previous_playable_slug"] = change["previous"]

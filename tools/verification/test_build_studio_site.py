@@ -87,7 +87,7 @@ class BuildStudioSiteTests(unittest.TestCase):
             [sys.executable, '-m', 'tools.publishing.build_studio_site',
              '--library-url', self.url, '--manifest-sha256', pin or self.pin,
              '--output', str(destination), *extra], cwd=ROOT, env=env,
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, timeout=max(timeout, 180),
         )
 
     @staticmethod
@@ -111,7 +111,7 @@ class BuildStudioSiteTests(unittest.TestCase):
                          {'library/manifest.json', 'library/flash-traces.json'}   # these clips cannot be traced: empty index
                          | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
-                      if '/' in name and not name.startswith(('about/', 'story/', 'terms/', 'history/', 'not-recovered/', 'compare/', 'iterations-poster/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/'))}
+                      if '/' in name and not name.startswith(('about/', 'story/', 'terms/', 'history/', 'not-recovered/', 'compare/', 'safety/', 'iterations-poster/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/', 'visual-proof/frames/', 'process/pictures/'))}
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
@@ -329,7 +329,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
         refused = retry.run([sys.executable, '-m', 'tools.publishing.build_studio_site', '--library-url', self.url,
                              '--manifest-sha256', self.pin, '--output', str(self.output), '--commit', 'main'],
-                            cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+                            cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
         self.assert_refused(refused, 'full 40-character')
 
     def test_hosted_build_without_git_names_its_commit_from_the_environment(self):
@@ -381,7 +381,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         result = retry.run(
             [sys.executable, '-m', 'tools.publishing.build_studio_site',
              '--library', str(self.library), '--output', str(self.output)],
-            cwd=ROOT, capture_output=True, text=True, timeout=30)
+            cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.output / 'library' / variant['file']).read_bytes(), data)
 

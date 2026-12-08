@@ -10,7 +10,7 @@ import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
-                            version_page_files)
+                            VERSION_CONTROLS, version_page_files)
 from .browser_studio import studio_files
 from tools.publishing.process_timeline import load_timeline
 
@@ -94,12 +94,22 @@ NODE_HARNESS = r"""
 const vm=require('node:vm'), assert=require('node:assert/strict');
 function makeShell(defaultView='watch') {
  const events={}, nodes={}, messages=[], mounted=[];
- function element(){return {hidden:false,dataset:{},setAttribute(k,v){this[k]=v},
-  removeAttribute(k){delete this[k]},append(){},addEventListener(){}};}
+ let fetchImpl=()=>Promise.resolve({ok:true,json:()=>Promise.resolve([])});
+ function element(){return {hidden:false,dataset:{},children:[],
+  setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k];},
+  removeAttribute(k){delete this[k];},
+  append(...nodes){this.children.push(...nodes);},addEventListener(){}};}
  const links=['watch','compose','iterations','process'].map(name=>
   Object.assign(element(),{dataset:{view:name}}));
  nodes.views={append(frame){mounted.push(frame)}};
- nodes.iterations=element();nodes.process=element();nodes.builds={append(){}};
+ nodes.iterations=element();nodes.process=element();
+ nodes.builds={_text:'',children:[],
+  get textContent(){return this._text;},
+  set textContent(value){this._text=value;this.children=[];},
+  append(node){this.children.push(node);}};
+ nodes['deployment-history']=Object.assign(element(),{
+  open:false,dataset:{history:'iterations.json'},
+  addEventListener(name,handler){if(name==='toggle')this.onToggle=handler;}});
  const document={hidden:false,title:'',body:{dataset:{defaultView}},
   getElementById:id=>nodes[id],querySelectorAll:()=>links,
   addEventListener:(n,f)=>events[n]=f,createElement:tag=>{
@@ -113,12 +123,14 @@ function makeShell(defaultView='watch') {
    }
    return e;
   }};
- const context=vm.createContext({document,
+ const context=vm.createContext({document,URL,
   location:{hash:'',search:'?seed=7',origin:'https://example.test'},
   addEventListener:(n,f)=>events[n]=f,
-  fetch:()=>Promise.resolve({ok:true,json:()=>Promise.resolve([])})});
+  fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
  return {context,document,events,nodes,links,messages,mounted,
+  setFetch(fn){fetchImpl=fn;},
+  openHistory(){nodes['deployment-history'].open=true;nodes['deployment-history'].onToggle();},
   value:source=>vm.runInContext(source,context),
   go(hash){context.location.hash=hash;events.hashchange();}};
 }
@@ -190,6 +202,12 @@ const metadata={id:'v-edition-accidents',textContent:'Accidents 10 Sep 2026 6551
  ];}};
 assert.equal(s.value('catalogMatches')(metadata,{search:'2026-09-10',kind:'all',year:'all'}),true);
 assert.equal(s.value('catalogMatches')(metadata,{search:'65510a93c3b9842b6a6b428964681d5a0aacead4',kind:'all',year:'all'}),true);
+const sound={id:'v-a',textContent:'A',dataset:{kind:'playable',year:'2026',capabilities:'sound keyboard'}};
+const silent={id:'v-b',textContent:'B',dataset:{kind:'playable',year:'2026',capabilities:'keyboard'}};
+const bare={id:'v-c',textContent:'C',dataset:{kind:'playable',year:'2026',capabilities:''}};
+const loud={search:'',kind:'all',year:'all',capability:'sound'};
+assert.deepEqual([sound,silent,bare].map(card=>s.value('catalogMatches')(card,loud)),[true,false,false]);
+assert.equal([sound,silent,bare].filter(card=>s.value('catalogMatches')(card,{search:'',kind:'all',year:'all',capability:'keyboard'})).length,2);
 """)
 
     def test_process_is_a_direct_route_and_navigation_view(self):
@@ -213,6 +231,15 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
             self.assertIn(identifier, PROCESS_HTML)
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
+
+    def test_version_caption_is_keyboard_focusable_and_selectable_without_select(self):
+        from .browser_shell import COPY_SCRIPT
+        pages = [v.decode() if isinstance(v, bytes) else v for k, v in version_page_files().items() if k.endswith('.html')]
+        captioned = [p for p in pages if 'class="caption-text"' in p]
+        self.assertTrue(captioned)
+        for page in captioned:
+            self.assertIn('<pre class="caption-text" tabindex="0">', page)
+        self.assertIn('createRange', COPY_SCRIPT)
 
     def test_process_caption_copy_success_and_clipboard_fallback(self):
         self.assertEqual(PROCESS_HTML.count('class="copy-link copy-process-caption"'),
@@ -335,16 +362,35 @@ for(const c of cases){
             self.assertNotIn('simvl-live', markup)
             self.assertNotIn('edition-porn', markup)
 
-    def test_archived_replays_have_collapsed_how_to_guides(self):
+    def test_catalog_defers_per_version_detail_to_version_pages(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):
-            page = PageElements(markup)
-            guides = [attrs for tag, attrs in page.elements
-                      if tag == 'details' and attrs.get('class') == 'iteration-help']
-            self.assertEqual(len(guides), 12)
-            self.assertTrue(all('open' not in guide for guide in guides))
-            self.assertEqual(markup.count('<summary>How to use it</summary>'), 12)
-            self.assertIn('Click the replay field or focus it and press Space', markup)
-            self.assertIn('SOURCE controls choose which clips are allowed', markup)
+            self.assertNotIn('iteration-help', markup)
+            self.assertNotIn('caption-details', markup)
+            self.assertNotIn('<summary>How to use it</summary>', markup)
+            self.assertIn('Caption, how to use it, and embed →', markup)
+            self.assertIn('data-src="visual-proof/versions/', markup)
+            self.assertNotIn('iteration-still" src="', markup)
+            self.assertNotIn('edition-diagram" src="', markup)
+        pages = version_page_files()
+        with_guides = 0
+        for item in ENGINEERED_ITERATIONS:
+            if not item.get('url'):
+                continue
+            markup = pages[f'versions/{item["slug"]}/index.html'].decode()
+            controls = VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()
+            if controls:
+                self.assertIn('How to use it', markup)
+                with_guides += 1
+            else:
+                self.assertNotIn('How to use it', markup)
+            if item.get('caption'):
+                self.assertIn('<section class="caption"', markup)
+                self.assertIn(escape(item['caption']), markup)
+        self.assertEqual(with_guides, 12)
+        self.assertIn('Click the replay field or focus it and press Space',
+                      pages['versions/authored-loops/index.html'].decode())
+        self.assertIn('SOURCE controls choose which clips are allowed',
+                      pages['versions/modular-lab/index.html'].decode())
 
     def test_every_catalog_card_has_a_stable_permalink_and_accessible_copy_control(self):
         page = PageElements(ITERATIONS_HTML)
@@ -367,9 +413,12 @@ for(const c of cases){
                             status.get('aria-live') == 'polite' for status in statuses))
         self.assertIn('prefers-reduced-motion', ITERATIONS_HTML)
         self.assertIn('The link is selected; copy it manually.', SHELL_JS)
-        # The link handler must not pick up the caption's status or fallback textarea.
         self.assertIn("card.querySelector('.permalink-tools .copy-status')", SHELL_JS)
         self.assertIn("card.querySelector('.permalink-fallback:not(.caption-fallback)')", SHELL_JS)
+        self.assertIn('observeCatalogMedia', SHELL_JS)
+        self.assertIn('IntersectionObserver', SHELL_JS)
+        self.assertIn('data-history', ITERATIONS_HTML)
+        self.assertNotIn("fetch('iterations.json')", SHELL_JS)
 
     def test_every_process_event_has_matching_ids_and_accessible_share_controls(self):
         entries = load_timeline()
@@ -417,7 +466,15 @@ for(const c of cases){
                              'edition' if item['kind'] == 'edition' else 'milestone')
             self.assertEqual(card['data-kind'], expected_kind)
             self.assertEqual(card['data-year'], item['date'][:4])
-            self.assertNotIn('data-search', card)
+            search = card.get('data-search') or ''
+            self.assertIn(item['description'], search)
+            if item.get('caption'):
+                self.assertIn(item['caption'], search)
+            for control in (VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()):
+                self.assertIn(control['text'], search)
+            if not item.get('url') and not item.get('configuration'):
+                # No detail page: the visible card keeps the full description.
+                self.assertIn(item['description'], ITERATIONS_HTML)
 
     def test_catalog_and_original_build_history_are_both_published(self):
         files = studio_files()
@@ -429,6 +486,43 @@ for(const c of cases){
         self.assertEqual(len(history), 57)
         self.assertEqual(history[0]['revision'],
                          'd6b61b72fc197455837c0fd824a9bfd0dcfafb55')
+
+    def test_deployment_history_retries_after_a_failed_fetch(self):
+        """A failed history fetch must not stick the disclosure closed forever (#642)."""
+        self.assertIn('deploymentHistoryLoading=false', SHELL_JS)
+        self.assertIn('.finally(()=>{deploymentHistoryLoading=false;})', SHELL_JS)
+        self.assertRegex(SHELL_JS, r'\.then\(items=>\{\s*deploymentHistoryLoaded=true;')
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('iterations');
+ let calls=0;
+ const item={url:'https://abcd1234.loop-compositor-studio.pages.dev',
+  title:'Recorded upload',date:'2026-11-08T00:00:00Z',revision:'deadbeef'};
+ s.setFetch(url=>{
+  assert.equal(url,'iterations.json');
+  calls+=1;
+  if(calls===1)return Promise.resolve({ok:false,json:()=>Promise.resolve([])});
+  return Promise.resolve({ok:true,json:()=>Promise.resolve([item])});
+ });
+ s.openHistory();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,1);
+ assert.equal(s.value('deploymentHistoryLoaded'),false);
+ assert.equal(s.nodes.builds.textContent,
+  'The deployment history could not load. The versions above remain available.');
+ s.openHistory();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,2);
+ assert.equal(s.value('deploymentHistoryLoaded'),true);
+ assert.equal(s.nodes.builds.children.length,1);
+ assert.equal(s.nodes.builds.children[0].children[0].textContent,'Recorded upload');
+ assert.equal(s.nodes.builds.children[0].children[0].getAttribute('aria-label'),
+  'Recorded upload (build abcd1234)');
+ s.openHistory();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,2,'successful load must not refetch');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
 
 
 class CatalogFilterBrowserTests(unittest.TestCase):
@@ -544,6 +638,21 @@ class CatalogFilterBrowserTests(unittest.TestCase):
         self.assertEqual(self.shown(page), 0)
         page.click('#catalog-filters button[type=reset]')
         self.wait_shown(page, len(ENGINEERED_ITERATIONS))
+
+    def test_search_query_from_the_not_found_page_fills_the_search_box(self):
+        item = next(item for item in ENGINEERED_ITERATIONS if item['slug'] == 'edition-accidents')
+        page = self.open_catalog('?search=' + item['revision'])
+        self.assertEqual(page.input_value('#catalog-search'), item['revision'])
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+        self.assertLess(self.shown(page), len(ENGINEERED_ITERATIONS))
+
+    def test_linked_search_ignores_saved_group_and_date_filters(self):
+        item = next(item for item in ENGINEERED_ITERATIONS if item['slug'] == 'edition-accidents')
+        page = self.open_catalog('?search=' + item['revision'],
+                                 stored={'search': '', 'kind': 'milestone', 'year': '2099'})
+        self.assertEqual(page.input_value('#catalog-kind'), 'all')
+        self.assertEqual(page.input_value('#catalog-year'), 'all')
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
 
     def test_search_includes_full_revisions_and_canonical_dates(self):
         item = next(item for item in ENGINEERED_ITERATIONS

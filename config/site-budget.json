@@ -72,6 +72,14 @@
       "reason": "Replays of the modular iterations: the wrapper counts the framed original build with its clip data."
     },
     {
+      "name": "era-page",
+      "match": [
+        "iterations/era/*"
+      ],
+      "max_bytes": 327680,
+      "reason": "The three era pages (#636): the same cards as the catalog for one era, with their stills as plain lazy images because the page runs no script. The largest era holds every catalog entry (about 258 kB with 18 stills); the cap leaves room for the catalog to grow. This is a new kind: the existing kinds, including replay-plan, are unchanged."
+    },
+    {
       "name": "replay-plan",
       "match": [
         "iterations/*"
@@ -92,8 +100,10 @@
       "match": [
         "iterations.html"
       ],
-      "max_bytes": 368640,
-      "reason": "The Iterations catalog plus twelve replay stills and the generated edition configuration SVGs. Raised from 320 KiB to 352 KiB on 2026-12-07 for the edition schematics (each SVG is deterministic and capped at 12,000 bytes), then from 352 KiB to 360 KiB the same day for the key-term links on the catalog cards (about 49 short links, about 2 KB). First load measured 360,202 bytes before the links, so 360 KiB leaves about 2% headroom."
+      "max_bytes": 153600,
+      "reason": "The Iterations catalog after #641: browse cards keep title, date, blurb (full text when there is no detail page), permanent link and deferred still/diagram references; captions, how-to lists, embeds and change notes live on each version page but stay in data-search; deployment history JSON loads only when that section is opened. Measured first load 144,079 bytes on 2026-12-07; budget is the 150 KiB ceiling (about 6.6% headroom).",
+      "rendered_max_bytes": 250000,
+      "rendered_reason": "After JavaScript runs, stills and edition diagrams near the viewport load through IntersectionObserver (twelve stills are about 200 KB together). Measured static first load is 144,079 bytes; 250 KB covers a few visible stills with headroom and stays below the old 360 KB catalog budget."
     },
     {
       "name": "about",

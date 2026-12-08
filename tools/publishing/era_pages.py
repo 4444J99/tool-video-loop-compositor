@@ -72,8 +72,18 @@ def build_eras(entries: list[dict] | None = None, catalog: list[dict] | None = N
     return eras
 
 
+def _named(card: str) -> str:
+    """Give a card's repeated link texts the card's title, so no two links share a name but not a target."""
+    title = re.search(r'<h2>.*?>([^<]*)</a></h2>|<h2>([^<]*)</h2>', card)
+    name = (title.group(1) or title.group(2)) if title else ""
+    label = f' aria-label="{{}}: {name}"'
+    card = re.sub(r'(<a class="change-link")', lambda m: m.group(1) + label.format("What changed"), card)
+    card = re.sub(r'(<a class="version-detail")', lambda m: m.group(1) + label.format("Caption, how to use it, and embed"), card)
+    return card
+
+
 def _cards(records: list[dict]) -> str:
-    html = iteration_cards(records)
+    html = "\n".join(_named(card) for card in iteration_cards(records).split("\n"))
     html = _COPY_TOOL.sub("", html)
     html = _RELATIVE.sub(lambda m: f'{m["attr"]}="/', html)
     html = re.sub(r' data-src="', ' src="', html)
@@ -104,7 +114,8 @@ def render_era(eras: list[dict], index: int) -> bytes:
                    + f'>{escape(e["name"])}</a></li>' for e in eras)
     events = "".join(
         f'<li><time datetime="{e["date"]}">{e["date"]}</time><strong>{escape(e["title"])}</strong> '
-        f'<a href="/process.html#{escape(e["slug"], quote=True)}">Process entry</a></li>' for e in era["events"])
+        f'<a href="/process.html#{escape(e["slug"], quote=True)}" '
+        f'aria-label="Process entry: {escape(e["title"], quote=True)}">Process entry</a></li>' for e in era["events"])
     cards = (f'<ul class="cards">{_cards(era["records"])}</ul>' if era["records"] else
              '<p class="empty">The Iterations catalog holds no version or milestone from this era. '
              'The process events above are its record.</p>')
@@ -124,7 +135,8 @@ def render_era(eras: list[dict], index: int) -> bytes:
             f'<nav aria-label="Eras"><ul class="eras">{jump}</ul></nav>'
             f'<div class="intro-card"><p><time datetime="{opening["date"]}">{opening["date"]}</time> '
             f'<strong>{escape(opening["title"])}</strong></p><p>{escape(opening["body"])}</p>'
-            f'<p><a href="/process.html#{escape(opening["slug"], quote=True)}">Process entry</a>.{end}</p></div>'
+            f'<p><a href="/process.html#{escape(opening["slug"], quote=True)}" '
+            f'aria-label="Process entry: {escape(opening["title"], quote=True)} (era opening)">Process entry</a>.{end}</p></div>'
             f'<p class="counts">{_count_text(era)}.</p>'
             f'<h2>Process events</h2><ol class="events">{events}</ol>'
             f'<h2>Versions and milestones</h2>{cards}'

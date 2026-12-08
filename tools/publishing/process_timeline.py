@@ -19,6 +19,7 @@ PR_LINK = re.compile(rf"{re.escape(REPOSITORY)}/pull/[1-9][0-9]*\Z")
 # External pull requests that are themselves the cited record (the incubator milestone).
 PROCESS_RECORD_URLS = frozenset({"https://github.com/organvm/portvs/pull/9"})
 SLUG = re.compile(r"p-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+ERA_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 
 
 def load_timeline(path: Path = SOURCE) -> list[dict]:
@@ -78,7 +79,25 @@ def validate(entries: list[dict], catalog: list[dict] | None = None) -> None:
                 raise ValueError(f"entry {index} has a malformed pull-request link: {url}")
             if "://" not in url and not (REPO_ROOT / url).is_file():
                 raise ValueError(f"entry {index} evidence file does not exist: {url}")
+    _validate_eras(entries)
     _validate_versions(entries, _catalog() if catalog is None else catalog)
+
+
+def _validate_eras(entries: list[dict]) -> None:
+    """An entry that opens an era carries ``era``; the first entry must open one, and era slugs are unique."""
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        if "era" not in entry:
+            if index == 0:
+                raise ValueError("the first entry must open an era")
+            continue
+        era = entry["era"]
+        if (not isinstance(era, dict) or set(era) != {"slug", "name"} or not isinstance(era["name"], str)
+                or not era["name"] or not isinstance(era["slug"], str) or not ERA_SLUG.fullmatch(era["slug"])):
+            raise ValueError(f"entry {index} has an invalid era")
+        if era["slug"] in seen:
+            raise ValueError(f"entry {index} repeats the era {era['slug']}")
+        seen.add(era["slug"])
 
 
 def _catalog() -> list[dict]:

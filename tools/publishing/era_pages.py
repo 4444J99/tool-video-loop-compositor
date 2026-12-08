@@ -29,6 +29,7 @@ CARD_STYLE = """
 .iteration-still{height:auto;aspect-ratio:16/9;object-fit:cover}.edition-diagram{height:auto;object-fit:contain}
 .version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
 .capability-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;padding:0;list-style:none}.capability-badges li{margin:0;padding:3px 9px;border:1px solid #78987f;border-radius:999px;background:#151a17;color:#d6f7dc;font-size:12px;font-weight:700}
+.capability-badges li:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 .capability-none,.source{color:#a5a8b1;font-size:13px}.not-playable{color:#d6f7dc}
 .iteration-open{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin-top:auto;padding:0 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;text-decoration:none}
 .neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}

@@ -25,7 +25,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
 .brand{letter-spacing:.12em;font-size:12px}nav{display:flex;flex-wrap:wrap;gap:4px}nav a{color:var(--dim);padding:10px;text-decoration:none}
 nav a[aria-current]{color:var(--link);background:#343a40;border-radius:6px}main{max-width:960px;margin:auto;padding:48px 24px 72px}
 h1{font-size:clamp(2.3rem,7vw,4.8rem);line-height:1;margin:.2em 0 .35em;letter-spacing:-.045em}h2{margin-top:2.4em}
-h2 .share{font-size:.65em;text-decoration:none;margin-left:.35em;opacity:.7}
+h2 .share{font-size:.65em;text-decoration:none;margin-left:.35em;opacity:.7}h2 .share:focus-visible{opacity:1}
 p{max-width:760px;color:var(--dim)}a{color:var(--link)}a:focus-visible{outline:2px solid var(--link);outline-offset:3px}
 .button{display:inline-flex;min-height:48px;align-items:center;padding:0 22px;border-radius:999px;background:var(--link);color:#101114;text-decoration:none;font-weight:700}
 main>img{display:block;width:100%;max-height:420px;object-fit:cover;border-radius:8px;margin:24px 0}.captures{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:30px 0}.captures img{width:100%;height:100%;max-height:420px;object-fit:cover;border-radius:8px}
@@ -96,7 +96,7 @@ def markdown_body(source: str, *, share_anchors: bool = False) -> tuple[str, str
             heading = line[3:].strip()
             slug = re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
             share = (f'<a class="share" href="#{escape(slug, quote=True)}" '
-                     f'aria-label="Share this section">#</a>' if share_anchors else '')
+                     f'aria-label="Share the section {escape(heading, quote=True)}">#</a>' if share_anchors else '')
             out.append(f'<h2 id="{escape(slug, quote=True)}">{escape(heading)}{share}</h2>')
         elif line.startswith("- "):
             flush()

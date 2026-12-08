@@ -205,8 +205,10 @@ class VersionStillTests(unittest.TestCase):
         self.assertEqual(browser_shell.VERSION_STILL_ALT, alt)
         page = browser_shell.ITERATIONS_HTML
         for slug, text in alt.items():
-            self.assertIn(f'src="visual-proof/versions/{slug}.png" width="480" height="270" loading="lazy" '
+            # Catalog cards defer still bytes with data-src so first load stays under 150 KB (#641).
+            self.assertIn(f'data-src="visual-proof/versions/{slug}.png" width="480" height="270" loading="lazy" '
                           f'alt="{text.replace(chr(34), "&quot;")}"', page)
+            self.assertNotIn(f'iteration-still" src="visual-proof/versions/{slug}.png"', page)
 
     def test_the_built_site_carries_every_card_image_and_nothing_else_in_that_folder(self):
         from tools.publishing.build_studio_site import build_studio_site
@@ -218,7 +220,7 @@ class VersionStillTests(unittest.TestCase):
             built = Path(folder) / 'site' / 'visual-proof' / 'versions'
             self.assertEqual({path.name for path in built.iterdir()}, {f"{item['slug']}.png" for item in vs.records()})
             for item in vs.records():
-                self.assertIn(f'src="visual-proof/versions/{item["slug"]}.png"', page)
+                self.assertIn(f'data-src="visual-proof/versions/{item["slug"]}.png"', page)
                 self.assertEqual((built / f"{item['slug']}.png").read_bytes(),
                                  (vs.OUTPUT / f"{item['slug']}.png").read_bytes())
 

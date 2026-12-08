@@ -486,7 +486,10 @@ if(filterForm){
   if([...document.getElementById('catalog-year').options].some(option=>option.value===saved?.year))document.getElementById('catalog-year').value=saved.year;
  }catch(error){/* Ignore unavailable storage and malformed old preferences. */}
  const linkedSearch=new URLSearchParams(location.search).get('search');
- if(linkedSearch!==null)document.getElementById('catalog-search').value=linkedSearch.slice(0,200);
+ if(linkedSearch!==null){
+  document.getElementById('catalog-search').value=linkedSearch.slice(0,200);
+  document.getElementById('catalog-kind').value='all';document.getElementById('catalog-year').value='all';
+ }
  filterForm.addEventListener('input',()=>applyCatalogFilters());
  filterForm.addEventListener('submit',event=>event.preventDefault());
  filterForm.addEventListener('reset',()=>setTimeout(()=>applyCatalogFilters(),0));

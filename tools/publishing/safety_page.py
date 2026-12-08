@@ -17,6 +17,7 @@ PARAGRAPHS = (
     "lights, or who have photosensitive epilepsy, should take care, and anyone may stop at any time.",
     "The current Studio measures what it shows and holds flashing under the general flash and red flash thresholds of "
     "WCAG 2.2: no more than three flashes, and no more than three red flashes, in any one second over a large area. "
+    "In Safari and other browsers on Apple WebKit, including every iPhone and iPad browser, it does not measure flashing inside the video clips themselves; there it softens only the cuts between clips, so a clip that flashes on its own can still flash. "
     "It honours the system reduced-motion setting with a calmer default and says so on its first screen.",
     "Older versions are preserved as they were. They were not all built with that limiter, so a preserved version can "
     "flash more than the current Studio allows. Each version page says whether it starts with sound.",

@@ -9,7 +9,7 @@ from html import escape
 SAFETY_PATH = '/safety/'
 SOUND_STATEMENTS = {
     'silent': 'This version has no sound.',
-    'gesture': 'This version starts silent. Sound plays only after you turn it on.',
+    'gesture': 'This version starts silent. Sound can start after you interact with the replay or turn it on, so turn your volume down first.',
     'unrecorded': 'This is a preserved external site. Whether it starts with sound is not recorded here, so expect it may.',
 }
 MOTION_STATEMENT = 'It shows looping, moving and sometimes flashing imagery.'

@@ -88,6 +88,11 @@ class PlaybackNoticeTests(unittest.TestCase):
         self.assertIn('<h1>Flash safety</h1>', page)
         self.assertRegex(page, r'three flashes')
         self.assertNotRegex(page, r'<script')
+        self.assertIn('Apple WebKit', page)
+        self.assertNotIn('press play', page.lower())
+
+    def test_gesture_notice_warns_that_interaction_can_start_sound(self):
+        self.assertIn('interact with the replay', SOUND_STATEMENTS['gesture'])
 
 
 if __name__ == '__main__':

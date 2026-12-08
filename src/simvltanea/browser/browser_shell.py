@@ -485,6 +485,8 @@ if(filterForm){
   if(['all','playable','edition','milestone'].includes(saved?.kind))document.getElementById('catalog-kind').value=saved.kind;
   if([...document.getElementById('catalog-year').options].some(option=>option.value===saved?.year))document.getElementById('catalog-year').value=saved.year;
  }catch(error){/* Ignore unavailable storage and malformed old preferences. */}
+ const linkedSearch=new URLSearchParams(location.search).get('search');
+ if(linkedSearch!==null)document.getElementById('catalog-search').value=linkedSearch.slice(0,200);
  filterForm.addEventListener('input',()=>applyCatalogFilters());
  filterForm.addEventListener('submit',event=>event.preventDefault());
  filterForm.addEventListener('reset',()=>setTimeout(()=>applyCatalogFilters(),0));

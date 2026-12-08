@@ -34,6 +34,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Studio
 
+- Process Pictures presents dated proof frames, replay stills, and launch captures with captions, Process links, and share anchors ([#652](https://github.com/4444J99/tool-video-loop-compositor/pull/652))
 - The web Studio: a page where a visitor chooses 2 to 7 of their own video loops and watches them play at once on independent clocks, entirely in the browser ([#51](https://github.com/4444J99/tool-video-loop-compositor/pull/51))
 - The Studio opens already playing built-in generative loops with sound, re-rolls on shuffle or a panel tap with a reproducible `?seed`, and replaces the text wall with a floating icon bar ([#75](https://github.com/4444J99/tool-video-loop-compositor/pull/75))
 - A public demo library mode that fetches only the clips in the current roll, with seeded, palette-aware selection ([#79](https://github.com/4444J99/tool-video-loop-compositor/pull/79))

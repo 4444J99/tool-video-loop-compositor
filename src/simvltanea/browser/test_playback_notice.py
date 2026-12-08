@@ -95,5 +95,44 @@ class PlaybackNoticeTests(unittest.TestCase):
         self.assertIn('interact with the replay', SOUND_STATEMENTS['gesture'])
 
 
+class ZoomTests(unittest.TestCase):
+    """At 200% zoom a 640 px window is 320 CSS px wide: the longest notice must stay whole and unclipped."""
+
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        from simvltanea.browser.silent_browser import silent_launch
+        from simvltanea.browser.test_browser_runtime import browser_executable
+        cls.pw = sync_playwright().start()
+        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(),
+                                    headless=True, args=['--no-sandbox'])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+
+    def test_longest_notice_is_fully_visible_without_horizontal_scroll_at_200_percent(self):
+        pages = version_page_files()
+        longest = max(PLAYABLE, key=lambda item: len(SOUND_STATEMENTS[item['sound']]))['slug']
+        context = self.browser.new_context(viewport={'width': 320, 'height': 640})
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.set_content(pages[f'versions/{longest}/index.html'].decode())
+        box = page.evaluate("""() => {
+            const n = document.querySelector('.playback-notice'), r = n.getBoundingClientRect();
+            const link = n.querySelector('a').getBoundingClientRect();
+            return {left: r.left, right: r.right, linkRight: link.right, linkWidth: link.width,
+                    clipped: n.scrollWidth > n.clientWidth,
+                    pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth};
+        }""")
+        self.assertGreaterEqual(box['left'], 0)
+        self.assertLessEqual(box['right'], 320)
+        self.assertGreater(box['linkWidth'], 0)
+        self.assertLessEqual(box['linkRight'], 320)
+        self.assertFalse(box['clipped'])
+        self.assertFalse(box['pageOverflow'])
+
+
 if __name__ == '__main__':
     unittest.main()

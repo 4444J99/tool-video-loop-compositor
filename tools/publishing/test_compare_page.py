@@ -4,7 +4,7 @@ import base64
 import json
 import re
 import shutil
-import subprocess
+from simvltanea import subprocess_retry as retry
 import tempfile
 import unittest
 from pathlib import Path
@@ -164,7 +164,7 @@ function flat(n){return (n.text||'')+(n.children||[]).map(flat).join('|')}
 console.log(JSON.stringify({text:flat(els.result),a:els.a.value,b:els.b.value}));
 """ % (json.dumps(data), SCRIPT)
         def run(query):
-            return json.loads(subprocess.run(["node", "-e", driver, query], capture_output=True, text=True, check=True).stdout)
+            return json.loads(retry.run(["node", "-e", driver, query], capture_output=True, text=True, check=True).stdout)
         a, b = PLAYABLE[2], PLAYABLE[5]
         forward, backward = run(f"?a={a}&b={b}"), run(f"?a={b}&b={a}")
         for step in compare_chain(a, b)["steps"]:

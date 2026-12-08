@@ -164,8 +164,9 @@ class LaunchSiteBrowserTests(unittest.TestCase):
     def test_studio_plays_four_panels_under_the_header_policy(self):
         page, response, problems = self.open('/watch.html')
         headers = response.headers
-        self.assertEqual(headers['content-security-policy'],
-                         launch_files.meta_policies((self.site / 'watch.html').read_text(encoding='utf-8'))[0])
+        # The header is the page's own meta policy plus same-origin framing (#616), which a meta tag cannot carry.
+        meta = launch_files.meta_policies((self.site / 'watch.html').read_text(encoding='utf-8'))[0]
+        self.assertEqual(headers['content-security-policy'], meta.rstrip().rstrip(';') + "; frame-ancestors 'self'")
         self.assertEqual(headers['x-content-type-options'], 'nosniff')
         self.assertEqual(headers['referrer-policy'], 'no-referrer')
         self.assertIn('camera=()', headers['permissions-policy'])

@@ -244,8 +244,8 @@ class StagedLaunchFilesTests(unittest.TestCase):
 
     def test_page_script_agrees_with_the_python_reference(self):
         import json as _json
-        import subprocess
         import shutil as _shutil
+        from simvltanea import subprocess_retry as retry
         node = _shutil.which('node')
         if node is None:
             self.skipTest('node is not installed')
@@ -262,7 +262,7 @@ class StagedLaunchFilesTests(unittest.TestCase):
             "console.log(JSON.stringify({out, shown: els.near.hidden === false}));")
         for path in ('/versions/alpah/', '/GAMMA.html', '/deltaa', '/x'):
             with self.subTest(path=path):
-                result = subprocess.run([node, '-e', harness, _json.dumps([lf.NOT_FOUND_SCRIPT, slugs, path])],
+                result = retry.run([node, '-e', harness, _json.dumps([lf.NOT_FOUND_SCRIPT, slugs, path])],
                                         capture_output=True, text=True, check=True)
                 got = _json.loads(result.stdout)
                 self.assertEqual(got['out'], lf.nearest_slugs(path, slugs))

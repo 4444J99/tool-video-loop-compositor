@@ -278,7 +278,7 @@ def build_candidate(output_dir: Path = DEFAULT_OUTPUT_DIR, *, library: Path | No
             raise CandidateError("the checkout changed while the candidate was built; no candidate was kept")
         if final.exists():
             raise CandidateError(f"{final.name} appeared while building; refusing to overwrite it")
-        partial.rename(final)
+        partial.replace(final)  # Path.replace: the same move, and it never fails on Windows for an existing name
         return final
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)

@@ -1,5 +1,8 @@
 """Named, source-pinned versions of the artwork and its software."""
 
+import json
+from pathlib import Path
+
 from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 
 PUBLIC_ITERATIONS_URL = "https://loop-compositor-studio.pages.dev/iterations.html"
@@ -177,6 +180,18 @@ DEPLOYED_ITERATIONS = (
 )
 
 
+CAPABILITY_LABELS = {"sound": "Sound", "touch": "Touch", "offline": "Offline", "keyboard": "Keyboard"}
+CAPABILITY_TITLES = {
+    "sound": "Plays sound",
+    "touch": "Handles touch input",
+    "offline": "Runs offline",
+    "keyboard": "Handles key presses",
+}
+_CAPABILITY_DATA = json.loads((Path(__file__).resolve().parent / "version_capabilities.json").read_text(encoding="utf-8"))
+CAPABILITY_PATTERNS = _CAPABILITY_DATA["patterns"]
+VERSION_CAPABILITIES = _CAPABILITY_DATA["versions"]
+
+
 def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
     """Build the one canonical catalog used by both the Studio and Markdown."""
     records = list(sorted(
@@ -191,7 +206,8 @@ def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
         if not item.get("url"):
             built.append(item)
             continue
-        enriched = dict(item, caption=version_caption(item))
+        enriched = dict(item, caption=version_caption(item),
+                        capabilities=dict(VERSION_CAPABILITIES[item["slug"]]))
         if playable_index:
             change = PLAYABLE_CHANGES[item["slug"]]
             enriched["previous_playable_slug"] = change["previous"]

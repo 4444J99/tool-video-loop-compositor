@@ -20,7 +20,7 @@ PARAGRAPHS = (
     "It honours the system reduced-motion setting with a calmer default and says so on its first screen.",
     "Older versions are preserved as they were. They were not all built with that limiter, so a preserved version can "
     "flash more than the current Studio allows. Each version page says whether it starts with sound.",
-    "Nothing on a version page plays by itself. Playback begins only when you open the replay and press play.",
+    "Nothing on a version page plays by itself, but some preserved replays start playing as soon as you open them, so read the notice and this note before you follow the link.",
 )
 
 

@@ -80,11 +80,11 @@ def version_caption(record):
     return f'{record["title"]} ({record["date"]})\n\n{caption_description(record)}\n\n{link}'
 
 ARCHIVED_ITERATIONS = (
-    dict(slug="studio-authored", title="Authored-loop Studio", date="2026-11-06",
+    dict(slug="studio-authored", sound="silent", title="Authored-loop Studio", date="2026-11-06",
          committed_at="2026-11-06T00:20:23Z", kind="studio",
          revision="c7c226348727ee60629f7fc34bf2b1073f1f6e98",
          description="The first browser Studio: choose independent loops, then play the authored portrait and landscape arrangements. It moved the authored arrangements into a Studio where the visitor picks the loops before playback."),
-    dict(slug="studio-strips", title="Full-bleed strips Studio", date="2026-11-06",
+    dict(slug="studio-strips", sound="silent", title="Full-bleed strips Studio", date="2026-11-06",
          committed_at="2026-11-06T02:09:42Z", kind="studio",
          revision="cf0209a4b51d30540bc3d960e830a660a63a8b77",
          description="The original 1–12-panel strips interface, with its crop curve and authored-layout alternative. It expanded the panel range to twelve while retaining authored arrangements as an alternative."),

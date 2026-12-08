@@ -13,7 +13,7 @@ SOUND_STATEMENTS = {
     'unrecorded': 'This is a preserved external site. Whether it starts with sound is not recorded here, so expect it may.',
 }
 MOTION_STATEMENT = 'It shows looping, moving and sometimes flashing imagery.'
-PAGE_STATEMENT = 'Nothing on this page plays by itself.'
+PAGE_STATEMENT = 'Nothing on this page plays by itself, but opening a replay may start playback at once.'
 NOTICE_CSS = ('.playback-notice{margin:22px 0;padding:16px 18px;border:1px solid #b08d4f;border-radius:7px;background:#241f14;'
               'line-height:1.55;overflow-wrap:anywhere}.playback-notice h2{margin:0 0 6px;font-size:18px;color:#f0d9a8}'
               '.playback-notice p{margin:0 0 6px;color:#e6dcc4}.playback-notice p:last-child{margin:0}'

@@ -62,6 +62,8 @@ class PlaybackNoticeTests(unittest.TestCase):
     def test_sound_statements_match_the_pinned_sources(self):
         by_slug = {item['slug']: item['sound'] for item in PLAYABLE}
         self.assertEqual(by_slug['authored-loops'], 'silent')
+        self.assertEqual(by_slug['studio-authored'], 'silent')
+        self.assertEqual(by_slug['studio-strips'], 'silent')
         self.assertEqual(by_slug['spatial-audio'], 'gesture')
         self.assertEqual(by_slug['studio-instant'], 'gesture')
         self.assertEqual({item['sound'] for item in PLAYABLE if item['kind'] == 'deployment'}, {'unrecorded'})

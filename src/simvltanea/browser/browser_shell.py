@@ -115,7 +115,7 @@ def _process_html(hidden: str) -> str:
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
             'It links to the records that explain the work; archived conversations are summarized, not reproduced. '
-            'Read the three-minute <a href="/story/">Story</a>, or see what could not be recovered on '
+            'Browse the <a href="/process/pictures/">process pictures</a>, read the three-minute <a href="/story/">Story</a>, or see what could not be recovered on '
             '<a href="not-recovered/">Not recovered</a>.</p>'
             '<figure class="process-graphic">' + render_process_graphic(PROCESS_TIMELINE, ENGINEERED_ITERATIONS) +
             '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'

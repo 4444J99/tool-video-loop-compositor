@@ -106,7 +106,7 @@ def render_era(eras: list[dict], index: int) -> bytes:
     name = escape(era["name"])
     title = f"{era['name']} era"
     nav = "".join(
-        f'<a href="{href}">{label}</a>'
+        f'<a href="{href}"' + (' aria-label="Studio: watch the loops"' if label == "Studio" else "") + f'>{label}</a>'
         for label, href in (("About", "/about/"), ("Studio", "/#watch"), ("Versions", "/iterations.html"),
                             ("Process", "/process.html"), ("History", "/history/"), ("Terms", "/terms/"),
                             ("Not recovered", "/not-recovered/")))

@@ -134,3 +134,38 @@ class EraPageTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class _Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links, self._cur = [], None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'a':
+            a = dict(attrs)
+            self._cur = [a.get('href'), a.get('aria-label'), '']
+        elif tag == 'img' and self._cur is not None:
+            self._cur[2] += dict(attrs).get('alt') or ''
+
+    def handle_data(self, data):
+        if self._cur is not None:
+            self._cur[2] += data
+
+    def handle_endtag(self, tag):
+        if tag == 'a' and self._cur is not None:
+            href, label, text = self._cur
+            self.links.append((href, (label or text).strip()))
+            self._cur = None
+
+
+class EraLinkNameTests(unittest.TestCase):
+    def test_no_two_links_share_an_accessible_name_but_differ_in_target(self):
+        for path, html in era_pages().items():
+            parser = _Links()
+            parser.feed(html.decode())
+            targets = {}
+            for href, name in parser.links:
+                targets.setdefault(name, set()).add(href)
+            clashes = {name: hrefs for name, hrefs in targets.items() if len(hrefs) > 1}
+            self.assertEqual(clashes, {}, path)

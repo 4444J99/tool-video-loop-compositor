@@ -449,6 +449,22 @@ class LaunchFileUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(lf.LaunchFilesError, 'more than one'):
                 lf.header_rules(Path(temporary))
 
+    def test_directory_rules_fold_into_a_splat_only_past_the_pages_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            for index in range(lf.MAX_HEADER_RULES):
+                (site / f'page{index}.html').write_text('<p>x</p>')
+            (site / 'gallery').mkdir()
+            (site / 'gallery' / 'index.html').write_text('<p>x</p>')
+            patterns = [pattern for pattern, _ in lf.header_rules(site)]
+            self.assertIn('/gallery/*', patterns)
+            self.assertNotIn('/gallery/index.html', patterns)
+            small = Path(temporary) / 'small'
+            small.mkdir()
+            (small / 'gallery').mkdir()
+            (small / 'gallery' / 'index.html').write_text('<p>x</p>')
+            self.assertIn('/gallery/index.html', [p for p, _ in lf.header_rules(small)])
+
     def test_preview_without_palettes_is_neutral_and_deterministic(self):
         clips = [{'id': f'{index:012x}', 'tags': {}} for index in range(3)]
         self.assertEqual(lf.preview_panels(clips), [lf.NEUTRAL] * 4)

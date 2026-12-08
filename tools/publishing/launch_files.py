@@ -326,7 +326,35 @@ def header_rules(site: Path) -> list[tuple[str, list[tuple[str, str]]]]:
             headers.append(('Cache-Control', REVALIDATE_CACHE))
         if headers:
             rules.extend((path, headers) for path in request_paths(name))
+    if len(rules) > MAX_HEADER_RULES:
+        rules = _compact_directory_rules(rules, pages)
     return rules
+
+
+def _compact_directory_rules(rules, pages):
+    """Fold the ``/dir/`` and ``/dir/index.html`` rules of a directory whose only page is its index into ``/dir/*``.
+
+    Used only when the per-page rules would exceed Pages' limit. The two rules of such a directory carry the
+    same headers, so one splat gives the page the same policy and the directory's few static assets (such as
+    preview images) a revalidating cache, which is the same policy the rest of the site already gets.
+    """
+    by_dir: dict[str, list[str]] = {}
+    for name in pages:
+        by_dir.setdefault(PurePosixPath(name).parent.as_posix(), []).append(name)
+    foldable = {folder for folder, names in by_dir.items()
+                if folder != '.' and not folder.startswith('iterations') and not folder.startswith('versions')
+                and names == [f'{folder}/index.html']
+                and not any(other != folder and other.startswith(folder + '/') for other in by_dir)}
+    folded: dict[str, tuple[str, list]] = {}
+    out = []
+    for pattern, headers in rules:
+        folder = next((f for f in foldable if pattern in (f'/{f}/', f'/{f}/index.html')), None)
+        if folder is None:
+            out.append((pattern, headers))
+        elif folder not in folded:
+            folded[folder] = (f'/{folder}/*', headers)
+            out.append(folded[folder])
+    return out
 
 
 def headers_text(rules: list[tuple[str, list[tuple[str, str]]]]) -> bytes:

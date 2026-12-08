@@ -66,3 +66,12 @@ stills before publishing either capture set. The three Lab stills
 run, because the Lab animates its strips on timers the page does not expose. The test checks that the encoder is
 deterministic and that every committed still is already in its final form; it does not claim the Lab stills
 rerun identically.
+
+## Process Pictures
+
+The site build makes [Process Pictures](https://loop-compositor-studio.pages.dev/process/pictures/)
+from these synthetic images. Edit [process-pictures.json](../../config/process-pictures.json)
+for captions, alt text, and the Process entries for the proof and launch frames.
+Version stills take their dates and Process entries from the catalog and timeline.
+New images need a reviewed entry or an explicit omission with a reason. The page
+loads small thumbnails and links to the unchanged full-size PNGs.

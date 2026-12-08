@@ -72,6 +72,14 @@
       "reason": "Replays of the modular iterations: the wrapper counts the framed original build with its clip data."
     },
     {
+      "name": "era-page",
+      "match": [
+        "iterations/era/*"
+      ],
+      "max_bytes": 327680,
+      "reason": "The three era pages (#636): the same cards as the catalog for one era, with their stills as plain lazy images because the page runs no script. The largest era holds every catalog entry (about 258 kB with 18 stills); the cap leaves room for the catalog to grow. This is a new kind: the existing kinds, including replay-plan, are unchanged."
+    },
+    {
       "name": "replay-plan",
       "match": [
         "iterations/*"

@@ -46,7 +46,10 @@ class BuiltSiteTests(unittest.TestCase):
     def test_the_site_walk_finds_the_catalog_and_every_replay_but_no_studio_or_frozen_page(self):
         pages = pp.public_pages(self.site)
         self.assertIn('iterations.html', pages)
-        self.assertEqual(len([name for name in pages if name.startswith('iterations/')]), 12)
+        self.assertEqual(len([name for name in pages
+                              if name.startswith('iterations/') and not name.startswith('iterations/era/')]), 12)
+        self.assertEqual([name for name in pages if name.startswith('iterations/era/')],
+                         [f'iterations/era/{era}/index.html' for era in ('portvs', 'simvltanea', 'tripticks')])
         self.assertEqual(len([name for name in pages if name.startswith('versions/')]),
                          sum(bool(item.get('url')) for item in ENGINEERED_ITERATIONS))
         self.assertFalse(set(pages) & {*pp.STUDIO_PAGES, '404.html'})

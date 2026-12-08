@@ -584,6 +584,21 @@ class CatalogFilterBrowserTests(unittest.TestCase):
         page.click('#catalog-filters button[type=reset]')
         self.wait_shown(page, len(ENGINEERED_ITERATIONS))
 
+    def test_search_query_from_the_not_found_page_fills_the_search_box(self):
+        item = next(item for item in ENGINEERED_ITERATIONS if item['slug'] == 'edition-accidents')
+        page = self.open_catalog('?search=' + item['revision'])
+        self.assertEqual(page.input_value('#catalog-search'), item['revision'])
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+        self.assertLess(self.shown(page), len(ENGINEERED_ITERATIONS))
+
+    def test_linked_search_ignores_saved_group_and_date_filters(self):
+        item = next(item for item in ENGINEERED_ITERATIONS if item['slug'] == 'edition-accidents')
+        page = self.open_catalog('?search=' + item['revision'],
+                                 stored={'search': '', 'kind': 'milestone', 'year': '2099'})
+        self.assertEqual(page.input_value('#catalog-kind'), 'all')
+        self.assertEqual(page.input_value('#catalog-year'), 'all')
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+
     def test_search_includes_full_revisions_and_canonical_dates(self):
         item = next(item for item in ENGINEERED_ITERATIONS
                     if item['slug'] == 'edition-accidents')

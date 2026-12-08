@@ -219,6 +219,11 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
     return '\n'.join(cards)
 
 
+def iteration_cards(items) -> str:
+    """The catalog's own cards for ``items``, for pages outside the catalog (the era pages)."""
+    return _iteration_cards(items)
+
+
 VERSION_STYLE = """
 .capability-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;padding:0;list-style:none}.capability-badges li{padding:3px 9px;border:1px solid #78987f;border-radius:999px;background:#151a17;color:#d6f7dc;font-size:12px;font-weight:700}.capability-badges li:focus-visible{outline:2px solid #b3e2be;outline-offset:2px}.capability-none{margin:8px 0;color:#a5a8b1;font-size:13px}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#101114;color:#eee;font:16px system-ui}
@@ -376,7 +381,9 @@ def _shell_html(default_view: str) -> str:
         'Playable versions link to their replay or original deployment; the other entries are records. '
         'Each version has a permanent link. Read the three-minute <a href="/story/">Story</a>, or '
         '<a href="/compare/">compare any two versions</a> to see what changed between them, '
-        'or <a href="/iterations-poster/">print the complete playable history as a poster</a>.</p>'
+        'or <a href="/iterations-poster/">print the complete playable history as a poster</a>. '
+        'Browse one era at a time: <a href="/iterations/era/tripticks/">TripTicks</a>, '
+        '<a href="/iterations/era/portvs/">Portvs</a> or <a href="/iterations/era/simvltanea/">SIMVLTANEA</a>.</p>'
         '<details id="catalog-about"><summary>About the versions and their media</summary>'
         '<p>The restored early engines, Studios and modular Labs use the current public clip library. '
         'Their pages explain the source version and any media adaptation. '

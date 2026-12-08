@@ -163,6 +163,8 @@ def public_pages() -> dict[str, bytes]:
     pages[SAFETY_PATH] = render_safety()
     from tools.publishing.history_page import HISTORY_PATH, render_history
     pages[HISTORY_PATH] = render_history()
+    from tools.publishing.era_pages import era_pages
+    pages.update(era_pages())
     from tools.publishing.not_recovered_page import NOT_RECOVERED_PATH, render_not_recovered
     pages[NOT_RECOVERED_PATH] = render_not_recovered()
     from tools.publishing.compare_page import COMPARE_PATH, render_compare

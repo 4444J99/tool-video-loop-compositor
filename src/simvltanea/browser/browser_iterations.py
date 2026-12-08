@@ -1,5 +1,8 @@
 """Named, source-pinned versions of the artwork and its software."""
 
+import json
+from pathlib import Path
+
 from .browser_versions_generated import EDITION_ITERATIONS, TAG_ITERATIONS
 
 PUBLIC_ITERATIONS_URL = "https://loop-compositor-studio.pages.dev/iterations.html"
@@ -177,6 +180,17 @@ DEPLOYED_ITERATIONS = (
 )
 
 
+CAPABILITY_LABELS = {"sound": "Sound", "touch": "Touch", "offline": "Offline", "keyboard": "Keyboard"}
+CAPABILITY_TITLES = {
+    "sound": "Plays sound",
+    "touch": "Handles touch input",
+    "offline": "Runs offline",
+    "keyboard": "Handles key presses",
+}
+_CAPABILITY_DATA = json.loads((Path(__file__).resolve().parent / "version_capabilities.json").read_text(encoding="utf-8"))
+CAPABILITY_PATTERNS = _CAPABILITY_DATA["patterns"]
+VERSION_CAPABILITIES = _CAPABILITY_DATA["versions"]
+
 # How a playable version treats sound when it opens, read from its pinned source: "silent" has no audio at all,
 # "gesture" starts silent and plays sound only after the visitor turns it on, "unrecorded" is a preserved external
 # site whose sound behaviour this repository does not record.  Early replays state theirs on the record itself.
@@ -197,8 +211,13 @@ def build_iterations(tags=TAG_ITERATIONS, editions=EDITION_ITERATIONS):
         if not item.get("url"):
             built.append(item)
             continue
-        enriched = dict(item, caption=version_caption(item),
-                        sound=item.get("sound") or SOUND_BY_KIND[item["kind"]])
+        sound = item.get("sound") or SOUND_BY_KIND[item["kind"]]
+        capabilities = dict(VERSION_CAPABILITIES[item["slug"]])
+        if sound == "silent":
+            # The runtime code these two Studios ship mentions audio, but their interface says "Sound is never played"
+            # and builds no soundtrack, so the page must not claim a Sound capability next to "no sound".
+            capabilities.pop("sound", None)
+        enriched = dict(item, caption=version_caption(item), sound=sound, capabilities=capabilities)
         if playable_index:
             change = PLAYABLE_CHANGES[item["slug"]]
             enriched["previous_playable_slug"] = change["previous"]

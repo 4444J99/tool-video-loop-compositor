@@ -6,7 +6,8 @@ from html import escape
 import json
 from pathlib import Path
 
-from .browser_iterations import ENGINEERED_ITERATIONS, catalog_counts, catalog_groups
+from .browser_iterations import (CAPABILITY_LABELS, CAPABILITY_TITLES, ENGINEERED_ITERATIONS,
+                                 catalog_counts, catalog_groups)
 from .terms import link_terms
 from .playback_notice import NOTICE_CSS, playback_notice
 from .edition_diagrams import diagram_alt, diagram_path
@@ -52,7 +53,8 @@ p{line-height:1.6;color:#b9bcc5}.intro{max-width:760px;margin:0 0 14px}.eyebrow{
 .iteration-still,.edition-diagram{display:block;width:480px;max-width:100%;margin:0 0 16px;border-radius:6px;background:#08090b}
 .iteration-still{height:270px;object-fit:cover}.edition-diagram{height:auto;object-fit:contain}
 .iteration:target,.iteration.permalink-focus,.process-event:target,.process-event.permalink-focus{border-color:#b3e2be;box-shadow:0 0 0 3px #4f7358;background:#202c25}
-.catalog-filters{display:grid;grid-template-columns:minmax(180px,2fr) minmax(130px,1fr) minmax(110px,1fr) auto;
+.capability-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;padding:0;list-style:none}.capability-badges li{padding:3px 9px;border:1px solid #78987f;border-radius:999px;background:#151a17;color:#d6f7dc;font-size:12px;font-weight:700}.capability-badges li:focus-visible{outline:2px solid #b3e2be;outline-offset:2px}.capability-none{margin:8px 0;color:#a5a8b1;font-size:13px}
+.catalog-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
 gap:12px;align-items:end;margin:22px 0;padding:16px;border:1px solid #343840;border-radius:10px;background:#191b20}
 .catalog-filters label{display:grid;gap:6px;color:#d7d9df;font-weight:600}.catalog-filters input,.catalog-filters select{
 width:100%;min-height:44px;padding:9px 10px;border:1px solid #686c75;border-radius:6px;background:#101114;color:#eee;font:inherit}
@@ -122,6 +124,20 @@ def _process_html(hidden: str) -> str:
             '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'
             f'<ol class="timeline">{"".join(rows)}</ol></section>')
 
+def _capability_badges(item) -> str:
+    """Text-labelled capability badges; each is focusable so its tooltip reaches keyboard users."""
+    if not item.get('url'):
+        return ''
+    found = [name for name in CAPABILITY_LABELS if name in item.get('capabilities', {})]
+    if not found:
+        return ('<p class="capability-none">Capabilities: none claimed '
+                '(no source is retained for this version).</p>')
+    return ('<ul class="capability-badges" aria-label="Capabilities">' + ''.join(
+        f'<li tabindex="0" data-capability="{name}" '
+        f'title="{escape(CAPABILITY_TITLES[name], quote=True)}">{CAPABILITY_LABELS[name]}</li>'
+        for name in found) + '</ul>')
+
+
 def _card_blurb(description: str) -> str:
     """First sentence for the catalog card; the version page keeps the full prose."""
     end = description.find('. ')
@@ -184,13 +200,13 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
         search_text = ' '.join(part for part in search_parts if part)
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1" '
-            f'data-kind="{group}" data-year="{stamp.year}"'
+            f'data-kind="{group}" data-year="{stamp.year}" data-capabilities="{" ".join(item.get("capabilities", {}))}"'
             f' data-search="{escape(search_text, quote=True)}"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
-            f'{heading}{still}{diagram}<p>{link_terms(card_description, "terms/")}</p>'
+            f'{heading}{still}{diagram}<p>{link_terms(card_description, "terms/")}</p>{_capability_badges(item)}'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
             + f'{detail}{open_link}'
             + (f'<small class="source">'
@@ -204,6 +220,7 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
 
 
 VERSION_STYLE = """
+.capability-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;padding:0;list-style:none}.capability-badges li{padding:3px 9px;border:1px solid #78987f;border-radius:999px;background:#151a17;color:#d6f7dc;font-size:12px;font-weight:700}.capability-badges li:focus-visible{outline:2px solid #b3e2be;outline-offset:2px}.capability-none{margin:8px 0;color:#a5a8b1;font-size:13px}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#101114;color:#eee;font:16px system-ui}
 body>header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 22px;border-bottom:1px solid #34363c;background:#191b20}
 .brand{letter-spacing:.12em;font-size:12px}nav{display:flex;gap:12px}a{color:#b3e2be}nav a{text-decoration:none;color:#b9bcc5}
@@ -219,6 +236,7 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 .embed{margin:30px 0;padding-top:24px;border-top:1px solid #343840}.embed h2{margin:0 0 8px;font-size:22px}.embed p{color:#c8cad0;line-height:1.55}
 .embed-code{display:block;width:100%;min-height:132px;resize:vertical;padding:12px;border:1px solid #4a4d55;border-radius:6px;background:#090a0c;color:#e8e9ec;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
 .copy-embed{margin-top:10px;padding:10px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:700;cursor:pointer}.copy-embed:focus-visible,.copy-caption:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}.copy-status{margin-left:10px;color:#b3e2be}
+.qr{margin:30px 0;padding-top:24px;border-top:1px solid #343840}.qr h2{margin:0 0 8px;font-size:22px}.qr p{color:#c8cad0;line-height:1.55}.qr svg{display:block;width:216px;height:216px;max-width:100%;margin:12px 0;border-radius:4px}
 .source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
 .neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
 @media(max-width:560px){body>header{align-items:flex-start;flex-direction:column}main{padding:38px 18px}.neighbours{grid-template-columns:1fr}.next{text-align:left}}
@@ -266,7 +284,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
-            f'<h1>{title}</h1>{still}<p class="description">{link_terms(item["description"], "../../terms/")}</p>'
+            f'<h1>{title}</h1>{still}<p class="description">{link_terms(item["description"], "../../terms/")}</p>{_capability_badges(item)}'
             f'{playback_notice(item, "../../safety/")}'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'{how_to}'
@@ -277,6 +295,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             f'<textarea class="embed-code" readonly aria-label="Copyable iframe snippet">{escape(iframe)}</textarea>'
             '<button class="copy-embed" type="button">Copy iframe</button><span class="copy-status" role="status" aria-live="polite"></span></section>'
             f'<p class="source">Pinned source: <a href="{source}"><code>{item["revision"]}</code></a></p>'
+            '<!-- version-qr -->'
             f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
             f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main>'
             f'<script>{COPY_SCRIPT}</script>'
@@ -374,6 +393,9 @@ def _shell_html(default_view: str) -> str:
         '<option value="all">All dates</option>'
         + ''.join(f'<option value="{year}">{year}</option>' for year in sorted(
             {item['date'][:4] for item in ENGINEERED_ITERATIONS})) +
+        '</select></label><label for="catalog-capability">Capability<select id="catalog-capability" name="capability">'
+        '<option value="all">Any capability</option>'
+        + ''.join(f'<option value="{name}">{label}</option>' for name, label in CAPABILITY_LABELS.items()) +
         '</select></label><button type="reset">Clear results</button>'
         f'<p class="catalog-results" id="catalog-results" role="status" aria-live="polite">Showing all {len(ENGINEERED_ITERATIONS)} iterations.</p>'
         '</form><p class="catalog-empty" id="catalog-empty" hidden>No iterations match these filters. Clear results to see the complete catalog.</p>'
@@ -450,7 +472,7 @@ const filterForm=document.getElementById('catalog-filters');
 const filterStorageKey='simvltanea:iteration-filters';
 let catalogCards=[];
 function filterValues(){return {search:document.getElementById('catalog-search').value.trim().toLocaleLowerCase(),
- kind:document.getElementById('catalog-kind').value,year:document.getElementById('catalog-year').value};}
+ kind:document.getElementById('catalog-kind').value,year:document.getElementById('catalog-year').value,capability:document.getElementById('catalog-capability').value};}
 function catalogText(card){
  if(card.searchText===undefined){
   const metadata=[...(card.querySelectorAll?.('time[datetime],code[title]')||[])].flatMap(node=>[node.getAttribute('datetime'),node.getAttribute('title')]);
@@ -461,7 +483,8 @@ function catalogText(card){
 function catalogMatches(card,filters,fragment=''){
  return ((!filters.search||catalogText(card).includes(filters.search))&&
   (filters.kind==='all'||card.dataset.kind===filters.kind)&&
-  (filters.year==='all'||card.dataset.year===filters.year))||card.id===fragment;
+  (filters.year==='all'||card.dataset.year===filters.year)&&
+  (!filters.capability||filters.capability==='all'||(card.dataset.capabilities||'').split(' ').includes(filters.capability)))||card.id===fragment;
 }
 function applyCatalogFilters(save=true,reveal=false){
  if(!filterForm)return;
@@ -470,7 +493,7 @@ function applyCatalogFilters(save=true,reveal=false){
   const visible=catalogMatches(card,filters,fragment);
   card.hidden=!visible;if(visible)shown++;
  }
- const filtering=filters.search||filters.kind!=='all'||filters.year!=='all';
+ const filtering=filters.search||filters.kind!=='all'||filters.year!=='all'||filters.capability!=='all';
  for(const section of document.querySelectorAll('.catalog-section')){
   const hasMatch=!!section.querySelector('.iteration:not([hidden])');section.hidden=!hasMatch;
   if(filtering&&hasMatch&&section.matches('details'))section.open=true;
@@ -486,7 +509,13 @@ if(filterForm){
   if(saved&&typeof saved.search==='string')document.getElementById('catalog-search').value=saved.search;
   if(['all','playable','edition','milestone'].includes(saved?.kind))document.getElementById('catalog-kind').value=saved.kind;
   if([...document.getElementById('catalog-year').options].some(option=>option.value===saved?.year))document.getElementById('catalog-year').value=saved.year;
+  if([...document.getElementById('catalog-capability').options].some(option=>option.value===saved?.capability))document.getElementById('catalog-capability').value=saved.capability;
  }catch(error){/* Ignore unavailable storage and malformed old preferences. */}
+ const linkedSearch=new URLSearchParams(location.search).get('search');
+ if(linkedSearch!==null){
+  document.getElementById('catalog-search').value=linkedSearch.slice(0,200);
+  document.getElementById('catalog-kind').value='all';document.getElementById('catalog-year').value='all';
+ }
  filterForm.addEventListener('input',()=>applyCatalogFilters());
  filterForm.addEventListener('submit',event=>event.preventDefault());
  filterForm.addEventListener('reset',()=>setTimeout(()=>applyCatalogFilters(),0));
@@ -547,11 +576,13 @@ addEventListener('hashchange',()=>{navigate();applyCatalogFilters(false,true);re
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)pause(active);});
 const deploymentHistory=document.getElementById('deployment-history');
 let deploymentHistoryLoaded=false;
+let deploymentHistoryLoading=false;
 function loadDeploymentHistory(){
- if(deploymentHistoryLoaded||!deploymentHistory?.dataset.history)return;
- deploymentHistoryLoaded=true;
+ if(deploymentHistoryLoaded||deploymentHistoryLoading||!deploymentHistory?.dataset.history)return;
+ deploymentHistoryLoading=true;
  document.getElementById('builds').textContent='Loading the deployment history…';
  fetch(deploymentHistory.dataset.history).then(r=>{if(!r.ok)throw Error();return r.json();}).then(items=>{
+  deploymentHistoryLoaded=true;
   const list=document.getElementById('builds');list.textContent='';
   for(const item of items){
    const row=document.createElement('li');const link=document.createElement('a');
@@ -561,7 +592,8 @@ function loadDeploymentHistory(){
    const detail=document.createElement('small');detail.textContent=item.date+' · '+(item.revision||'revision unrecorded');
    row.append(link,detail);list.append(row);
   }
- }).catch(()=>{document.getElementById('builds').textContent='The deployment history could not load. The versions above remain available.';});
+ }).catch(()=>{document.getElementById('builds').textContent='The deployment history could not load. The versions above remain available.';
+ }).finally(()=>{deploymentHistoryLoading=false;});
 }
 deploymentHistory?.addEventListener('toggle',()=>{if(deploymentHistory.open)loadDeploymentHistory();});
 navigate();

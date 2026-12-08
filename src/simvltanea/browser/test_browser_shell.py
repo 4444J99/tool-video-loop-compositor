@@ -94,12 +94,22 @@ NODE_HARNESS = r"""
 const vm=require('node:vm'), assert=require('node:assert/strict');
 function makeShell(defaultView='watch') {
  const events={}, nodes={}, messages=[], mounted=[];
- function element(){return {hidden:false,dataset:{},setAttribute(k,v){this[k]=v},
-  removeAttribute(k){delete this[k]},append(){},addEventListener(){}};}
+ let fetchImpl=()=>Promise.resolve({ok:true,json:()=>Promise.resolve([])});
+ function element(){return {hidden:false,dataset:{},children:[],
+  setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k];},
+  removeAttribute(k){delete this[k];},
+  append(...nodes){this.children.push(...nodes);},addEventListener(){}};}
  const links=['watch','compose','iterations','process'].map(name=>
   Object.assign(element(),{dataset:{view:name}}));
  nodes.views={append(frame){mounted.push(frame)}};
- nodes.iterations=element();nodes.process=element();nodes.builds={append(){}};
+ nodes.iterations=element();nodes.process=element();
+ nodes.builds={_text:'',children:[],
+  get textContent(){return this._text;},
+  set textContent(value){this._text=value;this.children=[];},
+  append(node){this.children.push(node);}};
+ nodes['deployment-history']=Object.assign(element(),{
+  open:false,dataset:{history:'iterations.json'},
+  addEventListener(name,handler){if(name==='toggle')this.onToggle=handler;}});
  const document={hidden:false,title:'',body:{dataset:{defaultView}},
   getElementById:id=>nodes[id],querySelectorAll:()=>links,
   addEventListener:(n,f)=>events[n]=f,createElement:tag=>{
@@ -113,12 +123,14 @@ function makeShell(defaultView='watch') {
    }
    return e;
   }};
- const context=vm.createContext({document,
+ const context=vm.createContext({document,URL,
   location:{hash:'',search:'?seed=7',origin:'https://example.test'},
   addEventListener:(n,f)=>events[n]=f,
-  fetch:()=>Promise.resolve({ok:true,json:()=>Promise.resolve([])})});
+  fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
  return {context,document,events,nodes,links,messages,mounted,
+  setFetch(fn){fetchImpl=fn;},
+  openHistory(){nodes['deployment-history'].open=true;nodes['deployment-history'].onToggle();},
   value:source=>vm.runInContext(source,context),
   go(hash){context.location.hash=hash;events.hashchange();}};
 }
@@ -468,6 +480,43 @@ for(const c of cases){
         self.assertEqual(len(history), 57)
         self.assertEqual(history[0]['revision'],
                          'd6b61b72fc197455837c0fd824a9bfd0dcfafb55')
+
+    def test_deployment_history_retries_after_a_failed_fetch(self):
+        """A failed history fetch must not stick the disclosure closed forever (#642)."""
+        self.assertIn('deploymentHistoryLoading=false', SHELL_JS)
+        self.assertIn('.finally(()=>{deploymentHistoryLoading=false;})', SHELL_JS)
+        self.assertRegex(SHELL_JS, r'\.then\(items=>\{\s*deploymentHistoryLoaded=true;')
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('iterations');
+ let calls=0;
+ const item={url:'https://abcd1234.loop-compositor-studio.pages.dev',
+  title:'Recorded upload',date:'2026-11-08T00:00:00Z',revision:'deadbeef'};
+ s.setFetch(url=>{
+  assert.equal(url,'iterations.json');
+  calls+=1;
+  if(calls===1)return Promise.resolve({ok:false,json:()=>Promise.resolve([])});
+  return Promise.resolve({ok:true,json:()=>Promise.resolve([item])});
+ });
+ s.openHistory();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,1);
+ assert.equal(s.value('deploymentHistoryLoaded'),false);
+ assert.equal(s.nodes.builds.textContent,
+  'The deployment history could not load. The versions above remain available.');
+ s.openHistory();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,2);
+ assert.equal(s.value('deploymentHistoryLoaded'),true);
+ assert.equal(s.nodes.builds.children.length,1);
+ assert.equal(s.nodes.builds.children[0].children[0].textContent,'Recorded upload');
+ assert.equal(s.nodes.builds.children[0].children[0].getAttribute('aria-label'),
+  'Recorded upload (build abcd1234)');
+ s.openHistory();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,2,'successful load must not refetch');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
 
 
 class CatalogFilterBrowserTests(unittest.TestCase):

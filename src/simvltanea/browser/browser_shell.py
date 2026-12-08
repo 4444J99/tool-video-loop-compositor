@@ -550,11 +550,13 @@ addEventListener('hashchange',()=>{navigate();applyCatalogFilters(false,true);re
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)pause(active);});
 const deploymentHistory=document.getElementById('deployment-history');
 let deploymentHistoryLoaded=false;
+let deploymentHistoryLoading=false;
 function loadDeploymentHistory(){
- if(deploymentHistoryLoaded||!deploymentHistory?.dataset.history)return;
- deploymentHistoryLoaded=true;
+ if(deploymentHistoryLoaded||deploymentHistoryLoading||!deploymentHistory?.dataset.history)return;
+ deploymentHistoryLoading=true;
  document.getElementById('builds').textContent='Loading the deployment history…';
  fetch(deploymentHistory.dataset.history).then(r=>{if(!r.ok)throw Error();return r.json();}).then(items=>{
+  deploymentHistoryLoaded=true;
   const list=document.getElementById('builds');list.textContent='';
   for(const item of items){
    const row=document.createElement('li');const link=document.createElement('a');
@@ -564,7 +566,8 @@ function loadDeploymentHistory(){
    const detail=document.createElement('small');detail.textContent=item.date+' · '+(item.revision||'revision unrecorded');
    row.append(link,detail);list.append(row);
   }
- }).catch(()=>{document.getElementById('builds').textContent='The deployment history could not load. The versions above remain available.';});
+ }).catch(()=>{document.getElementById('builds').textContent='The deployment history could not load. The versions above remain available.';
+ }).finally(()=>{deploymentHistoryLoading=false;});
 }
 deploymentHistory?.addEventListener('toggle',()=>{if(deploymentHistory.open)loadDeploymentHistory();});
 navigate();

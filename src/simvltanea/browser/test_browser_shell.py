@@ -10,7 +10,7 @@ import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
 from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
-                            version_page_files)
+                            VERSION_CONTROLS, version_page_files)
 from .browser_studio import studio_files
 from tools.publishing.process_timeline import load_timeline
 
@@ -214,6 +214,15 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         self.assertNotIn('issue/71', PROCESS_HTML)
         self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
 
+    def test_version_caption_is_keyboard_focusable_and_selectable_without_select(self):
+        from .browser_shell import COPY_SCRIPT
+        pages = [v.decode() if isinstance(v, bytes) else v for k, v in version_page_files().items() if k.endswith('.html')]
+        captioned = [p for p in pages if 'class="caption-text"' in p]
+        self.assertTrue(captioned)
+        for page in captioned:
+            self.assertIn('<pre class="caption-text" tabindex="0">', page)
+        self.assertIn('createRange', COPY_SCRIPT)
+
     def test_process_caption_copy_success_and_clipboard_fallback(self):
         self.assertEqual(PROCESS_HTML.count('class="copy-link copy-process-caption"'),
                          len(load_timeline()))
@@ -335,16 +344,35 @@ for(const c of cases){
             self.assertNotIn('simvl-live', markup)
             self.assertNotIn('edition-porn', markup)
 
-    def test_archived_replays_have_collapsed_how_to_guides(self):
+    def test_catalog_defers_per_version_detail_to_version_pages(self):
         for markup in (SHELL_HTML, ITERATIONS_HTML):
-            page = PageElements(markup)
-            guides = [attrs for tag, attrs in page.elements
-                      if tag == 'details' and attrs.get('class') == 'iteration-help']
-            self.assertEqual(len(guides), 12)
-            self.assertTrue(all('open' not in guide for guide in guides))
-            self.assertEqual(markup.count('<summary>How to use it</summary>'), 12)
-            self.assertIn('Click the replay field or focus it and press Space', markup)
-            self.assertIn('SOURCE controls choose which clips are allowed', markup)
+            self.assertNotIn('iteration-help', markup)
+            self.assertNotIn('caption-details', markup)
+            self.assertNotIn('<summary>How to use it</summary>', markup)
+            self.assertIn('Caption, how to use it, and embed →', markup)
+            self.assertIn('data-src="visual-proof/versions/', markup)
+            self.assertNotIn('iteration-still" src="', markup)
+            self.assertNotIn('edition-diagram" src="', markup)
+        pages = version_page_files()
+        with_guides = 0
+        for item in ENGINEERED_ITERATIONS:
+            if not item.get('url'):
+                continue
+            markup = pages[f'versions/{item["slug"]}/index.html'].decode()
+            controls = VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()
+            if controls:
+                self.assertIn('How to use it', markup)
+                with_guides += 1
+            else:
+                self.assertNotIn('How to use it', markup)
+            if item.get('caption'):
+                self.assertIn('<section class="caption"', markup)
+                self.assertIn(escape(item['caption']), markup)
+        self.assertEqual(with_guides, 12)
+        self.assertIn('Click the replay field or focus it and press Space',
+                      pages['versions/authored-loops/index.html'].decode())
+        self.assertIn('SOURCE controls choose which clips are allowed',
+                      pages['versions/modular-lab/index.html'].decode())
 
     def test_every_catalog_card_has_a_stable_permalink_and_accessible_copy_control(self):
         page = PageElements(ITERATIONS_HTML)
@@ -367,9 +395,12 @@ for(const c of cases){
                             status.get('aria-live') == 'polite' for status in statuses))
         self.assertIn('prefers-reduced-motion', ITERATIONS_HTML)
         self.assertIn('The link is selected; copy it manually.', SHELL_JS)
-        # The link handler must not pick up the caption's status or fallback textarea.
         self.assertIn("card.querySelector('.permalink-tools .copy-status')", SHELL_JS)
         self.assertIn("card.querySelector('.permalink-fallback:not(.caption-fallback)')", SHELL_JS)
+        self.assertIn('observeCatalogMedia', SHELL_JS)
+        self.assertIn('IntersectionObserver', SHELL_JS)
+        self.assertIn('data-history', ITERATIONS_HTML)
+        self.assertNotIn("fetch('iterations.json')", SHELL_JS)
 
     def test_every_process_event_has_matching_ids_and_accessible_share_controls(self):
         entries = load_timeline()
@@ -417,7 +448,15 @@ for(const c of cases){
                              'edition' if item['kind'] == 'edition' else 'milestone')
             self.assertEqual(card['data-kind'], expected_kind)
             self.assertEqual(card['data-year'], item['date'][:4])
-            self.assertNotIn('data-search', card)
+            search = card.get('data-search') or ''
+            self.assertIn(item['description'], search)
+            if item.get('caption'):
+                self.assertIn(item['caption'], search)
+            for control in (VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()):
+                self.assertIn(control['text'], search)
+            if not item.get('url') and not item.get('configuration'):
+                # No detail page: the visible card keeps the full description.
+                self.assertIn(item['description'], ITERATIONS_HTML)
 
     def test_catalog_and_original_build_history_are_both_published(self):
         files = studio_files()
@@ -544,6 +583,21 @@ class CatalogFilterBrowserTests(unittest.TestCase):
         self.assertEqual(self.shown(page), 0)
         page.click('#catalog-filters button[type=reset]')
         self.wait_shown(page, len(ENGINEERED_ITERATIONS))
+
+    def test_search_query_from_the_not_found_page_fills_the_search_box(self):
+        item = next(item for item in ENGINEERED_ITERATIONS if item['slug'] == 'edition-accidents')
+        page = self.open_catalog('?search=' + item['revision'])
+        self.assertEqual(page.input_value('#catalog-search'), item['revision'])
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
+        self.assertLess(self.shown(page), len(ENGINEERED_ITERATIONS))
+
+    def test_linked_search_ignores_saved_group_and_date_filters(self):
+        item = next(item for item in ENGINEERED_ITERATIONS if item['slug'] == 'edition-accidents')
+        page = self.open_catalog('?search=' + item['revision'],
+                                 stored={'search': '', 'kind': 'milestone', 'year': '2099'})
+        self.assertEqual(page.input_value('#catalog-kind'), 'all')
+        self.assertEqual(page.input_value('#catalog-year'), 'all')
+        self.assertFalse(page.is_hidden('#v-' + item['slug']))
 
     def test_search_includes_full_revisions_and_canonical_dates(self):
         item = next(item for item in ENGINEERED_ITERATIONS

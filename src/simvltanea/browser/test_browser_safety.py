@@ -490,6 +490,21 @@ process.stdout.write(JSON.stringify({centre: framing('50% 50%'), left: framing('
         self.assertIsNone(out['contain'])
         self.assertIsNone(out['keyword'])
 
+    def test_a_zoomed_display_that_falls_below_two_trace_pixels_is_refused(self):
+        """A 1/200 source slice maps to a fraction of a 72 px trace pixel; do not trust it."""
+        out = node_json(FAKE_PAGE + r'''
+const framing = {fw: 1, fh: 1, px: 0.5, py: 0.5};
+const trace = {width: 72, height: 40};
+const media = {left: -9950, top: -5950, width: 20000, height: 12000};  // zoom 200, centred
+const box = {left: 0, top: 0, width: 100, height: 100};
+const ordinary = {left: 0, top: 0, width: 100, height: 100};
+process.stdout.write(JSON.stringify({
+  zoomed: S.traceResolvesDisplay(framing, trace, media, box),
+  full: S.traceResolvesDisplay(framing, trace, ordinary, box),
+}));''')
+        self.assertFalse(out['zoomed'], out)
+        self.assertTrue(out['full'], out)
+
 
 class StageGuardElementPathTests(unittest.TestCase):
     """The element path (no VideoFrame) measured deterministically: frames at exactly 60 Hz."""
@@ -684,6 +699,19 @@ process.stdout.write(JSON.stringify({emptyStage, calmIncoming}));''')
         self.assertEqual(out['emptyStage']['incomingUntraced'], 1, out)
         self.assertEqual(out['emptyStage']['incomingTraced'], .2, out)
         self.assertEqual(out['calmIncoming']['incomingUntraced'], 2, out)
+
+    def test_contain_fit_is_not_treated_as_a_measurable_incoming_trace(self):
+        """Studio only marks incomingTraced for cover fit; contain must keep the WebKit floor."""
+        out = node_json(FAKE_PAGE + r'''
+Object.defineProperty(globalThis, 'navigator', {value: {vendor: 'Apple Computer, Inc.'}, configurable: true});
+const page = fakePage(S, () => [0, 0, 0], {count: 0});
+const guard = page.guard({liveReads: false});
+const cover = guard.cutSeconds(.2, {incomingTraced: true});
+const contain = guard.cutSeconds(.2, {incomingTraced: false});
+process.stdout.write(JSON.stringify({cover, contain, fullyMeasured: guard.fullyMeasured}));''')
+        self.assertTrue(out['fullyMeasured'], out)
+        self.assertEqual(out['cover'], .2, out)
+        self.assertEqual(out['contain'], 1, out)
 
     def test_unready_video_without_dimensions_keeps_cuts_soft(self):
         """readyState < 2 often reports 0×0; still count it unmeasured before rejecting size."""

@@ -1847,8 +1847,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     cutSeconds: (requested, detail = null) => {
       if (!guard) return requested;
       const sha256 = detail?.incomingSha256;
+      // StageGuard only draws cover-fitted traces; contain (and any other fit) stays unmeasured.
+      const coverFit = (detail?.incomingFit ?? 'cover') === 'cover';
       const incoming = sha256
-        ? {incomingTraced: flashTraces.loaded.has(sha256)}
+        ? {incomingTraced: coverFit && flashTraces.loaded.has(sha256)}
         : detail;
       return guard.cutSeconds(requested, incoming);
     },

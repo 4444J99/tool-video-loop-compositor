@@ -743,7 +743,8 @@ function applySlice(node) {
                 try {
                   await this.replace(node, item, source.id, controller.signal,
                     this.cutSeconds(more ? Math.min(.2, this.crossfadeSec) : this.crossfadeSec,
-                      {incomingSha256: item.sha256}), request.atLoopBoundary);
+                      {incomingSha256: item.sha256, incomingFit: node.cell?.fit ?? 'cover'}),
+                    request.atLoopBoundary);
                 } catch (error) {
                   if (error.name === 'AbortError') throw error;
                   success = false;
@@ -1138,20 +1139,26 @@ function applySlice(node) {
           if (outgoing && this.running && !node.resting && duration > 0) {
             const seek = outgoing.loopSeek, attempt = seek?.attempt;
             const rapidFade = rescue?.outgoing === outgoing ? .05 : .2;
+            const cutDetail = {incomingSha256: item.sha256, incomingFit: node.cell?.fit ?? 'cover'};
+            // Priming can outlast the decoded-trace pin window. Recompute from the
+            // live trace/fit state so an evicted or unmeasurable incoming keeps the floor.
+            duration = this.cutSeconds(duration, cutDetail);
             // A native recovery request can fulfill without producing a frame.
             // Once the successor has passed freshness, use the existing rapid
             // fade instead of retaining that known frozen picture for 1.2 s.
             // An owned rescue gets only 50 ms here after potentially slow
             // priming; the two fresh promoted frames remain required below.
+            // Never drop below the viewer-safety floor for an untraced incoming clip.
             if (handoff && attempt && attempt.generation === this.generation &&
                 seek.url === outgoing.url && seek.epoch === outgoing.sourceEpoch &&
                 outgoing.media.currentSrc === outgoing.url && outgoing.media.seeking &&
                 !outgoing.media.paused && !outgoing.media.error && !attempt.progressed &&
                 Number.isFinite(attempt.decoded) && duration > rapidFade) {
+              const expedited = this.cutSeconds(rapidFade, cutDetail);
               this.record('handoff-expedited', node.id, {reason: 'outgoing-native-seek-stalled',
                 url: outgoing.url, sourceEpoch: outgoing.sourceEpoch, attemptedAt: attempt.time,
-                requestedDuration: duration, duration: rapidFade});
-              duration = rapidFade;
+                requestedDuration: duration, duration: expedited});
+              duration = expedited;
             }
             node.phase = 'CROSSFADING';
             await new Promise((resolve, reject) => {

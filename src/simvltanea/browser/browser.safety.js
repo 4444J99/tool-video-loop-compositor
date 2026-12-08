@@ -436,6 +436,20 @@ function coverFraming(style, natural, rect) {
   }
   return {fw: rect.width / scale / natural[0], fh: rect.height / scale / natural[1], px: at[0], py: at[1]};
 }
+/* Whether a flash trace still resolves the picture the viewer sees. Cover framing already selects
+ * framing.fw × framing.fh of the source; a zoomed or sliced element can show only a small share of
+ * that media box. When the remaining patch maps to fewer than two trace pixels on either axis, the
+ * 72 px trace has already area-averaged away flashes that fill the panel, so the clip stays untraced. */
+function traceResolvesDisplay(framing, trace, rect, clip) {
+  if (!framing || !trace || !rect || !clip) return false;
+  const right = (box) => (Number.isFinite(box.right) ? box.right : box.left + box.width);
+  const bottom = (box) => (Number.isFinite(box.bottom) ? box.bottom : box.top + box.height);
+  if (!(rect.width > 0 && rect.height > 0)) return false;
+  const visW = Math.max(0, Math.min(right(rect), right(clip)) - Math.max(rect.left, clip.left));
+  const visH = Math.max(0, Math.min(bottom(rect), bottom(clip)) - Math.max(rect.top, clip.top));
+  const shown = Math.min(visW / rect.width, visH / rect.height);
+  return framing.fw * shown * trace.width >= 2 && framing.fh * shown * trace.height >= 2;
+}
 
 function traceFrameIndex(trace, seconds) {
     if (!(seconds > 0)) return 0;
@@ -718,7 +732,9 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
         if (part.media.tagName !== 'VIDEO') { live.push(part); continue; }
         part.framing = coverFraming(part.style, part.natural, part.rect);
         const trace = part.framing ? this.traceFor?.(part.media) || null : null;
-        if (trace) { traced.set(part.media, this.traceTile(part.media, trace)); this.tracedShown++; }
+        if (trace && traceResolvesDisplay(part.framing, trace, part.rect, part.clip)) {
+          traced.set(part.media, this.traceTile(part.media, trace)); this.tracedShown++;
+        }
         else { this.untracedShown++; if (this.liveReads) live.push(part); }
       }
       return {bounds, sx, sy, parts, live, traced};
@@ -1041,7 +1057,7 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
     WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, GPU_WAIT_MS, MODES,
     videoSourceFor, VideoTileReader, relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
-    FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA, coverFraming};
+    FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA, coverFraming, traceResolvesDisplay};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

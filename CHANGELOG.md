@@ -175,7 +175,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Tooling
 
-- Bound the macOS WebKit seek-cohort retry to its setup-observation flake while retaining both attempts and every existing gate ([#655](https://github.com/4444J99/tool-video-loop-compositor/pull/655))
+- Bound the macOS WebKit seek-cohort retry to its setup-observation flake while retaining both attempts and every existing gate (issue #655; [#662](https://github.com/4444J99/tool-video-loop-compositor/pull/662))
 
 - A bounded command compares two verified release candidates and explains the first differences in their archives, metadata and SBOM ([#516](https://github.com/4444J99/tool-video-loop-compositor/pull/516))
 - The release candidate's wheel check refuses RECORD digests weaker than sha256 and rows without a size ([#515](https://github.com/4444J99/tool-video-loop-compositor/pull/515))

@@ -449,9 +449,9 @@ class WebKitVerifierTests(unittest.TestCase):
     def test_seek_cohort_retry_is_limited_to_the_recorded_setup_flake(self):
         result = run_node(r'''
 const {seekCohortRetrySignature: classify} = require(process.argv[1]);
-const make = failed => ({controlledCohort: {pass: false,
+const make = (failed, native = [{index: 0, supported: false}]) => ({controlledCohort: {pass: false,
   checks: {completed: true, noFailure: true, sourceCoverage: false},
-  sourceCoverage: {pass: false, interventions: {pass: true}, checks: Object.fromEntries([
+  sourceCoverage: {pass: false, interventions: {pass: true}, failedSamples: {nativeProgress: native}, checks: Object.fromEntries([
     'initialSet', 'targetSet', 'targetIsolation', 'siblingSet', 'siblingIsolation',
     'siblingIncomingOverlap', 'preludeResources', 'preludeNativeProgress',
     'allSourcesDecodedAndWrapped', 'finalSourcesSustained', 'heldComposition', 'strategiesMatch'
@@ -460,6 +460,13 @@ const cases = {
   overlap: classify(make(['siblingIncomingOverlap'])),
   recordedCombination: classify(make(['siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch'])),
   sustainedRegression: classify(make(['finalSourcesSustained'])),
+  stallGap: classify(make(['preludeNativeProgress'], [{index: 0, maxGapMs: 2500}])),
+  stallSuspended: classify(make(['preludeNativeProgress'], [{index: 0, suspensionCount: 1}])),
+  stallHidden: classify(make(['preludeNativeProgress'], [{index: 0, hidden: true}])),
+  stallAudio: classify(make(['preludeNativeProgress'], [{index: 0, audioState: 'suspended'}])),
+  stallMixed: classify(make(['preludeNativeProgress'], [{index: 0, supported: false}, {index: 1, maxGapMs: 2000}])),
+  noDetail: classify(make(['preludeNativeProgress'], [])),
+  missingSummary: classify(make(['preludeNativeProgress'], [{index: 0, running: true, hidden: false, audioState: 'running'}])),
   interventionRegression: (() => { const value = make(['strategiesMatch']);
     value.controlledCohort.sourceCoverage.interventions.pass = false; return classify(value); })(),
   ordinaryRegression: (() => { const value = make(['siblingIncomingOverlap']);
@@ -471,6 +478,9 @@ process.stdout.write(JSON.stringify(cases));
         self.assertEqual(result['recordedCombination']['failedCoverage'],
                          ['siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch'])
         self.assertIsNone(result['sustainedRegression'])
+        for key in ('stallGap', 'stallSuspended', 'stallHidden', 'stallAudio', 'stallMixed', 'noDetail'):
+            self.assertIsNone(result[key], key)
+        self.assertEqual(result['missingSummary']['failedCoverage'], ['preludeNativeProgress'])
         self.assertIsNone(result['interventionRegression'])
         self.assertIsNone(result['ordinaryRegression'])
 

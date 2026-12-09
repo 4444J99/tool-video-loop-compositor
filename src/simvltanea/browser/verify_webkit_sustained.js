@@ -233,6 +233,21 @@ const SEEK_COHORT_RETRY_CHECKS = Object.freeze(new Set([
 // the three setup checks seen in the macOS flake. Infrastructure, media,
 // continuity, resource, source identity, and sustained failures therefore
 // remain terminal on their first observation.
+// A failed preludeNativeProgress sample is only the setup flake when the page lost its observation
+// (missing or unsupported progress summary). A measured native gap of 2000 ms or more, a suspension,
+// a hidden document, a stopped page or a non-running audio context is positive stall evidence and stays terminal,
+// even if a later retry would pass.
+function nativeStallEvidence(failure) {
+  return !failure || (Number.isFinite(failure.maxGapMs) && failure.maxGapMs >= 2000) ||
+    (Number.isFinite(failure.suspensionCount) && failure.suspensionCount > 0) ||
+    failure.hidden === true || failure.running === false ||
+    (failure.audioState !== undefined && failure.audioState !== 'running');
+}
+function nativeProgressIsObservationOnly(coverage) {
+  if (coverage.checks.preludeNativeProgress !== false) return true;
+  const failed = coverage.failedSamples?.nativeProgress;
+  return Array.isArray(failed) && failed.length > 0 && !failed.some(nativeStallEvidence);
+}
 function seekCohortRetrySignature(result) {
   const verdict = result?.controlledCohort, coverage = verdict?.sourceCoverage;
   if (!verdict || verdict.pass !== false || result.infrastructureUnavailable || result.finalizeFailure ||
@@ -241,7 +256,8 @@ function seekCohortRetrySignature(result) {
   const failedVerdict = Object.entries(verdict.checks || {}).filter(([, value]) => value !== true).map(([key]) => key);
   const failedCoverage = Object.entries(coverage.checks).filter(([, value]) => value !== true).map(([key]) => key);
   if (failedVerdict.length !== 1 || failedVerdict[0] !== 'sourceCoverage' || !failedCoverage.length ||
-      failedCoverage.some(key => !SEEK_COHORT_RETRY_CHECKS.has(key))) return null;
+      failedCoverage.some(key => !SEEK_COHORT_RETRY_CHECKS.has(key)) ||
+      !nativeProgressIsObservationOnly(coverage)) return null;
   return {kind: 'webkit-seek-cohort-setup-observation', failedCoverage};
 }
 // Runs one seek-cohort arm. Only the candidate may be retried, at most once, and the retry's verdict

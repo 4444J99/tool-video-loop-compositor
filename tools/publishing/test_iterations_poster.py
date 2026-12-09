@@ -81,13 +81,14 @@ HAS_PRINT_TOOLS = _has_print_tools()
 class IterationsPosterChromiumTests(unittest.TestCase):
     def test_pdfs_fit_large_sheets_and_never_split_an_entry(self):
         from playwright.sync_api import sync_playwright
+        from simvltanea.browser.silent_browser import silent_launch
 
         with tempfile.TemporaryDirectory(prefix="iterations-poster-") as temp:
             root = Path(temp)
             page_file = root / "index.html"
             page_file.write_bytes(render_poster())
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
+                browser = silent_launch(playwright.chromium, headless=True)
                 page = browser.new_page()
                 page.goto(page_file.as_uri(), wait_until="load")
                 page.emulate_media(media="print")

@@ -87,7 +87,9 @@ def render_page(browser, origin: str, page_name: str) -> dict:
             web_socket.connect_to_server()
         else:
             foreign.append(web_socket.url)
-            web_socket.close()
+            # Do not call web_socket.close() here: with the pinned playwright 1.57.0 the sync close waits on the
+            # same dispatcher that runs this route handler and never returns. Not connecting the routed socket to a
+            # server already keeps the page from opening it, and the finding above records the foreign host.
 
     context.route("**/*", route)
     context.route_web_socket("**/*", socket)

@@ -489,8 +489,9 @@ class Audit:
                 page.goto(f'{site}/{name}')
                 page.wait_for_load_state('load')
                 page.wait_for_function('() => window.StudioAccessibilityAudit !== undefined', timeout=10000)
-                # The 404 page lists many links without ids (#649); key each stop by its path so Tab can tell them apart.
-                page.evaluate('StudioAccessibilityAudit.usePaths()')
+                if name == '404.html':
+                    # The 404 page lists many links without ids (#649); key each stop by its path so Tab can tell them apart.
+                    page.evaluate('StudioAccessibilityAudit.usePaths()')
                 self.audit_state(page, state)
                 self.close(page, state)
 

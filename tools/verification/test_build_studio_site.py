@@ -168,6 +168,11 @@ class BuildStudioSiteTests(unittest.TestCase):
             self.assertIn('allow="autoplay; fullscreen"', snippet)
             self.assertIn('aspect-ratio:16/9', snippet)
             self.assertIn('<a href=', snippet)  # fallback content, not a second hand-kept URL
+            self.assertIn(item['title'], snippet)
+            self.assertIn(item['date'], snippet)
+            self.assertIn(f'iterations.html#v-{item["slug"]}', snippet)
+            self.assertIn('permanent catalog entry', snippet)
+            self.assertNotIn(f'Open the {item["title"]} replay', snippet)
             match = re.search(r'<iframe src="([^"]+)"', snippet)
             self.assertIsNotNone(match, item['slug'])
             if not item['url'].startswith('http'):

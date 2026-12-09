@@ -235,7 +235,7 @@ const SEEK_COHORT_RETRY_CHECKS = Object.freeze(new Set([
 // remain terminal on their first observation.
 function seekCohortRetrySignature(result) {
   const verdict = result?.controlledCohort, coverage = verdict?.sourceCoverage;
-  if (!verdict || verdict.pass !== false || result.infrastructureUnavailable ||
+  if (!verdict || verdict.pass !== false || result.infrastructureUnavailable || result.finalizeFailure ||
       !coverage || coverage.pass !== false || !coverage.checks ||
       coverage.interventions?.pass !== true) return null;
   const failedVerdict = Object.entries(verdict.checks || {}).filter(([, value]) => value !== true).map(([key]) => key);
@@ -243,6 +243,22 @@ function seekCohortRetrySignature(result) {
   if (failedVerdict.length !== 1 || failedVerdict[0] !== 'sourceCoverage' || !failedCoverage.length ||
       failedCoverage.some(key => !SEEK_COHORT_RETRY_CHECKS.has(key))) return null;
   return {kind: 'webkit-seek-cohort-setup-observation', failedCoverage};
+}
+// Runs one seek-cohort arm. Only the candidate may be retried, at most once, and the retry's verdict
+// replaces the reported result while the first attempt stays recorded in `attempts`.
+async function runSeekCohortArm(arm, record, run) {
+  const first = await run('seek-cohort-' + arm);
+  record.result = first;
+  record.attempts = [{path: `seek-cohort-${arm}.json`, result: first}];
+  if (arm !== 'candidate') return record;
+  const signature = seekCohortRetrySignature(first);
+  record.retry = {maximumRetries: 1, used: Boolean(signature), signature};
+  if (signature) {
+    const retry = await run('seek-cohort-candidate-retry');
+    record.attempts.push({path: 'seek-cohort-candidate-retry.json', result: retry});
+    record.result = retry;
+  }
+  return record;
 }
 function clearPriorEvidence(out) {
   for (const name of fs.readdirSync(out)) if (EVIDENCE_FILE.test(name)) fs.rmSync(path.join(out, name));
@@ -1251,6 +1267,7 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
   }
   save(out, name + '.json', result);
   const reported = {...result.summary, infrastructureUnavailable: unavailableInfrastructure(result),
+    ...(result.finalizeFailure ? {finalizeFailure: result.finalizeFailure} : {}),
     ...(result.controlledCohort ? {controlledCohort: result.controlledCohort} : {})};
   console.log(JSON.stringify({name, ...reported}));
   if (reported.availability?.status === 'UNAVAILABLE') console.log('UNAVAILABLE: ' + reported.availability.message);
@@ -1487,20 +1504,8 @@ async function main() {
       const seekBase = `http://127.0.0.1:${seekServer.address().port}/`;
       for (const arm of ['control', 'candidate']) {
         const options = {manifestSha256, pauseBeforeSeek: arm === 'candidate'};
-        const first = await sustained(webkit, device, seekBase, out, 'seek-cohort-' + arm, fixture.query,
-          {...diagnostic, ...adapter, targets: fixture.targets, options});
-        receipt.seekCohort[arm].result = first;
-        receipt.seekCohort[arm].attempts = [{path: `seek-cohort-${arm}.json`, result: first}];
-        if (arm === 'candidate') {
-          const signature = seekCohortRetrySignature(first);
-          receipt.seekCohort[arm].retry = {maximumRetries: 1, used: Boolean(signature), signature};
-          if (signature) {
-            const retry = await sustained(webkit, device, seekBase, out, 'seek-cohort-candidate-retry', fixture.query,
-              {...diagnostic, ...adapter, targets: fixture.targets, options});
-            receipt.seekCohort[arm].attempts.push({path: 'seek-cohort-candidate-retry.json', result: retry});
-            receipt.seekCohort[arm].result = retry;
-          }
-        }
+        await runSeekCohortArm(arm, receipt.seekCohort[arm], (name) => sustained(webkit, device, seekBase, out, name,
+          fixture.query, {...diagnostic, ...adapter, targets: fixture.targets, options}));
       }
       receipt.pass = receipt.pass && receipt.seekCohort.candidate.result.controlledCohort.pass;
     }
@@ -1516,4 +1521,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, sample, staticServer, studioPageUrl, ready, click};

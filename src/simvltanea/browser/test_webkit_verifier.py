@@ -474,6 +474,47 @@ process.stdout.write(JSON.stringify(cases));
         self.assertIsNone(result['interventionRegression'])
         self.assertIsNone(result['ordinaryRegression'])
 
+    def test_seek_cohort_retry_refuses_a_finalize_failure(self):
+        result = run_node(r'''
+const {seekCohortRetrySignature: classify} = require(process.argv[1]);
+const value = {finalizeFailure: 'Error: finalize crashed', controlledCohort: {pass: false,
+  checks: {completed: true, noFailure: true, sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {strategiesMatch: false, heldComposition: true}}}};
+process.stdout.write(JSON.stringify({signature: classify(value)}));
+''')
+        self.assertIsNone(result['signature'])
+
+    def test_seek_cohort_retry_wiring_is_bounded_and_keeps_the_first_attempt(self):
+        result = run_node(r'''
+const {runSeekCohortArm} = require(process.argv[1]);
+const flake = id => ({id, controlledCohort: {pass: false, checks: {sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {siblingIncomingOverlap: false}}}});
+const regression = id => ({id, controlledCohort: {pass: false, checks: {sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {finalSourcesSustained: false}}}});
+const green = id => ({id, controlledCohort: {pass: true, checks: {}}});
+(async () => {
+  const run = async (arm, outcomes) => { const calls = [];
+    const record = await runSeekCohortArm(arm, {}, name => { calls.push(name); return Promise.resolve(outcomes.shift()); });
+    return {calls, id: record.result.id, attempts: record.attempts.map(a => [a.path, a.result.id]), retry: record.retry}; };
+  process.stdout.write(JSON.stringify({
+    recovered: await run('candidate', [flake('first'), green('second')]),
+    alwaysFlaky: await run('candidate', [flake('first'), flake('second'), green('third')]),
+    regression: await run('candidate', [regression('first'), green('second')]),
+    control: await run('control', [flake('first'), green('second')]),
+  }));
+})();
+''')
+        self.assertEqual(result['recovered']['calls'], ['seek-cohort-candidate', 'seek-cohort-candidate-retry'])
+        self.assertEqual(result['recovered']['id'], 'second')
+        self.assertEqual(result['recovered']['attempts'], [['seek-cohort-candidate.json', 'first'],
+                                                           ['seek-cohort-candidate-retry.json', 'second']])
+        self.assertEqual(len(result['alwaysFlaky']['calls']), 2)
+        self.assertEqual(result['alwaysFlaky']['id'], 'second')
+        self.assertEqual(result['regression']['calls'], ['seek-cohort-candidate'])
+        self.assertEqual(result['regression']['id'], 'first')
+        self.assertFalse(result['regression']['retry']['used'])
+        self.assertEqual(result['control']['calls'], ['seek-cohort-control'])
+
     def test_studio_proofs_target_watch_and_preserve_seeded_controls(self):
         program = r'''
 const {studioPageUrl} = require(process.argv[1]);

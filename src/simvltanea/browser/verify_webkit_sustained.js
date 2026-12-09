@@ -747,6 +747,7 @@ function classifyResourceErrors(result) {
       // A cancelled internal read can coexist with successful decoding. Require
       // positive same-deck, same-native-source evidence; callback counts alone
       // or a future retirement are insufficient. Console failures never qualify.
+      let parkedStandbyFrames;
       if (blob && cancelled) {
         const collect = (from, to, only) => {
           const frames = [];
@@ -766,6 +767,21 @@ function classifyResourceErrors(result) {
               !frames.every(frame => !frame.nativeError)) return undefined;
           return advancingFramePair(frames);
         };
+        parkedStandbyFrames = () => {
+          const before = [...observations].reverse().find(row => row.wall <= wall &&
+            (row.decks || []).some(deck => deck.src === url && deck.populated));
+          const owner = before?.decks.find(deck => deck.src === url && deck.populated);
+          if (owner && owner.ready === 4 && !owner.active && !owner.nativeError && hiddenStandby(owner) &&
+              (result.progressSchema !== 1 || (validProgress(owner.progress, before.wall) && owner.progress.url === url))) {
+            const later = collect(wall, Infinity, owner);
+            if (later && later[1].epoch === owner.progress?.epoch && observations.every(row => row.wall < wall ||
+                row.wall > later[1].wall || (row.decks || []).some(deck => deck.id === owner.id && deck.deck === owner.deck &&
+                  deck.src === url && deck.populated && !deck.nativeError))) {
+              return later;
+            }
+          }
+          return undefined;
+        };
         let proof = collect(wall, wall + 1000);
         // The speaker gesture binds every loaded deck to the audio graph (createMediaElementSource), and WebKit can cancel the
         // deck's blob read while it does so (issue 408: sound-unlock, seek-cohort-candidate blob 45c91682 at 3136 ms and fresh blob
@@ -784,18 +800,7 @@ function classifyResourceErrors(result) {
         // source and native epoch continuously owning the url (never retired, never errored) until it is promoted
         // and decodes advancing frames: a failed read cannot later play.
         if (!proof && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url)) {
-          const before = [...observations].reverse().find(row => row.wall <= wall &&
-            (row.decks || []).some(deck => deck.src === url && deck.populated));
-          const owner = before?.decks.find(deck => deck.src === url && deck.populated);
-          if (owner && owner.ready === 4 && !owner.active && !owner.nativeError && hiddenStandby(owner) &&
-              (result.progressSchema !== 1 || (validProgress(owner.progress, before.wall) && owner.progress.url === url))) {
-            const later = collect(wall, Infinity, owner);
-            if (later && later[1].epoch === owner.progress?.epoch && observations.every(row => row.wall < wall ||
-                row.wall > later[1].wall || (row.decks || []).some(deck => deck.id === owner.id && deck.deck === owner.deck &&
-                  deck.src === url && deck.populated && !deck.nativeError))) {
-              proof = later;
-            }
-          }
+          proof = parkedStandbyFrames();
         }
         if (proof) { classified.recoveredReads.push({...reference, frames: proof}); continue; }
       }
@@ -803,6 +808,16 @@ function classifyResourceErrors(result) {
       if (admitted) { classified.admittedPreparations.push({...reference, ...admitted}); continue; }
       const standbyLoad = blob && cancelled && recoveredLoadingStandby(evidence, error, classified.expectedRetirements);
       if (standbyLoad) { classified.recoveredReads.push({...reference, ...standbyLoad}); continue; }
+      // Last resort for the loaded hidden standby above once its source has since been retired. Ordinary rotation
+      // retires every source sooner or later (run 48400654099, held-sources: the deck played on for 68 s and was retired
+      // 74 s after the cancel), so only a retirement at or before the proof frames refutes them, as in the other deferred
+      // proofs. It runs after every other proof and also requires a request with no console, HTTP or page error.
+      const rotated = blob && cancelled && cleanMediaRequest(evidence, error, classified.expectedRetirements) &&
+        parkedStandbyFrames();
+      if (rotated && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
+          (!Number.isFinite(event.wall) || event.wall <= rotated[1].wall))) {
+        classified.recoveredReads.push({...reference, frames: rotated}); continue;
+      }
       classified.unexpected.push(reference);
     }
   }

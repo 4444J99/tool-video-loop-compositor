@@ -107,6 +107,19 @@ for (let index = 80; index <= 110; index++) {
 Object.freeze(result.requestFailures);
 """
 
+# The same standby recorded the way the runner records it (progress schema 1), which the last-resort proof requires.
+RECORDED_STANDBY_BLOB = DEFERRED_STANDBY_BLOB + r"""
+result.progressSchema = 1;
+result.requestFailures = [Object.freeze({...result.requestFailures[0], method: 'GET', resourceType: 'other'})];
+for (let index = 80; index <= 110; index++) {
+  const deck = result.samples[index].decks[0], changed = deck.callbacks > 1 ? deck.callbacks - 99 : 0;
+  deck.progress = {schema: 1, supported: true, live: true, url: standbyUrl, epoch: 1, changes: changed,
+    sourceChanges: changed, lastChangeWall: changed ? result.samples[index].wall : null,
+    mediaTime: changed ? deck.decoded : null, maxGapMs: 0, currentGapMs: 0, lifetimeMaxGapMs: 0,
+    foreground: deck.progress.foreground, foregroundSince: deck.progress.foregroundSince};
+}
+"""
+
 LOADING_STANDBY_BLOB = r'''
 // Issue 144: a loading hidden standby (ready < 4 at the cancelled read) reaches
 // ready 4 shortly after the cancel, stays continuously owned by the same deck,
@@ -783,10 +796,43 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(len(errors['recoveredReads']), 1)
         self.assertGreater(errors['recoveredReads'][0]['frames'][0]['wall'], 13000)
 
+    def test_ordinary_retirement_after_the_proof_frames_does_not_undo_a_standby_recovery(self):
+        # Run 48400654099 (held-sources, main d16e0cfb): a loaded hidden standby's read was cancelled at 48439 ms, the
+        # same deck parked, played 68 s and was retired by rotation at 122656 ms. The later retirement refused the proof.
+        errors = classify_resources(RECORDED_STANDBY_BLOB + "result.events.push({type: 'resource-retired', role: 'deck',"
+                                    " id: 'loop-1', url: standbyUrl, wall: 20000, readyState: 0, paused: true});")['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertLess(errors['recoveredReads'][0]['frames'][1]['wall'], 20000)
+
+    def test_rotated_standby_recovery_still_refuses_other_errors_on_the_source(self):
+        rotated = RECORDED_STANDBY_BLOB + ("result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                                           " url: standbyUrl, wall: 20000, readyState: 0, paused: true});")
+        for mutation in (
+            "result.errors = ['page error'];",
+            "result.httpErrors.push({wall: 12100, url: standbyUrl, status: 500});",
+            "result.consoleErrors.push({wall: 12100, url: standbyUrl, message: 'A real script error'});",
+            "result.requestFailures = [{...result.requestFailures[0], method: 'POST'}];",
+            "result.requestFailures = [{...result.requestFailures[0], resourceType: 'fetch'}];",
+            # retired before the proof frames, or at an unknown time
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: standbyUrl, wall: 12500});",
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: standbyUrl, wall: null});",
+            # continuous, error-free ownership up to the proof frames is still required
+            'result.samples[97].decks = [];',
+            'result.samples[95].decks[0].nativeError = {code: 3};',
+            'for (let i = 100; i <= 110; i++) {result.samples[i].decks[0].decoded = 0;}',
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(rotated + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertTrue(errors['unexpected'], errors)
+
     def test_deferred_standby_recovery_needs_continuous_ownership_and_real_advance(self):
         for label, mutation in (
-            ('retired', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: standbyUrl,"
-                        " wall: 20000, readyState: 0, paused: true});"),
+            ('retired before it played on', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                        " url: standbyUrl, wall: 12500, readyState: 0, paused: true});"),
+            ('retirement without a time', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                        " url: standbyUrl, wall: null, readyState: 0, paused: true});"),
             ('not loaded', 'result.samples[86].decks[0].ready = 3;'),
             ('active before error', 'result.samples[86].decks[0].active = true;'),
             ('visible before error', 'result.samples[86].decks[0].weight = 0.2;'),

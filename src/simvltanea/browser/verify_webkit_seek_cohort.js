@@ -443,7 +443,7 @@ function cohortIncomingObservations(rows, qualified, afterTarget, afterSibling, 
         ![p.currentGapMs, p.maxGapMs].every(gap => Number.isFinite(gap) && gap >= 0 && gap < 2000) ||
         p.maxGapMs < p.currentGapMs || (p.sourceChanges > 0 &&
           (!Number.isFinite(incoming.decoded) || incoming.decoded < 0 || p.mediaTime !== incoming.decoded ||
-           !Number.isFinite(p.lastChangeWall) || p.lastChangeWall > row.wall || p.lastChangeWall < 0))) return report;
+           !Number.isFinite(p.lastChangeWall) || p.lastChangeWall > row.wall || p.lastChangeWall < 0))) return {...report, invalid: true};
     previousWall = row.wall; previousEpoch = p.epoch;
   }
   const recorded = new Set(rows.map(cohortOverlapKey));
@@ -480,13 +480,13 @@ function overlapEvidence(rows, afterTarget, afterSibling, targetCohort, incoming
         !Number.isSafeInteger(p.changes) || p.changes < p.sourceChanges || p.mediaTime !== incoming.decoded ||
         !Number.isFinite(p.lastChangeWall) || p.lastChangeWall < 0 || p.lastChangeWall > row.wall ||
         ![p.currentGapMs, p.maxGapMs].every(gap => Number.isFinite(gap) && gap >= 0 && gap < 2000) ||
-        p.maxGapMs < p.currentGapMs) return result;
+        p.maxGapMs < p.currentGapMs) return {...result, invalid: true};
     const identity = JSON.stringify([incoming.id, incoming.deck, p.url, p.epoch]);
-    if (identity !== promotedIdentity) return result;
+    if (identity !== promotedIdentity) return {...result, invalid: true};
     if (previous) {
       const gap = row.wall - previous.wall;
       if (gap <= 0 || gap >= 2000 || identity !== previous.identity ||
-          p.sourceChanges < previous.sourceChanges || incoming.callbacks < previous.callbacks) return result;
+          p.sourceChanges < previous.sourceChanges || incoming.callbacks < previous.callbacks) return {...result, invalid: true};
       if (p.sourceChanges > previous.sourceChanges && incoming.callbacks > previous.callbacks && incoming.decoded !== previous.decoded) {
         result.advances++;
         result.evidence.push({fromWall: previous.wall, wall: row.wall, id: incoming.id, deck: incoming.deck,
@@ -582,9 +582,11 @@ function coverage(result, targets = TARGETS) {
     baselineRows: baseline.length, failedRows: heldRows,
   };
   failedSamples.siblingIncomingOverlap = {
-    overlap: {pass: overlap.pass, observations: overlap.observations, advances: overlap.advances, spanMs: overlap.spanMs},
+    overlap: {pass: overlap.pass, observations: overlap.observations, advances: overlap.advances, spanMs: overlap.spanMs,
+      invalid: overlap.invalid === true},
     incomingObservations: {pass: incomingObservations.pass, observations: incomingObservations.observations,
-      advances: incomingObservations.advances, spanMs: incomingObservations.spanMs},
+      advances: incomingObservations.advances, spanMs: incomingObservations.spanMs,
+      invalid: incomingObservations.invalid === true},
     qualifiedRows: Array.isArray(prelude.siblingOverlap) ? prelude.siblingOverlap.length : null,
   };
   failedSamples.strategiesMatch = {

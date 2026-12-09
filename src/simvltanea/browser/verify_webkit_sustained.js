@@ -248,6 +248,14 @@ function nativeProgressIsObservationOnly(coverage) {
   const failed = coverage.failedSamples?.nativeProgress;
   return Array.isArray(failed) && failed.length > 0 && !failed.some(nativeStallEvidence);
 }
+// siblingIncomingOverlap is retryable only when the recorder produced too little overlap evidence. A recorded row that
+// is itself invalid (resource excess, media error, wrong source identity, a measured gap) is positive regression
+// evidence and stays terminal, as does a failure that carries no detail.
+function overlapIsMissingEvidenceOnly(coverage) {
+  if (coverage.checks.siblingIncomingOverlap !== false) return true;
+  const detail = coverage.failedSamples?.siblingIncomingOverlap;
+  return Boolean(detail) && detail.overlap?.invalid === false && detail.incomingObservations?.invalid === false;
+}
 function seekCohortRetrySignature(result) {
   const verdict = result?.controlledCohort, coverage = verdict?.sourceCoverage;
   if (!verdict || verdict.pass !== false || result.infrastructureUnavailable || result.finalizeFailure ||
@@ -257,7 +265,7 @@ function seekCohortRetrySignature(result) {
   const failedCoverage = Object.entries(coverage.checks).filter(([, value]) => value !== true).map(([key]) => key);
   if (failedVerdict.length !== 1 || failedVerdict[0] !== 'sourceCoverage' || !failedCoverage.length ||
       failedCoverage.some(key => !SEEK_COHORT_RETRY_CHECKS.has(key)) ||
-      !nativeProgressIsObservationOnly(coverage)) return null;
+      !nativeProgressIsObservationOnly(coverage) || !overlapIsMissingEvidenceOnly(coverage)) return null;
   return {kind: 'webkit-seek-cohort-setup-observation', failedCoverage};
 }
 // Runs one seek-cohort arm. Only the candidate may be retried, at most once, and the retry's verdict

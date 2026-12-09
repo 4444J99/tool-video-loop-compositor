@@ -449,9 +449,11 @@ class WebKitVerifierTests(unittest.TestCase):
     def test_seek_cohort_retry_is_limited_to_the_recorded_setup_flake(self):
         result = run_node(r'''
 const {seekCohortRetrySignature: classify} = require(process.argv[1]);
-const make = (failed, native = [{index: 0, supported: false}]) => ({controlledCohort: {pass: false,
+const lost = {overlap: {invalid: false}, incomingObservations: {invalid: false}};
+const make = (failed, native = [{index: 0, supported: false}], overlapDetail = lost) => ({controlledCohort: {pass: false,
   checks: {completed: true, noFailure: true, sourceCoverage: false},
-  sourceCoverage: {pass: false, interventions: {pass: true}, failedSamples: {nativeProgress: native}, checks: Object.fromEntries([
+  sourceCoverage: {pass: false, interventions: {pass: true},
+  failedSamples: {nativeProgress: native, siblingIncomingOverlap: overlapDetail}, checks: Object.fromEntries([
     'initialSet', 'targetSet', 'targetIsolation', 'siblingSet', 'siblingIsolation',
     'siblingIncomingOverlap', 'preludeResources', 'preludeNativeProgress',
     'allSourcesDecodedAndWrapped', 'finalSourcesSustained', 'heldComposition', 'strategiesMatch'
@@ -466,6 +468,9 @@ const cases = {
   stallAudio: classify(make(['preludeNativeProgress'], [{index: 0, audioState: 'suspended'}])),
   stallMixed: classify(make(['preludeNativeProgress'], [{index: 0, supported: false}, {index: 1, maxGapMs: 2000}])),
   noDetail: classify(make(['preludeNativeProgress'], [])),
+  invalidOverlapRow: classify(make(['siblingIncomingOverlap'], undefined, {overlap: {invalid: false}, incomingObservations: {invalid: true}})),
+  invalidRecorderRow: classify(make(['siblingIncomingOverlap'], undefined, {overlap: {invalid: true}, incomingObservations: {invalid: false}})),
+  noOverlapDetail: classify(make(['siblingIncomingOverlap'], undefined, null)),
   missingSummary: classify(make(['preludeNativeProgress'], [{index: 0, running: true, hidden: false, audioState: 'running'}])),
   interventionRegression: (() => { const value = make(['strategiesMatch']);
     value.controlledCohort.sourceCoverage.interventions.pass = false; return classify(value); })(),
@@ -478,7 +483,8 @@ process.stdout.write(JSON.stringify(cases));
         self.assertEqual(result['recordedCombination']['failedCoverage'],
                          ['siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch'])
         self.assertIsNone(result['sustainedRegression'])
-        for key in ('stallGap', 'stallSuspended', 'stallHidden', 'stallAudio', 'stallMixed', 'noDetail'):
+        for key in ('stallGap', 'stallSuspended', 'stallHidden', 'stallAudio', 'stallMixed', 'noDetail',
+                    'invalidOverlapRow', 'invalidRecorderRow', 'noOverlapDetail'):
             self.assertIsNone(result[key], key)
         self.assertEqual(result['missingSummary']['failedCoverage'], ['preludeNativeProgress'])
         self.assertIsNone(result['interventionRegression'])
@@ -498,7 +504,8 @@ process.stdout.write(JSON.stringify({signature: classify(value)}));
         result = run_node(r'''
 const {runSeekCohortArm} = require(process.argv[1]);
 const flake = id => ({id, controlledCohort: {pass: false, checks: {sourceCoverage: false},
-  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {siblingIncomingOverlap: false}}}});
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {siblingIncomingOverlap: false},
+    failedSamples: {siblingIncomingOverlap: {overlap: {invalid: false}, incomingObservations: {invalid: false}}}}}});
 const regression = id => ({id, controlledCohort: {pass: false, checks: {sourceCoverage: false},
   sourceCoverage: {pass: false, interventions: {pass: true}, checks: {finalSourcesSustained: false}}}});
 const green = id => ({id, controlledCohort: {pass: true, checks: {}}});

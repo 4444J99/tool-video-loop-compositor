@@ -271,7 +271,7 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 @media print{
 html,body{background:#fff;color:#000;font-size:11pt}body>header,.open-version,.caption,.embed,.qr,.neighbours,.back,
 .copy-caption,.copy-embed,.copy-status,#notice{display:none!important}main{max-width:none;margin:0;padding:0}
-.eyebrow,.description,.source,.iteration-help li,.change p,.change h2,.iteration-help h2,.availability,.availability strong,main a{color:#000}.availability{background:#fff}.description{font-size:13pt}.change,.iteration-help{
+.eyebrow,.description,.source,.iteration-help li,.change p,.change h2,.iteration-help h2,.availability,.availability strong,.capability-none,main a{color:#000}.availability{background:#fff}.description{font-size:13pt}.change,.iteration-help{
 background:#fff;border-color:#777;break-inside:avoid;page-break-inside:avoid}.version-still{display:block!important;width:360pt;max-width:100%;height:auto;margin:12pt 0}
 .playback-notice,main .playback-notice{background:#fff;border-color:#777;break-inside:avoid;page-break-inside:avoid}main .playback-notice h2,main .playback-notice p{color:#000}
 .print-permalink{display:block!important;color:#000;overflow-wrap:anywhere}.capability-badges li{background:#fff;color:#000;border-color:#777}

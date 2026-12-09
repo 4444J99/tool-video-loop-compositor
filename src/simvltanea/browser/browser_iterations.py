@@ -156,6 +156,15 @@ def _deployment_availability(path=AVAILABILITY_RECORD):
                 f"preserved_deployments.json deployment {number} has a non-string slug; "
                 "fix it (see tools/verification/verify_preserved_deployments.py)"
             )
+        status = item.get("status") if isinstance(item, dict) else None
+        last_verified = item.get("last_verified") if isinstance(item, dict) else None
+        if not isinstance(status, str) or not isinstance(last_verified, str):
+            raise ValueError(
+                f"preserved_deployments.json deployment {number} ({slug!r}) must give a "
+                "string status and last_verified; the version page renders both, so a "
+                "missing field would raise KeyError at render. "
+                "fix it (see tools/verification/verify_preserved_deployments.py)"
+            )
         availability[slug] = item
     return availability
 

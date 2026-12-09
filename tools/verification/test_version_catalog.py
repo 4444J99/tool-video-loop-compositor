@@ -112,6 +112,28 @@ class VersionCatalogTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "non-string slug"):
                 bi._deployment_availability(path)
 
+    def test_packaged_availability_rejects_missing_or_non_string_status_and_last_verified(self):
+        from simvltanea.browser import browser_iterations as bi
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preserved_deployments.json"
+            base = {"slug": "aaaaaaaa.loop-compositor-studio.pages.dev",
+                    "url": "https://aaaaaaaa.loop-compositor-studio.pages.dev/",
+                    "status": "preserved external site", "last_verified": "2026-12-06"}
+            for bad in (
+                dict(base, status=None),
+                dict(base, last_verified=None),
+                {k: v for k, v in base.items() if k != "status"},
+                {k: v for k, v in base.items() if k != "last_verified"},
+                dict(base, status=7, last_verified="2026-12-06"),
+                dict(base, status="preserved external site", last_verified=20261206),
+            ):
+                path.write_text(json.dumps({
+                    "schema": "simvltanea.preserved-deployments/1",
+                    "deployments": [bad],
+                }), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "status and last_verified"):
+                    bi._deployment_availability(path)
+
     def test_preserved_deployment_checker_explains_stale_manual_review(self):
         record = load_availability()
         record["deployments"][0]["last_verified"] = "2026-01-01"

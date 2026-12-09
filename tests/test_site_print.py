@@ -34,6 +34,7 @@ class PrintStylesStaticTest(unittest.TestCase):
         self.assertIn(".print-permalink", VERSION_STYLE)
         # Pale screen text colours must be overridden for print (white paper), and iteration cards print their permalink.
         self.assertIn("attr(data-permalink)", shared_print)
+        self.assertIn('a[href^=http]:not([href*="studio.pages"])::after,.permanent-link::after{content:" (" attr(href) ")"}', shared_print)
         self.assertIn("html,body,body *{color:#000!important;background:#fff!important}", shared_print)
         version_print = VERSION_STYLE[VERSION_STYLE.index("@media print"):]
         self.assertIn(".change h2,.iteration-help h2", version_print)
@@ -70,8 +71,9 @@ class RenderedPrintTest(unittest.TestCase):
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         from playwright.sync_api import sync_playwright
+        executable = browser_executable()
         cls.playwright = sync_playwright().start()
-        cls.browser = silent_launch(cls.playwright.chromium, executable_path=browser_executable(), headless=True)
+        cls.browser = silent_launch(cls.playwright.chromium, executable_path=executable, headless=True)
         cls.origin = f"http://127.0.0.1:{cls.server.server_port}"
 
     @classmethod
@@ -129,6 +131,9 @@ class RenderedPrintTest(unittest.TestCase):
             ".process-event time": True, ".process-event h2": True,
             ".process-event .permanent-link": True, ".process-copy-link": False,
         })
+        self.assertEqual(page.evaluate(
+            "getComputedStyle(document.querySelector('.process-event .permanent-link'),'::after').content"),
+            page.evaluate("'\"' + ' (' + document.querySelector('.process-event .permanent-link').href + ')' + '\"'"))
         for selector in (".process-event time", ".process-event a", "p"):
             self.assertEqual(page.evaluate(f"getComputedStyle(document.querySelector({selector!r})).color"),
                              "rgb(0, 0, 0)", selector)

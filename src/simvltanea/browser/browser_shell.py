@@ -94,9 +94,9 @@ nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}.versions{g
 html,body{height:auto}body,.versions{display:block}main,section{height:auto;overflow:visible;max-width:none}
 .iteration,.timeline li{page-break-inside:avoid}.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt}
 html,body,body *{color:#000!important;background:#fff!important}
-.iteration button{display:inline!important;padding:0;border:0;font-size:0}
+.iteration button{all:unset;display:inline!important;font-size:0}
 .iteration button::after{content:attr(data-permalink);font-size:9pt}
-a[href^=http]:not([href*="studio.pages"])::after{content:" (" attr(href) ")"}}
+a[href^=http]:not([href*="studio.pages"])::after,.permanent-link::after{content:" (" attr(href) ")"}}
 """
 
 REPOSITORY = 'https://github.com/4444J99/tool-video-loop-compositor'

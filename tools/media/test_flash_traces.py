@@ -152,8 +152,14 @@ class GenerationTests(unittest.TestCase):
                 ft.build_traces(library, clips=[{'file': name, 'width': 64, 'height': 48}])
 
     def test_ffmpeg_is_limited_to_local_files(self):
-        fake = self.folder / 'fake-ffmpeg'
+        bin_dir = self.folder / 'ffmpeg-bin'
+        bin_dir.mkdir()
+        fake = bin_dir / 'ffmpeg'
+        ffprobe = bin_dir / 'ffprobe'
         record = self.folder / 'args.txt'
+        # CFR rates so generate_trace reaches ffmpeg after the fail-closed probe.
+        ffprobe.write_text('#!/bin/sh\necho "30/1,30/1"\n')
+        ffprobe.chmod(0o755)
         fake.write_text(f"#!/bin/sh\necho \"$@\" > {record}\nexit 1\n")
         fake.chmod(0o755)
         with self.assertRaises(ft.TraceError):
@@ -189,6 +195,29 @@ class GenerationTests(unittest.TestCase):
         # Matching rates are treated as constant.
         ffprobe.write_text('#!/bin/sh\necho "30/1,30/1"\n')
         self.assertFalse(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
+
+    def test_frame_rate_probe_failure_refuses_a_trusted_trace(self):
+        """Missing ffprobe, a bad exit, or unusable rates must not mean constant-rate."""
+        bin_dir = self.folder / 'probe-fail'
+        bin_dir.mkdir()
+        ffmpeg = bin_dir / 'ffmpeg'
+        ffmpeg.write_text('#!/bin/sh\nexit 0\n')
+        ffmpeg.chmod(0o755)
+        clip = self.folder / 'opaque.mp4'
+        clip.write_bytes(b'not-a-real-clip')
+        with self.assertRaises(ft.TraceError) as missing:
+            ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg))
+        self.assertIn('could not run ffprobe', str(missing.exception))
+        ffprobe = bin_dir / 'ffprobe'
+        ffprobe.write_text('#!/bin/sh\nexit 1\n')
+        ffprobe.chmod(0o755)
+        with self.assertRaises(ft.TraceError) as failed:
+            ft.generate_trace(clip, 64, 48, ffmpeg=str(ffmpeg))
+        self.assertIn('ffprobe failed', str(failed.exception))
+        ffprobe.write_text('#!/bin/sh\necho "0/0,30/1"\n')
+        with self.assertRaises(ft.TraceError) as unusable:
+            ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg))
+        self.assertIn('unusable', str(unusable.exception))
 
     def test_output_past_the_trace_limit_is_stopped_not_buffered(self):
         fake = self.folder / 'endless'

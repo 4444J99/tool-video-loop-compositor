@@ -450,6 +450,25 @@ function traceResolvesDisplay(framing, trace, rect, clip) {
   const shown = Math.min(visW / rect.width, visH / rect.height);
   return framing.fw * shown * trace.width >= 2 && framing.fh * shown * trace.height >= 2;
 }
+/* Whether an incoming cut may treat a loaded cover-fit trace as measurable. Fail closed when fit is
+ * not cover, the media has no dimensions yet, or the visible crop maps to under two trace pixels. */
+function incomingTraceMeasurable(detail, trace, clip) {
+  if (!trace || !detail) return false;
+  if ((detail.incomingFit ?? 'cover') !== 'cover') return false;
+  const media = detail.incomingMedia;
+  if (!media) return false;
+  const width = Number(media.videoWidth), height = Number(media.videoHeight);
+  if (!(width > 0 && height > 0)) return false;
+  const rect = typeof media.getBoundingClientRect === 'function'
+    ? media.getBoundingClientRect()
+    : {left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0};
+  const view = media.ownerDocument && media.ownerDocument.defaultView;
+  const style = view && typeof view.getComputedStyle === 'function'
+    ? view.getComputedStyle(media)
+    : {objectFit: 'cover', objectPosition: '50% 50%'};
+  const framing = coverFraming(style, [width, height], rect);
+  return traceResolvesDisplay(framing, trace, rect, clip || rect);
+}
 
 function traceFrameIndex(trace, seconds) {
     if (!(seconds > 0)) return 0;
@@ -1057,7 +1076,8 @@ void main() { vec4 c = texture(picture, uv); colour = c.a > 0.0 ? vec4(c.rgb / c
   const api = {COLS, ROWS, REGION_COLS, REGION_ROWS, TRANSITION_DELTA, DARK_LIMIT, AREA_FRACTION, COINCIDENCE_MS,
     WINDOW_MS, CLAMP_CONTRAST, MIN_CEILING, MAX_FLASHES, RED_RATIO, RED_DISTANCE, SAMPLE_WIDTH, SAMPLE_HEIGHT, GPU_WAIT_MS, MODES,
     videoSourceFor, VideoTileReader, relativeLuminance, chromaticity, redRatio, redTransition, cellLuminance, cellColour, applyContrast, FlashMeter,
-    FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA, coverFraming, traceResolvesDisplay};
+    FlashLimiter, StageGuard, TRACE_VERSION, parseTrace, traceFrameIndex, traceFrameRGBA, coverFraming,
+    traceResolvesDisplay, incomingTraceMeasurable};
   root.SimvltaneaSafety = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

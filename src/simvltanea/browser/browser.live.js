@@ -743,6 +743,7 @@ function applySlice(node) {
                 try {
                   await this.replace(node, item, source.id, controller.signal,
                     this.cutSeconds(more ? Math.min(.2, this.crossfadeSec) : this.crossfadeSec,
+                      // No incoming element yet: fail closed until replace recomputes with media.
                       {incomingSha256: item.sha256, incomingFit: node.cell?.fit ?? 'cover'}),
                     request.atLoopBoundary);
                 } catch (error) {
@@ -1139,9 +1140,10 @@ function applySlice(node) {
           if (outgoing && this.running && !node.resting && duration > 0) {
             const seek = outgoing.loopSeek, attempt = seek?.attempt;
             const rapidFade = rescue?.outgoing === outgoing ? .05 : .2;
-            const cutDetail = {incomingSha256: item.sha256, incomingFit: node.cell?.fit ?? 'cover'};
+            const cutDetail = {incomingSha256: item.sha256, incomingFit: node.cell?.fit ?? 'cover',
+              incomingMedia: incoming.media};
             // Priming can outlast the decoded-trace pin window. Recompute from the
-            // live trace/fit state so an evicted or unmeasurable incoming keeps the floor.
+            // live trace/fit/crop state so an evicted or unmeasurable incoming keeps the floor.
             duration = this.cutSeconds(duration, cutDetail);
             // A native recovery request can fulfill without producing a frame.
             // Once the successor has passed freshness, use the existing rapid

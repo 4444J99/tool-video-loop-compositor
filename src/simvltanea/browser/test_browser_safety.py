@@ -713,6 +713,35 @@ process.stdout.write(JSON.stringify({cover, contain, fullyMeasured: guard.fullyM
         self.assertEqual(out['cover'], .2, out)
         self.assertEqual(out['contain'], 1, out)
 
+    def test_incoming_trace_requires_a_resolvable_cover_crop(self):
+        """A loaded cover-fit trace still fails closed when the crop is under two trace pixels."""
+        out = node_json(FAKE_PAGE + r'''
+const trace = {width: 72, height: 54, fps: 30, frames: 1, pixels: new Uint8Array(72 * 54 * 3)};
+const style = () => ({objectFit: 'cover', objectPosition: '50% 50%'});
+const full = {
+  videoWidth: 640, videoHeight: 360,
+  getBoundingClientRect: () => ({left: 0, top: 0, width: 320, height: 180, right: 320, bottom: 180}),
+  ownerDocument: {defaultView: {getComputedStyle: style}}
+};
+// Zoom 200 on a 100×100 panel: only 1/200 of the media box is visible (under two trace pixels).
+const zoomed = {
+  videoWidth: 640, videoHeight: 360,
+  getBoundingClientRect: () => ({left: -9950, top: -5950, width: 20000, height: 12000,
+    right: 10050, bottom: 6050}),
+  ownerDocument: {defaultView: {getComputedStyle: style}}
+};
+const panel = {left: 0, top: 0, width: 320, height: 180, right: 320, bottom: 180};
+const zoomClip = {left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100};
+const ok = S.incomingTraceMeasurable({incomingFit: 'cover', incomingMedia: full}, trace, panel);
+const cropped = S.incomingTraceMeasurable({incomingFit: 'cover', incomingMedia: zoomed}, trace, zoomClip);
+const contain = S.incomingTraceMeasurable({incomingFit: 'contain', incomingMedia: full}, trace, panel);
+const missing = S.incomingTraceMeasurable({incomingFit: 'cover', incomingSha256: 'x'}, trace, panel);
+process.stdout.write(JSON.stringify({ok, cropped, contain, missing}));''')
+        self.assertTrue(out['ok'], out)
+        self.assertFalse(out['cropped'], out)
+        self.assertFalse(out['contain'], out)
+        self.assertFalse(out['missing'], out)
+
     def test_unready_video_without_dimensions_keeps_cuts_soft(self):
         """readyState < 2 often reports 0×0; still count it unmeasured before rejecting size."""
         out = node_json(FAKE_PAGE + r'''

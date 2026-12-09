@@ -107,28 +107,31 @@ def is_variable_frame_rate(path: Path, ffmpeg: str | None = None) -> bool:
     """True when ffprobe reports avg and r frame rates that disagree (VFR), else False.
 
     A constant-rate ``fps`` filter would drop brief VFR frames between samples, so those clips
-    must not get a trusted trace. Missing probe tools or rates are treated as not-VFR so CFR
-    libraries still build when only ffmpeg is available.
+    must not get a trusted trace. Probe failure (missing ffprobe, timeout, bad exit, empty or
+    unusable rates) raises ``TraceError`` so generation cannot publish a trusted incomplete trace.
     """
     ffprobe = 'ffprobe' if ffmpeg in (None, 'ffmpeg') else str(Path(ffmpeg).with_name('ffprobe'))
+    name = path.name
     try:
         completed = subprocess.run(
             [ffprobe, '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0',
              '-show_entries', 'stream=avg_frame_rate,r_frame_rate', '-of', 'csv=p=0', str(path)],
             capture_output=True, check=False, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    except OSError as error:
+        raise TraceError(f'{name}: could not run ffprobe ({type(error).__name__})') from None
+    except subprocess.TimeoutExpired as error:
+        raise TraceError(f'{name}: ffprobe did not finish in time') from None
     if completed.returncode != 0:
-        return False
+        raise TraceError(f'{name}: ffprobe failed to report frame rates')
     line = completed.stdout.decode(errors='replace').strip().splitlines()[:1]
     if not line:
-        return False
+        raise TraceError(f'{name}: ffprobe reported no frame rates')
     parts = [part.strip() for part in line[0].split(',')]
     if len(parts) < 2:
-        return False
+        raise TraceError(f'{name}: ffprobe frame-rate line is incomplete')
     avg, rate = _parse_rational(parts[0]), _parse_rational(parts[1])
     if not avg or not rate:
-        return False
+        raise TraceError(f'{name}: ffprobe frame rates are unusable')
     return abs(avg - rate) / max(avg, rate) > 0.02
 
 

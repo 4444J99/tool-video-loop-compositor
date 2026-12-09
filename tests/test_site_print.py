@@ -28,14 +28,17 @@ class PrintStylesStaticTest(unittest.TestCase):
         # Shared (Process/Iterations) block must keep timeline entries whole and print external URLs.
         shared_print = STYLE[STYLE.index("@media print"):]
         self.assertIn(".iteration,.timeline li{page-break-inside:avoid}", shared_print)
-        self.assertIn('a[href^="http"]::after', shared_print)
+        self.assertIn('a[href^=http]:not([href*="studio.pages"])::after', shared_print)
+        self.assertNotIn('\na[href^="http"]::after', shared_print)
         self.assertIn('content:" (" attr(href) ")"', shared_print)
         self.assertIn(".print-permalink", VERSION_STYLE)
         # Pale screen text colours must be overridden for print (white paper), and iteration cards print their permalink.
         self.assertIn("attr(data-permalink)", shared_print)
-        self.assertIn("body *{color:#000!important}", shared_print)
+        self.assertIn("html,body,body *{color:#000!important;background:#fff!important}", shared_print)
         version_print = VERSION_STYLE[VERSION_STYLE.index("@media print"):]
         self.assertIn(".change h2,.iteration-help h2", version_print)
+        self.assertIn("main .playback-notice h2,main .playback-notice p{color:#000}", version_print)
+        self.assertIn(".version-still{max-width:100%;height:auto}", VERSION_STYLE)
 
 
 class VersionPageScreenWeightTest(unittest.TestCase):
@@ -113,7 +116,8 @@ class RenderedPrintTest(unittest.TestCase):
             "h1": True, "time": True, ".description": True, ".version-still": True,
             ".iteration-help li": True, ".print-permalink": True,
         })
-        for selector in (".change h2", ".iteration-help h2", ".availability strong"):
+        for selector in (".change h2", ".iteration-help h2", ".availability strong",
+                         ".playback-notice h2", ".playback-notice p"):
             if page.locator(selector).count():
                 self.assertEqual(page.evaluate(f"getComputedStyle(document.querySelector({selector!r})).color"),
                                  "rgb(0, 0, 0)", selector)

@@ -222,6 +222,68 @@ function capabilityGate(capability) {
 
 // A rerun into a reused output directory must not leave an earlier run's verdicts beside this run's receipt.
 const EVIDENCE_FILE = /^(receipt|playback-capability|seeded|fresh|controls|audio|held-sources)\.json$|^(held-source|seek-cohort)-.*\.json$/;
+const SEEK_COHORT_RETRY_CHECKS = Object.freeze(new Set([
+  'siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch',
+]));
+
+// WebKit occasionally loses only the short, page-side setup observation while
+// the ensuing 180 second cohort remains healthy.  A retry is deliberately much
+// narrower than "candidate failed": the completed controlled verdict must have
+// passed every ordinary playback check, and source coverage may differ only in
+// the three setup checks seen in the macOS flake. Infrastructure, media,
+// continuity, resource, source identity, and sustained failures therefore
+// remain terminal on their first observation.
+// A failed preludeNativeProgress sample is only the setup flake when the page lost its observation
+// (missing or unsupported progress summary). A measured native gap of 2000 ms or more, a suspension,
+// a hidden document, a stopped page or a non-running audio context is positive stall evidence and stays terminal,
+// even if a later retry would pass.
+function nativeStallEvidence(failure) {
+  return !failure || (Number.isFinite(failure.maxGapMs) && failure.maxGapMs >= 2000) ||
+    (Number.isFinite(failure.suspensionCount) && failure.suspensionCount > 0) ||
+    failure.hidden === true || failure.running === false ||
+    (failure.audioState !== undefined && failure.audioState !== 'running');
+}
+function nativeProgressIsObservationOnly(coverage) {
+  if (coverage.checks.preludeNativeProgress !== false) return true;
+  const failed = coverage.failedSamples?.nativeProgress;
+  return Array.isArray(failed) && failed.length > 0 && !failed.some(nativeStallEvidence);
+}
+// siblingIncomingOverlap is retryable only when the recorder produced too little overlap evidence. A recorded row that
+// is itself invalid (resource excess, media error, wrong source identity, a measured gap) is positive regression
+// evidence and stays terminal, as does a failure that carries no detail.
+function overlapIsMissingEvidenceOnly(coverage) {
+  if (coverage.checks.siblingIncomingOverlap !== false) return true;
+  const detail = coverage.failedSamples?.siblingIncomingOverlap;
+  return Boolean(detail) && detail.overlap?.invalid === false && detail.incomingObservations?.invalid === false;
+}
+function seekCohortRetrySignature(result) {
+  const verdict = result?.controlledCohort, coverage = verdict?.sourceCoverage;
+  if (!verdict || verdict.pass !== false || result.infrastructureUnavailable || result.finalizeFailure ||
+      !coverage || coverage.pass !== false || !coverage.checks ||
+      coverage.interventions?.pass !== true) return null;
+  const failedVerdict = Object.entries(verdict.checks || {}).filter(([, value]) => value !== true).map(([key]) => key);
+  const failedCoverage = Object.entries(coverage.checks).filter(([, value]) => value !== true).map(([key]) => key);
+  if (failedVerdict.length !== 1 || failedVerdict[0] !== 'sourceCoverage' || !failedCoverage.length ||
+      failedCoverage.some(key => !SEEK_COHORT_RETRY_CHECKS.has(key)) ||
+      !nativeProgressIsObservationOnly(coverage) || !overlapIsMissingEvidenceOnly(coverage)) return null;
+  return {kind: 'webkit-seek-cohort-setup-observation', failedCoverage};
+}
+// Runs one seek-cohort arm. Only the candidate may be retried, at most once, and the retry's verdict
+// replaces the reported result while the first attempt stays recorded in `attempts`.
+async function runSeekCohortArm(arm, record, run) {
+  const first = await run('seek-cohort-' + arm);
+  record.result = first;
+  record.attempts = [{path: `seek-cohort-${arm}.json`, result: first}];
+  if (arm !== 'candidate') return record;
+  const signature = seekCohortRetrySignature(first);
+  record.retry = {maximumRetries: 1, used: Boolean(signature), signature};
+  if (signature) {
+    const retry = await run('seek-cohort-candidate-retry');
+    record.attempts.push({path: 'seek-cohort-candidate-retry.json', result: retry});
+    record.result = retry;
+  }
+  return record;
+}
 function clearPriorEvidence(out) {
   for (const name of fs.readdirSync(out)) if (EVIDENCE_FILE.test(name)) fs.rmSync(path.join(out, name));
 }
@@ -1229,6 +1291,7 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
   }
   save(out, name + '.json', result);
   const reported = {...result.summary, infrastructureUnavailable: unavailableInfrastructure(result),
+    ...(result.finalizeFailure ? {finalizeFailure: result.finalizeFailure} : {}),
     ...(result.controlledCohort ? {controlledCohort: result.controlledCohort} : {})};
   console.log(JSON.stringify({name, ...reported}));
   if (reported.availability?.status === 'UNAVAILABLE') console.log('UNAVAILABLE: ' + reported.availability.message);
@@ -1465,8 +1528,8 @@ async function main() {
       const seekBase = `http://127.0.0.1:${seekServer.address().port}/`;
       for (const arm of ['control', 'candidate']) {
         const options = {manifestSha256, pauseBeforeSeek: arm === 'candidate'};
-        receipt.seekCohort[arm].result = await sustained(webkit, device, seekBase, out, 'seek-cohort-' + arm, fixture.query,
-          {...diagnostic, ...adapter, targets: fixture.targets, options});
+        await runSeekCohortArm(arm, receipt.seekCohort[arm], (name) => sustained(webkit, device, seekBase, out, name,
+          fixture.query, {...diagnostic, ...adapter, targets: fixture.targets, options}));
       }
       receipt.pass = receipt.pass && receipt.seekCohort.candidate.result.controlledCohort.pass;
     }
@@ -1482,4 +1545,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, sample, staticServer, studioPageUrl, ready, click};

@@ -118,6 +118,8 @@ class AtomicSeekCaptureTests(unittest.TestCase):
             const proof=cohort.coverage({prelude:result,samples:[]},targets);
             assert.equal(proof.overlap.pass,false);
             assert.equal(proof.checks.siblingIncomingOverlap,false);
+            const detail=proof.failedSamples.siblingIncomingOverlap;
+            assert.equal(detail.overlap.invalid,false,'too few observations is missing evidence, not an invalid row');
           })().catch(error=>{console.error(error);process.exitCode=1});
         """)
 
@@ -142,6 +144,9 @@ class AtomicSeekCaptureTests(unittest.TestCase):
                     const proof=cohort.coverage({prelude:result,samples:[]},targets);
                     assert.equal(proof.incomingObservations.pass,false);
                     assert.equal(proof.checks.siblingIncomingOverlap,false);
+                    const detail=proof.failedSamples.siblingIncomingOverlap;
+                    assert.ok(detail.overlap.invalid||detail.incomingObservations.invalid,
+                      'an invalid recorded row must be flagged so the retry stays terminal');
                   })().catch(error=>{console.error(error);process.exitCode=1});
                 """)
 

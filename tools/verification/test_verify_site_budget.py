@@ -310,6 +310,19 @@ class SiteBudgetTests(unittest.TestCase):
                            ("about.html", "page")):
             self.assertEqual(budget.kind_of(page, config["kinds"])["name"], kind, page)
 
+    def test_iterations_product_limit_cannot_be_relaxed_in_config(self):
+        config = budget.load_config(budget.config_path())
+        catalog = budget.kind_of("iterations.html", config["kinds"])
+        self.assertEqual(catalog["max_bytes"], budget.ITERATIONS_FIRST_LOAD_MAX_BYTES)
+
+        relaxed = json.loads(json.dumps(config))
+        budget.kind_of("iterations.html", relaxed["kinds"])["max_bytes"] += 1
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "site-budget.json"
+            path.write_text(json.dumps(relaxed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "150 KiB product limit"):
+                budget.load_config(path)
+
     def test_srcset_counts_only_the_largest_candidate(self):
         site = build({"a.png": b"x" * 100, "b.png": b"x" * 900, "c.png": b"x" * 3000},
                      PAGE + '<img src="a.png" srcset="a.png 1x, b.png 2x, c.png 3x" alt=""><img srcset="a.png 100w, c.png 300w, b.png 200w" alt="">')

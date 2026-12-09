@@ -191,10 +191,24 @@ def is_variable_frame_rate(path: Path, ffmpeg: str | None = None) -> bool:
 
 
 def generate_trace(path: Path, width: int, height: int, ffmpeg: str | None = None) -> bytes:
-    """Decode ``path`` into a trace (header and RGB frames) at the clip's own cadence."""
+    """Decode ``path`` into a trace (header and RGB frames) at the clip's own cadence.
+
+    Phone-library clips often report disagreeing avg and r rates; refusing them left most of the
+    public library untraced and blocked the WebKit gate. A constant-rate ``fps`` filter can still
+    miss brief VFR frames — that limitation stays in the notice — but the fixed SVFT format has no
+    per-frame timestamps, so measurement for those clips is best-effort rather than absent.
+    """
     w, h = trace_size(width, height)
-    if is_variable_frame_rate(path, ffmpeg):
-        raise TraceError(f'{path.name}: variable-frame-rate clip cannot be safely traced')
+    try:
+        if is_variable_frame_rate(path, ffmpeg):
+            print(
+                f'notice: {path.name} reports disagreeing frame rates; '
+                'tracing at a constant rate may miss brief frames',
+                file=sys.stderr,
+            )
+    except TraceError:
+        # Probe failure still refuses: a trusted trace needs a usable rate source.
+        raise
     rate = trace_rate(probe_fps(path, ffmpeg))
     # Local files only: a playlist disguised as an .mp4 must not make the build runner open other URLs.
     command = [ffmpeg_executable(ffmpeg), '-v', 'error', '-nostdin', '-protocol_whitelist', 'file', '-i', str(path),

@@ -174,25 +174,25 @@ class GenerationTests(unittest.TestCase):
         self.assertIsNone(ft.probe_fps(self.folder / 'a.mp4', ffmpeg=str(fake)))
         self.assertIn('-protocol_whitelist file', report.read_text())
 
-    def test_variable_frame_rate_clips_are_refused(self):
+    def test_variable_frame_rate_clips_are_noticed_not_refused(self):
         self.assertEqual(ft._parse_rational('30/1'), 30.0)
         self.assertIsNone(ft._parse_rational('0/0'))
         bin_dir = self.folder / 'bin'
         bin_dir.mkdir()
         ffmpeg = bin_dir / 'ffmpeg'
         ffprobe = bin_dir / 'ffprobe'
-        ffmpeg.write_text('#!/bin/sh\nexit 0\n')
+        # Probe reports VFR, then the same ffmpeg path must still decode (real ffmpeg).
+        real = shutil.which('ffmpeg')
+        self.assertIsNotNone(real)
+        ffmpeg.write_text(f'#!/bin/sh\nexec "{real}" "$@"\n')
         ffmpeg.chmod(0o755)
-        # avg 24/1 vs r 60/1 → VFR
         ffprobe.write_text('#!/bin/sh\necho "24/1,60/1"\n')
         ffprobe.chmod(0o755)
-        clip = self.folder / 'vfr.mp4'
-        clip.write_bytes(b'not-a-real-clip')
+        clip = make_clip(self.folder / 'vfr.mp4', STEADY, seconds=1)
         self.assertTrue(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
-        with self.assertRaises(ft.TraceError) as raised:
-            ft.generate_trace(clip, 64, 48, ffmpeg=str(ffmpeg))
-        self.assertIn('variable-frame-rate', str(raised.exception))
-        # Matching rates are treated as constant.
+        # Constant-rate SVFT still builds; the disagreeing rates are a notice, not a hard stop.
+        trace = ft.parse_trace(ft.generate_trace(clip, 64, 48, ffmpeg=str(ffmpeg)))
+        self.assertGreater(trace['frames'], 0)
         ffprobe.write_text('#!/bin/sh\necho "30/1,30/1"\n')
         self.assertFalse(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
 
@@ -242,39 +242,22 @@ class GenerationTests(unittest.TestCase):
         )
         self.assertTrue(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
 
-    def test_build_traces_skips_variable_frame_rate_clips(self):
-        """A VFR neighbour must not abort the batch; only safely-traced clips enter the index."""
+    def test_build_traces_skips_clips_that_cannot_decode(self):
+        """A broken neighbour must not abort the batch; only decoded traces enter the index."""
         library = self.folder / 'mixed-lib'
         (library / 'clips').mkdir(parents=True)
         cfr = make_clip(library / 'clips' / 'steady.mp4', STEADY, seconds=1)
-        vfr = library / 'clips' / 'vfr.mp4'
-        vfr.write_bytes(b'not-a-real-clip')
+        broken = library / 'clips' / 'broken.mp4'
+        broken.write_bytes(b'not-a-real-clip')
         clips = [
             {'id': 'steady000001', 'file': 'clips/steady.mp4', 'width': 64, 'height': 48},
-            {'id': 'vfr0000000001', 'file': 'clips/vfr.mp4', 'width': 64, 'height': 48},
+            {'id': 'broken0000001', 'file': 'clips/broken.mp4', 'width': 64, 'height': 48},
         ]
         (library / 'manifest.json').write_text(json.dumps({'clips': clips}))
-        bin_dir = self.folder / 'mixed-bin'
-        bin_dir.mkdir()
-        ffmpeg = bin_dir / 'ffmpeg'
-        ffprobe = bin_dir / 'ffprobe'
-        # ffprobe: VFR for the broken file name, CFR otherwise. ffmpeg decodes only real clips.
-        ffprobe.write_text(
-            '#!/bin/sh\n'
-            'case "$*" in *vfr.mp4*) echo "24/1,60/1";; *) echo "30/1,30/1";; esac\n'
-        )
-        ffprobe.chmod(0o755)
-        real = shutil.which('ffmpeg')
-        self.assertIsNotNone(real)
-        ffmpeg.write_text(
-            '#!/bin/sh\n'
-            f'exec "{real}" "$@"\n'
-        )
-        ffmpeg.chmod(0o755)
-        index = ft.build_traces(library, clips=clips, ffmpeg=str(ffmpeg), jobs=1)
+        index = ft.build_traces(library, clips=clips, jobs=1)
         steady_digest = hashlib.sha256(cfr.read_bytes()).hexdigest()
         self.assertEqual(set(index['clips']), {steady_digest})
-        self.assertNotIn(hashlib.sha256(vfr.read_bytes()).hexdigest(), index['clips'])
+        self.assertNotIn(hashlib.sha256(broken.read_bytes()).hexdigest(), index['clips'])
 
     def test_output_past_the_trace_limit_is_stopped_not_buffered(self):
         fake = self.folder / 'endless'

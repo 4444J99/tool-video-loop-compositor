@@ -167,7 +167,7 @@ def render_markdown(records: list[dict]) -> str:
                 lines += [f"Source: `{item['source_id']}`", ""]
             if item.get("availability"):
                 availability = item["availability"]
-                lines += [f"**{availability['status']}** — last manually verified "
+                lines += [f"**{availability['status']}** — last checked by automated page load "
                           f"{availability['last_verified']}. This dated review does not guarantee playback.", ""]
             lines += [f"[Permanent link](https://loop-compositor-studio.pages.dev/iterations.html#v-{item['slug']})", ""]
             if item.get("url"):

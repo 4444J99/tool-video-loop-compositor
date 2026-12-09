@@ -172,7 +172,7 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
         availability = item.get('availability')
         availability_html = (
-            f'<p class="availability"><strong>{escape(availability["status"])}</strong> · manually verified '
+            f'<p class="availability"><strong>{escape(availability["status"])}</strong> · automated check '
             f'<time datetime="{escape(availability["last_verified"], quote=True)}">'
             f'{escape(availability["last_verified"])}</time></p>'
         ) if availability else ''
@@ -277,7 +277,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
         availability = item.get('availability')
         availability_html = (
             f'<p class="availability"><strong>{escape(availability["status"])}</strong><br>'
-            f'Last manually verified <time datetime="{escape(availability["last_verified"], quote=True)}">'
+            f'Last checked by automated page load <time datetime="{escape(availability["last_verified"], quote=True)}">'
             f'{escape(availability["last_verified"])}</time>. '
             'This dated review does not guarantee playback.</p>'
         ) if availability else ''

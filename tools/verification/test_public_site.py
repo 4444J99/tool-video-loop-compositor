@@ -117,7 +117,7 @@ class PrivatePathScanTests(unittest.TestCase):
             self.assertIn(expected, page)
             self.assertIn("If the external preview is unavailable", page)
             self.assertIn("preserved external site", page)
-            self.assertIn("Last manually verified", page)
+            self.assertIn("Last checked by automated page load", page)
 
     def test_catalog_cards_carry_a_compact_dated_availability_line(self):
         from simvltanea.browser import ENGINEERED_ITERATIONS
@@ -128,7 +128,7 @@ class PrivatePathScanTests(unittest.TestCase):
         self.assertEqual(cards.count('class="availability"'), len(external))
         for item in external:
             self.assertIn(f'datetime="{item["availability"]["last_verified"]}"', cards)
-        self.assertIn("manually verified", cards)
+        self.assertIn("automated check", cards)
         self.assertNotIn("does not guarantee playback", cards)
 
 

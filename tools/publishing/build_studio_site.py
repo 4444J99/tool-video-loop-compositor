@@ -29,6 +29,7 @@ from tools.paths import REPO_ROOT, SITE_DIR
 from simvltanea import subprocess_retry as retry
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offline_site, stage_studio
 from simvltanea.browser import version_page_files
+from tools.publishing.version_embed_fallback import apply_embed_fallback
 from tools.publishing.version_qr import add_version_qr
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files
@@ -128,7 +129,7 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
-        for name, body in add_version_qr(version_page_files()).items():
+        for name, body in add_version_qr(apply_embed_fallback(version_page_files())).items():
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)

@@ -634,6 +634,24 @@ console.log(JSON.stringify(cases.map(([check, mutate]) => {
             self.assertFalse(report['pass'])
             self.assertFalse(report['gate'], report['check'])
 
+    def test_prelude_failure_report_identifies_sample_and_observed_values(self):
+        result = execute(COHORT + r'''
+const value = structuredClone(replay);
+value.prelude.samples[1].progressSummary.maxGapMs = 2000;
+value.prelude.samples[2].hidden = true;
+value.prelude.samples[3].standbys = 2;
+const report = api.coverage(value, targets);
+console.log(JSON.stringify({pass: report.pass, failedSamples: report.failedSamples}));
+''')
+        self.assertFalse(result['pass'])
+        self.assertEqual(result['failedSamples']['resources'], [{
+            'index': 3, 'wall': 1411, 'foregroundLimit': 4, 'populated': 4,
+            'playing': 4, 'standbys': 2, 'maxStandbys': 1, 'nodeCount': 4,
+        }])
+        self.assertEqual([row['index'] for row in result['failedSamples']['nativeProgress']], [1, 2])
+        self.assertEqual(result['failedSamples']['nativeProgress'][0]['maxGapMs'], 2000)
+        self.assertTrue(result['failedSamples']['nativeProgress'][1]['hidden'])
+
     def test_strategy_must_be_explicit_consistent_and_assigned_before_observation(self):
         result = execute(COHORT + r'''
 const mutations = [

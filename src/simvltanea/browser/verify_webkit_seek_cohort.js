@@ -356,6 +356,21 @@ function cohortNativeProgress(row) {
     summary.suspensionCount === 0;
 }
 
+// Keep the strict boolean gates small, but retain the values that made an
+// intermittent hosted-WebKit sample fail.  The sustained verifier only prints
+// the coverage result (not the multi-megabyte raw capture), so without this a
+// preludeNativeProgress failure merely says `false` and cannot distinguish a
+// decoder gap from a suspended/hidden document or malformed instrumentation.
+function failedPreludeSamples(samples, predicate, fields) {
+  const failures = [];
+  for (const [index, row] of samples.entries()) if (!predicate(row)) {
+    const failure = {index, wall: row?.wall};
+    for (const [name, read] of Object.entries(fields)) failure[name] = read(row);
+    failures.push(failure);
+  }
+  return failures;
+}
+
 const cohortOverlapKey = row => {
   const incoming = row?.incoming, p = incoming?.progress;
   return JSON.stringify([row?.wall, incoming?.id, incoming?.deck, incoming?.item, incoming?.sha,
@@ -541,8 +556,21 @@ function coverage(result, targets = TARGETS) {
     heldComposition: baseline.length > 0 && baseline.every(row =>
       cohortPeersStable(prelude.afterSibling, row, ['loop-1', 'loop-2', 'loop-3', 'loop-4'])),
   };
+  const failedSamples = {
+    resources: failedPreludeSamples(samples, cohortResources, {
+      foregroundLimit: row => row?.foregroundLimit, populated: row => row?.populated,
+      playing: row => row?.playing, standbys: row => row?.standbys,
+      maxStandbys: row => row?.maxStandbys, nodeCount: row => row?.nodes?.length,
+    }),
+    nativeProgress: failedPreludeSamples(samples, cohortNativeProgress, {
+      running: row => row?.running, hidden: row => row?.hidden, audioState: row => row?.audioState,
+      schema: row => row?.progressSummary?.schema, supported: row => row?.progressSummary?.supported,
+      maxGapMs: row => row?.progressSummary?.maxGapMs,
+      suspensionCount: row => row?.progressSummary?.suspensionCount,
+    }),
+  };
   return {pass: Object.values(checks).every(value => value === true), checks, sources, sustained, overlap, incomingObservations,
-    rescueAudit: audit, physicalStability};
+    rescueAudit: audit, physicalStability, failedSamples};
 }
 
 module.exports = {TARGETS, ORIGIN, RESCUE_POLICY, buildManifest, controlledVerdict, coverage, rescueAudit,

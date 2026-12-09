@@ -101,7 +101,7 @@
         "iterations.html"
       ],
       "max_bytes": 153600,
-      "reason": "The Iterations catalog after #641: browse cards keep title, date, blurb (full text when there is no detail page), permanent link and deferred still/diagram references; captions, how-to lists, embeds and change notes live on each version page but stay in data-search; deployment history JSON loads only when that section is opened. Measured first load 144,079 bytes on 2026-12-07; budget is the 150 KiB ceiling (about 6.6% headroom).",
+      "reason": "The Iterations catalog after #641: browse cards keep title, date, blurb (full text when there is no detail page), permanent link, deferred still/diagram references, and a one-line availability notice on preserved-website cards; captions, how-to lists, embeds and change notes live on each version page but stay in data-search; deployment history JSON loads only when that section is opened. Measured first load 144,079 bytes on 2026-12-07 before the notice; budget is the 150 KiB ceiling (about 6.6% headroom).",
       "rendered_max_bytes": 250000,
       "rendered_reason": "After JavaScript runs, stills and edition diagrams near the viewport load through IntersectionObserver (twelve stills are about 200 KB together). Measured static first load is 144,079 bytes; 250 KB covers a few visible stills with headroom and stays below the old 360 KB catalog budget."
     },

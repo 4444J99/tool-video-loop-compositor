@@ -61,7 +61,9 @@ width:100%;min-height:44px;padding:9px 10px;border:1px solid #686c75;border-radi
 .catalog-filters button{min-height:44px;padding:9px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:600;cursor:pointer}
 .catalog-results{grid-column:1/-1;margin:0;color:#d6f7dc}.catalog-empty{padding:24px;border:1px dashed #686c75;border-radius:10px;text-align:center;color:#d7d9df}
 .iteration p{margin:0 0 18px}.version-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#a5a8b1;font-size:12px}
-.iteration-still-link{display:block;max-width:100%}.iteration-open{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:auto;
+.iteration-still-link{display:block;max-width:100%}
+.availability{margin:-6px 0 14px!important;padding:9px 11px;border-left:3px solid #78987f;background:#202c25;font-size:13px}.availability strong{color:#d6f7dc}
+.iteration-open{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:auto;
 padding:10px 12px;border:1px solid #46594b;border-radius:6px;background:#202c25;text-decoration:none;font-weight:600}
 .iteration-open:hover{background:#293b2f;border-color:#78987f}.source{font-size:11px;color:#a5a8b1;margin-top:12px}
 .permalink-tools{display:flex;align-items:center;gap:9px;margin-top:12px}.copy-link{min-height:40px;padding:8px 11px;
@@ -168,6 +170,12 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
                 f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
         fragment = 'v-' + item['slug']
         permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
+        availability = item.get('availability')
+        availability_html = (
+            f'<p class="availability"><strong>{escape(availability["status"])}</strong> · automated check '
+            f'<time datetime="{escape(availability["last_verified"], quote=True)}">'
+            f'{escape(availability["last_verified"])}</time></p>'
+        ) if availability else ''
         still_alt = VERSION_STILL_ALT.get(item['slug'])
         diagram = ''
         if item['kind'] == 'edition' and item.get('configuration'):
@@ -210,7 +218,7 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
             f'{heading}{still}{diagram}<p>{link_terms(card_description, "terms/")}</p>{_capability_badges(item)}'
             + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title" '
                f'aria-label="What changed: {escape(item["title"], quote=True)}">What changed →</a></p>' if item.get('url') else '')
-            + f'{detail}{open_link}'
+            + f'{availability_html}{detail}{open_link}'
             + (f'<small class="source">'
                f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'
                f'<code title="{revision}">{revision[:7]}</code></small>'
@@ -234,6 +242,7 @@ body>header{display:flex;align-items:center;justify-content:space-between;gap:16
 a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800px;margin:auto;padding:56px 24px 72px}
 .eyebrow{color:#b3e2be;font-size:12px;letter-spacing:.08em;text-transform:uppercase}h1{font-size:clamp(32px,7vw,56px);line-height:1.05;letter-spacing:-.04em;margin:10px 0 18px}
 .description{font-size:19px;line-height:1.65;color:#c8cad0}.still-link{margin:0 0 18px;line-height:1.5}.open-version{display:inline-block;margin:14px 0 28px;padding:14px 18px;border:1px solid #78987f;border-radius:7px;background:#202c25;font-weight:700;text-decoration:none}
+.availability{padding:12px;border-left:3px solid #78987f;background:#202c25;color:#c8cad0}.availability strong{color:#d6f7dc}
 .change{margin:28px 0;padding:18px;border-left:3px solid #78987f;background:#151a17;line-height:1.6}.change h2{margin:0 0 8px;font-size:19px;color:#d6f7dc}.change p{margin:0;color:#c8cad0}
 .iteration-help{margin:28px 0;padding:18px;border:1px solid #343840;border-radius:7px;background:#15171b}.iteration-help h2{margin:0 0 8px;font-size:19px;color:#d6f7dc}
 .iteration-help ul{margin:0;padding-left:20px}.iteration-help li{line-height:1.45;margin:7px 0;overflow-wrap:anywhere;color:#c8cad0}
@@ -265,6 +274,15 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             f'{"← Previous" if relation == "prev" else "Next →"}<br><strong>{escape(record["title"])}</strong></a>')
         source = f'{REPOSITORY}/tree/{item["revision"]}'
         open_url = item['url'] if '://' in item['url'] else '../../' + item['url']
+        availability = item.get('availability')
+        availability_html = (
+            f'<p class="availability"><strong>{escape(availability["status"])}</strong><br>'
+            f'Last checked by automated page load <time datetime="{escape(availability["last_verified"], quote=True)}">'
+            f'{escape(availability["last_verified"])}</time>. '
+            'This dated review does not guarantee playback.</p>'
+        ) if availability else ''
+        back_text = ('If the external preview is unavailable, return to its permanent catalog card'
+                     if availability else '← Back to all versions')
         replay_url = item['url'] if '://' in item['url'] else PUBLIC_SITE_URL + item['url']
         frame_title = f'{item["title"]} replay · SIMVLTANEA'
         iframe = (f'<iframe src="{escape(replay_url, quote=True)}" title="{escape(frame_title, quote=True)}" '
@@ -291,7 +309,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<header><strong class="brand">SIMVLTANEA</strong><nav aria-label="Main navigation">'
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
-            f'<h1>{title}</h1>{still}<p class="description">{link_terms(item["description"], "../../terms/")}</p>{_capability_badges(item)}'
+            f'<h1>{title}</h1>{still}<p class="description">{link_terms(item["description"], "../../terms/")}</p>{_capability_badges(item)}{availability_html}'
             f'{playback_notice(item, "../../safety/")}'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'{how_to}'
@@ -304,7 +322,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             f'<p class="source">Pinned source: <a href="{source}"><code>{item["revision"]}</code></a></p>'
             '<!-- version-qr -->'
             f'<nav class="neighbours" aria-label="Versions in date order">{neighbour(previous, "prev")}{neighbour(following, "next")}</nav>'
-            f'<a class="back" href="../../iterations.html#v-{slug}">← Back to all versions</a></main>'
+            f'<a class="back" href="../../iterations.html#v-{slug}">{back_text}</a></main>'
             f'<script>{COPY_SCRIPT}</script>'
             '</body></html>')
         result[f'versions/{item["slug"]}/index.html'] = body.encode()

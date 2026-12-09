@@ -238,7 +238,7 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
         captioned = [p for p in pages if 'class="caption-text"' in p]
         self.assertTrue(captioned)
         for page in captioned:
-            self.assertIn('<pre class="caption-text" tabindex="0">', page)
+            self.assertIn('<pre class="caption-text" tabindex="0" role="region" aria-labelledby="caption-title">', page)
         self.assertIn('createRange', COPY_SCRIPT)
 
     def test_process_caption_copy_success_and_clipboard_fallback(self):
@@ -404,7 +404,10 @@ for(const c of cases){
         expected_ids = {f"v-{item['slug']}" for item in ENGINEERED_ITERATIONS}
         self.assertEqual({card['id'] for card in cards}, expected_ids)
         self.assertEqual(len(cards), len(expected_ids), 'card fragment ids must be unique')
-        self.assertTrue(all(card.get('tabindex') == '-1' for card in cards))
+        # A card is not a Tab stop (an unnamed focusable list item fails the audit); the permalink script makes the
+        # opened card focusable just before it moves focus there.
+        self.assertTrue(all('tabindex' not in card for card in cards))
+        self.assertIn('card.tabIndex=-1;card.focus(', SHELL_JS)
         self.assertEqual({button['data-permalink'] for button in buttons}, {
             f'https://loop-compositor-studio.pages.dev/iterations.html#{identifier}'
             for identifier in expected_ids})
@@ -429,7 +432,7 @@ for(const c of cases){
             buttons = [attrs for tag, attrs in page.elements
                        if tag == 'button' and attrs.get('data-permalink', '').find('/process.html#') != -1]
             self.assertEqual([event['id'] for event in events], [entry['slug'] for entry in entries])
-            self.assertTrue(all(event.get('tabindex') == '-1' for event in events))
+            self.assertTrue(all('tabindex' not in event for event in events))
             self.assertEqual([button['data-permalink'] for button in buttons], [
                 f"https://loop-compositor-studio.pages.dev/process.html#{entry['slug']}"
                 for entry in entries])

@@ -37,13 +37,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import simvltanea.authoring.composition as c
-from simvltanea.browser import stage_studio, StudioStagingError
+from simvltanea.browser import ENGINEERED_ITERATIONS, stage_studio, StudioStagingError
 from simvltanea.browser.browser_runtime import HERE
 from independent_loop_compositor.version import get_version
 from simvltanea.browser.browser_studio import INDEX_HTML, STUDIO_FILES, STUDIO_VERSION, WELCOME_LINE, studio_files
 from simvltanea.browser.layout_bundle import authored_layout_bundle, layout_bundle_v2
 from simvltanea.browser.test_browser_runtime import browser_executable
 from simvltanea.paths import WORK_DIR
+from tools.publishing.process_timeline import load_timeline
 from tools.publishing.stage_library_site import stage_library_site
 from tools.verification.verify_public_site import private_path_fragments
 from simvltanea.browser.silent_browser import init_script as silent_init_script, silent_launch
@@ -266,7 +267,10 @@ PROCESS_RECORD_URLS = frozenset({
     'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/authoring/STUDIO_DEPLOYMENT.md',
     'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/authoring/STUDIO_PLAYBACK.md',
     'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/governance/IDENTITY_MIGRATION.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/VERSIONS.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/config/version-tags.json',
     'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/plans/2026-09-10-closeout.md',
+    'https://github.com/4444J99/tool-video-loop-compositor/blob/main/docs/plans/2026-11-08-playable-engineered-iterations.md',
     'https://github.com/4444J99/tool-video-loop-compositor/pull/199',
     'https://github.com/4444J99/tool-video-loop-compositor/pull/201',
     'https://github.com/4444J99/tool-video-loop-compositor/pull/204',
@@ -411,16 +415,29 @@ class StageStudioTests(unittest.TestCase):
             'https://6061fab7.loop-compositor-studio.pages.dev/lab.html',
             'https://bf6d702a.loop-compositor-studio.pages.dev/workspace.html',
         }
+        # Catalog permalinks and Process anchors (#531), and each playable step's source revision (change evidence),
+        # are exact URLs built from the catalog and the timeline, never arbitrary paths on those hosts.
+        site = 'https://loop-compositor-studio.pages.dev/'
+        permalinks = {f'{site}iterations.html#v-{item["slug"]}' for item in ENGINEERED_ITERATIONS}
+        anchors = {f'{site}process.html#{entry["slug"]}' for entry in load_timeline()}
+        # The catalog JSON's captions link the playable versions; its change evidence for a replayed (not Studio or
+        # Lab) step is that step's source tree at its revision.
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        revisions = {f'https://github.com/4444J99/tool-video-loop-compositor/tree/{item["revision"]}'
+                     for item in playable[1:] if item['kind'] not in ('studio', 'lab')}
         for name in ('index.html', 'iterations.html', 'engineered-iterations.json'):
             lab_https_urls[name] = iteration_urls
+        lab_https_urls['engineered-iterations.json'] = iteration_urls | revisions | {
+            f'{site}iterations.html#v-{item["slug"]}' for item in playable}
         # Link previews need absolute URLs: the page's public address and its preview image (#227).
         preview = 'https://loop-compositor-studio.pages.dev/share-preview.png'
         # The catalog names its own address and title card the same way (#373).
-        lab_https_urls['iterations.html'] = iteration_urls | PROCESS_RECORD_URLS | {
+        lab_https_urls['iterations.html'] = iteration_urls | PROCESS_RECORD_URLS | permalinks | anchors | {
             'https://loop-compositor-studio.pages.dev/iterations.html',
             'https://loop-compositor-studio.pages.dev/previews/iterations.png'}
-        lab_https_urls['index.html'] = iteration_urls | PROCESS_RECORD_URLS | {'https://loop-compositor-studio.pages.dev/', preview}
-        lab_https_urls['process.html'] = iteration_urls | PROCESS_RECORD_URLS | {
+        lab_https_urls['index.html'] = iteration_urls | PROCESS_RECORD_URLS | permalinks | anchors | {
+            'https://loop-compositor-studio.pages.dev/', preview}
+        lab_https_urls['process.html'] = iteration_urls | PROCESS_RECORD_URLS | permalinks | anchors | {
             'https://loop-compositor-studio.pages.dev/process.html',
             'https://loop-compositor-studio.pages.dev/previews/process.png'}
         lab_https_urls['watch.html'] = {'https://loop-compositor-studio.pages.dev/watch.html', preview}

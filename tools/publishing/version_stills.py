@@ -14,15 +14,16 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from tools.paths import LAYOUT, REPO_ROOT, WORK_DIR
+from tools.paths import LAYOUT, WORK_DIR
 from tools.publishing.build_studio_site import assemble_release
 from tools.publishing.launch_captures import (CaptureError, make_library, png_size,
                                                serve)
 from tools.verification.verify_library_playback import Unprepared, browser_executable
+import simvltanea.browser as browser_package
 from simvltanea.browser import ARCHIVED_ITERATIONS, EARLY_ITERATIONS, silent_launch
 
 OUTPUT = LAYOUT.path('evidence') / 'visual-proof' / 'versions'
-ALT_FILE = REPO_ROOT / 'src' / 'simvltanea' / 'browser' / 'version_still_alt.json'  # packaged with the browser
+ALT_FILE = Path(browser_package.__file__).resolve().parent / 'version_still_alt.json'  # packaged with the browser
 WORK = WORK_DIR / 'version-stills'
 WIDTH, HEIGHT = 480, 270
 MAX_BYTES = 40_000

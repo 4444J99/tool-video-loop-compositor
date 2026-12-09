@@ -24,6 +24,7 @@ COMPARE_TITLE = "Compare two versions"
 STYLE = BASE_STYLE + """
 form.pick{display:flex;flex-wrap:wrap;gap:12px 24px;margin:24px 0}form.pick label{display:flex;flex-direction:column;gap:6px;color:var(--dim)}
 select{background:var(--panel);color:var(--text);border:1px solid #34363c;border-radius:6px;padding:10px;font:inherit;max-width:100%}
+select:focus-visible{outline:2px solid var(--link);outline-offset:3px}
 .ends{display:grid;grid-template-columns:1fr 1fr;gap:16px}.ends>div{background:var(--panel);border-radius:8px;padding:4px 18px 14px}
 .chain{list-style:none;padding:0}.chain>li{padding:12px 0;border-bottom:1px solid #34363c;color:var(--text)}
 .chain time{color:var(--link);font-variant-numeric:tabular-nums;margin-right:.6em}.note{color:var(--dim)}.refusal{color:#ffb4a8}
@@ -39,7 +40,7 @@ var root=document.getElementById('result'),sa=document.getElementById('a'),sb=do
 function t(s){return document.createTextNode(s);}
 function el(n,c,x){var e=document.createElement(n);if(c)e.className=c;if(x!==undefined)e.appendChild(t(x));return e;}
 function link(h,x,l){var a=el('a','',x);a.href=h;if(l)a.setAttribute('aria-label',l);return a;}
-function card(x,role){var c=el('div');c.appendChild(el('h3','',role+': '+x.title));
+function card(x,role){var c=el('div');c.appendChild(el('h2','',role+': '+x.title));
  var p=el('p');p.appendChild(el('time','',x.date));p.appendChild(t(' '));c.appendChild(p);c.appendChild(el('p','',x.description));
  var q=el('p');q.appendChild(link(x.replay,'Open the replay','Replay: '+x.title));q.appendChild(t(' · '));
  q.appendChild(link('/versions/'+x.slug+'/','Version page','Version page: '+x.title));c.appendChild(q);return c;}
@@ -125,7 +126,7 @@ def build_data(entries: list[dict] | None = None, catalog: list[dict] | None = N
 def _card(item: dict, role: str) -> str:
     slug = escape(item["slug"], quote=True)
     title = escape(item["title"])
-    return (f'<div><h3>{role}: {title}</h3><p><time datetime="{item["date"]}">{item["date"]}</time> </p>'
+    return (f'<div><h2>{role}: {title}</h2><p><time datetime="{item["date"]}">{item["date"]}</time> </p>'
             f'<p>{escape(item["description"])}</p><p><a href="{escape(_replay(item), quote=True)}" '
             f'aria-label="Replay: {escape(item["title"], quote=True)}">Open the replay</a> · '
             f'<a href="/versions/{slug}/" aria-label="Version page: {escape(item["title"], quote=True)}">Version page</a></p></div>')

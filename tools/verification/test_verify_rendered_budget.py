@@ -5,6 +5,8 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -77,6 +79,23 @@ class RenderedBudgetTests(unittest.TestCase):
         script = "try { new WebSocket('wss://' + 'sock.invalid' + '/feed'); } catch (e) {}"
         _, findings = render({"index.html": PAGE, "app.js": script})
         self.assertTrue(any("sock.invalid" in f for f in findings), findings)
+
+    def test_a_foreign_websocket_check_finishes_within_a_time_limit(self):
+        # With playwright 1.57.0 a sync web_socket.close() inside the route handler deadlocks, and the whole
+        # suite then sits until the 6-hour job limit. Run the check in a child so a hang is a failure, not a stall.
+        child = (
+            "from tools.verification.test_verify_rendered_budget import PAGE, render\n"
+            "_, findings = render({'index.html': PAGE, 'app.js': "
+            "\"try { new WebSocket('wss://' + 'sock.invalid' + '/feed'); } catch (e) {}\"})\n"
+            "print('FOREIGN' if any('sock.invalid' in f for f in findings) else 'MISSED')\n"
+        )
+        try:
+            done = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, timeout=90,
+                                  cwd=Path(__file__).resolve().parents[2])
+        except subprocess.TimeoutExpired:
+            self.fail("the rendered-budget check of a page that opens a foreign WebSocket did not finish in 90 s")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        self.assertIn("FOREIGN", done.stdout)
 
     def test_an_allowed_host_is_still_a_foreign_load(self):
         script = "fetch('https://www.w3.org/x').catch(() => {});"

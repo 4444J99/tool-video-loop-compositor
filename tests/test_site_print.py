@@ -28,6 +28,18 @@ class PrintStylesStaticTest(unittest.TestCase):
         self.assertIn(".print-permalink", VERSION_STYLE)
 
 
+class VersionPageScreenWeightTest(unittest.TestCase):
+    def test_still_image_loads_only_for_print_and_screen_keeps_the_text_link(self):
+        pages = version_page_files()
+        slug = next(item["slug"] for item in ENGINEERED_ITERATIONS if item["slug"] in VERSION_STILL_ALT)
+        page = pages[f"{slug}/index.html"].decode() if f"{slug}/index.html" in pages else next(
+            body.decode() for name, body in pages.items() if f"/{slug}/" in name or name.startswith(slug))
+        self.assertIn('<p class="still-link"><a href="../../visual-proof/versions/', page)
+        self.assertRegex(page, r'<img class="version-still" data-src="[^"]+"[^>]* hidden>')
+        self.assertNotRegex(page, r'<img class="version-still"[^>]* src=')
+        self.assertLess(len(page.encode()), 32768)
+
+
 class RenderedPrintTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

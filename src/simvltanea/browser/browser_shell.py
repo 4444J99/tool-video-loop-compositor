@@ -25,7 +25,8 @@ COPY_SCRIPT = (
     '"Copied.","Select the snippet and copy it."));'
     'document.querySelector(".copy-caption")?.addEventListener("click",()=>copyField('
     'document.querySelector(".caption-text"),document.querySelector(".caption .copy-status"),'
-    '"Caption copied.","Select the caption and copy it."));')
+    '"Caption copied.","Select the caption and copy it."));'
+    'addEventListener("beforeprint",()=>document.querySelectorAll("img[data-src]").forEach(i=>{i.src=i.dataset.src;}));')
 COPY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(COPY_SCRIPT.encode()).digest()).decode()
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
 _controls_data = json.loads(
@@ -87,19 +88,10 @@ small{display:block;color:#a5a8b1;margin-top:4px}#catalog-about{max-width:800px;
 nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}.versions{grid-template-columns:1fr}.iteration{padding:18px}
 .catalog-filters{grid-template-columns:1fr}.catalog-results{grid-column:1}
 .timeline li{padding-left:0}.timeline li::before{display:none}.timeline time{position:static;display:block;width:auto;margin-bottom:5px}}
-@media print{
-html,body{height:auto;background:#fff;color:#000}body{display:block}body>header,#notice,.noscript,
-.catalog-filters,#deployment-history,.permalink-tools button,.copy-status,.iteration-open,.process-graphic{display:none!important}
-main,section{height:auto;overflow:visible;max-width:none;padding:0;margin:0}p,.source,small{color:#222}
-.versions{display:block;margin:12pt 0}.iteration{display:block;background:#fff;color:#000;border:1px solid #777;
-border-radius:0;margin:0 0 12pt;padding:12pt;break-inside:avoid;page-break-inside:avoid}
-.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt;object-fit:contain;background:#fff}
-.timeline{max-width:none}.timeline li{break-inside:avoid;page-break-inside:avoid}
-.timeline time,.eyebrow,section a{color:#000}.capability-badges li{background:#fff;color:#000;border-color:#777}
-a[href^="http://"]:not([href^="http://loop-compositor-studio.pages.dev/"])::after,
-a[href^="https://"]:not([href^="https://loop-compositor-studio.pages.dev/"])::after{content:" (" attr(href) ")";overflow-wrap:anywhere}
-.permanent-link::after{content:" (" attr(href) ")"!important;overflow-wrap:anywhere}
-}
+@media print{body>header,#notice,.noscript,.catalog-filters,#deployment-history,.permalink-tools button,.copy-status,.iteration-open,.process-graphic{display:none!important}
+html,body{height:auto;background:#fff;color:#000}body,.versions{display:block}main,section{height:auto;overflow:visible;max-width:none}
+.iteration{background:#fff;color:#000;border:1px solid #777;page-break-inside:avoid}.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt}
+.permanent-link::after{content:" (" attr(href) ")"!important}}
 """
 
 REPOSITORY = 'https://github.com/4444J99/tool-video-loop-compositor'
@@ -264,7 +256,7 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 html,body{background:#fff;color:#000;font-size:11pt}body>header,.open-version,.caption,.embed,.qr,.neighbours,.back,
 .copy-caption,.copy-embed,.copy-status,#notice{display:none!important}main{max-width:none;margin:0;padding:0}
 .eyebrow,.description,.source,.iteration-help li,.change p{color:#000}.description{font-size:13pt}.change,.iteration-help{
-background:#fff;border-color:#777;break-inside:avoid;page-break-inside:avoid}.version-still{display:block;width:360pt;max-width:100%;height:auto;margin:12pt 0}
+background:#fff;border-color:#777;break-inside:avoid;page-break-inside:avoid}.version-still{display:block!important;width:360pt;max-width:100%;height:auto;margin:12pt 0}
 .print-permalink{display:block!important;color:#000;overflow-wrap:anywhere}.capability-badges li{background:#fff;color:#000;border-color:#777}
 a[href^="http://"]:not([href^="http://loop-compositor-studio.pages.dev/"])::after,
 a[href^="https://"]:not([href^="https://loop-compositor-studio.pages.dev/"])::after{content:" (" attr(href) ")";overflow-wrap:anywhere}
@@ -303,9 +295,11 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
                         '<div class="caption-tools"><button class="copy-caption" type="button">Copy caption</button>'
                         '<span class="copy-status" role="status" aria-live="polite"></span></div></section>') if caption else ''
         still_alt = VERSION_STILL_ALT.get(item['slug'])
-        still = (f'<a class="still-link" href="../../visual-proof/versions/{slug}.png">'
-                 f'<img class="version-still" src="../../visual-proof/versions/{slug}.png" width="480" height="270" '
-                 f'alt="{escape(still_alt, quote=True)}"></a>') if still_alt else ''
+        still = (f'<p class="still-link"><a href="../../visual-proof/versions/{slug}.png">'
+                 f'{escape(still_alt)}</a></p>'
+                 # Print-only image: no src until beforeprint, so the screen page weight and layout are unchanged.
+                 f'<img class="version-still" data-src="../../visual-proof/versions/{slug}.png" width="480" height="270" '
+                 f'alt="{escape(still_alt, quote=True)}" hidden>') if still_alt else ''
         permalink = f'{PUBLIC_SITE_URL}versions/{slug}/'
         body = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -502,10 +496,7 @@ function observeCatalogMedia(){
  }
  pending.forEach(image=>catalogMediaObserver.observe(image));
 }
-// Printing must never depend on which catalog cards happened to enter the screen viewport.
-addEventListener('beforeprint',()=>document.querySelectorAll('[data-src]').forEach(image=>{
- if(image.dataset.src){image.src=image.dataset.src;image.removeAttribute('data-src');}
-}));
+addEventListener('beforeprint',()=>document.querySelectorAll('[data-src]').forEach(i=>i.src=i.dataset.src));
 const filterForm=document.getElementById('catalog-filters');
 const filterStorageKey='simvltanea:iteration-filters';
 let catalogCards=[];

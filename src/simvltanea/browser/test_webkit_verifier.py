@@ -446,6 +446,34 @@ process.stdout.write(JSON.stringify({pass: resourceErrors.unexpected.length === 
 
 
 class WebKitVerifierTests(unittest.TestCase):
+    def test_seek_cohort_retry_is_limited_to_the_recorded_setup_flake(self):
+        result = run_node(r'''
+const {seekCohortRetrySignature: classify} = require(process.argv[1]);
+const make = failed => ({controlledCohort: {pass: false,
+  checks: {completed: true, noFailure: true, sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: Object.fromEntries([
+    'initialSet', 'targetSet', 'targetIsolation', 'siblingSet', 'siblingIsolation',
+    'siblingIncomingOverlap', 'preludeResources', 'preludeNativeProgress',
+    'allSourcesDecodedAndWrapped', 'finalSourcesSustained', 'heldComposition', 'strategiesMatch'
+  ].map(key => [key, !failed.includes(key)]))}}});
+const cases = {
+  overlap: classify(make(['siblingIncomingOverlap'])),
+  recordedCombination: classify(make(['siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch'])),
+  sustainedRegression: classify(make(['finalSourcesSustained'])),
+  interventionRegression: (() => { const value = make(['strategiesMatch']);
+    value.controlledCohort.sourceCoverage.interventions.pass = false; return classify(value); })(),
+  ordinaryRegression: (() => { const value = make(['siblingIncomingOverlap']);
+    value.controlledCohort.checks.noFailure = false; return classify(value); })(),
+};
+process.stdout.write(JSON.stringify(cases));
+''')
+        self.assertEqual(result['overlap']['failedCoverage'], ['siblingIncomingOverlap'])
+        self.assertEqual(result['recordedCombination']['failedCoverage'],
+                         ['siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch'])
+        self.assertIsNone(result['sustainedRegression'])
+        self.assertIsNone(result['interventionRegression'])
+        self.assertIsNone(result['ordinaryRegression'])
+
     def test_studio_proofs_target_watch_and_preserve_seeded_controls(self):
         program = r'''
 const {studioPageUrl} = require(process.argv[1]);

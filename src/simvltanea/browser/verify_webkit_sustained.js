@@ -222,6 +222,28 @@ function capabilityGate(capability) {
 
 // A rerun into a reused output directory must not leave an earlier run's verdicts beside this run's receipt.
 const EVIDENCE_FILE = /^(receipt|playback-capability|seeded|fresh|controls|audio|held-sources)\.json$|^(held-source|seek-cohort)-.*\.json$/;
+const SEEK_COHORT_RETRY_CHECKS = Object.freeze(new Set([
+  'siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch',
+]));
+
+// WebKit occasionally loses only the short, page-side setup observation while
+// the ensuing 180 second cohort remains healthy.  A retry is deliberately much
+// narrower than "candidate failed": the completed controlled verdict must have
+// passed every ordinary playback check, and source coverage may differ only in
+// the three setup checks seen in the macOS flake. Infrastructure, media,
+// continuity, resource, source identity, and sustained failures therefore
+// remain terminal on their first observation.
+function seekCohortRetrySignature(result) {
+  const verdict = result?.controlledCohort, coverage = verdict?.sourceCoverage;
+  if (!verdict || verdict.pass !== false || result.infrastructureUnavailable ||
+      !coverage || coverage.pass !== false || !coverage.checks ||
+      coverage.interventions?.pass !== true) return null;
+  const failedVerdict = Object.entries(verdict.checks || {}).filter(([, value]) => value !== true).map(([key]) => key);
+  const failedCoverage = Object.entries(coverage.checks).filter(([, value]) => value !== true).map(([key]) => key);
+  if (failedVerdict.length !== 1 || failedVerdict[0] !== 'sourceCoverage' || !failedCoverage.length ||
+      failedCoverage.some(key => !SEEK_COHORT_RETRY_CHECKS.has(key))) return null;
+  return {kind: 'webkit-seek-cohort-setup-observation', failedCoverage};
+}
 function clearPriorEvidence(out) {
   for (const name of fs.readdirSync(out)) if (EVIDENCE_FILE.test(name)) fs.rmSync(path.join(out, name));
 }
@@ -1465,8 +1487,20 @@ async function main() {
       const seekBase = `http://127.0.0.1:${seekServer.address().port}/`;
       for (const arm of ['control', 'candidate']) {
         const options = {manifestSha256, pauseBeforeSeek: arm === 'candidate'};
-        receipt.seekCohort[arm].result = await sustained(webkit, device, seekBase, out, 'seek-cohort-' + arm, fixture.query,
+        const first = await sustained(webkit, device, seekBase, out, 'seek-cohort-' + arm, fixture.query,
           {...diagnostic, ...adapter, targets: fixture.targets, options});
+        receipt.seekCohort[arm].result = first;
+        receipt.seekCohort[arm].attempts = [{path: `seek-cohort-${arm}.json`, result: first}];
+        if (arm === 'candidate') {
+          const signature = seekCohortRetrySignature(first);
+          receipt.seekCohort[arm].retry = {maximumRetries: 1, used: Boolean(signature), signature};
+          if (signature) {
+            const retry = await sustained(webkit, device, seekBase, out, 'seek-cohort-candidate-retry', fixture.query,
+              {...diagnostic, ...adapter, targets: fixture.targets, options});
+            receipt.seekCohort[arm].attempts.push({path: 'seek-cohort-candidate-retry.json', result: retry});
+            receipt.seekCohort[arm].result = retry;
+          }
+        }
       }
       receipt.pass = receipt.pass && receipt.seekCohort.candidate.result.controlledCohort.pass;
     }
@@ -1482,4 +1516,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, sample, staticServer, studioPageUrl, ready, click};

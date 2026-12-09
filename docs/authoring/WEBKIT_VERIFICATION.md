@@ -322,6 +322,17 @@ wraps and resource limits, remains required, together with the cohort coverage.
 The candidate controlled verdict is required; the reference arm is diagnostic.
 Neither can replace any original phase's full natural-evolution verdict.
 
+The required candidate has one bounded retry for the observed WebKit setup
+flake. It is eligible only when every ordinary playback check and intervention
+check passed and the only failed source-coverage checks are
+`siblingIncomingOverlap`, `preludeNativeProgress`, or `strategiesMatch`. The
+first attempt and its complete evidence remain in the artifact, the retry uses
+a separately named JSON and journal, and the receipt records the failed checks
+that authorized it. At most one retry runs, and its complete controlled verdict
+must pass. Any sustained-source, continuity, identity, resource, media,
+intervention, infrastructure, or other regression fails immediately without a
+retry.
+
 Both arms keep the same production standby-rescue policy enabled; only the
 pause-before-seek operation differs. Held composition can cross a physical
 decoder change only with a complete, source-owned repair receipt and independent

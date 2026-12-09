@@ -182,5 +182,69 @@ console.log(JSON.stringify({text:flat(els.result),a:els.a.value,b:els.b.value}))
         self.assertEqual((default["a"], default["b"]), (PLAYABLE[0], PLAYABLE[-1]))
 
 
+class CompareAvailabilityTests(unittest.TestCase):
+    """The Compare page shows a preserved deployment's dated availability when the catalog has one, and is silent otherwise."""
+
+    def catalog(self, with_status):
+        items = [dict(i) for i in ENGINEERED_ITERATIONS if i.get("url")]
+        for item in items:
+            item.pop("availability", None)
+        if with_status:
+            items[0]["availability"] = {"status": "preserved external site", "last_verified": "2026-12-09"}
+            items[-1]["availability"] = {"status": "<b>gone</b>", "last_verified": "2026-12-08"}
+        return items
+
+    def test_cards_show_status_and_date_when_the_catalog_has_them(self):
+        html = render_compare(catalog=self.catalog(True)).decode()
+        self.assertIn('<p class="availability"><strong>preserved external site</strong> · automated check '
+                      '<time datetime="2026-12-09">2026-12-09</time></p>', html)
+        self.assertIn('<strong>&lt;b&gt;gone&lt;/b&gt;</strong> · automated check <time datetime="2026-12-08">', html)
+        self.assertNotIn("<b>gone</b>", html.split('<script type="application/json"')[0])
+
+    def test_without_status_nothing_is_shown(self):
+        html = render_compare(catalog=self.catalog(False)).decode()
+        markup = html.split("</style>")[1].split('<script type="application/json"')[0]
+        self.assertNotIn('class="availability"', markup)
+        self.assertNotIn("automated check", markup)
+        for record in build_data(catalog=self.catalog(False))["versions"]:
+            self.assertNotIn("availability", record)
+
+    def test_embedded_data_carries_only_status_and_date(self):
+        data = build_data(catalog=self.catalog(True))
+        self.assertEqual(data["versions"][0]["availability"],
+                         {"status": "preserved external site", "last_verified": "2026-12-09"})
+        self.assertNotIn("availability", data["versions"][1])
+
+    def test_the_real_catalog_status_reaches_the_page(self):
+        deployed = [i for i in playable() if i.get("availability")]
+        data = {v["slug"]: v for v in build_data()["versions"]}
+        for item in deployed:
+            self.assertEqual(data[item["slug"]]["availability"]["status"], item["availability"]["status"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_script_renders_status_only_for_versions_that_have_it(self):
+        data = build_data(catalog=self.catalog(True))
+        a, b = data["first"], data["versions"][1]["slug"]
+        driver = """
+const data=%s;
+function mk(){const e={children:[],className:'',attrs:{},appendChild(c){this.children.push(c);return c;},setAttribute(k,v){this.attrs[k]=v;},addEventListener(){}};
+ Object.defineProperty(e,'textContent',{set(v){this.children=[];this._t=v;},get(){return this._t||''}});return e;}
+const els={'compare-data':{textContent:JSON.stringify(data)},result:mk(),a:mk(),b:mk(),pick:mk()};
+global.document={getElementById:id=>els[id],createElement:()=>mk(),createTextNode:s=>({text:s})};
+global.location={href:'https://x/compare/'+process.argv[1],search:process.argv[1]};
+global.history={replaceState(){}};
+function flat(n){return (n.text||'')+(n._t||'')+(n.children||[]).map(flat).join('|')}
+%s
+console.log(JSON.stringify({text:flat(els.result)}));
+""" % (json.dumps(data), SCRIPT)
+        run = lambda q: json.loads(retry.run(["node", "-e", driver, q], capture_output=True, text=True, check=True).stdout)["text"]
+        shown = run(f"?a={a}&b={b}")
+        self.assertIn("preserved external site", shown)
+        self.assertIn("automated check", shown)
+        self.assertIn("2026-12-09", shown)
+        quiet = run(f"?a={b}&b={b}")
+        self.assertNotIn("automated check", quiet)
+
+
 if __name__ == "__main__":
     unittest.main()

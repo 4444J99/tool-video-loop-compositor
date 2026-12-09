@@ -27,7 +27,7 @@ select{background:var(--panel);color:var(--text);border:1px solid #34363c;border
 select:focus-visible{outline:2px solid var(--link);outline-offset:3px}
 .ends{display:grid;grid-template-columns:1fr 1fr;gap:16px}.ends>div{background:var(--panel);border-radius:8px;padding:4px 18px 14px}
 .chain{list-style:none;padding:0}.chain>li{padding:12px 0;border-bottom:1px solid #34363c;color:var(--text)}
-.chain time{color:var(--link);font-variant-numeric:tabular-nums;margin-right:.6em}.note{color:var(--dim)}.refusal{color:#ffb4a8}
+.chain time{color:var(--link);font-variant-numeric:tabular-nums;margin-right:.6em}.note{color:var(--dim)}.availability{margin:8px 0;padding:8px 10px;border-left:3px solid #78987f;background:#202c25;font-size:14px}.availability strong{color:var(--text)}.refusal{color:#ffb4a8}
 @media(max-width:700px){.ends{grid-template-columns:1fr}}
 """.strip()
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -42,6 +42,8 @@ function el(n,c,x){var e=document.createElement(n);if(c)e.className=c;if(x!==und
 function link(h,x,l){var a=el('a','',x);a.href=h;if(l)a.setAttribute('aria-label',l);return a;}
 function card(x,role){var c=el('div');c.appendChild(el('h2','',role+': '+x.title));
  var p=el('p');p.appendChild(el('time','',x.date));p.appendChild(t(' '));c.appendChild(p);c.appendChild(el('p','',x.description));
+ if(x.availability){var av=el('p','availability');av.appendChild(el('strong','',x.availability.status));av.appendChild(t(' \\u00b7 automated check '));
+  var tm=el('time','',x.availability.last_verified);tm.setAttribute('datetime',x.availability.last_verified);av.appendChild(tm);c.appendChild(av);}
  var q=el('p');q.appendChild(link(x.replay,'Open the replay','Replay: '+x.title));q.appendChild(t(' · '));
  q.appendChild(link('/versions/'+x.slug+'/','Version page','Version page: '+x.title));c.appendChild(q);return c;}
 function render(a,b){
@@ -117,17 +119,30 @@ def build_data(entries: list[dict] | None = None, catalog: list[dict] | None = N
         record = {"slug": item["slug"], "title": item["title"], "date": item["date"],
                   "description": item["description"], "replay": _replay(item),
                   "change": item.get("changed_from_previous", "")}
+        if item.get("availability"):
+            record["availability"] = {"status": item["availability"]["status"],
+                                      "last_verified": item["availability"]["last_verified"]}
         if item["slug"] in process:
             record["process"] = process[item["slug"]]
         versions.append(record)
     return {"first": items[0]["slug"], "latest": items[-1]["slug"], "versions": versions}
 
 
+def _availability(item: dict) -> str:
+    """The dated availability line of a preserved deployment; nothing at all when the catalog has none."""
+    record = item.get("availability")
+    if not record:
+        return ""
+    when = escape(record["last_verified"], quote=True)
+    return (f'<p class="availability"><strong>{escape(record["status"])}</strong> · automated check '
+            f'<time datetime="{when}">{when}</time></p>')
+
+
 def _card(item: dict, role: str) -> str:
     slug = escape(item["slug"], quote=True)
     title = escape(item["title"])
     return (f'<div><h2>{role}: {title}</h2><p><time datetime="{item["date"]}">{item["date"]}</time> </p>'
-            f'<p>{escape(item["description"])}</p><p><a href="{escape(_replay(item), quote=True)}" '
+            f'<p>{escape(item["description"])}</p>{_availability(item)}<p><a href="{escape(_replay(item), quote=True)}" '
             f'aria-label="Replay: {escape(item["title"], quote=True)}">Open the replay</a> · '
             f'<a href="/versions/{slug}/" aria-label="Version page: {escape(item["title"], quote=True)}">Version page</a></p></div>')
 

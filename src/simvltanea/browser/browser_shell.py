@@ -87,6 +87,19 @@ small{display:block;color:#a5a8b1;margin-top:4px}#catalog-about{max-width:800px;
 nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}.versions{grid-template-columns:1fr}.iteration{padding:18px}
 .catalog-filters{grid-template-columns:1fr}.catalog-results{grid-column:1}
 .timeline li{padding-left:0}.timeline li::before{display:none}.timeline time{position:static;display:block;width:auto;margin-bottom:5px}}
+@media print{
+html,body{height:auto;background:#fff;color:#000}body{display:block}body>header,#notice,.noscript,
+.catalog-filters,#deployment-history,.permalink-tools button,.copy-status,.iteration-open,.process-graphic{display:none!important}
+main,section{height:auto;overflow:visible;max-width:none;padding:0;margin:0}p,.source,small{color:#222}
+.versions{display:block;margin:12pt 0}.iteration{display:block;background:#fff;color:#000;border:1px solid #777;
+border-radius:0;margin:0 0 12pt;padding:12pt;break-inside:avoid;page-break-inside:avoid}
+.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt;object-fit:contain;background:#fff}
+.timeline{max-width:none}.timeline li{break-inside:avoid;page-break-inside:avoid}
+.timeline time,.eyebrow,section a{color:#000}.capability-badges li{background:#fff;color:#000;border-color:#777}
+a[href^="http://"]:not([href^="http://loop-compositor-studio.pages.dev/"])::after,
+a[href^="https://"]:not([href^="https://loop-compositor-studio.pages.dev/"])::after{content:" (" attr(href) ")";overflow-wrap:anywhere}
+.permanent-link::after{content:" (" attr(href) ")"!important;overflow-wrap:anywhere}
+}
 """
 
 REPOSITORY = 'https://github.com/4444J99/tool-video-loop-compositor'
@@ -247,6 +260,15 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 .source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
 .neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
 @media(max-width:560px){body>header{align-items:flex-start;flex-direction:column}main{padding:38px 18px}.neighbours{grid-template-columns:1fr}.next{text-align:left}}
+@media print{
+html,body{background:#fff;color:#000;font-size:11pt}body>header,.open-version,.caption,.embed,.qr,.neighbours,.back,
+.copy-caption,.copy-embed,.copy-status,#notice{display:none!important}main{max-width:none;margin:0;padding:0}
+.eyebrow,.description,.source,.iteration-help li,.change p{color:#000}.description{font-size:13pt}.change,.iteration-help{
+background:#fff;border-color:#777;break-inside:avoid;page-break-inside:avoid}.version-still{display:block;width:360pt;max-width:100%;height:auto;margin:12pt 0}
+.print-permalink{display:block!important;color:#000;overflow-wrap:anywhere}.capability-badges li{background:#fff;color:#000;border-color:#777}
+a[href^="http://"]:not([href^="http://loop-compositor-studio.pages.dev/"])::after,
+a[href^="https://"]:not([href^="https://loop-compositor-studio.pages.dev/"])::after{content:" (" attr(href) ")";overflow-wrap:anywhere}
+}
 """
 
 
@@ -281,8 +303,10 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
                         '<div class="caption-tools"><button class="copy-caption" type="button">Copy caption</button>'
                         '<span class="copy-status" role="status" aria-live="polite"></span></div></section>') if caption else ''
         still_alt = VERSION_STILL_ALT.get(item['slug'])
-        still = (f'<p class="still-link"><a href="../../visual-proof/versions/{slug}.png">'
-                 f'{escape(still_alt)}</a></p>') if still_alt else ''
+        still = (f'<a class="still-link" href="../../visual-proof/versions/{slug}.png">'
+                 f'<img class="version-still" src="../../visual-proof/versions/{slug}.png" width="480" height="270" '
+                 f'alt="{escape(still_alt, quote=True)}"></a>') if still_alt else ''
+        permalink = f'{PUBLIC_SITE_URL}versions/{slug}/'
         body = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -292,6 +316,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
             '<a href="../../about/">About</a><a href="../../watch.html">Watch</a><a href="../../iterations.html">Iterations</a><a href="../../history/">History</a></nav></header>'
             f'<main><p class="eyebrow">{escape(labels[item["kind"]])} · <time datetime="{item["date"]}">{item["date"]}</time></p>'
             f'<h1>{title}</h1>{still}<p class="description">{link_terms(item["description"], "../../terms/")}</p>{_capability_badges(item)}'
+            f'<p class="print-permalink" hidden>Permanent link: {permalink}</p>'
             f'{playback_notice(item, "../../safety/")}'
             f'<section class="change" aria-labelledby="change-title"><h2 id="change-title">What changed</h2><p>{escape(item.get("changed_from_previous") or "First playable version in this chronology.")}</p></section>'
             f'{how_to}'
@@ -477,6 +502,10 @@ function observeCatalogMedia(){
  }
  pending.forEach(image=>catalogMediaObserver.observe(image));
 }
+// Printing must never depend on which catalog cards happened to enter the screen viewport.
+addEventListener('beforeprint',()=>document.querySelectorAll('[data-src]').forEach(image=>{
+ if(image.dataset.src){image.src=image.dataset.src;image.removeAttribute('data-src');}
+}));
 const filterForm=document.getElementById('catalog-filters');
 const filterStorageKey='simvltanea:iteration-filters';
 let catalogCards=[];

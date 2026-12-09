@@ -569,6 +569,28 @@ function coverage(result, targets = TARGETS) {
       suspensionCount: row => row?.progressSummary?.suspensionCount,
     }),
   };
+  // Same idea for the three other recurring failure shapes: report which baseline rows broke the held composition,
+  // which overlap measurements fell short, and which strategy fields disagreed, instead of a bare `false`.
+  const heldRows = [];
+  for (const [index, row] of baseline.entries()) {
+    const setOk = cohortSet(row, finalCohort);
+    const peersStable = cohortPeersStable(prelude.afterSibling, row, ['loop-1', 'loop-2', 'loop-3', 'loop-4'], bridges);
+    if (!setOk || !peersStable) heldRows.push({index, wall: row?.wall, setOk, peersStable});
+  }
+  failedSamples.heldComposition = {
+    rescueAuditPass: audit.pass, evolving: result?.initialStudio?.evolving, loopMode: result?.initialStudio?.loopMode,
+    baselineRows: baseline.length, failedRows: heldRows,
+  };
+  failedSamples.siblingIncomingOverlap = {
+    overlap: {pass: overlap.pass, observations: overlap.observations, advances: overlap.advances, spanMs: overlap.spanMs},
+    incomingObservations: {pass: incomingObservations.pass, observations: incomingObservations.observations,
+      advances: incomingObservations.advances, spanMs: incomingObservations.spanMs},
+    qualifiedRows: Array.isArray(prelude.siblingOverlap) ? prelude.siblingOverlap.length : null,
+  };
+  failedSamples.strategiesMatch = {
+    expected: strategy, startedWith: prelude.strategyStart?.pauseBeforeSeek, finalWith: result?.strategyFinal?.pauseBeforeSeek,
+    assignedAt, firstSampleWall: samples[0]?.wall, rescueAuditPass: audit.pass,
+  };
   return {pass: Object.values(checks).every(value => value === true), checks, sources, sustained, overlap, incomingObservations,
     rescueAudit: audit, physicalStability, failedSamples};
 }

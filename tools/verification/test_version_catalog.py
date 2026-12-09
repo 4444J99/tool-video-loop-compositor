@@ -1,9 +1,12 @@
 """Completeness checks for the generated Versions/Iterations catalog."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
+from datetime import date
 
 
 from simvltanea.browser import ENGINEERED_ITERATIONS
@@ -14,9 +17,129 @@ from simvltanea.browser.edition_diagrams import (MAX_DIAGRAM_BYTES, configuratio
                                                  diagram_alt, diagram_path, validate_configuration)
 from tools.publishing.version_catalog import (DESCRIPTION_PLACEHOLDER, require_tag_descriptions, generate, iteration_slugs, refresh_tag_snapshot,
                                               render_markdown, verify_inputs)
+from tools.verification.verify_preserved_deployments import load as load_availability, validate as validate_availability
 
 
 class VersionCatalogTest(unittest.TestCase):
+    def test_preserved_deployment_record_has_one_current_entry_per_external_version(self):
+        self.assertEqual(validate_availability(load_availability()), [])
+        external = {item["slug"] for item in ENGINEERED_ITERATIONS if item["kind"] == "deployment"}
+        recorded = {item["slug"] for item in load_availability()["deployments"]}
+        self.assertEqual(recorded, external)
+        self.assertTrue(all("availability" not in item for item in ENGINEERED_ITERATIONS
+                            if item["kind"] != "deployment"))
+
+    def test_preserved_deployment_checker_accepts_a_refresh_made_today(self):
+        record = load_availability()
+        for deployment in record["deployments"]:
+            deployment["last_verified"] = date.today().isoformat()
+        self.assertEqual(validate_availability(record), [])
+
+    def test_preserved_deployment_checker_reports_non_string_fields_without_crashing(self):
+        record = load_availability()
+        record["deployments"][0]["slug"] = []
+        record["deployments"][1]["url"] = 5
+        errors = validate_availability(record)
+        self.assertTrue(any("fields must be strings" in e for e in errors))
+
+    def test_preserved_deployment_checker_does_not_construct_the_display_catalog(self):
+        script = (
+            "import sys; sys.modules['simvltanea.browser'] = None; "
+            "import tools.verification.verify_preserved_deployments"
+        )
+        subprocess.run([sys.executable, "-c", script], cwd=REPO_ROOT, check=True)
+
+    def test_preserved_deployment_checker_reports_malformed_urls_and_continues(self):
+        record = load_availability()
+        record["deployments"][0]["url"] = "https://["
+        record["deployments"][1]["status"] = "wrong"
+        errors = validate_availability(record, today=date(2026, 12, 7))
+        self.assertTrue(any("URL must use HTTPS" in error for error in errors))
+        self.assertTrue(any("status must be" in error for error in errors))
+
+    def test_preserved_deployment_checker_rejects_noncanonical_iso_dates(self):
+        record = load_availability()
+        record["deployments"][0]["last_verified"] = "20261207"
+        errors = validate_availability(record, today=date(2026, 12, 7))
+        self.assertTrue(any("ISO date (YYYY-MM-DD)" in error for error in errors))
+
+    def test_preserved_deployment_checker_rejects_unknown_hosts_missing_records_and_duplicates(self):
+        record = load_availability()
+        unknown = json.loads(json.dumps(record))
+        unknown["deployments"][0]["url"] = "https://example.org/"
+        self.assertTrue(any("allowlisted" in error for error in
+                            validate_availability(unknown, today=date(2026, 12, 6))))
+
+        missing = json.loads(json.dumps(record))
+        missing["deployments"].pop()
+        self.assertTrue(any("missing availability" in error for error in
+                            validate_availability(missing, today=date(2026, 12, 6))))
+
+        duplicate = json.loads(json.dumps(record))
+        duplicate["deployments"].append(dict(duplicate["deployments"][0]))
+        self.assertTrue(any("duplicate deployment slugs" in error for error in
+                            validate_availability(duplicate, today=date(2026, 12, 6))))
+
+    def test_preserved_deployment_checker_rejects_a_foreign_catalog_host(self):
+        from tools.verification import verify_preserved_deployments as checker
+        record = load_availability()
+        foreign = [dict(item) for item in checker.DEPLOYED_ITERATIONS]
+        foreign[0]["url"] = "https://evil.example.org/"
+        record = json.loads(json.dumps(record))
+        record["deployments"][0]["url"] = "https://evil.example.org/"
+        with mock.patch.object(checker, "DEPLOYED_ITERATIONS", tuple(foreign)):
+            errors = checker.validate(record, today=date(2026, 12, 6))
+        self.assertTrue(any("allowlisted" in error for error in errors))
+
+    def test_availability_record_ships_in_the_package_and_missing_slug_is_actionable(self):
+        from simvltanea.browser import browser_iterations as bi
+        self.assertTrue(bi.AVAILABILITY_RECORD.is_file())
+        self.assertEqual(bi.AVAILABILITY_RECORD.parent.name, "browser")
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("preserved_deployments.json", pyproject)
+        with self.assertRaisesRegex(ValueError, "no availability record for deployment 'nope'"):
+            bi._availability_for("nope", {})
+
+    def test_packaged_availability_rejects_non_string_slugs_without_typeerror(self):
+        from simvltanea.browser import browser_iterations as bi
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preserved_deployments.json"
+            path.write_text(json.dumps({
+                "schema": "simvltanea.preserved-deployments/1",
+                "deployments": [{"slug": [], "url": "https://aaaaaaaa.loop-compositor-studio.pages.dev/",
+                                 "status": "preserved external site", "last_verified": "2026-12-06"}],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "non-string slug"):
+                bi._deployment_availability(path)
+
+    def test_packaged_availability_rejects_missing_or_non_string_status_and_last_verified(self):
+        from simvltanea.browser import browser_iterations as bi
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preserved_deployments.json"
+            base = {"slug": "aaaaaaaa.loop-compositor-studio.pages.dev",
+                    "url": "https://aaaaaaaa.loop-compositor-studio.pages.dev/",
+                    "status": "preserved external site", "last_verified": "2026-12-06"}
+            for bad in (
+                dict(base, status=None),
+                dict(base, last_verified=None),
+                {k: v for k, v in base.items() if k != "status"},
+                {k: v for k, v in base.items() if k != "last_verified"},
+                dict(base, status=7, last_verified="2026-12-06"),
+                dict(base, status="preserved external site", last_verified=20261206),
+            ):
+                path.write_text(json.dumps({
+                    "schema": "simvltanea.preserved-deployments/1",
+                    "deployments": [bad],
+                }), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "status and last_verified"):
+                    bi._deployment_availability(path)
+
+    def test_preserved_deployment_checker_explains_stale_manual_review(self):
+        record = load_availability()
+        record["deployments"][0]["last_verified"] = "2026-01-01"
+        errors = validate_availability(record, today=date(2026, 12, 6))
+        self.assertTrue(any("manually verify it and update last_verified" in error for error in errors))
+
     def test_every_source_appears_exactly_once(self):
         by_kind = {}
         for item in ENGINEERED_ITERATIONS:

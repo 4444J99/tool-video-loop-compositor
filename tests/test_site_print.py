@@ -25,6 +25,11 @@ class PrintStylesStaticTest(unittest.TestCase):
             self.assertIn("@media print", css)
             self.assertIn("page-break-inside:avoid", css)
         self.assertIn(".permanent-link::after", STYLE)
+        # Shared (Process/Iterations) block must keep timeline entries whole and print external URLs.
+        shared_print = STYLE[STYLE.index("@media print"):]
+        self.assertIn(".iteration,.timeline li{page-break-inside:avoid}", shared_print)
+        self.assertIn('a[href^="http"]:not([href*="compositor-studio.pages"])::after', shared_print)
+        self.assertIn('content:" (" attr(href) ")"', shared_print)
         self.assertIn(".print-permalink", VERSION_STYLE)
 
 

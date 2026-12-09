@@ -91,10 +91,12 @@ nav a{padding:12px 8px;font-size:12px}section{padding:22px 16px 36px}.versions{g
 .catalog-filters{grid-template-columns:1fr}.catalog-results{grid-column:1}
 .timeline li{padding-left:0}.timeline li::before{display:none}.timeline time{position:static;display:block;width:auto;margin-bottom:5px}}
 @media print{body>header,#notice,.noscript,.catalog-filters,#deployment-history,.permalink-tools button,.copy-status,.iteration-open,.process-graphic{display:none!important}
-html,body{height:auto;background:#fff;color:#000}body,.versions{display:block}main,section{height:auto;overflow:visible;max-width:none}
-.iteration{background:#fff;color:#000;border:1px solid #777}.iteration,.timeline li{page-break-inside:avoid}.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt}
-.permanent-link::after{content:" (" attr(href) ")"!important}
-a[href^="http"]:not([href*="compositor-studio.pages"])::after{content:" (" attr(href) ")"}}
+html,body{height:auto;background:#fff}body,.versions{display:block}main,section{height:auto;overflow:visible;max-width:none}
+.iteration{background:#fff;border:1px solid #777}.iteration,.timeline li{page-break-inside:avoid}.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt}
+body *{color:#000!important}
+.iteration button{display:inline!important;padding:0;border:0;background:0;font-size:0}
+.iteration button::after{content:attr(data-permalink);font-size:9pt}
+a[href^="http"]::after{content:" (" attr(href) ")"}}
 """
 
 REPOSITORY = 'https://github.com/4444J99/tool-video-loop-compositor'
@@ -240,6 +242,9 @@ def iteration_cards(items) -> str:
     return _iteration_cards(items)
 
 
+# Rule separators are source-only whitespace; the shared sheet is part of Iterations' first-load budget.
+STYLE = STYLE.replace('}\n', '}').replace(';\n', ';').replace(',\n', ',').replace('{\n', '{')
+
 VERSION_STYLE = """
 .capability-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;padding:0;list-style:none}.capability-badges li{padding:3px 9px;border:1px solid #78987f;border-radius:999px;background:#151a17;color:#d6f7dc;font-size:12px;font-weight:700}.capability-badges li:focus-visible{outline:2px solid #b3e2be;outline-offset:2px}.capability-none{margin:8px 0;color:#a5a8b1;font-size:13px}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#101114;color:#eee;font:16px system-ui}
@@ -265,7 +270,7 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 @media print{
 html,body{background:#fff;color:#000;font-size:11pt}body>header,.open-version,.caption,.embed,.qr,.neighbours,.back,
 .copy-caption,.copy-embed,.copy-status,#notice{display:none!important}main{max-width:none;margin:0;padding:0}
-.eyebrow,.description,.source,.iteration-help li,.change p{color:#000}.description{font-size:13pt}.change,.iteration-help{
+.eyebrow,.description,.source,.iteration-help li,.change p,.change h2,.iteration-help h2,.availability,.availability strong,main a{color:#000}.availability{background:#fff}.description{font-size:13pt}.change,.iteration-help{
 background:#fff;border-color:#777;break-inside:avoid;page-break-inside:avoid}.version-still{display:block!important;width:360pt;max-width:100%;height:auto;margin:12pt 0}
 .print-permalink{display:block!important;color:#000;overflow-wrap:anywhere}.capability-badges li{background:#fff;color:#000;border-color:#777}
 a[href^="http://"]:not([href^="http://loop-compositor-studio.pages.dev/"])::after,

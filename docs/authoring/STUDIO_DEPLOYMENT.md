@@ -366,7 +366,10 @@ Budgets live in `config/site-budget.json`, one entry per kind of page, each with
 `match` globs (the first kind that matches a page wins, and the last is a catch-all),
 `max_bytes` and a `reason`. A kind may also list `also_loads`: documents its pages mount
 on load through script (the front page frames `watch.html`), counted with everything
-they load. Do not raise a budget to make a build pass: shrink the
+they load. The Iterations catalog also has a non-configurable 150 KiB (153,600-byte)
+product ceiling in the verifier, so raising its JSON budget is itself a gate failure;
+new per-version detail and media must remain deferred until requested. Do not raise a
+budget to make a build pass: shrink the
 asset (resize or recompress the image, drop the font, split the script) or, when the
 extra weight is the point, say why.
 

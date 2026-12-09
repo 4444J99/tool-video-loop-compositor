@@ -39,6 +39,10 @@ from urllib.parse import unquote, urljoin, urlsplit
 SCHEMA = "simvltanea.site-budget/1"
 CONFIG_NAME = "site-budget.json"
 HEADROOM = 0.25
+# This product limit is deliberately independent of the configurable per-kind
+# budgets.  Keeping it here means a future catalog feature cannot make the gate
+# green merely by relaxing config/site-budget.json.
+ITERATIONS_FIRST_LOAD_MAX_BYTES = 150 * 1024
 TEXT_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".webmanifest", ".xml", ".txt", ".svg"}
 # Files a script can fetch or inject that a page loads before interaction. Clip media is deliberately absent.
 SCRIPT_LOADABLE = {".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
@@ -655,6 +659,12 @@ def load_config(path: Path) -> dict:
         also = kind.get("also_loads", [])
         if not isinstance(also, list) or not all(isinstance(item, str) and item for item in also):
             raise ValueError(f"{path}: kind {kind.get('name')!r}: also_loads must be a list of site paths")
+    iterations = kind_of("iterations.html", config["kinds"])
+    if iterations["max_bytes"] > ITERATIONS_FIRST_LOAD_MAX_BYTES:
+        raise ValueError(
+            f"{path}: iterations.html budget must not exceed the 150 KiB product limit "
+            f"({ITERATIONS_FIRST_LOAD_MAX_BYTES} bytes)"
+        )
     for host, reason in config["hosts"]["allowed"].items():
         if not reason:
             raise ValueError(f"{path}: allowed host {host} needs a reason")

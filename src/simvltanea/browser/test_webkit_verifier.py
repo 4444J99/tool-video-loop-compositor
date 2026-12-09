@@ -446,6 +446,92 @@ process.stdout.write(JSON.stringify({pass: resourceErrors.unexpected.length === 
 
 
 class WebKitVerifierTests(unittest.TestCase):
+    def test_seek_cohort_retry_is_limited_to_the_recorded_setup_flake(self):
+        result = run_node(r'''
+const {seekCohortRetrySignature: classify} = require(process.argv[1]);
+const lost = {overlap: {invalid: false}, incomingObservations: {invalid: false}};
+const make = (failed, native = [{index: 0, supported: false}], overlapDetail = lost) => ({controlledCohort: {pass: false,
+  checks: {completed: true, noFailure: true, sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true},
+  failedSamples: {nativeProgress: native, siblingIncomingOverlap: overlapDetail}, checks: Object.fromEntries([
+    'initialSet', 'targetSet', 'targetIsolation', 'siblingSet', 'siblingIsolation',
+    'siblingIncomingOverlap', 'preludeResources', 'preludeNativeProgress',
+    'allSourcesDecodedAndWrapped', 'finalSourcesSustained', 'heldComposition', 'strategiesMatch'
+  ].map(key => [key, !failed.includes(key)]))}}});
+const cases = {
+  overlap: classify(make(['siblingIncomingOverlap'])),
+  recordedCombination: classify(make(['siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch'])),
+  sustainedRegression: classify(make(['finalSourcesSustained'])),
+  stallGap: classify(make(['preludeNativeProgress'], [{index: 0, maxGapMs: 2500}])),
+  stallSuspended: classify(make(['preludeNativeProgress'], [{index: 0, suspensionCount: 1}])),
+  stallHidden: classify(make(['preludeNativeProgress'], [{index: 0, hidden: true}])),
+  stallAudio: classify(make(['preludeNativeProgress'], [{index: 0, audioState: 'suspended'}])),
+  stallMixed: classify(make(['preludeNativeProgress'], [{index: 0, supported: false}, {index: 1, maxGapMs: 2000}])),
+  noDetail: classify(make(['preludeNativeProgress'], [])),
+  invalidOverlapRow: classify(make(['siblingIncomingOverlap'], undefined, {overlap: {invalid: false}, incomingObservations: {invalid: true}})),
+  invalidRecorderRow: classify(make(['siblingIncomingOverlap'], undefined, {overlap: {invalid: true}, incomingObservations: {invalid: false}})),
+  noOverlapDetail: classify(make(['siblingIncomingOverlap'], undefined, null)),
+  missingSummary: classify(make(['preludeNativeProgress'], [{index: 0, running: true, hidden: false, audioState: 'running'}])),
+  interventionRegression: (() => { const value = make(['strategiesMatch']);
+    value.controlledCohort.sourceCoverage.interventions.pass = false; return classify(value); })(),
+  ordinaryRegression: (() => { const value = make(['siblingIncomingOverlap']);
+    value.controlledCohort.checks.noFailure = false; return classify(value); })(),
+};
+process.stdout.write(JSON.stringify(cases));
+''')
+        self.assertEqual(result['overlap']['failedCoverage'], ['siblingIncomingOverlap'])
+        self.assertEqual(result['recordedCombination']['failedCoverage'],
+                         ['siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch'])
+        self.assertIsNone(result['sustainedRegression'])
+        for key in ('stallGap', 'stallSuspended', 'stallHidden', 'stallAudio', 'stallMixed', 'noDetail',
+                    'invalidOverlapRow', 'invalidRecorderRow', 'noOverlapDetail'):
+            self.assertIsNone(result[key], key)
+        self.assertEqual(result['missingSummary']['failedCoverage'], ['preludeNativeProgress'])
+        self.assertIsNone(result['interventionRegression'])
+        self.assertIsNone(result['ordinaryRegression'])
+
+    def test_seek_cohort_retry_refuses_a_finalize_failure(self):
+        result = run_node(r'''
+const {seekCohortRetrySignature: classify} = require(process.argv[1]);
+const value = {finalizeFailure: 'Error: finalize crashed', controlledCohort: {pass: false,
+  checks: {completed: true, noFailure: true, sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {strategiesMatch: false, heldComposition: true}}}};
+process.stdout.write(JSON.stringify({signature: classify(value)}));
+''')
+        self.assertIsNone(result['signature'])
+
+    def test_seek_cohort_retry_wiring_is_bounded_and_keeps_the_first_attempt(self):
+        result = run_node(r'''
+const {runSeekCohortArm} = require(process.argv[1]);
+const flake = id => ({id, controlledCohort: {pass: false, checks: {sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {siblingIncomingOverlap: false},
+    failedSamples: {siblingIncomingOverlap: {overlap: {invalid: false}, incomingObservations: {invalid: false}}}}}});
+const regression = id => ({id, controlledCohort: {pass: false, checks: {sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks: {finalSourcesSustained: false}}}});
+const green = id => ({id, controlledCohort: {pass: true, checks: {}}});
+(async () => {
+  const run = async (arm, outcomes) => { const calls = [];
+    const record = await runSeekCohortArm(arm, {}, name => { calls.push(name); return Promise.resolve(outcomes.shift()); });
+    return {calls, id: record.result.id, attempts: record.attempts.map(a => [a.path, a.result.id]), retry: record.retry}; };
+  process.stdout.write(JSON.stringify({
+    recovered: await run('candidate', [flake('first'), green('second')]),
+    alwaysFlaky: await run('candidate', [flake('first'), flake('second'), green('third')]),
+    regression: await run('candidate', [regression('first'), green('second')]),
+    control: await run('control', [flake('first'), green('second')]),
+  }));
+})();
+''')
+        self.assertEqual(result['recovered']['calls'], ['seek-cohort-candidate', 'seek-cohort-candidate-retry'])
+        self.assertEqual(result['recovered']['id'], 'second')
+        self.assertEqual(result['recovered']['attempts'], [['seek-cohort-candidate.json', 'first'],
+                                                           ['seek-cohort-candidate-retry.json', 'second']])
+        self.assertEqual(len(result['alwaysFlaky']['calls']), 2)
+        self.assertEqual(result['alwaysFlaky']['id'], 'second')
+        self.assertEqual(result['regression']['calls'], ['seek-cohort-candidate'])
+        self.assertEqual(result['regression']['id'], 'first')
+        self.assertFalse(result['regression']['retry']['used'])
+        self.assertEqual(result['control']['calls'], ['seek-cohort-control'])
+
     def test_studio_proofs_target_watch_and_preserve_seeded_controls(self):
         program = r'''
 const {studioPageUrl} = require(process.argv[1]);

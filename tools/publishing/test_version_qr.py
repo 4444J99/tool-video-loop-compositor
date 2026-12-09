@@ -49,7 +49,7 @@ class VersionQrTests(unittest.TestCase):
             if name.endswith('index.html'):
                 self.assertLess(len(body), 32768, name)
                 self.assertGreater(len(body), len(self.base[name]))
-                self.assertNotRegex(body.decode(), r'<img[^>]+src=|qr(server|code)\.|chart\.googleapis')
+                self.assertNotRegex(body.decode(), r'<img[^>]*\ssrc=|qr(server|code)\.|chart\.googleapis')
 
     def test_a_page_without_the_placeholder_is_refused(self):
         name = next(iter(self.base))

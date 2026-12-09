@@ -33,6 +33,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -71,6 +72,22 @@ def ffmpeg_executable(explicit: str | None = None) -> str:
     return explicit or os.environ.get('SIMVLTANEA_FFMPEG') or 'ffmpeg'
 
 
+def ffprobe_executable(ffmpeg: str | None = None) -> str | None:
+    """ffprobe beside an explicit ffmpeg binary, else ``ffprobe`` on PATH when using PATH ffmpeg.
+
+    Bundles such as imageio-ffmpeg ship only ``ffmpeg``. For an explicit binary path, only a real
+    sibling counts: falling back to a different PATH ``ffprobe`` would mix toolchains, and treating
+    a missing sibling as runnable raised FileNotFoundError and blocked required site builds.
+    """
+    explicit = ffmpeg or os.environ.get('SIMVLTANEA_FFMPEG')
+    if explicit and explicit != 'ffmpeg':
+        sibling = Path(explicit).with_name('ffprobe')
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            return str(sibling)
+        return None
+    return shutil.which('ffprobe')
+
+
 def trace_rate(source_fps: float | None) -> int:
     """The trace rate for a clip of ``source_fps`` (unknown: TRACE_FPS): the rate rounded up, within bounds."""
     if not source_fps or source_fps != source_fps or source_fps <= 0:
@@ -103,14 +120,8 @@ def _parse_rational(text: str) -> float | None:
     return value if value > 0 and value == value else None
 
 
-def is_variable_frame_rate(path: Path, ffmpeg: str | None = None) -> bool:
-    """True when ffprobe reports avg and r frame rates that disagree (VFR), else False.
-
-    A constant-rate ``fps`` filter would drop brief VFR frames between samples, so those clips
-    must not get a trusted trace. Probe failure (missing ffprobe, timeout, bad exit, empty or
-    unusable rates) raises ``TraceError`` so generation cannot publish a trusted incomplete trace.
-    """
-    ffprobe = 'ffprobe' if ffmpeg in (None, 'ffmpeg') else str(Path(ffmpeg).with_name('ffprobe'))
+def _frame_rates_via_ffprobe(path: Path, ffprobe: str) -> tuple[float, float]:
+    """avg_frame_rate and r_frame_rate from ffprobe, or raise TraceError."""
     name = path.name
     try:
         completed = subprocess.run(
@@ -119,7 +130,7 @@ def is_variable_frame_rate(path: Path, ffmpeg: str | None = None) -> bool:
             capture_output=True, check=False, timeout=60)
     except OSError as error:
         raise TraceError(f'{name}: could not run ffprobe ({type(error).__name__})') from None
-    except subprocess.TimeoutExpired as error:
+    except subprocess.TimeoutExpired:
         raise TraceError(f'{name}: ffprobe did not finish in time') from None
     if completed.returncode != 0:
         raise TraceError(f'{name}: ffprobe failed to report frame rates')
@@ -132,6 +143,50 @@ def is_variable_frame_rate(path: Path, ffmpeg: str | None = None) -> bool:
     avg, rate = _parse_rational(parts[0]), _parse_rational(parts[1])
     if not avg or not rate:
         raise TraceError(f'{name}: ffprobe frame rates are unusable')
+    return avg, rate
+
+
+def _frame_rates_via_ffmpeg(path: Path, ffmpeg: str) -> tuple[float, float]:
+    """Approximate avg (fps) and r (tbr) from ``ffmpeg -i`` when ffprobe is unavailable."""
+    name = path.name
+    try:
+        completed = subprocess.run(
+            [ffmpeg, '-nostdin', '-protocol_whitelist', 'file', '-i', str(path)],
+            capture_output=True, check=False, timeout=60)
+    except OSError as error:
+        raise TraceError(f'{name}: could not run ffmpeg for frame rates ({type(error).__name__})') from None
+    except subprocess.TimeoutExpired:
+        raise TraceError(f'{name}: ffmpeg frame-rate probe did not finish in time') from None
+    text = completed.stderr.decode(errors='replace')
+    found = re.search(r'Video:.*?,\s*([0-9.]+)\s*fps(?:,\s*([0-9.]+)\s*tbr)?', text)
+    if not found or not found.group(1):
+        raise TraceError(f'{name}: ffmpeg reported no frame rates')
+    try:
+        fps = float(found.group(1))
+        tbr = float(found.group(2)) if found.group(2) else None
+    except ValueError:
+        raise TraceError(f'{name}: ffmpeg frame rates are unusable') from None
+    if tbr is None:
+        raise TraceError(f'{name}: ffmpeg reported no tbr for frame-rate check')
+    if not (fps > 0 and tbr > 0 and fps == fps and tbr == tbr):
+        raise TraceError(f'{name}: ffmpeg frame rates are unusable')
+    return fps, tbr
+
+
+def is_variable_frame_rate(path: Path, ffmpeg: str | None = None) -> bool:
+    """True when avg and r frame rates disagree (VFR), else False.
+
+    A constant-rate ``fps`` filter would drop brief VFR frames between samples, so those clips
+    must not get a trusted trace. Prefer ffprobe when a real binary exists (beside an explicit
+    ffmpeg, or on PATH). Otherwise read fps/tbr from ``ffmpeg -i`` (imageio-ffmpeg ships ffmpeg
+    only). Probe failure still raises ``TraceError`` so generation cannot publish a trusted
+    incomplete trace.
+    """
+    probe = ffprobe_executable(ffmpeg)
+    if probe:
+        avg, rate = _frame_rates_via_ffprobe(path, probe)
+    else:
+        avg, rate = _frame_rates_via_ffmpeg(path, ffmpeg_executable(ffmpeg))
     return abs(avg - rate) / max(avg, rate) > 0.02
 
 

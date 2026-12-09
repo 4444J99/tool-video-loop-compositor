@@ -197,17 +197,18 @@ class GenerationTests(unittest.TestCase):
         self.assertFalse(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
 
     def test_frame_rate_probe_failure_refuses_a_trusted_trace(self):
-        """Missing ffprobe, a bad exit, or unusable rates must not mean constant-rate."""
+        """A silent ffmpeg, a bad ffprobe exit, or unusable rates must not mean constant-rate."""
         bin_dir = self.folder / 'probe-fail'
         bin_dir.mkdir()
         ffmpeg = bin_dir / 'ffmpeg'
+        # No sibling ffprobe (imageio-ffmpeg layout): fall back to ffmpeg -i, which says nothing.
         ffmpeg.write_text('#!/bin/sh\nexit 0\n')
         ffmpeg.chmod(0o755)
         clip = self.folder / 'opaque.mp4'
         clip.write_bytes(b'not-a-real-clip')
         with self.assertRaises(ft.TraceError) as missing:
             ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg))
-        self.assertIn('could not run ffprobe', str(missing.exception))
+        self.assertIn('ffmpeg reported no frame rates', str(missing.exception))
         ffprobe = bin_dir / 'ffprobe'
         ffprobe.write_text('#!/bin/sh\nexit 1\n')
         ffprobe.chmod(0o755)
@@ -218,6 +219,28 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(ft.TraceError) as unusable:
             ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg))
         self.assertIn('unusable', str(unusable.exception))
+
+    def test_ffmpeg_only_bundles_use_fps_and_tbr_without_sibling_ffprobe(self):
+        """imageio-ffmpeg ships ffmpeg alone; matching fps/tbr still counts as constant-rate."""
+        bin_dir = self.folder / 'ffmpeg-only'
+        bin_dir.mkdir()
+        ffmpeg = bin_dir / 'ffmpeg'
+        ffmpeg.write_text(
+            '#!/bin/sh\n'
+            'echo "Stream #0:0: Video: h264, yuv420p, 64x48, 30 fps, 30 tbr, 90k tbn" >&2\n'
+            'exit 1\n'
+        )
+        ffmpeg.chmod(0o755)
+        clip = self.folder / 'cfr.mp4'
+        clip.write_bytes(b'not-a-real-clip')
+        self.assertIsNone(ft.ffprobe_executable(str(ffmpeg)))
+        self.assertFalse(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
+        ffmpeg.write_text(
+            '#!/bin/sh\n'
+            'echo "Stream #0:0: Video: h264, yuv420p, 64x48, 24 fps, 60 tbr, 90k tbn" >&2\n'
+            'exit 1\n'
+        )
+        self.assertTrue(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
 
     def test_output_past_the_trace_limit_is_stopped_not_buffered(self):
         fake = self.folder / 'endless'

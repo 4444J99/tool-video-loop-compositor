@@ -308,8 +308,11 @@ def _inside(library: Path, name: object) -> Path:
 
 
 def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | None = None, jobs: int | None = None) -> dict:
-    """Trace every clip and variant the manifest in ``library`` lists; write the traces and the index.
+    """Trace every safely-traceable clip and variant in ``library``; write the traces and the index.
 
+    Clips the constant-rate format cannot represent (variable frame rate, probe failure, decode
+    errors) are left untraced so the Studio softens their cuts instead of publishing a trusted
+    incomplete picture. A path that leaves the library folder still refuses the whole run.
     ``library`` is a staged library folder (``manifest.json`` and ``clips/``). Returns the index."""
     library = Path(library)
     if clips is None:
@@ -317,10 +320,14 @@ def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | N
     assets = _assets(clips)
     (library / FOLDER).mkdir(exist_ok=True)
 
-    def one(asset: dict) -> tuple[str, dict]:
+    def one(asset: dict) -> tuple[str, dict] | None:
         path = _inside(library, asset['file'])
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        trace = generate_trace(path, asset['width'], asset['height'], ffmpeg)
+        try:
+            trace = generate_trace(path, asset['width'], asset['height'], ffmpeg)
+        except TraceError as error:
+            print(f'notice: skipping flash trace for {path.name}: {error}', file=sys.stderr)
+            return None
         parsed = parse_trace(trace)
         name = f'{FOLDER}/{digest}.v{TRACE_VERSION}.svft'
         (library / name).write_bytes(trace)
@@ -328,7 +335,7 @@ def build_traces(library: Path, clips: list[dict] | None = None, ffmpeg: str | N
                         'height': parsed['height'], 'fps': parsed['fps'], 'frames': parsed['frames']}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs or os.cpu_count() or 4)) as pool:
-        entries = dict(pool.map(one, assets))
+        entries = dict(item for item in pool.map(one, assets) if item is not None)
     return write_index(library, entries)
 
 

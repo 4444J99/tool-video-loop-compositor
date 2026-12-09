@@ -242,6 +242,40 @@ class GenerationTests(unittest.TestCase):
         )
         self.assertTrue(ft.is_variable_frame_rate(clip, ffmpeg=str(ffmpeg)))
 
+    def test_build_traces_skips_variable_frame_rate_clips(self):
+        """A VFR neighbour must not abort the batch; only safely-traced clips enter the index."""
+        library = self.folder / 'mixed-lib'
+        (library / 'clips').mkdir(parents=True)
+        cfr = make_clip(library / 'clips' / 'steady.mp4', STEADY, seconds=1)
+        vfr = library / 'clips' / 'vfr.mp4'
+        vfr.write_bytes(b'not-a-real-clip')
+        clips = [
+            {'id': 'steady000001', 'file': 'clips/steady.mp4', 'width': 64, 'height': 48},
+            {'id': 'vfr0000000001', 'file': 'clips/vfr.mp4', 'width': 64, 'height': 48},
+        ]
+        (library / 'manifest.json').write_text(json.dumps({'clips': clips}))
+        bin_dir = self.folder / 'mixed-bin'
+        bin_dir.mkdir()
+        ffmpeg = bin_dir / 'ffmpeg'
+        ffprobe = bin_dir / 'ffprobe'
+        # ffprobe: VFR for the broken file name, CFR otherwise. ffmpeg decodes only real clips.
+        ffprobe.write_text(
+            '#!/bin/sh\n'
+            'case "$*" in *vfr.mp4*) echo "24/1,60/1";; *) echo "30/1,30/1";; esac\n'
+        )
+        ffprobe.chmod(0o755)
+        real = shutil.which('ffmpeg')
+        self.assertIsNotNone(real)
+        ffmpeg.write_text(
+            '#!/bin/sh\n'
+            f'exec "{real}" "$@"\n'
+        )
+        ffmpeg.chmod(0o755)
+        index = ft.build_traces(library, clips=clips, ffmpeg=str(ffmpeg), jobs=1)
+        steady_digest = hashlib.sha256(cfr.read_bytes()).hexdigest()
+        self.assertEqual(set(index['clips']), {steady_digest})
+        self.assertNotIn(hashlib.sha256(vfr.read_bytes()).hexdigest(), index['clips'])
+
     def test_output_past_the_trace_limit_is_stopped_not_buffered(self):
         fake = self.folder / 'endless'
         fake.write_text('#!/bin/sh\nexec yes\n')

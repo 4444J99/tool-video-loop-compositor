@@ -165,21 +165,30 @@ TRACE_MODES = ('auto', 'required', 'off')
 def trace_release(library: Path, clips: list[dict], mode: str, ffmpeg: str | None) -> None:
     """Write the flash traces the viewer-safety guard measures from (tools.media.flash_traces).
 
-    ``required`` refuses the build without them; ``auto`` builds without them when ffmpeg is missing or a
-    clip cannot be traced, and the Studio then softens every cut on WebKit instead of reading video back.
-    Without traces (``off`` or a failed ``auto``) the library keeps the empty index staging wrote."""
+    ``required`` refuses when no clip could be traced (missing ffmpeg, empty library after skips);
+    individual variable-frame-rate or otherwise unsafe clips are left untraced so their cuts soften.
+    ``auto`` builds without them when ffmpeg is missing or every clip is skipped, and the Studio then
+    softens every cut on WebKit instead of reading video back. Without traces (``off`` or a failed
+    ``auto``) the library keeps the empty index staging wrote."""
     if mode not in TRACE_MODES:
         raise LibrarySiteError(f'flash traces must be one of {", ".join(TRACE_MODES)}')
     if mode == 'off':
         return
     try:
-        build_traces(library, clips, ffmpeg)
-    except (TraceError, OSError) as error:  # unreadable clip files fall back as untraceable ones do
+        index = build_traces(library, clips, ffmpeg)
+    except (TraceError, OSError) as error:  # unreadable paths / folder escapes fall back as untraceable ones do
         shutil.rmtree(library / TRACE_FOLDER, ignore_errors=True)
         write_index(library)
         if mode == 'required':
             raise LibrarySiteError(f'flash traces: {error}') from None
         print(f'notice: built without flash traces ({error})', file=sys.stderr)
+        return
+    if clips and not index.get('clips'):
+        shutil.rmtree(library / TRACE_FOLDER, ignore_errors=True)
+        write_index(library)
+        if mode == 'required':
+            raise LibrarySiteError('flash traces: no clip could be traced')
+        print('notice: built without flash traces (no clip could be traced)', file=sys.stderr)
 
 
 def download(url: str, limit: int) -> bytes:

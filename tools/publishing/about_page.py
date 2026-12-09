@@ -25,11 +25,14 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
 .brand{letter-spacing:.12em;font-size:12px}nav{display:flex;flex-wrap:wrap;gap:4px}nav a{color:var(--dim);padding:10px;text-decoration:none}
 nav a[aria-current]{color:var(--link);background:#343a40;border-radius:6px}main{max-width:960px;margin:auto;padding:48px 24px 72px}
 h1{font-size:clamp(2.3rem,7vw,4.8rem);line-height:1;margin:.2em 0 .35em;letter-spacing:-.045em}h2{margin-top:2.4em}
-h2 .share{font-size:.65em;text-decoration:none;margin-left:.35em;opacity:.7}
+h2 .share{font-size:.65em;text-decoration:none;margin-left:.35em;opacity:.7}h2 .share:focus-visible{opacity:1}
 p{max-width:760px;color:var(--dim)}a{color:var(--link)}a:focus-visible{outline:2px solid var(--link);outline-offset:3px}
 .button{display:inline-flex;min-height:48px;align-items:center;padding:0 22px;border-radius:999px;background:var(--link);color:#101114;text-decoration:none;font-weight:700}
 main>img{display:block;width:100%;max-height:420px;object-fit:cover;border-radius:8px;margin:24px 0}.captures{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:30px 0}.captures img{width:100%;height:100%;max-height:420px;object-fit:cover;border-radius:8px}
 ul{padding-left:1.3em}li{margin:.6em 0;color:var(--dim)}footer{border-top:1px solid #34363c;padding:20px 24px;color:var(--dim);text-align:center}
+.process-pictures{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px}
+.process-pictures li,.process-pictures figure{margin:0}.process-pictures figure{height:100%;padding:16px;background:var(--panel);border-radius:8px}
+.process-pictures figure:target{outline:2px solid var(--link)}.process-pictures img{display:block;margin:0 auto 12px}
 @media(max-width:700px){header{align-items:flex-start;flex-direction:column}.captures{grid-template-columns:1fr}main{padding-top:30px}}
 """.strip()
 STYLE_HASH = __import__("base64").b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
@@ -93,7 +96,7 @@ def markdown_body(source: str, *, share_anchors: bool = False) -> tuple[str, str
             heading = line[3:].strip()
             slug = re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
             share = (f'<a class="share" href="#{escape(slug, quote=True)}" '
-                     f'aria-label="Share this section">#</a>' if share_anchors else '')
+                     f'aria-label="Share the section {escape(heading, quote=True)}">#</a>' if share_anchors else '')
             out.append(f'<h2 id="{escape(slug, quote=True)}">{escape(heading)}{share}</h2>')
         elif line.startswith("- "):
             flush()
@@ -140,6 +143,7 @@ def page_shell(title: str, body: str, current: str) -> bytes:
                                   ("story", "Story", "/story/"),
                                   ("versions", "Versions", "/iterations.html"),
                                   ("process", "Process", "/process.html"),
+                                  ("pictures", "Pictures", "/process/pictures/"),
                                   ("history", "History", "/history/"),
                                   ("terms", "Terms", "/terms/"),
                                   ("not-recovered", "Not recovered", "/not-recovered/")))
@@ -169,6 +173,8 @@ def public_pages() -> dict[str, bytes]:
     pages[NOT_RECOVERED_PATH] = render_not_recovered()
     from tools.publishing.compare_page import COMPARE_PATH, render_compare
     pages[COMPARE_PATH] = render_compare()
+    from tools.publishing.process_pictures import picture_page_files
+    pages.update(picture_page_files())
     capture_root = REPO_ROOT / "evidence" / "visual-proof" / "frames"
     pages.update({f"{page}/captures/{name}": (capture_root / name).read_bytes()
                   for page in ("about", "story") for name in CAPTURES})

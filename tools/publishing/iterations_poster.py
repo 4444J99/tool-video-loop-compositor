@@ -24,7 +24,7 @@ DESCRIPTION = "A printable one-page poster of every playable SIMVLTANEA version,
 STYLE = """
 :root{color-scheme:light}*{box-sizing:border-box}html{background:#e9e9e9;color:#000;font-family:Arial,Helvetica,sans-serif}
 body{max-width:1120px;margin:24px auto;padding:32px 38px;background:#fff;color:#000}
-a{color:#000;text-decoration-thickness:1px;text-underline-offset:2px}header{border-bottom:3px solid #000;padding-bottom:12px}
+a{color:#000;text-decoration-thickness:1px;text-underline-offset:2px}a:focus-visible{outline:2px solid #000;outline-offset:2px}header{border-bottom:3px solid #000;padding-bottom:12px}
 .eyebrow{margin:0 0 5px;font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
 h1{margin:0;font-size:36px;line-height:1;letter-spacing:-.035em}header p{margin:8px 0 0;font-size:14px}
 ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 18px;margin:20px 0 16px;padding:0;list-style:none}

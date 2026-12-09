@@ -71,7 +71,8 @@ def not_recovered(catalog=None) -> dict[str, list[dict]]:
 
 def _record_links(item: dict) -> str:
     slug = escape(item["slug"], quote=True)
-    title = escape(item["title"], quote=True)
+    # Two withheld editions share a title, so each link names its record's date as well.
+    title = escape(f'{item["title"]}, {item["date"]}', quote=True)
     links = []
     if item.get("url"):
         links.append(f'<a href="/versions/{slug}/" aria-label="Version page: {title}">Version page</a>')

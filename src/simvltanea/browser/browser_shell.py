@@ -105,7 +105,7 @@ def _process_html(hidden: str) -> str:
         fragment = entry['slug']
         permalink = 'https://loop-compositor-studio.pages.dev/process.html#' + fragment
         title = escape(entry['title'])
-        rows.append(f'<li class="process-event" id="{escape(fragment, quote=True)}" tabindex="-1">'
+        rows.append(f'<li class="process-event" id="{escape(fragment, quote=True)}">'
                     f'<time datetime="{entry["date"]}">{entry["date"]}</time>'
                     f'<h2>{title}</h2>'
                     f'<p>{escape(entry["body"].replace("`", ""))}</p>'
@@ -120,7 +120,7 @@ def _process_html(hidden: str) -> str:
             '<p class="eyebrow">Making SIMVLTANEA</p><h1 id="process-title">Process</h1>'
             '<p class="intro">A selected chronology of decisions, handoffs, evidence and releases. '
             'It links to the records that explain the work; archived conversations are summarized, not reproduced. '
-            'Read the three-minute <a href="/story/">Story</a>, or see what could not be recovered on '
+            'Browse the <a href="/process/pictures/">process pictures</a>, read the three-minute <a href="/story/">Story</a>, or see what could not be recovered on '
             '<a href="not-recovered/">Not recovered</a>.</p>'
             '<figure class="process-graphic">' + render_process_graphic(PROCESS_TIMELINE, ENGINEERED_ITERATIONS) +
             '<figcaption><a href="process-timeline.png">Download the timeline as a PNG</a></figcaption></figure>'
@@ -194,7 +194,8 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
                    if item.get('url') else
                    f'<h2><a class="edition-title" href="editions/{escape(item["source_id"], quote=True)}/">{title}</a></h2>'
                    if item.get('configuration') else f'<h2>{title}</h2>')
-        detail = (f'<p><a class="version-detail" href="versions/{escape(item["slug"], quote=True)}/">'
+        detail = (f'<p><a class="version-detail" href="versions/{escape(item["slug"], quote=True)}/" '
+                  f'aria-label="Caption, how to use it, and embed: {escape(item["title"], quote=True)}">'
                   'Caption, how to use it, and embed →</a></p>') if item.get('url') else ''
         # Cards with no detail page keep the full description; others show a one-line blurb.
         has_detail_page = bool(item.get('url') or item.get('configuration'))
@@ -207,7 +208,7 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
             search_parts.append(control['text'])
         search_text = ' '.join(part for part in search_parts if part)
         cards.append(
-            f'<li class="iteration" id="{escape(fragment, quote=True)}" tabindex="-1" '
+            f'<li class="iteration" id="{escape(fragment, quote=True)}" '
             f'data-kind="{group}" data-year="{stamp.year}" data-capabilities="{" ".join(item.get("capabilities", {}))}"'
             f' data-search="{escape(search_text, quote=True)}"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
@@ -215,7 +216,8 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
             f'<time datetime="{stamp.isoformat()}">{display_date}</time>'
             f'<span>{labels[item["kind"]]}</span></div>'
             f'{heading}{still}{diagram}<p>{link_terms(card_description, "terms/")}</p>{_capability_badges(item)}'
-            + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title">What changed →</a></p>' if item.get('url') else '')
+            + (f'<p><a class="change-link" href="versions/{escape(item["slug"], quote=True)}/#change-title" '
+               f'aria-label="What changed: {escape(item["title"], quote=True)}">What changed →</a></p>' if item.get('url') else '')
             + f'{availability_html}{detail}{open_link}'
             + (f'<small class="source">'
                f'{("Tag " + escape(item["source_id"]) + " · revision ") if item["kind"] == "tag" else "Source "}'
@@ -249,7 +251,7 @@ a:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}main{max-width:800p
 .caption-tools{margin-top:8px}.copy-caption{margin-top:10px;padding:10px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:700;cursor:pointer}
 .embed{margin:30px 0;padding-top:24px;border-top:1px solid #343840}.embed h2{margin:0 0 8px;font-size:22px}.embed p{color:#c8cad0;line-height:1.55}
 .embed-code{display:block;width:100%;min-height:132px;resize:vertical;padding:12px;border:1px solid #4a4d55;border-radius:6px;background:#090a0c;color:#e8e9ec;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
-.copy-embed{margin-top:10px;padding:10px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:700;cursor:pointer}.copy-embed:focus-visible,.copy-caption:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}.copy-status{margin-left:10px;color:#b3e2be}
+.copy-embed{margin-top:10px;padding:10px 14px;border:1px solid #78987f;border-radius:6px;background:#202c25;color:#eee;font:inherit;font-weight:700;cursor:pointer}.copy-embed:focus-visible,.copy-caption:focus-visible,.caption-text:focus-visible,.embed-code:focus-visible{outline:2px solid #b3e2be;outline-offset:3px}.copy-status{margin-left:10px;color:#b3e2be}
 .qr{margin:30px 0;padding-top:24px;border-top:1px solid #343840}.qr h2{margin:0 0 8px;font-size:22px}.qr p{color:#c8cad0;line-height:1.55}.qr svg{display:block;width:216px;height:216px;max-width:100%;margin:12px 0;border-radius:4px}
 .source{color:#a5a8b1;line-height:1.6}.source a{overflow-wrap:anywhere}.neighbours{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:42px 0 24px;padding-top:24px;border-top:1px solid #343840}
 .neighbours a{padding:14px;border:1px solid #343840;border-radius:7px;text-decoration:none}.next{text-align:right}.back{display:inline-block;margin-top:12px}
@@ -293,7 +295,7 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
                   + '</ul></section>') if controls else ''
         caption = item.get('caption') or ''
         caption_html = (f'<section class="caption" aria-labelledby="caption-title"><h2 id="caption-title">Caption</h2>'
-                        f'<pre class="caption-text" tabindex="0">{escape(caption)}</pre>'
+                        f'<pre class="caption-text" tabindex="0" role="region" aria-labelledby="caption-title">{escape(caption)}</pre>'
                         '<div class="caption-tools"><button class="copy-caption" type="button">Copy caption</button>'
                         '<span class="copy-status" role="status" aria-live="polite"></span></div></section>') if caption else ''
         still_alt = VERSION_STILL_ALT.get(item['slug'])
@@ -552,7 +554,7 @@ function revealPermalink(){
  if(!card?.classList?.contains('iteration')&&!card?.classList?.contains('process-event'))return;
  const section=card.closest('details');if(section)section.open=true;
  card.classList.add('permalink-focus');permalinkCard=card;
- card.focus({preventScroll:true});
+ card.tabIndex=-1;card.focus({preventScroll:true});
  card.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 function processCaption(row){

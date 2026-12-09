@@ -244,8 +244,8 @@ class StagedLaunchFilesTests(unittest.TestCase):
 
     def test_page_script_agrees_with_the_python_reference(self):
         import json as _json
-        import subprocess
         import shutil as _shutil
+        from simvltanea import subprocess_retry as retry
         node = _shutil.which('node')
         if node is None:
             self.skipTest('node is not installed')
@@ -262,7 +262,7 @@ class StagedLaunchFilesTests(unittest.TestCase):
             "console.log(JSON.stringify({out, shown: els.near.hidden === false}));")
         for path in ('/versions/alpah/', '/GAMMA.html', '/deltaa', '/x'):
             with self.subTest(path=path):
-                result = subprocess.run([node, '-e', harness, _json.dumps([lf.NOT_FOUND_SCRIPT, slugs, path])],
+                result = retry.run([node, '-e', harness, _json.dumps([lf.NOT_FOUND_SCRIPT, slugs, path])],
                                         capture_output=True, text=True, check=True)
                 got = _json.loads(result.stdout)
                 self.assertEqual(got['out'], lf.nearest_slugs(path, slugs))
@@ -448,6 +448,22 @@ class LaunchFileUnitTests(unittest.TestCase):
             (Path(temporary) / 'a.html').write_text(policy * 2)
             with self.assertRaisesRegex(lf.LaunchFilesError, 'more than one'):
                 lf.header_rules(Path(temporary))
+
+    def test_directory_rules_fold_into_a_splat_only_past_the_pages_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            for index in range(lf.MAX_HEADER_RULES):
+                (site / f'page{index}.html').write_text('<p>x</p>')
+            (site / 'gallery').mkdir()
+            (site / 'gallery' / 'index.html').write_text('<p>x</p>')
+            patterns = [pattern for pattern, _ in lf.header_rules(site)]
+            self.assertIn('/gallery/*', patterns)
+            self.assertNotIn('/gallery/index.html', patterns)
+            small = Path(temporary) / 'small'
+            small.mkdir()
+            (small / 'gallery').mkdir()
+            (small / 'gallery' / 'index.html').write_text('<p>x</p>')
+            self.assertIn('/gallery/index.html', [p for p, _ in lf.header_rules(small)])
 
     def test_preview_without_palettes_is_neutral_and_deterministic(self):
         clips = [{'id': f'{index:012x}', 'tags': {}} for index in range(3)]

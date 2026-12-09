@@ -275,7 +275,7 @@ def build(receipt_path: Path, *, version: str | None = None, root: Path = REPO_R
     except ValueError:
         raise Refused("the receipt must live inside the repository, so the sheet carries no personal path") from None
     # Links are relative to where the sheet is written, so they resolve when it is opened there.
-    guide_base = Path(os.path.relpath(root.resolve(), Path(output_dir).resolve())).as_posix()
+    guide_base = os.path.relpath(root.resolve(), Path(output_dir).resolve()).replace(os.sep, "/")
     return render(document, version=version, released=released, body=body,
                   receipt_ref=receipt_ref, guide_base=guide_base)
 

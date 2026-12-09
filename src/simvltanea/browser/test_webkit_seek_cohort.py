@@ -634,6 +634,45 @@ console.log(JSON.stringify(cases.map(([check, mutate]) => {
             self.assertFalse(report['pass'])
             self.assertFalse(report['gate'], report['check'])
 
+    def test_prelude_failure_report_identifies_sample_and_observed_values(self):
+        result = execute(COHORT + r'''
+const value = structuredClone(replay);
+value.prelude.samples[1].progressSummary.maxGapMs = 2000;
+value.prelude.samples[2].hidden = true;
+value.prelude.samples[3].standbys = 2;
+const report = api.coverage(value, targets);
+console.log(JSON.stringify({pass: report.pass, failedSamples: report.failedSamples}));
+''')
+        self.assertFalse(result['pass'])
+        self.assertEqual(result['failedSamples']['resources'], [{
+            'index': 3, 'wall': 1411, 'foregroundLimit': 4, 'populated': 4,
+            'playing': 4, 'standbys': 2, 'maxStandbys': 1, 'nodeCount': 4,
+        }])
+        self.assertEqual([row['index'] for row in result['failedSamples']['nativeProgress']], [1, 2])
+        self.assertEqual(result['failedSamples']['nativeProgress'][0]['maxGapMs'], 2000)
+        self.assertTrue(result['failedSamples']['nativeProgress'][1]['hidden'])
+
+    def test_failure_report_names_held_composition_strategy_and_overlap_details(self):
+        result = execute(COHORT + r'''
+const value = structuredClone(replay);
+value.samples[1].nodes = value.samples[1].nodes.slice(0, 1);
+value.strategyFinal.pauseBeforeSeek = !value.cohortOptions.pauseBeforeSeek;
+value.prelude.incomingObservations = value.prelude.incomingObservations.slice(0, 1);
+const report = api.coverage(value, targets);
+console.log(JSON.stringify({checks: report.checks, failed: report.failedSamples}));
+''')
+        self.assertFalse(result['checks']['heldComposition'])
+        self.assertFalse(result['checks']['strategiesMatch'])
+        self.assertFalse(result['checks']['siblingIncomingOverlap'])
+        held = result['failed']['heldComposition']
+        self.assertEqual([row['index'] for row in held['failedRows']], [1])
+        self.assertFalse(held['failedRows'][0]['setOk'])
+        strategy = result['failed']['strategiesMatch']
+        self.assertNotEqual(strategy['expected'], strategy['finalWith'])
+        overlap = result['failed']['siblingIncomingOverlap']
+        self.assertFalse(overlap['incomingObservations']['pass'])
+        self.assertEqual(overlap['incomingObservations']['observations'], 1)
+
     def test_strategy_must_be_explicit_consistent_and_assigned_before_observation(self):
         result = execute(COHORT + r'''
 const mutations = [

@@ -105,6 +105,32 @@ class PrivatePathScanTests(unittest.TestCase):
                             status.get("aria-live") == "polite"
                             for status in controls.statuses))
 
+    def test_external_version_pages_offer_plain_permanent_catalog_fallbacks(self):
+        from simvltanea.browser import ENGINEERED_ITERATIONS, version_page_files
+
+        files = version_page_files()
+        external = [item for item in ENGINEERED_ITERATIONS if item["kind"] == "deployment"]
+        self.assertEqual(len(external), 8)
+        for item in external:
+            page = files[f'versions/{item["slug"]}/index.html'].decode()
+            expected = f'../../iterations.html#v-{item["slug"]}'
+            self.assertIn(expected, page)
+            self.assertIn("If the external preview is unavailable", page)
+            self.assertIn("preserved external site", page)
+            self.assertIn("Last checked by automated page load", page)
+
+    def test_catalog_cards_carry_a_compact_dated_availability_line(self):
+        from simvltanea.browser import ENGINEERED_ITERATIONS
+        from simvltanea.browser.browser_shell import _iteration_cards
+
+        external = [item for item in ENGINEERED_ITERATIONS if item["kind"] == "deployment"]
+        cards = _iteration_cards(ENGINEERED_ITERATIONS)
+        self.assertEqual(cards.count('class="availability"'), len(external))
+        for item in external:
+            self.assertIn(f'datetime="{item["availability"]["last_verified"]}"', cards)
+        self.assertIn("automated check", cards)
+        self.assertNotIn("does not guarantee playback", cards)
+
 
 class OfflineStudioTests(unittest.TestCase):
     """A site carrying the Studio's offline worker is refused when the worker's cache name is not its content's."""

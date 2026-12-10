@@ -1,7 +1,7 @@
 """Public API for the browser feature."""
 from . import browser_runtime, browser_studio, layout_bundle
 from .browser_starting_points import STARTING_POINTS, composition_record
-from .browser_iterations import ARCHIVED_ITERATIONS, DEPLOYED_ITERATIONS, EARLY_ITERATIONS, ENGINEERED_ITERATIONS, build_iterations, catalog_counts, catalog_groups, verify_playable_progression
+from .browser_iterations import ARCHIVED_ITERATIONS, DEPLOYED_ITERATIONS, EARLY_ITERATIONS, ENGINEERED_ITERATIONS, SOUND_BY_KIND, build_iterations, catalog_counts, catalog_groups, verify_playable_progression
 from .browser_offline import OFFLINE_FILES, WORKER_FILE as OFFLINE_WORKER_FILE, check_offline_site
 from .browser_runtime import (
     HERE,
@@ -60,6 +60,7 @@ __all__ = [
     'browser_studio',
     'layout_bundle',
     'ARCHIVED_ITERATIONS',
+    'SOUND_BY_KIND',
     'EARLY_ITERATIONS',
     'ENGINEERED_ITERATIONS',
     'catalog_counts',

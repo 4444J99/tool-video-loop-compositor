@@ -29,8 +29,7 @@ from tools.paths import WORK_DIR
 from tools.publishing.launch_captures import CaptureError, serve
 from tools.publishing.version_stills import build_site, records, seed_script
 from tools.verification.verify_library_playback import Unprepared, browser_executable
-from simvltanea.browser import EARLY_ITERATIONS, silent_launch
-from simvltanea.browser.browser_iterations import SOUND_BY_KIND
+from simvltanea.browser import EARLY_ITERATIONS, SOUND_BY_KIND, silent_launch
 
 OUTPUT_DIR = WORK_DIR / 'version-clips'
 WORK = WORK_DIR / 'version-clips-build'
@@ -105,7 +104,8 @@ def _ready(page, slug: str) -> None:
             "() => { const d=document.querySelector('#original')?.contentDocument; if (!d) return false; "
             "const v=[...d.querySelectorAll('video')]; "
             "if (v.length < 3) { const s=d.querySelector('#start'); if (s && !s.disabled) s.click(); return false; } "
-            "return v.every(x => x.readyState >= 2); }", polling=250, timeout=60000)
+            "const active=v.filter(x => x.currentSrc || x.getAttribute('src')); "
+            "return active.length >= 3 && active.every(x => x.readyState >= 2); }", polling=250, timeout=60000)
 
 
 def record(page, folder: Path) -> float:

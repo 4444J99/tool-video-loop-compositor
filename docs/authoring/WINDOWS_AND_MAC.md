@@ -22,7 +22,8 @@ unchanged on Windows, macOS and Linux (see [Checks on every system](#checks-on-e
 
 Linux CI runs all three on every pull request, and the `Windows playback
 verification` workflow (`.github/workflows/windows.yml`) runs them on a Windows
-runner on every pull request and push to main. [One command](#run-the-checks-on-a-windows-pc-with-one-command)
+runner on every pull request and push to main. The first run, green, is
+[run 48643191365](https://github.com/4444J99/tool-video-loop-compositor/actions/runs/48643191365). [One command](#run-the-checks-on-a-windows-pc-with-one-command)
 runs them on a Windows PC and writes a receipt. If a command fails on Windows,
 please open an issue with the full error message.
 

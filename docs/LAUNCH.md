@@ -114,7 +114,7 @@ recorded on this page, so the page stays the same bytes for the same checklist.
   - `tests/test_cross_platform_paths.py`
   - `tests/test_platform_portability.py`
   - `src/simvltanea/browser/test_webkit_verifier.py`
-- **Only the owner:** Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), or copy `docs/ci/windows-ci.yml` to `.github/workflows/` (the automation token cannot write workflow files). Until then Windows is proven only by tests that run unchanged on every system and are exercised on Linux. Mac browser playback runs in the `macOS WebKit playback` workflow on every pull request.
+- **Only the owner:** Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), or read the `Windows playback verification` workflow (`.github/workflows/windows.yml`), which runs the same checks on a Windows runner on every pull request. A receipt from a real PC is still the owner's. Mac browser playback runs in the `macOS WebKit playback` workflow on every pull request.
 
 <a id="tag-and-screen-album"></a>
 
@@ -744,20 +744,11 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 ### In GitHub settings
 
-<a id="owner-windows-ci"></a>
-
-#### 8. Add the Windows job to CI
-
-- **Do:** Copy `docs/ci/windows-ci.yml` to `.github/workflows/`; the automation token cannot write workflow files. The job then runs on every pull request.
-- **Receipt:** no receipt
-- **Recorded in:** [docs/authoring/WINDOWS_AND_MAC.md](authoring/WINDOWS_AND_MAC.md#windows-job)
-- **Closes:** in place of step 3 ([Run the Windows checks once and keep the receipt](#owner-windows-check)), the same asks
-
 ### By listening or looking
 
 <a id="owner-listen"></a>
 
-#### 9. Listen to four panels of real footage and to one exported video
+#### 8. Listen to four panels of real footage and to one exported video
 
 - **Do:** Play four panels of real footage with sound and listen for balance and clipping; set the panel interaction strength by ear; then export a composition and watch and listen to the file.
 - **Receipt:** no receipt
@@ -766,7 +757,7 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 <a id="owner-design"></a>
 
-#### 10. Approve or change the strips and the zoom curve
+#### 9. Approve or change the strips and the zoom curve
 
 - **Do:** Look at the full-bleed strips for 1 to 12 panels and the zoom curve, and approve or change them; they are engineering presets matched to the owner's sketch.
 - **Receipt:** no receipt
@@ -775,7 +766,7 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 <a id="owner-midi"></a>
 
-#### 11. Play performance mode with a real MIDI controller
+#### 10. Play performance mode with a real MIDI controller
 
 - **Do:** Open the lab's performance mode and play it from a hardware MIDI controller; the tests use synthetic messages.
 - **Receipt:** no receipt
@@ -786,7 +777,6 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 
 | Item | What |
 | --- | --- |
-| Windows in CI | Copy `docs/ci/windows-ci.yml` to `.github/workflows/`. The automation token cannot write workflow files. |
 | Mac app on real Photos | Run `simv-tests`, open the app, grant Photos access, import four clips and watch them play with sound. No window has been observed with real Photos access. |
 | Signing | Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run `SIMV_DEVELOPER_ID=... SIMV_NOTARY_PROFILE=... tools/mac-app/release_app.sh` ([Mac app](../tools/mac-app/README.md#release-signing-and-notarisation)). |
 | Physical iPhone | Run the device check page (`check.html`) on an iPhone and record its receipt in [WebKit verification](authoring/WEBKIT_VERIFICATION.md#physical-iphone-the-device-check-page); this is all that keeps #89 open. |

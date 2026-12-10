@@ -44,6 +44,10 @@ class ReadyMadeCIWorkflowTests(unittest.TestCase):
         self.assertEqual(windows["jobs"]["windows-playback"]["runs-on"], "windows-2025")
         self.assertEqual(mac["jobs"]["mac-swift-tests"]["runs-on"], "macos-15")
 
+    def test_installed_windows_workflow_matches_the_reference_copy(self):
+        installed = ROOT / ".github/workflows/windows.yml"
+        self.assertEqual(_load(installed), _load(WINDOWS_WORKFLOW))
+
     def test_windows_guide_job_is_the_ready_made_workflow_job(self):
         expected = _load(WINDOWS_WORKFLOW)["jobs"]["windows-playback"]
         self.assertEqual(_guide_windows_job(), expected)

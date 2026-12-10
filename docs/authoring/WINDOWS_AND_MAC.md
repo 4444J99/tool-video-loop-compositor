@@ -20,10 +20,9 @@ unchanged on Windows, macOS and Linux (see [Checks on every system](#checks-on-e
 - `tests/test_platform_portability.py` reads the sources for patterns that break
   on Windows, such as text files opened without an encoding.
 
-Linux CI runs all three on every pull request. The ready-made Windows workflow
-below is checked at `docs/ci/windows-ci.yml`, but has not been copied to the
-repository's workflows yet, so on Windows these checks run only when someone
-runs them there. [One command](#run-the-checks-on-a-windows-pc-with-one-command)
+Linux CI runs all three on every pull request, and the `Windows playback
+verification` workflow (`.github/workflows/windows.yml`) runs them on a Windows
+runner on every pull request and push to main. [One command](#run-the-checks-on-a-windows-pc-with-one-command)
 runs them on a Windows PC and writes a receipt. If a command fails on Windows,
 please open an issue with the full error message.
 
@@ -168,9 +167,9 @@ carry none. No personal clip is read and nothing is uploaded.
 ### Windows job
 
 This GitHub Actions job runs the checks on a Windows runner. It is also available
-as the complete, ready-to-copy workflow `docs/ci/windows-ci.yml`. An owner can
-copy that file to `.github/workflows/windows-ci.yml` without editing it. The job
-below is checked against the job in that file, so the two cannot drift:
+as the workflow `.github/workflows/windows.yml`, with a reference copy at
+`docs/ci/windows-ci.yml`. The job below is checked against the job in the
+reference copy, so the two cannot drift:
 
 ```yaml
   windows-playback:

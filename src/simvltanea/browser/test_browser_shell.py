@@ -9,6 +9,7 @@ from simvltanea import subprocess_retry as retry
 import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
+from .process_print import with_process_print
 from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
                             VERSION_CONTROLS, version_page_files)
 from .browser_studio import studio_files
@@ -255,7 +256,7 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                            'HNDF-002', 'RCPT-001'):
             self.assertIn(identifier, PROCESS_HTML)
         self.assertNotIn('issue/71', PROCESS_HTML)
-        self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
+        self.assertEqual(studio_files()['process.html'].decode(), with_process_print(PROCESS_HTML))
 
     def test_version_caption_is_keyboard_focusable_and_selectable_without_select(self):
         from .browser_shell import COPY_SCRIPT

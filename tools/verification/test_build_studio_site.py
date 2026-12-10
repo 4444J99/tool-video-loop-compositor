@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 import json
 import os
 import re
+import shutil
 from simvltanea import subprocess_retry as retry
 import sys
 import tempfile
@@ -79,14 +80,14 @@ class BuildStudioSiteTests(unittest.TestCase):
         (self.library / 'manifest.json').write_bytes(self.manifest)
         self.pin = hashlib.sha256(self.manifest).hexdigest()
 
-    def run_build(self, pin=None, output=None):
+    def run_build(self, pin=None, extra=(), timeout=30, output=None):
         env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
         destination = output if output is not None else self.output
         return retry.run(
             [sys.executable, '-m', 'tools.publishing.build_studio_site',
              '--library-url', self.url, '--manifest-sha256', pin or self.pin,
-             '--output', str(destination)], cwd=ROOT, env=env,
-            capture_output=True, text=True, timeout=180,
+             '--output', str(destination), *extra], cwd=ROOT, env=env,
+            capture_output=True, text=True, timeout=max(timeout, 180),
         )
 
     @staticmethod
@@ -107,7 +108,8 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual({name for name in files if '/' not in name},
                          {*STUDIO_FILES, *LAUNCH_FILES, 'build.json', 'manifest.json'})
         self.assertEqual({name for name in files if name.startswith('library/')},
-                         {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
+                         {'library/manifest.json', 'library/flash-traces.json'}   # these clips cannot be traced: empty index
+                         | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
                       if '/' in name and not name.startswith(('about/', 'story/', 'terms/', 'history/', 'not-recovered/', 'compare/', 'safety/', 'iterations-poster/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/', 'visual-proof/frames/', 'process/pictures/'))}
         self.assertEqual(unexpected, set())
@@ -130,6 +132,45 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)
         self.assertIn('3 library clips', result.stdout)
+
+    def test_required_flash_traces_refuse_clips_that_cannot_be_traced(self):
+        result = self.run_build(extra=('--flash-traces', 'required', '--ffmpeg', str(self.root / 'no-ffmpeg')))
+        self.assert_refused(result, 'flash traces')
+
+    def test_auto_flash_traces_without_ffmpeg_build_with_an_empty_index(self):
+        from tools.media import flash_traces
+        result = self.run_build(extra=('--flash-traces', 'auto', '--ffmpeg', str(self.root / 'no-ffmpeg')))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('built without flash traces', result.stderr)
+        self.assertEqual(flash_traces.read_index(self.output / 'library')['clips'], {})
+        self.assertFalse((self.output / 'library' / flash_traces.FOLDER).exists())
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg prerequisite')
+    def test_flash_traces_are_written_beside_the_pinned_manifest_keyed_by_clip_digest(self):
+        from tools.media import flash_traces
+        for shade, clip in zip(('404040', '808080', 'c0c0c0'), self.clips):
+            path = self.library / clip['file']
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c=0x{shade}:s=48x28:r=30:d=1',
+                       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-f', 'mp4', str(path)], check=True, timeout=60)
+            body = path.read_bytes()
+            clip.update(id=hashlib.sha256(body).hexdigest()[:12], bytes=len(body))
+            clip['file'] = f"clips/{clip['id']}.mp4"
+            path.rename(self.library / clip['file'])
+        self.write_manifest()
+        result = self.run_build(extra=('--flash-traces', 'required'), timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        library = self.output / 'library'
+        self.assertEqual((library / 'manifest.json').read_bytes(), self.manifest)   # the pinned manifest is untouched
+        index = flash_traces.read_index(library)
+        self.assertEqual(set(index['clips']),
+                         {hashlib.sha256((library / clip['file']).read_bytes()).hexdigest() for clip in self.clips})
+        off = self.root / 'off'
+        self.output = off
+        result = self.run_build(extra=('--flash-traces', 'off'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Without traces the Studio still finds an index, empty, so every clip is measured as untraced.
+        self.assertEqual(flash_traces.read_index(off / 'library')['clips'], {})
+        self.assertFalse((off / 'library' / flash_traces.FOLDER).exists())
 
     def test_version_embed_snippets_resolve_and_only_replays_may_be_framed(self):
         """Every version supplies the constrained frame, while staged non-replay pages stay denied."""

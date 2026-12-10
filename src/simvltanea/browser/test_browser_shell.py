@@ -292,6 +292,9 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)
 
+    def test_printed_catalog_permalink_keeps_the_catalog_url_prefix(self):
+        self.assertIn('content:"https://loop-compositor-studio.pages.dev/iterations.html" attr(data-permalink)', ITERATIONS_HTML)
+
     def test_catalog_copy_link_resolves_fragment_to_full_url(self):
         self.run_node(r"""
 (async()=>{
@@ -303,6 +306,10 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
  await s.events.click({target:button});
  assert.equal(s.context.copied,'https://example.test/iterations.html#v-demo');
  assert.equal(status.textContent,'Link copied.');
+ for(const path of ['/','/process.html','/iterations.html']){
+  s.context.location.pathname=path;await s.events.click({target:button});
+  assert.equal(s.context.copied,'https://example.test/iterations.html#v-demo');
+ }
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)
 

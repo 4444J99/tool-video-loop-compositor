@@ -742,8 +742,6 @@ asks it closes. Print this section alone with `python3 -m tools.verification.lau
 - **Recorded in:** [#244](https://github.com/4444J99/tool-video-loop-compositor/issues/244), [docs/authoring/STUDIO_DEPLOYMENT.md](authoring/STUDIO_DEPLOYMENT.md)
 - **Closes:** [Install the Studio to a home screen and play offline, never a stale build](#offline-install)
 
-### In GitHub settings
-
 ### By listening or looking
 
 <a id="owner-listen"></a>

@@ -781,7 +781,6 @@ PLACES: tuple[tuple[str, str], ...] = (
     ("mac", "On the Mac with the real library"),
     ("windows", "On a Windows PC"),
     ("devices", "On an iPhone and a tablet"),
-    ("github", "In GitHub settings"),
     ("senses", "By listening or looking"),
 )
 

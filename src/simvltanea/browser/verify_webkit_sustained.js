@@ -409,7 +409,7 @@ function cleanMediaRequest(result, error, expectedRetirements) {
     !(result.httpErrors || []).some(row => row.url === error.url);
 }
 
-function advancingFramePair(frames) {
+function advancingFramePair(frames, forwardOnly = false) {
   const previous = new Map();
   for (const frame of frames) {
     const sequence = frame.origin === 'callback-trace' ? frame.changes : frame.callbacks;
@@ -417,7 +417,7 @@ function advancingFramePair(frames) {
         !Number.isFinite(frame.decoded) || !Number.isFinite(sequence)) continue;
     const identity = JSON.stringify([frame.id, frame.deck, frame.epoch, frame.origin]), old = previous.get(identity);
     const oldSequence = old?.origin === 'callback-trace' ? old.changes : old?.callbacks;
-    if (old && frame.wall > old.wall && frame.decoded !== old.decoded && sequence > oldSequence) return [old, frame];
+    if (old && frame.wall > old.wall && (forwardOnly ? frame.decoded > old.decoded : frame.decoded !== old.decoded) && sequence > oldSequence) return [old, frame];
     previous.set(identity, frame);
   }
   return undefined;
@@ -676,6 +676,23 @@ function neverVisibleStandby(observations, event) {
 const OBSERVER_GAP_BRIDGE_MS = 5000;
 // How long after a cancelled read in the harness's sound-unlock phase the same source may take to show advancing frames.
 const SOUND_UNLOCK_RECOVERY_MS = 5000;
+
+// Bound on a native loop-seek recovery, from the player's first receipt to its `recovered` receipt.
+const LOOP_SEEK_RECOVERY_MS = 3000;
+
+// The player's own receipts for one successful loop-seek recovery that brackets `wall` on this exact source.
+function loopSeekRecovery(observations, url, wall) {
+  const receipts = observations.flatMap(row => row.progressSummary?.nativeLoopSeek?.receipts || [])
+    .filter(receipt => receipt?.url === url && Number.isFinite(receipt.wall));
+  for (const started of receipts) {
+    if (started.type !== 'native-loop-seek-recovery' || started.wall > wall) continue;
+    const recovered = receipts.find(receipt => receipt.type === 'native-loop-seek-recovered' &&
+      receipt.id === started.id && receipt.sourceEpoch === started.sourceEpoch && receipt.attemptedAt === started.time &&
+      receipt.wall >= wall && receipt.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    if (recovered) return {started, recovered};
+  }
+  return null;
+}
 function classifyResourceErrors(result) {
   // Prelude reads belong to the same document and native source lifetimes.
   // Include them only in resource evidence, never in sustained timing/progress.
@@ -747,8 +764,9 @@ function classifyResourceErrors(result) {
       // A cancelled internal read can coexist with successful decoding. Require
       // positive same-deck, same-native-source evidence; callback counts alone
       // or a future retirement are insufficient. Console failures never qualify.
+      let parkedStandbyFrames;
       if (blob && cancelled) {
-        const collect = (from, to, only) => {
+        const collect = (from, to, only, forwardOnly = false) => {
           const frames = [];
           for (const row of observations) if (row.wall >= from && row.wall <= to) {
             for (const deck of row.decks || []) if (deck.src === url && deck.currentSrc === url) {
@@ -764,7 +782,22 @@ function classifyResourceErrors(result) {
           frames.sort((a, b) => a.wall - b.wall);
           if (trace.invalid || trace.nativeFailure || trace.ambiguous || !frames.length ||
               !frames.every(frame => !frame.nativeError)) return undefined;
-          return advancingFramePair(frames);
+          return advancingFramePair(frames, forwardOnly);
+        };
+        parkedStandbyFrames = () => {
+          const before = [...observations].reverse().find(row => row.wall <= wall &&
+            (row.decks || []).some(deck => deck.src === url && deck.populated));
+          const owner = before?.decks.find(deck => deck.src === url && deck.populated);
+          if (owner && owner.ready === 4 && !owner.active && !owner.nativeError && hiddenStandby(owner) &&
+              (result.progressSchema !== 1 || (validProgress(owner.progress, before.wall) && owner.progress.url === url))) {
+            const later = collect(wall, Infinity, owner);
+            if (later && later[1].epoch === owner.progress?.epoch && observations.every(row => row.wall < wall ||
+                row.wall > later[1].wall || (row.decks || []).some(deck => deck.id === owner.id && deck.deck === owner.deck &&
+                  deck.src === url && deck.populated && !deck.nativeError))) {
+              return later;
+            }
+          }
+          return undefined;
         };
         let proof = collect(wall, wall + 1000);
         // The speaker gesture binds every loaded deck to the audio graph (createMediaElementSource), and WebKit can cancel the
@@ -779,23 +812,28 @@ function classifyResourceErrors(result) {
           if (later && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
               (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
         }
+        // A visible deck stalled at its loop seam: the player seeks it back itself, WebKit can cancel the read in flight,
+        // and the deck can take just over the 1 s window to present again (run 48410064025 attempt 2, held-sources:
+        // cancelled 263 ms into the recovery, recovered 1037 ms after the cancel). Cleared only when the player's receipts
+        // for this exact url bracket the cancel and end in `recovered`, the same deck and epoch then advance decoded frames,
+        // nothing else failed on the url and it was not retired first. The stall itself stays judged by the hold checks.
+        const seek = !proof && cleanMediaRequest(evidence, error, classified.expectedRetirements) &&
+          loopSeekRecovery(observations, url, wall);
+        if (seek) {
+          const owner = observations.flatMap(row => row.decks || []).find(deck => deck.src === url &&
+            deck.populated && deck.id === seek.started.id);
+          const later = owner && collect(seek.recovered.wall, seek.recovered.wall + 1000, owner, true);
+          // Forward only: a deck bouncing between seek targets also changes decoded time and presents frames.
+          if (later && later[1].decoded > later[0].decoded && later[1].epoch === seek.started.sourceEpoch &&
+              !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
+                (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
+        }
         // A hidden standby whose read had already completed (ready 4, no native error) is not decoding, so a read
         // cancelled after load cannot show frames inside the sampling window. It is cleared only by the SAME deck,
         // source and native epoch continuously owning the url (never retired, never errored) until it is promoted
         // and decodes advancing frames: a failed read cannot later play.
         if (!proof && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url)) {
-          const before = [...observations].reverse().find(row => row.wall <= wall &&
-            (row.decks || []).some(deck => deck.src === url && deck.populated));
-          const owner = before?.decks.find(deck => deck.src === url && deck.populated);
-          if (owner && owner.ready === 4 && !owner.active && !owner.nativeError && hiddenStandby(owner) &&
-              (result.progressSchema !== 1 || (validProgress(owner.progress, before.wall) && owner.progress.url === url))) {
-            const later = collect(wall, Infinity, owner);
-            if (later && later[1].epoch === owner.progress?.epoch && observations.every(row => row.wall < wall ||
-                row.wall > later[1].wall || (row.decks || []).some(deck => deck.id === owner.id && deck.deck === owner.deck &&
-                  deck.src === url && deck.populated && !deck.nativeError))) {
-              proof = later;
-            }
-          }
+          proof = parkedStandbyFrames();
         }
         if (proof) { classified.recoveredReads.push({...reference, frames: proof}); continue; }
       }
@@ -803,6 +841,16 @@ function classifyResourceErrors(result) {
       if (admitted) { classified.admittedPreparations.push({...reference, ...admitted}); continue; }
       const standbyLoad = blob && cancelled && recoveredLoadingStandby(evidence, error, classified.expectedRetirements);
       if (standbyLoad) { classified.recoveredReads.push({...reference, ...standbyLoad}); continue; }
+      // Last resort for the loaded hidden standby above once its source has since been retired. Ordinary rotation
+      // retires every source sooner or later (run 48400654099, held-sources: the deck played on for 68 s and was retired
+      // 74 s after the cancel), so only a retirement at or before the proof frames refutes them, as in the other deferred
+      // proofs. It runs after every other proof and also requires a request with no console, HTTP or page error.
+      const rotated = blob && cancelled && cleanMediaRequest(evidence, error, classified.expectedRetirements) &&
+        parkedStandbyFrames();
+      if (rotated && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
+          (!Number.isFinite(event.wall) || event.wall <= rotated[1].wall))) {
+        classified.recoveredReads.push({...reference, frames: rotated}); continue;
+      }
       classified.unexpected.push(reference);
     }
   }

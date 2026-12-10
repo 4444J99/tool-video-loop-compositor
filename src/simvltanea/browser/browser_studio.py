@@ -612,6 +612,8 @@ from simvltanea.browser.browser_shell import (
     ENGINEERED_ITERATIONS_JSON, ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
 )
 
+from simvltanea.browser.process_print import with_process_print
+
 
 class StudioStagingError(ValueError):
     """The output directory cannot safely receive the studio."""
@@ -625,7 +627,7 @@ def studio_files() -> dict[str, bytes]:
         'watch.html': INDEX_HTML.encode(),
         'shell.js': SHELL_JS.encode(),
         'iterations.html': ITERATIONS_HTML.encode(),
-        'process.html': PROCESS_HTML.encode(),
+        'process.html': with_process_print(PROCESS_HTML).encode(),
         PROCESS_PNG_PATH: process_png(),
         'engineered-iterations.json': ENGINEERED_ITERATIONS_JSON.encode(),
         'iterations.json': ITERATIONS_JSON.encode(),

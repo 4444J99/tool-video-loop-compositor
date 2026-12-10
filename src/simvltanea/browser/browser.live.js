@@ -1663,6 +1663,10 @@ function applySlice(node) {
       let playing, operationError;
       try {
         if (pauseBeforeSeek) { media.pause(); detail.afterPause = nativeState(); }
+        // This seek is what makes WebKit cancel the in-flight blob read. The standby rescue does not:
+        // it loads a different blob, and unload() stamps resource-retired before its own load().
+        // Run 48377913254 (seeded, blob d3caa28c): seek at 3276 ms, cancel reported at 4237 ms,
+        // retirement at 4563 ms, rescue committed at 4566 ms.
         media.currentTime = 1 / fps; detail.afterSeek = nativeState();
         playing = media.play(); detail.afterPlay = nativeState();
       } catch (error) { operationError = error; }

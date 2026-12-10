@@ -172,7 +172,7 @@ class RenderedPrintTest(unittest.TestCase):
 
     def test_process_page_prints_timeline_without_navigation_or_copy_buttons(self):
         page = self.printed("/process.html", {
-            "body > header": False, ".process-graphic": False, ".process-event": True,
+            "body > header": False, ".process-graphic": True, ".process-event": True,
             ".process-event time": True, ".process-event h2": True,
             ".process-event .permanent-link": True, ".process-copy-link": False,
         })
@@ -192,7 +192,7 @@ class RenderedPrintTest(unittest.TestCase):
         # The card's permalink is the only copy of it in the markup (data-permalink); print must show it as text.
         self.assertRegex(page.evaluate(
             "getComputedStyle(document.querySelector('.iteration .copy-link'),'::after').content"),
-            r"iterations\.html#")
+            r"#v-")
         self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.iteration p')).color"),
                          "rgb(0, 0, 0)")
         # Visibility is not enough: a sized image with no pixels still looks present. The first card's still

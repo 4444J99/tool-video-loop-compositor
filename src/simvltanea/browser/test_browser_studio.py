@@ -37,6 +37,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import simvltanea.authoring.composition as c
+from simvltanea.browser.browser_process_generated import PROCESS_TIMELINE
 from simvltanea.browser import ENGINEERED_ITERATIONS, stage_studio, StudioStagingError
 from simvltanea.browser.browser_runtime import HERE
 from independent_loop_compositor.version import get_version
@@ -420,6 +421,11 @@ class StageStudioTests(unittest.TestCase):
         site = 'https://loop-compositor-studio.pages.dev/'
         permalinks = {f'{site}iterations.html#v-{item["slug"]}' for item in ENGINEERED_ITERATIONS}
         anchors = {f'{site}process.html#{entry["slug"]}' for entry in load_timeline()}
+        # The pages carry full permalinks only where the Process timeline links a version (the catalog's own
+        # Copy link builds its address from the page location, so its fragments are compact, not absolute).
+        page_permalinks = set(re.findall(re.escape(f'{site}iterations.html#v-') + r'[a-z0-9-]+',
+                                         json.dumps(PROCESS_TIMELINE)))
+        self.assertLessEqual(page_permalinks, permalinks)
         # The catalog JSON's captions link the playable versions; its change evidence for a replayed (not Studio or
         # Lab) step is that step's source tree at its revision.
         playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
@@ -432,13 +438,15 @@ class StageStudioTests(unittest.TestCase):
         # Link previews need absolute URLs: the page's public address and its preview image (#227).
         preview = 'https://loop-compositor-studio.pages.dev/share-preview.png'
         # The catalog names its own address and title card the same way (#373).
-        lab_https_urls['iterations.html'] = iteration_urls | PROCESS_RECORD_URLS | permalinks | anchors | {
+        lab_https_urls['iterations.html'] = iteration_urls | PROCESS_RECORD_URLS | page_permalinks | anchors | {
             'https://loop-compositor-studio.pages.dev/iterations.html',
             'https://loop-compositor-studio.pages.dev/previews/iterations.png'}
-        lab_https_urls['index.html'] = iteration_urls | PROCESS_RECORD_URLS | permalinks | anchors | {
-            'https://loop-compositor-studio.pages.dev/', preview}
-        lab_https_urls['process.html'] = iteration_urls | PROCESS_RECORD_URLS | permalinks | anchors | {
+        lab_https_urls['index.html'] = iteration_urls | PROCESS_RECORD_URLS | page_permalinks | anchors | {
+            'https://loop-compositor-studio.pages.dev/',
+            'https://loop-compositor-studio.pages.dev/iterations.html', preview}
+        lab_https_urls['process.html'] = iteration_urls | PROCESS_RECORD_URLS | page_permalinks | anchors | {
             'https://loop-compositor-studio.pages.dev/process.html',
+            'https://loop-compositor-studio.pages.dev/iterations.html',
             'https://loop-compositor-studio.pages.dev/previews/process.png'}
         lab_https_urls['watch.html'] = {'https://loop-compositor-studio.pages.dev/watch.html', preview}
         for path in output.iterdir():

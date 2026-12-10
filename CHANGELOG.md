@@ -156,6 +156,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Command line and media tools
 
+- Flash traces beside the library: each clip is traced at its own cadence (source rate rounded up, bounded to 30-120 fps, area-averaged to the flash meter's 72 px long side) as an SVFT file keyed by clip SHA-256 in flash-traces.json, so the Studio can measure flashing without reading playing WebKit video back; VFR clips are traced at a constant rate with a notice, undecodable clips are skipped, and `required`/`auto`/`off` modes are set with --flash-traces/--ffmpeg ([#677](https://github.com/4444J99/tool-video-loop-compositor/pull/677))
 - `python3 -m tools.publishing.release_handoff` writes a deterministic Markdown handoff sheet under `var/` from a GO preflight receipt and the matching changelog section, and refuses a mismatched version, commit or missing release section ([#480](https://github.com/4444J99/tool-video-loop-compositor/pull/480))
 - `python3 -m tools.publishing.release_candidate` builds the wheel, sdist and public-site zip, runs the existing release gates and writes one atomic candidate directory with a manifest of SHA-256, size, version and source commit; `tools.verification.release_candidate` re-checks it ([#488](https://github.com/4444J99/tool-video-loop-compositor/pull/488))
 - The `independent_loop_compositor` package and `independent-loop-compositor preview|render` command, compatible with the existing APIs ([#32](https://github.com/4444J99/tool-video-loop-compositor/pull/32))

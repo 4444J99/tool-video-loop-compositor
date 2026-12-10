@@ -107,6 +107,81 @@ for (let index = 80; index <= 110; index++) {
 Object.freeze(result.requestFailures);
 """
 
+# The same standby recorded the way the runner records it (progress schema 1), which the last-resort proof requires.
+RECORDED_STANDBY_BLOB = DEFERRED_STANDBY_BLOB + r"""
+result.progressSchema = 1;
+result.requestFailures = [Object.freeze({...result.requestFailures[0], method: 'GET', resourceType: 'other'})];
+for (let index = 80; index <= 110; index++) {
+  const deck = result.samples[index].decks[0], changed = deck.callbacks > 1 ? deck.callbacks - 99 : 0;
+  deck.progress = {schema: 1, supported: true, live: true, url: standbyUrl, epoch: 1, changes: changed,
+    sourceChanges: changed, lastChangeWall: changed ? result.samples[index].wall : null,
+    mediaTime: changed ? deck.decoded : null, maxGapMs: 0, currentGapMs: 0, lifetimeMaxGapMs: 0,
+    foreground: deck.progress.foreground, foregroundSince: deck.progress.foregroundSince};
+}
+"""
+
+LOOP_SEEK_BLOB = r"""
+// Run 48410064025 attempt 2 (held-sources): the visible deck stalls at its loop seam, the player seeks it back, the read
+// in flight is cancelled, and the deck presents again just over 1 s later.
+const seekUrl = 'blob:http://127.0.0.1/loop-seek';
+result.progressSchema = 1;
+result.requestFailures = [Object.freeze({wall: 12100, phase: 'controlled-diagnostic-prelude', url: seekUrl,
+  method: 'GET', resourceType: 'other', failure: {errorText: 'cancelled'}})];
+for (let index = 80; index <= 110; index++) {
+  const wall = index * 140, back = wall >= 13300, changes = back ? index - 90 : 4;
+  const decoded = back ? (index - 94) / 10 : 5;
+  result.samples[index].decks = [{id: 'loop-1', deck: 0, active: true, populated: true, src: seekUrl,
+    currentSrc: seekUrl, ready: 4, weight: 1, nativeError: null, decoded, callbacks: changes,
+    progress: {schema: 1, supported: true, live: true, url: seekUrl, epoch: 1, changes, sourceChanges: changes,
+      lastChangeWall: back ? wall : 11000, mediaTime: decoded, maxGapMs: 3000, currentGapMs: 0,
+      lifetimeMaxGapMs: 3000}}];
+}
+const seekReceipt = {id: 'loop-1', url: seekUrl, sourceEpoch: 1};
+result.samples[100].progressSummary = {...result.samples[100].progressSummary, nativeLoopSeek: {receipts: [
+  {...seekReceipt, type: 'native-loop-seek-recovery', time: 9, wall: 11840},
+  {...seekReceipt, type: 'native-loop-seek-recovered', attemptedAt: 9, wall: 13340}]}};
+const receipts = result.samples[100].progressSummary.nativeLoopSeek.receipts;
+"""
+
+# Run 48377913254 (seeded): the seek cancels the read, then the rescue retires that deck and the successor plays.
+# The commit has already fallen out of the progress-summary ring; only the page event list still has it.
+RESCUE_RETIRED_BLOB = r"""
+const stalledUrl = 'blob:http://127.0.0.1/stalled-rescue';
+const successorUrl = 'blob:http://127.0.0.1/stalled-successor';
+const attempt = 2.105;
+result.progressSchema = 1;
+result.requestFailures = [Object.freeze({wall: 4237, phase: 'sustained', url: stalledUrl, method: 'GET',
+  resourceType: 'other', failure: {errorText: 'cancelled'}})];
+const rescueBase = {id: 'loop-2', url: stalledUrl, sourceEpoch: 1, attemptedAt: attempt, deck: 0};
+result.events.push(
+  {type: 'native-loop-seek-recovery', id: 'loop-2', url: stalledUrl, sourceEpoch: 1, time: attempt, wall: 3276,
+    strategy: 'pause-seek-play'},
+  {...rescueBase, type: 'native-loop-rescue-queued', wall: 3482},
+  {...rescueBase, type: 'native-loop-rescue-started', wall: 3482},
+  {type: 'native-loop-seek-interrupted', id: 'loop-2', url: stalledUrl, sourceEpoch: 1, attemptedAt: attempt,
+    wall: 4562, reason: 'retired'},
+  {type: 'resource-retired', role: 'deck', id: 'loop-2', url: stalledUrl, wall: 4563, readyState: 0, paused: true},
+  {...rescueBase, type: 'native-loop-rescue-committed', wall: 4566, successorUrl, successorEpoch: 1, successorDeck: 1,
+    promotionChanges: 2, promotionDecoded: 0.3333333333333333, promotionLastWall: 4562});
+const stalled = (decoded, seeking, weight, active) => ({id: 'loop-2', deck: 0, active, populated: true,
+  src: stalledUrl, currentSrc: stalledUrl, ready: 4, weight, paused: false, seeking, nativeError: null,
+  decoded, callbacks: decoded ? 25 : 26});
+result.samples[29].wall = 4092;
+result.samples[29].decks = [stalled(0.8333333333333334, true, 1, true)];
+result.samples[30].wall = 4248;
+result.samples[30].decks = [stalled(0, true, 1, true)];
+result.samples[32].wall = 4548;
+result.samples[32].decks = [stalled(0, false, 0, true)];
+result.samples[34].wall = 4765;
+result.samples[34].decks = [{id: 'loop-2', deck: 1, active: true, populated: true, src: successorUrl,
+  currentSrc: successorUrl, ready: 4, weight: 1, paused: false, seeking: false, nativeError: null,
+  decoded: 0.5333333333333333, callbacks: 17}];
+result.samples[40].progressSummary = {schema: 1, supported: true, maxGapMs: 1663,
+  nativeLoopSeek: {dropped: 0, receipts: []},
+  nativeLoopRescue: {dropped: 6, receipts: [{type: 'native-loop-rescue-cancelled', id: 'loop-4',
+    url: 'blob:http://127.0.0.1/later', sourceEpoch: 2, attemptedAt: 70, wall: 173065}]}};
+"""
+
 LOADING_STANDBY_BLOB = r'''
 // Issue 144: a loading hidden standby (ready < 4 at the cancelled read) reaches
 // ready 4 shortly after the cancel, stays continuously owned by the same deck,
@@ -783,10 +858,147 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(len(errors['recoveredReads']), 1)
         self.assertGreater(errors['recoveredReads'][0]['frames'][0]['wall'], 13000)
 
+    def test_ordinary_retirement_after_the_proof_frames_does_not_undo_a_standby_recovery(self):
+        # Run 48400654099 (held-sources, main d16e0cfb): a loaded hidden standby's read was cancelled at 48439 ms, the
+        # same deck parked, played 68 s and was retired by rotation at 122656 ms. The later retirement refused the proof.
+        errors = classify_resources(RECORDED_STANDBY_BLOB + "result.events.push({type: 'resource-retired', role: 'deck',"
+                                    " id: 'loop-1', url: standbyUrl, wall: 20000, readyState: 0, paused: true});")['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertLess(errors['recoveredReads'][0]['frames'][1]['wall'], 20000)
+
+    def test_cancelled_read_during_a_loop_seek_recovery_is_cleared_by_the_recovered_deck(self):
+        errors = classify_resources(LOOP_SEEK_BLOB)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertGreaterEqual(errors['recoveredReads'][0]['frames'][0]['wall'], 13340)
+
+    def test_loop_seek_recovery_survives_a_loop_wrap_between_the_first_two_frames(self):
+        wrap = ('result.samples[96].decks[0].decoded = 0.9; result.samples[97].decks[0].decoded = 0.1;'
+                ' result.samples[96].decks[0].progress.mediaTime = 0.9; result.samples[97].decks[0].progress.mediaTime = 0.1;')
+        errors = classify_resources(LOOP_SEEK_BLOB + wrap)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+
+    def test_loop_seek_recovery_needs_its_own_receipts_and_a_deck_that_plays_on(self):
+        for label, mutation in (
+            ('no receipts', 'receipts.length = 0;'),
+            ('never recovered', 'receipts.pop();'),
+            ('another source', "receipts.forEach(r => r.url = 'blob:other');"),
+            ('another deck', "receipts[1].id = 'loop-2';"),
+            ('another source epoch', 'receipts[1].sourceEpoch = 2;'),
+            ('another attempt', 'receipts[1].attemptedAt = 8;'),
+            ('cancel before the recovery began', 'receipts[0].wall = 12200;'),
+            ('recovered before the cancel, advancing only before it', 'receipts[1].wall = 11850;'
+                ' for (const [i, n] of [[85, 3], [86, 4]]) Object.assign(result.samples[i].decks[0],'
+                ' {decoded: 4.5 + n / 10, callbacks: n, progress: {...result.samples[i].decks[0].progress,'
+                ' changes: n, sourceChanges: n, mediaTime: 4.5 + n / 10}});'),
+            ('recovery too slow', 'receipts[0].wall = 10000;'),
+            ('retired first', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                              " url: seekUrl, wall: 13000, readyState: 0, paused: true});"),
+            ('never plays on', 'for (let i = 95; i <= 110; i++) result.samples[i].decks[0].decoded = 5;'),
+            ('only moves backwards', 'for (let i = 96; i <= 110; i++) result.samples[i].decks[0].decoded = (200 - i) / 100;'),
+            ('another epoch on the deck', 'for (let i = 80; i <= 110; i++) result.samples[i].decks[0].progress.epoch = 2;'),
+            ('another error on the source', "result.consoleErrors.push({wall: 12100, url: seekUrl, message: 'x'});"),
+            ('not a plain read', "result.requestFailures = [{...result.requestFailures[0], method: 'POST'}];"),
+        ):
+            with self.subTest(label):
+                errors = classify_resources(LOOP_SEEK_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertTrue(errors['unexpected'], errors)
+
+    def test_cancelled_read_of_a_stalled_deck_is_cleared_when_its_rescue_commits(self):
+        errors = classify_resources(RESCUE_RETIRED_BLOB)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(errors['recoveredReads'], [], errors)
+        self.assertEqual(len(errors['expectedRetirements']), 1)
+        record = errors['expectedRetirements'][0]
+        self.assertEqual(record['id'], 'loop-2')
+        self.assertEqual(record['lagMs'], 4237 - 4563)
+        self.assertEqual(record['seekStartedAt'], 3276)
+        self.assertEqual(record['rescueCommittedAt'], 4566)
+
+    def test_rescue_receipts_kept_only_on_the_progress_summary_still_clear_the_read(self):
+        moved = RESCUE_RETIRED_BLOB + r"""
+const retired = result.events.filter(event => event.type === 'resource-retired');
+const receipts = result.events.filter(event => event.type !== 'resource-retired');
+result.events = retired;
+result.samples[34].progressSummary = {schema: 1, supported: true,
+  nativeLoopSeek: {receipts: receipts.filter(event => event.type.startsWith('native-loop-seek-'))},
+  nativeLoopRescue: {receipts: receipts.filter(event => event.type.startsWith('native-loop-rescue-'))}};
+"""
+        errors = classify_resources(moved)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['expectedRetirements']), 1)
+
+    def test_a_visible_stall_with_no_completed_rescue_stays_unexpected(self):
+        for label, mutation in (
+            ('rescue never commits',
+             "result.events = result.events.filter(event => event.type !== 'native-loop-rescue-committed' &&"
+             " event.type !== 'resource-retired');"
+             "result.samples[34].decks = [{id: 'loop-2', deck: 0, active: true, populated: true, src: stalledUrl,"
+             " currentSrc: stalledUrl, ready: 4, weight: 1, paused: false, seeking: true, nativeError: null,"
+             " decoded: 0.833, callbacks: 25}];"),
+            ('rescue cancelled before commit',
+             "result.events.splice(result.events.findIndex(event => event.type === 'native-loop-rescue-committed'), 0,"
+             " {...rescueBase, type: 'native-loop-rescue-cancelled', wall: 4500, reason: 'outgoing-recovered'});"),
+            ('no successor on screen', 'result.samples[34].decks = [];'),
+            ('successor is a different deck', 'result.samples[34].decks[0].deck = 0;'),
+            ('promotion never showed two frames',
+             "result.events.find(event => event.type === 'native-loop-rescue-committed').promotionChanges = 1;"),
+            ('no retirement',
+             "result.events = result.events.filter(event => event.type !== 'resource-retired');"),
+            ('retired before the cancel',
+             "result.events.find(event => event.type === 'resource-retired').wall = 4000;"),
+            ('old source still populated after retirement',
+             "result.samples[34].decks.push({id: 'loop-2', deck: 0, active: true, populated: true, src: stalledUrl,"
+             " currentSrc: stalledUrl, ready: 4, weight: 1, paused: false, seeking: true, nativeError: null});"),
+            ('another error on the source',
+             "result.consoleErrors.push({wall: 4237, url: stalledUrl, message: 'x'});"),
+            ('no seek',
+             "result.events = result.events.filter(event => event.type !== 'native-loop-seek-recovery');"),
+            ('rescue of another source',
+             "result.events.forEach(event => { if (String(event.type).startsWith('native-loop-rescue-'))"
+             " event.url = 'blob:other'; });"),
+            ('commit too late',
+             "result.events.find(event => event.type === 'native-loop-rescue-committed').wall = 9000;"),
+            ('not a cancel',
+             "result.requestFailures = [{...result.requestFailures[0], failure: {errorText: 'network failed'}}];"),
+        ):
+            with self.subTest(label):
+                errors = classify_resources(RESCUE_RETIRED_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['expectedRetirements'], [], errors)
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertTrue(errors['unexpected'], errors)
+
+    def test_rotated_standby_recovery_still_refuses_other_errors_on_the_source(self):
+        rotated = RECORDED_STANDBY_BLOB + ("result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                                           " url: standbyUrl, wall: 20000, readyState: 0, paused: true});")
+        for mutation in (
+            "result.errors = ['page error'];",
+            "result.httpErrors.push({wall: 12100, url: standbyUrl, status: 500});",
+            "result.consoleErrors.push({wall: 12100, url: standbyUrl, message: 'A real script error'});",
+            "result.requestFailures = [{...result.requestFailures[0], method: 'POST'}];",
+            "result.requestFailures = [{...result.requestFailures[0], resourceType: 'fetch'}];",
+            # retired before the proof frames, or at an unknown time
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: standbyUrl, wall: 12500});",
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: standbyUrl, wall: null});",
+            # continuous, error-free ownership up to the proof frames is still required
+            'result.samples[97].decks = [];',
+            'result.samples[95].decks[0].nativeError = {code: 3};',
+            'for (let i = 100; i <= 110; i++) {result.samples[i].decks[0].decoded = 0;}',
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(rotated + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertTrue(errors['unexpected'], errors)
+
     def test_deferred_standby_recovery_needs_continuous_ownership_and_real_advance(self):
         for label, mutation in (
-            ('retired', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: standbyUrl,"
-                        " wall: 20000, readyState: 0, paused: true});"),
+            ('retired before it played on', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                        " url: standbyUrl, wall: 12500, readyState: 0, paused: true});"),
+            ('retirement without a time', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                        " url: standbyUrl, wall: null, readyState: 0, paused: true});"),
             ('not loaded', 'result.samples[86].decks[0].ready = 3;'),
             ('active before error', 'result.samples[86].decks[0].active = true;'),
             ('visible before error', 'result.samples[86].decks[0].weight = 0.2;'),
@@ -829,6 +1041,35 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         ):
             with self.subTest(label):
                 summary = classify_resources(LOADING_STANDBY_BLOB + mutation)
+                self.assertEqual(len(summary['resourceErrors']['unexpected']), 1, summary)
+
+    def test_loading_standby_recovery_bridges_one_live_sampler_gap_around_the_cancel(self):
+        # Run 48459364919: the sampler itself paused 1.8 s around the cancel while the page ran on.
+        def shift(first, extra):
+            return ("for (let i = %d; i <= 95; i++) { const row = result.samples[i]; row.wall += %d;"
+                    " row.simTime = row.wall / 1000; const progress = row.decks[0].progress;"
+                    " progress.lastChangeWall += %d; if (progress.foreground) { progress.foregroundSince += %d;"
+                    " progress.lastForegroundChangeWall += %d; } }" % (first, extra, extra, extra, extra))
+        base = "for (const row of result.samples) row.simTime = row.wall / 1000;"
+        gap = base + shift(87, 900)
+        summary = classify_resources(LOADING_STANDBY_BLOB + gap)
+        self.assertEqual(summary['resourceErrors']['unexpected'], [], summary)
+        self.assertEqual(len(summary['resourceErrors']['recoveredReads']), 1)
+        # The cap: a 5000 ms gap is bridged, 5001 ms is not (140 ms is the normal spacing).
+        at_cap = classify_resources(LOADING_STANDBY_BLOB + base + shift(87, 5000 - 140))
+        self.assertEqual(at_cap['resourceErrors']['unexpected'], [], at_cap)
+        over_cap = classify_resources(LOADING_STANDBY_BLOB + base + shift(87, 5001 - 140))
+        self.assertEqual(len(over_cap['resourceErrors']['unexpected']), 1, over_cap)
+        for label, mutation in (
+            ('page frozen across the gap', "for (let i = 87; i <= 95; i++) result.samples[i].simTime = result.samples[86].simTime + .1;"),
+            ('deck callbacks stuck across the gap', "result.samples[87].decks[0].callbacks = result.samples[86].decks[0].callbacks;"),
+            ('ownership changes inside the gap', "result.samples[87].decks[0].progress.epoch = 2;"),
+            ('source swapped inside the gap', "result.samples[87].decks[0].src = 'blob:other'; result.samples[87].decks[0].currentSrc = 'blob:other';"),
+            ('deck changed inside the gap', "result.samples[87].decks[0].deck = 1;"),
+            ('a second gap after the bridge', shift(91, 1200)),
+        ):
+            with self.subTest(label):
+                summary = classify_resources(LOADING_STANDBY_BLOB + gap + mutation)
                 self.assertEqual(len(summary['resourceErrors']['unexpected']), 1, summary)
 
     def test_deliberately_aborted_fetch_is_reported_with_exact_prior_proof(self):

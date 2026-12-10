@@ -95,7 +95,7 @@ html,body{height:auto}body,.versions{display:block}main,section{height:auto;over
 .iteration,.timeline li{page-break-inside:avoid}.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt}
 html,body,body *{color:#000!important;background:#fff!important}
 .iteration button{all:unset;display:inline!important;font-size:0}
-.iteration button::after{content:attr(data-permalink);font-size:9pt}
+.iteration button::after{content:"https://loop-compositor-studio.pages.dev/iterations.html" attr(data-permalink);font-size:9pt}
 a[href^=http]:not([href*="://loop-compositor-studio.pages.dev"])::after,.permanent-link::after{content:" (" attr(href) ")"}
 .iteration-open[href*="://"]{display:block!important}}
 """
@@ -178,7 +178,9 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
                 '<strong class="not-playable">Not playable here</strong>'
                 f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
         fragment = 'v-' + item['slug']
-        permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
+        # The card is already on iterations.html, so a fragment is enough to open and copy it;
+        # keeping it relative removes a repeated absolute URL from every catalog card.
+        permalink = '#' + fragment
         availability = item.get('availability')
         availability_html = (
             f'<p class="availability"><strong>{escape(availability["status"])}</strong> · automated check '
@@ -216,9 +218,11 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
         for control in (VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()):
             search_parts.append(control['text'])
         search_text = ' '.join(part for part in search_parts if part)
+        capability_attr = (' data-capabilities="' + ' '.join(item.get("capabilities", {})) + '"'
+                           if item.get("capabilities") else '')
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" '
-            f'data-kind="{group}" data-year="{stamp.year}" data-capabilities="{" ".join(item.get("capabilities", {}))}"'
+            f'data-kind="{group}" data-year="{stamp.year}"{capability_attr}'
             f' data-search="{escape(search_text, quote=True)}"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'
@@ -611,15 +615,16 @@ document.addEventListener('click',async event=>{
   return;
  }
  const button=event.target.closest('.copy-link');if(!button)return;
+ const permalink=button.dataset.permalink.startsWith('#')?new URL('iterations.html',location.origin+location.pathname).href+button.dataset.permalink:button.dataset.permalink;
  const card=button.closest('.iteration, .process-event');const status=card.querySelector('.permalink-tools .copy-status');
  let fallback=card.querySelector('.permalink-fallback:not(.caption-fallback)');
  try{
-  await navigator.clipboard.writeText(button.dataset.permalink);
+  await navigator.clipboard.writeText(permalink);
   if(fallback)fallback.hidden=true;status.textContent='Link copied.';
  }catch(error){
   if(!fallback){
    fallback=document.createElement('input');fallback.className='permalink-fallback';fallback.readOnly=true;
-   fallback.value=button.dataset.permalink;fallback.setAttribute('aria-label','Permanent link to '+card.querySelector('h2').textContent);
+   fallback.value=permalink;fallback.setAttribute('aria-label','Permanent link to '+card.querySelector('h2').textContent);
    button.parentNode.after(fallback);
   }
   fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy unavailable. The link is selected; copy it manually.';

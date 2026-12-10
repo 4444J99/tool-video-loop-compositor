@@ -10,6 +10,7 @@ from .browser_shell import PROCESS_HTML, ITERATIONS_HTML, STYLE
 from .browser_studio import studio_files
 from .process_graphic import BACKGROUND, EVENT, INK, MUTED
 from .process_print import PROCESS_PRINT_STYLE, with_process_print
+from .silent_browser import silent_launch
 from tools.publishing.process_timeline import load_timeline
 
 try:
@@ -51,7 +52,7 @@ class ProcessPrintRenderedTest(unittest.TestCase):
             page_file = Path(tmp) / 'process.html'
             page_file.write_bytes(studio_files()['process.html'])
             with sync_playwright() as p:
-                browser = p.chromium.launch()
+                browser = silent_launch(p.chromium)
                 try:
                     page = browser.new_page()
                     page.goto(page_file.as_uri())

@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Record 8 s clips of the version replays, with sound for the versions that have audio.
+
+The command builds the staged site from the same FFmpeg-generator library as ``launch_captures``, plays each
+replay in headless Chromium (its own profile, nothing on any screen) and photographs the page for 8 s. The browser stays
+silent (``silent_launch``), so capture makes no sound on the machine. A version whose catalog record says its
+sound is not ``silent`` (Spatial audio and Viewport composition) then gets the generated library's own audio
+muxed into its clip: the first three library clips' tracks, mixed. Every clip is H.264 yuv420p, 8 s; an audio
+clip also carries one AAC track. No owner footage is read.
+
+    python3 -m tools.publishing.version_clips                       # every version
+    python3 -m tools.publishing.version_clips spatial-audio         # named versions
+    python3 -m tools.publishing.version_clips --output var/work/version-clips/check
+
+Requires Python Playwright with a Chromium (``PORTVS_BROWSER_EXECUTABLE`` or one on PATH), FFmpeg and ffprobe.
+Output goes to the ignored ``var/work/version-clips`` by default.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from tools.paths import WORK_DIR
+from tools.publishing.launch_captures import CaptureError, serve
+from tools.publishing.version_stills import WIDTH, HEIGHT, build_site, records, seed_script
+from tools.verification.verify_library_playback import Unprepared, browser_executable
+from simvltanea.browser import EARLY_ITERATIONS, silent_launch
+
+OUTPUT_DIR = WORK_DIR / 'version-clips'
+WORK = WORK_DIR / 'version-clips-build'
+SECONDS = 8
+FPS = 24
+SIZE = (960, 540)
+AUDIO_CLIPS = 3
+SILENT = (None, 'silent')
+
+
+def has_sound(record: dict) -> bool:
+    """A version with audio is any whose catalog ``sound`` is not ``silent`` (Studio-era records name none)."""
+    return record.get('sound') not in SILENT and record.get('sound') is not None
+
+
+def clip_name(slug: str) -> str:
+    return f'{slug}.mp4'
+
+
+def tool(name: str) -> str:
+    found = shutil.which(name)
+    if not found:
+        raise CaptureError(f'{name} must be on PATH to record the version clips')
+    return found
+
+
+def run(command: list[str]) -> None:
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise CaptureError(f'{Path(command[0]).name} failed with exit status {done.returncode}:\n'
+                           + '\n'.join(done.stderr.strip().splitlines()[-12:]))
+
+
+def library_audio(site: Path) -> list[Path]:
+    """The generated library's first clips, the audio the sound versions carry."""
+    manifest = None
+    for candidate in sorted(site.rglob('manifest.json')):
+        data = json.loads(candidate.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and data.get('schema') == 'simvltanea.public-demo/1':
+            manifest = candidate
+            break
+    if manifest is None:
+        raise CaptureError('the staged site holds no public-demo manifest to take sound from')
+    files = [manifest.parent / clip['file'] for clip in json.loads(manifest.read_text(encoding='utf-8'))['clips']]
+    files = [path for path in files if path.is_file()][:AUDIO_CLIPS]
+    if len(files) < AUDIO_CLIPS:
+        raise CaptureError('the staged library has too few clips to mix the sound')
+    return files
+
+
+def _ready(page, slug: str) -> None:
+    """Wait until the replay's three videos are playing, pressing an archived interface's start control."""
+    if slug in {item['slug'] for item in EARLY_ITERATIONS}:
+        page.wait_for_function("() => document.querySelectorAll('#stage video').length === 3 && "
+                               "[...document.querySelectorAll('#stage video')].every(v => v.readyState >= 2)",
+                               timeout=60000)
+    else:
+        page.wait_for_function(
+            "() => { const d=document.querySelector('#original')?.contentDocument; if (!d) return false; "
+            "const v=[...d.querySelectorAll('video')]; "
+            "if (v.length < 3) { const s=d.querySelector('#start'); if (s && !s.disabled) s.click(); return false; } "
+            "return v.every(x => x.readyState >= 2); }", polling=250, timeout=60000)
+
+
+def record(page, folder: Path) -> float:
+    """Screenshot the playing page for ``SECONDS`` into ``folder/NNNNN.jpg``; return the rate those frames were taken at.
+
+    Screenshots need no recorder binary beyond the browser itself, so the same command works wherever the
+    browser does. The frames are timed on the wall clock and later encoded at the rate they were really taken.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    began, count = time.monotonic(), 0
+    while time.monotonic() - began < SECONDS:
+        (folder / f'{count:05d}.jpg').write_bytes(page.screenshot(type='jpeg', quality=85, animations='allow',
+                                                                  caret='hide'))
+        count += 1
+    elapsed = time.monotonic() - began
+    if count < SECONDS:
+        raise CaptureError(f'only {count} frames in {elapsed:.1f} s; the page is too slow to record')
+    return count / elapsed
+
+
+def encode(frames: Path, rate: float, target: Path, sound: list[Path] | None) -> None:
+    """Encode the frames taken at ``rate`` to ``SECONDS`` of H.264 yuv420p, muxing the mixed ``sound`` when given."""
+    command = [tool('ffmpeg'), '-v', 'error', '-y', '-framerate', f'{rate:.4f}', '-i', str(frames / '%05d.jpg')]
+    if sound:
+        for path in sound:
+            command += ['-i', str(path)]
+        mix = ''.join(f'[{n + 1}:a]' for n in range(len(sound)))
+        command += ['-filter_complex',
+                    f'[0:v]fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p[v];'
+                    f'{mix}amix=inputs={len(sound)}:normalize=0,aloop=loop=-1:size=2147483647,atrim=0:{SECONDS},'
+                    'aresample=48000,aformat=channel_layouts=stereo[a]',
+                    '-map', '[v]', '-map', '[a]', '-c:a', 'aac', '-b:a', '128k']
+    else:
+        command += ['-vf', f'fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p', '-an']
+    command += ['-t', str(SECONDS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-threads', '1',
+                '-pix_fmt', 'yuv420p', '-map_metadata', '-1', '-movflags', '+faststart', str(target)]
+    run(command)
+
+
+def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) -> list[Path]:
+    """Record the named versions (all by default) into ``output``."""
+    from playwright.sync_api import sync_playwright
+
+    chosen = [item for item in records() if slugs is None or item['slug'] in slugs]
+    known = {item['slug'] for item in records()}
+    unknown = sorted(set(slugs or ()) - known)
+    if unknown:
+        raise CaptureError(f'unknown version: {", ".join(unknown)}')
+    site = build_site(work / 'build')
+    sound = library_audio(site)
+    shots = work / 'frames'
+    shutil.rmtree(shots, ignore_errors=True)
+    shots.mkdir(parents=True)
+    output.mkdir(parents=True, exist_ok=True)
+    written = []
+    with serve(site) as origin, sync_playwright() as playwright:
+        browser = silent_launch(playwright.chromium, executable_path=browser_executable(), headless=True,
+                                args=['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
+                                      '--font-render-hinting=none', '--force-color-profile=srgb'])
+        try:
+            for item in chosen:
+                slug = item['slug']
+                folder = shots / slug
+                context = browser.new_context(viewport={'width': SIZE[0], 'height': SIZE[1]},
+                                              locale='en-GB', timezone_id='UTC', color_scheme='dark')
+                page = context.new_page()
+                page.add_init_script(seed_script(slug))
+                page.goto(f'{origin}/iterations/{slug}/')
+                _ready(page, slug)
+                rate = record(page, folder)
+                context.close()
+                target = output / clip_name(slug)
+                encode(folder, rate, target, sound if has_sound(item) else None)
+                written.append(target)
+                print(f'wrote {target}', flush=True)
+        finally:
+            browser.close()
+    shutil.rmtree(shots, ignore_errors=True)
+    return written
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('slugs', nargs='*', help='versions to record (default: every version)')
+    parser.add_argument('--output', type=Path, default=OUTPUT_DIR)
+    args = parser.parse_args(argv)
+    try:
+        make_clips(args.output, args.slugs or None)
+    except (CaptureError, Unprepared) as error:
+        print(f'version_clips: error: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

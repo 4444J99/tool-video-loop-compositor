@@ -48,7 +48,12 @@ class VersionClipDefinitionTests(unittest.TestCase):
         self.assertTrue(by_slug['spatial-audio'])
         self.assertTrue(by_slug['viewport-composition'])
         self.assertFalse(by_slug['authored-loops'])
-        self.assertFalse(by_slug['studio-library'])
+        self.assertFalse(by_slug['studio-strips'])
+
+    def test_records_that_name_no_sound_take_their_kinds_default(self):
+        by_slug = {item['slug']: vc.has_sound(item) for item in records()}
+        for slug in ('studio-instant', 'studio-library', 'modular-lab', 'modular-integrated'):
+            self.assertTrue(by_slug[slug], slug)
 
     def test_unknown_version_is_refused(self):
         with self.assertRaises(vc.CaptureError):

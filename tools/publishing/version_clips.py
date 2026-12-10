@@ -27,9 +27,10 @@ from pathlib import Path
 
 from tools.paths import WORK_DIR
 from tools.publishing.launch_captures import CaptureError, serve
-from tools.publishing.version_stills import WIDTH, HEIGHT, build_site, records, seed_script
+from tools.publishing.version_stills import build_site, records, seed_script
 from tools.verification.verify_library_playback import Unprepared, browser_executable
 from simvltanea.browser import EARLY_ITERATIONS, silent_launch
+from simvltanea.browser.browser_iterations import SOUND_BY_KIND
 
 OUTPUT_DIR = WORK_DIR / 'version-clips'
 WORK = WORK_DIR / 'version-clips-build'
@@ -37,12 +38,18 @@ SECONDS = 8
 FPS = 24
 SIZE = (960, 540)
 AUDIO_CLIPS = 3
-SILENT = (None, 'silent')
+SILENT = ('silent', 'unrecorded')
+FRAME_CSS = (
+    'html,body{margin:0!important;width:%dpx!important;height:%dpx!important;overflow:hidden!important}'
+    '#stage,#original{position:fixed!important;inset:0!important;width:%dpx!important;height:%dpx!important;'
+    'max-width:none!important;aspect-ratio:auto!important;margin:0!important;border:0!important}'
+    'body>header,body>main>header,#status,#replay-status,.intro,.transport,.hint,details{display:none!important}')
 
 
 def has_sound(record: dict) -> bool:
-    """A version with audio is any whose catalog ``sound`` is not ``silent`` (Studio-era records name none)."""
-    return record.get('sound') not in SILENT and record.get('sound') is not None
+    """A version has audio unless its catalog sound is ``silent``; a record that names none takes its kind's default
+    (``SOUND_BY_KIND``), exactly as ``build_iterations`` resolves it."""
+    return (record.get('sound') or SOUND_BY_KIND[record['kind']]) not in SILENT
 
 
 def clip_name(slug: str) -> str:
@@ -85,6 +92,13 @@ def _ready(page, slug: str) -> None:
     if slug in {item['slug'] for item in EARLY_ITERATIONS}:
         page.wait_for_function("() => document.querySelectorAll('#stage video').length === 3 && "
                                "[...document.querySelectorAll('#stage video')].every(v => v.readyState >= 2)",
+                               timeout=60000)
+        # The preserved runtimes only start on the wrapper's Play button; press it once it is enabled and
+        # wait for the wrapper's own running state.
+        page.wait_for_function("() => { const b=document.querySelector('#play'); return b && !b.disabled; }",
+                               timeout=60000)
+        page.click('#play')
+        page.wait_for_function("() => /^Playing/.test(document.querySelector('#replay-status')?.textContent || '')",
                                timeout=60000)
     else:
         page.wait_for_function(
@@ -161,6 +175,9 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) 
                 page.add_init_script(seed_script(slug))
                 page.goto(f'{origin}/iterations/{slug}/')
                 _ready(page, slug)
+                # Frame the player alone, in the whole viewport, with the wrapper hidden (as the stills do).
+                page.add_style_tag(content=FRAME_CSS % (SIZE[0], SIZE[1], SIZE[0], SIZE[1]))
+                page.wait_for_timeout(500)
                 rate = record(page, folder)
                 context.close()
                 target = output / clip_name(slug)

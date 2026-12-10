@@ -490,6 +490,31 @@ process.stdout.write(JSON.stringify(cases));
         self.assertIsNone(result['interventionRegression'])
         self.assertIsNone(result['ordinaryRegression'])
 
+    def test_run_48023943400_prelude_gap_stays_terminal(self):
+        # macOS WebKit run 48023943400, commit 066ad6c. The candidate failed
+        # only preludeNativeProgress. Prelude samples 101-105 were running,
+        # visible, with audio running, and recorded maxGapMs 3929.
+        result = run_node(r'''
+const {seekCohortRetrySignature: classify} = require(process.argv[1]);
+const gap = (index, wall) => ({index, wall, running: true, hidden: false, audioState: 'running',
+  schema: 1, supported: true, maxGapMs: 3929, suspensionCount: 0});
+const checks = Object.fromEntries([
+  'initialSet', 'targetSet', 'targetIsolation', 'siblingSet', 'siblingIsolation',
+  'siblingIncomingOverlap', 'preludeResources', 'preludeNativeProgress',
+  'allSourcesDecodedAndWrapped', 'finalSourcesSustained', 'heldComposition', 'strategiesMatch'
+].map(key => [key, key !== 'preludeNativeProgress']));
+const receipt = {controlledCohort: {pass: false,
+  checks: {completed: true, noFailure: true, fullDuration: true, enoughSamples: true,
+    observationCoverage: true, jointProgress: true, decodedProgress: true, restingProgress: true,
+    decodeBudget: true, validMedia: true, noUnexpectedPause: true, nativeWraps: true,
+    noErrors: true, sourceCoverage: false},
+  sourceCoverage: {pass: false, interventions: {pass: true}, checks,
+    failedSamples: {nativeProgress: [
+      gap(101, 43114), gap(102, 43245), gap(103, 43432), gap(104, 43631), gap(105, 43990)]}}}};
+process.stdout.write(JSON.stringify({signature: classify(receipt)}));
+''')
+        self.assertIsNone(result['signature'])
+
     def test_seek_cohort_retry_refuses_a_finalize_failure(self):
         result = run_node(r'''
 const {seekCohortRetrySignature: classify} = require(process.argv[1]);

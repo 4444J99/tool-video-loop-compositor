@@ -236,7 +236,9 @@ const SEEK_COHORT_RETRY_CHECKS = Object.freeze(new Set([
 // A failed preludeNativeProgress sample is only the setup flake when the page lost its observation
 // (missing or unsupported progress summary). A measured native gap of 2000 ms or more, a suspension,
 // a hidden document, a stopped page or a non-running audio context is positive stall evidence and stays terminal,
-// even if a later retry would pass.
+// even if a later retry would pass. Run 48023943400 (066ad6c, the macOS flake named in issue 655)
+// failed only this check: prelude samples 101-105 recorded maxGapMs 3929 with the page running,
+// visible and the audio context running. That receipt stays terminal.
 function nativeStallEvidence(failure) {
   return !failure || (Number.isFinite(failure.maxGapMs) && failure.maxGapMs >= 2000) ||
     (Number.isFinite(failure.suspensionCount) && failure.suspensionCount > 0) ||

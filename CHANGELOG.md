@@ -175,6 +175,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Tooling
 
+- The macOS seek-cohort retry stays closed for the recorded 3929 ms prelude gap from run 48023943400 ([#682](https://github.com/4444J99/tool-video-loop-compositor/pull/682))
 - Bound the macOS WebKit seek-cohort retry to its setup-observation flake while retaining both attempts and every existing gate (issue #655; [#662](https://github.com/4444J99/tool-video-loop-compositor/pull/662))
 
 - A bounded command compares two verified release candidates and explains the first differences in their archives, metadata and SBOM ([#516](https://github.com/4444J99/tool-video-loop-compositor/pull/516))

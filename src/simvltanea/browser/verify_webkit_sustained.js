@@ -409,7 +409,7 @@ function cleanMediaRequest(result, error, expectedRetirements) {
     !(result.httpErrors || []).some(row => row.url === error.url);
 }
 
-function advancingFramePair(frames) {
+function advancingFramePair(frames, forwardOnly = false) {
   const previous = new Map();
   for (const frame of frames) {
     const sequence = frame.origin === 'callback-trace' ? frame.changes : frame.callbacks;
@@ -417,7 +417,7 @@ function advancingFramePair(frames) {
         !Number.isFinite(frame.decoded) || !Number.isFinite(sequence)) continue;
     const identity = JSON.stringify([frame.id, frame.deck, frame.epoch, frame.origin]), old = previous.get(identity);
     const oldSequence = old?.origin === 'callback-trace' ? old.changes : old?.callbacks;
-    if (old && frame.wall > old.wall && frame.decoded !== old.decoded && sequence > oldSequence) return [old, frame];
+    if (old && frame.wall > old.wall && (forwardOnly ? frame.decoded > old.decoded : frame.decoded !== old.decoded) && sequence > oldSequence) return [old, frame];
     previous.set(identity, frame);
   }
   return undefined;
@@ -766,7 +766,7 @@ function classifyResourceErrors(result) {
       // or a future retirement are insufficient. Console failures never qualify.
       let parkedStandbyFrames;
       if (blob && cancelled) {
-        const collect = (from, to, only) => {
+        const collect = (from, to, only, forwardOnly = false) => {
           const frames = [];
           for (const row of observations) if (row.wall >= from && row.wall <= to) {
             for (const deck of row.decks || []) if (deck.src === url && deck.currentSrc === url) {
@@ -782,7 +782,7 @@ function classifyResourceErrors(result) {
           frames.sort((a, b) => a.wall - b.wall);
           if (trace.invalid || trace.nativeFailure || trace.ambiguous || !frames.length ||
               !frames.every(frame => !frame.nativeError)) return undefined;
-          return advancingFramePair(frames);
+          return advancingFramePair(frames, forwardOnly);
         };
         parkedStandbyFrames = () => {
           const before = [...observations].reverse().find(row => row.wall <= wall &&
@@ -822,7 +822,7 @@ function classifyResourceErrors(result) {
         if (seek) {
           const owner = observations.flatMap(row => row.decks || []).find(deck => deck.src === url &&
             deck.populated && deck.id === seek.started.id);
-          const later = owner && collect(seek.recovered.wall, seek.recovered.wall + 1000, owner);
+          const later = owner && collect(seek.recovered.wall, seek.recovered.wall + 1000, owner, true);
           // Forward only: a deck bouncing between seek targets also changes decoded time and presents frames.
           if (later && later[1].decoded > later[0].decoded && later[1].epoch === seek.started.sourceEpoch &&
               !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&

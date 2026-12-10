@@ -834,6 +834,13 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(len(errors['recoveredReads']), 1)
         self.assertGreaterEqual(errors['recoveredReads'][0]['frames'][0]['wall'], 13340)
 
+    def test_loop_seek_recovery_survives_a_loop_wrap_between_the_first_two_frames(self):
+        wrap = ('result.samples[96].decks[0].decoded = 0.9; result.samples[97].decks[0].decoded = 0.1;'
+                ' result.samples[96].decks[0].progress.mediaTime = 0.9; result.samples[97].decks[0].progress.mediaTime = 0.1;')
+        errors = classify_resources(LOOP_SEEK_BLOB + wrap)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+
     def test_loop_seek_recovery_needs_its_own_receipts_and_a_deck_that_plays_on(self):
         for label, mutation in (
             ('no receipts', 'receipts.length = 0;'),

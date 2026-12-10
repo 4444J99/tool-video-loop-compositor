@@ -127,7 +127,7 @@ function makeShell(defaultView='watch') {
    return e;
   }};
  const context=vm.createContext({document,URL,
-  location:{hash:'',search:'?seed=7',origin:'https://example.test'},
+  location:{hash:'',search:'?seed=7',origin:'https://example.test',pathname:'/iterations.html'},
   addEventListener:(n,f)=>events[n]=f,
   fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
@@ -292,6 +292,27 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)
 
+    def test_printed_catalog_permalink_keeps_the_catalog_url_prefix(self):
+        self.assertIn('content:"https://loop-compositor-studio.pages.dev/iterations.html" attr(data-permalink)', ITERATIONS_HTML)
+
+    def test_catalog_copy_link_resolves_fragment_to_full_url(self):
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('iterations');
+ s.context.navigator={clipboard:{writeText:async text=>{s.context.copied=text}}};
+ const status={textContent:''}, card={querySelector(selector){
+  if(selector==='.permalink-tools .copy-status')return status;if(selector==='h2')return {textContent:'Card'};return null}};
+ const button={dataset:{permalink:'#v-demo'},closest(selector){return selector==='.copy-link'?this:selector==='.iteration, .process-event'?card:null},parentNode:{after(){}}};
+ await s.events.click({target:button});
+ assert.equal(s.context.copied,'https://example.test/iterations.html#v-demo');
+ assert.equal(status.textContent,'Link copied.');
+ for(const path of ['/','/process.html','/iterations.html']){
+  s.context.location.pathname=path;await s.events.click({target:button});
+  assert.equal(s.context.copied,'https://example.test/iterations.html#v-demo');
+ }
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
     def test_browser_caption_matches_the_generated_caption_for_every_event(self):
         import json
         from tools.publishing.process_captions import process_caption
@@ -425,7 +446,7 @@ for(const c of cases){
                  if tag == 'li' and attrs.get('class') == 'iteration']
         buttons = [attrs for tag, attrs in page.elements
                    if tag == 'button' and attrs.get('class') == 'copy-link' and
-                   attrs.get('data-permalink', '').find('/iterations.html#') != -1]
+                   attrs.get('data-permalink', '').startswith('#v-')]
         statuses = [attrs for tag, attrs in page.elements
                     if tag == 'span' and attrs.get('class') == 'copy-status']
         expected_ids = {f"v-{item['slug']}" for item in ENGINEERED_ITERATIONS}
@@ -436,8 +457,7 @@ for(const c of cases){
         self.assertTrue(all('tabindex' not in card for card in cards))
         self.assertIn('card.tabIndex=-1;card.focus(', SHELL_JS)
         self.assertEqual({button['data-permalink'] for button in buttons}, {
-            f'https://loop-compositor-studio.pages.dev/iterations.html#{identifier}'
-            for identifier in expected_ids})
+            f'#{identifier}' for identifier in expected_ids})
         self.assertEqual(len(statuses), len(cards))
         self.assertTrue(all(status.get('role') == 'status' and
                             status.get('aria-live') == 'polite' for status in statuses))

@@ -153,7 +153,7 @@ class RenderedPrintTest(unittest.TestCase):
         # The card's permalink is the only copy of it in the markup (data-permalink); print must show it as text.
         self.assertRegex(page.evaluate(
             "getComputedStyle(document.querySelector('.iteration .copy-link'),'::after').content"),
-            r"iterations\.html#")
+            r"#v-")
         self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.iteration p')).color"),
                          "rgb(0, 0, 0)")
         # Visibility alone passes for a 404 image with explicit dimensions: require decoded pixels.

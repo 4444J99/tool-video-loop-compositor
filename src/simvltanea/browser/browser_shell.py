@@ -178,7 +178,9 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
                 '<strong class="not-playable">Not playable here</strong>'
                 f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
         fragment = 'v-' + item['slug']
-        permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
+        # The card is already on iterations.html, so a fragment is enough to open and copy it;
+        # keeping it relative removes a repeated absolute URL from every catalog card.
+        permalink = '#' + fragment
         availability = item.get('availability')
         availability_html = (
             f'<p class="availability"><strong>{escape(availability["status"])}</strong> · automated check '
@@ -216,9 +218,11 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
         for control in (VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()):
             search_parts.append(control['text'])
         search_text = ' '.join(part for part in search_parts if part)
+        capability_attr = (' data-capabilities="' + ' '.join(item.get("capabilities", {})) + '"'
+                           if item.get("capabilities") else '')
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" '
-            f'data-kind="{group}" data-year="{stamp.year}" data-capabilities="{" ".join(item.get("capabilities", {}))}"'
+            f'data-kind="{group}" data-year="{stamp.year}"{capability_attr}'
             f' data-search="{escape(search_text, quote=True)}"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'

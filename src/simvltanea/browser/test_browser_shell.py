@@ -425,7 +425,7 @@ for(const c of cases){
                  if tag == 'li' and attrs.get('class') == 'iteration']
         buttons = [attrs for tag, attrs in page.elements
                    if tag == 'button' and attrs.get('class') == 'copy-link' and
-                   attrs.get('data-permalink', '').find('/iterations.html#') != -1]
+                   attrs.get('data-permalink', '').startswith('#v-')]
         statuses = [attrs for tag, attrs in page.elements
                     if tag == 'span' and attrs.get('class') == 'copy-status']
         expected_ids = {f"v-{item['slug']}" for item in ENGINEERED_ITERATIONS}
@@ -436,8 +436,7 @@ for(const c of cases){
         self.assertTrue(all('tabindex' not in card for card in cards))
         self.assertIn('card.tabIndex=-1;card.focus(', SHELL_JS)
         self.assertEqual({button['data-permalink'] for button in buttons}, {
-            f'https://loop-compositor-studio.pages.dev/iterations.html#{identifier}'
-            for identifier in expected_ids})
+            f'#{identifier}' for identifier in expected_ids})
         self.assertEqual(len(statuses), len(cards))
         self.assertTrue(all(status.get('role') == 'status' and
                             status.get('aria-live') == 'polite' for status in statuses))

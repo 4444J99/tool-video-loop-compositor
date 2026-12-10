@@ -843,11 +843,16 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
             ('another source epoch', 'receipts[1].sourceEpoch = 2;'),
             ('another attempt', 'receipts[1].attemptedAt = 8;'),
             ('cancel before the recovery began', 'receipts[0].wall = 12200;'),
-            ('recovered before the cancel', 'receipts[1].wall = 12000;'),
+            ('recovered before the cancel, advancing only before it', 'receipts[1].wall = 11850;'
+                ' for (const [i, n] of [[85, 3], [86, 4]]) Object.assign(result.samples[i].decks[0],'
+                ' {decoded: 4.5 + n / 10, callbacks: n, progress: {...result.samples[i].decks[0].progress,'
+                ' changes: n, sourceChanges: n, mediaTime: 4.5 + n / 10}});'),
             ('recovery too slow', 'receipts[0].wall = 10000;'),
             ('retired first', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
                               " url: seekUrl, wall: 13000, readyState: 0, paused: true});"),
             ('never plays on', 'for (let i = 95; i <= 110; i++) result.samples[i].decks[0].decoded = 5;'),
+            ('only moves backwards', 'for (let i = 96; i <= 110; i++) result.samples[i].decks[0].decoded = (200 - i) / 100;'),
+            ('another epoch on the deck', 'for (let i = 80; i <= 110; i++) result.samples[i].decks[0].progress.epoch = 2;'),
             ('another error on the source', "result.consoleErrors.push({wall: 12100, url: seekUrl, message: 'x'});"),
             ('not a plain read', "result.requestFailures = [{...result.requestFailures[0], method: 'POST'}];"),
         ):

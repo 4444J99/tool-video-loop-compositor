@@ -823,7 +823,8 @@ function classifyResourceErrors(result) {
           const owner = observations.flatMap(row => row.decks || []).find(deck => deck.src === url &&
             deck.populated && deck.id === seek.started.id);
           const later = owner && collect(seek.recovered.wall, seek.recovered.wall + 1000, owner);
-          if (later && later[1].epoch === seek.started.sourceEpoch &&
+          // Forward only: a deck bouncing between seek targets also changes decoded time and presents frames.
+          if (later && later[1].decoded > later[0].decoded && later[1].epoch === seek.started.sourceEpoch &&
               !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
                 (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
         }

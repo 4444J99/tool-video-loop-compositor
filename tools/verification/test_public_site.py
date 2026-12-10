@@ -99,7 +99,7 @@ class PrivatePathScanTests(unittest.TestCase):
         self.assertTrue(controls.buttons)
         self.assertEqual(len(controls.buttons), len(controls.statuses))
         self.assertTrue(all(button.get("type") == "button" and
-                            button.get("data-permalink", "").startswith("https://")
+                            button.get("data-permalink", "").startswith("#v-")
                             for button in controls.buttons))
         self.assertTrue(all(status.get("role") == "status" and
                             status.get("aria-live") == "polite"

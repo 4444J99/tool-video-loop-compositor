@@ -134,9 +134,9 @@ GROUPS: tuple[Group, ...] = (
             guides=("docs/authoring/WINDOWS_AND_MAC.md", "docs/authoring/WEBKIT_VERIFICATION.md"),
             owner="Run `py -3 -m tools.verification.windows_check` once on a Windows PC and attach the receipt "
                   "it writes to a comment on #167 (steps in the Windows guide; `--verify-receipt` checks it), "
-                  "or copy `docs/ci/windows-ci.yml` to `.github/workflows/` (the "
-                  "automation token cannot write workflow files). Until then Windows is proven only by tests "
-                  "that run unchanged on every system and are exercised on Linux. Mac browser playback runs "
+                  "or read the `Windows playback verification` workflow "
+                  "(`.github/workflows/windows.yml`), which runs the same checks on a Windows runner on every "
+                  "pull request. A receipt from a real PC is still the owner's. Mac browser playback runs "
                   "in the `macOS WebKit playback` workflow on every pull request.",
         ),
         Ask(
@@ -747,8 +747,6 @@ GROUPS: tuple[Group, ...] = (
 )
 
 OWNER_ONLY: tuple[tuple[str, str], ...] = (
-    ("Windows in CI", "Copy `docs/ci/windows-ci.yml` to `.github/workflows/`. The automation token cannot "
-                      "write workflow files."),
     ("Mac app on real Photos", "Run `simv-tests`, open the app, grant Photos access, import four clips and watch "
                                "them play with sound. No window has been observed with real Photos access."),
     ("Signing", "Developer ID signing and notarisation of the Mac app need the owner's Apple account; then run "
@@ -783,7 +781,6 @@ PLACES: tuple[tuple[str, str], ...] = (
     ("mac", "On the Mac with the real library"),
     ("windows", "On a Windows PC"),
     ("devices", "On an iPhone and a tablet"),
-    ("github", "In GitHub settings"),
     ("senses", "By listening or looking"),
 )
 
@@ -889,15 +886,6 @@ OWNER_STEPS: tuple[OwnerStep, ...] = (
                "mode.",
         recorded=("#244", "docs/authoring/STUDIO_DEPLOYMENT.md"),
         closes=("offline-install",),
-    ),
-    OwnerStep(
-        key="owner-windows-ci",
-        place="github",
-        title="Add the Windows job to CI",
-        action="Copy `docs/ci/windows-ci.yml` to `.github/workflows/`; the automation token cannot write "
-               "workflow files. The job then runs on every pull request.",
-        recorded=("docs/authoring/WINDOWS_AND_MAC.md#windows-job",),
-        instead_of="owner-windows-check",
     ),
     OwnerStep(
         key="owner-listen",

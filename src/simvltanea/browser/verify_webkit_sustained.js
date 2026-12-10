@@ -676,6 +676,23 @@ function neverVisibleStandby(observations, event) {
 const OBSERVER_GAP_BRIDGE_MS = 5000;
 // How long after a cancelled read in the harness's sound-unlock phase the same source may take to show advancing frames.
 const SOUND_UNLOCK_RECOVERY_MS = 5000;
+
+// Bound on a native loop-seek recovery, from the player's first receipt to its `recovered` receipt.
+const LOOP_SEEK_RECOVERY_MS = 3000;
+
+// The player's own receipts for one successful loop-seek recovery that brackets `wall` on this exact source.
+function loopSeekRecovery(observations, url, wall) {
+  const receipts = observations.flatMap(row => row.progressSummary?.nativeLoopSeek?.receipts || [])
+    .filter(receipt => receipt?.url === url && Number.isFinite(receipt.wall));
+  for (const started of receipts) {
+    if (started.type !== 'native-loop-seek-recovery' || started.wall > wall) continue;
+    const recovered = receipts.find(receipt => receipt.type === 'native-loop-seek-recovered' &&
+      receipt.id === started.id && receipt.sourceEpoch === started.sourceEpoch && receipt.attemptedAt === started.time &&
+      receipt.wall >= wall && receipt.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    if (recovered) return {started, recovered};
+  }
+  return null;
+}
 function classifyResourceErrors(result) {
   // Prelude reads belong to the same document and native source lifetimes.
   // Include them only in resource evidence, never in sustained timing/progress.
@@ -794,6 +811,21 @@ function classifyResourceErrors(result) {
           const later = collect(wall, wall + SOUND_UNLOCK_RECOVERY_MS);
           if (later && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
               (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
+        }
+        // A visible deck stalled at its loop seam: the player seeks it back itself, WebKit can cancel the read in flight,
+        // and the deck can take just over the 1 s window to present again (run 48410064025 attempt 2, held-sources:
+        // cancelled 263 ms into the recovery, recovered 1037 ms after the cancel). Cleared only when the player's receipts
+        // for this exact url bracket the cancel and end in `recovered`, the same deck and epoch then advance decoded frames,
+        // nothing else failed on the url and it was not retired first. The stall itself stays judged by the hold checks.
+        const seek = !proof && cleanMediaRequest(evidence, error, classified.expectedRetirements) &&
+          loopSeekRecovery(observations, url, wall);
+        if (seek) {
+          const owner = observations.flatMap(row => row.decks || []).find(deck => deck.src === url &&
+            deck.populated && deck.id === seek.started.id);
+          const later = owner && collect(seek.recovered.wall, seek.recovered.wall + 1000, owner);
+          if (later && later[1].epoch === seek.started.sourceEpoch &&
+              !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
+                (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
         }
         // A hidden standby whose read had already completed (ready 4, no native error) is not decoding, so a read
         // cancelled after load cannot show frames inside the sampling window. It is cleared only by the SAME deck,

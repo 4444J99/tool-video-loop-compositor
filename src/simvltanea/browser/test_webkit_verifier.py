@@ -120,6 +120,29 @@ for (let index = 80; index <= 110; index++) {
 }
 """
 
+LOOP_SEEK_BLOB = r"""
+// Run 48410064025 attempt 2 (held-sources): the visible deck stalls at its loop seam, the player seeks it back, the read
+// in flight is cancelled, and the deck presents again just over 1 s later.
+const seekUrl = 'blob:http://127.0.0.1/loop-seek';
+result.progressSchema = 1;
+result.requestFailures = [Object.freeze({wall: 12100, phase: 'controlled-diagnostic-prelude', url: seekUrl,
+  method: 'GET', resourceType: 'other', failure: {errorText: 'cancelled'}})];
+for (let index = 80; index <= 110; index++) {
+  const wall = index * 140, back = wall >= 13300, changes = back ? index - 90 : 4;
+  const decoded = back ? (index - 94) / 10 : 5;
+  result.samples[index].decks = [{id: 'loop-1', deck: 0, active: true, populated: true, src: seekUrl,
+    currentSrc: seekUrl, ready: 4, weight: 1, nativeError: null, decoded, callbacks: changes,
+    progress: {schema: 1, supported: true, live: true, url: seekUrl, epoch: 1, changes, sourceChanges: changes,
+      lastChangeWall: back ? wall : 11000, mediaTime: decoded, maxGapMs: 3000, currentGapMs: 0,
+      lifetimeMaxGapMs: 3000}}];
+}
+const seekReceipt = {id: 'loop-1', url: seekUrl, sourceEpoch: 1};
+result.samples[100].progressSummary = {...result.samples[100].progressSummary, nativeLoopSeek: {receipts: [
+  {...seekReceipt, type: 'native-loop-seek-recovery', time: 9, wall: 11840},
+  {...seekReceipt, type: 'native-loop-seek-recovered', attemptedAt: 9, wall: 13340}]}};
+const receipts = result.samples[100].progressSummary.nativeLoopSeek.receipts;
+"""
+
 LOADING_STANDBY_BLOB = r'''
 // Issue 144: a loading hidden standby (ready < 4 at the cancelled read) reaches
 // ready 4 shortly after the cancel, stays continuously owned by the same deck,
@@ -804,6 +827,34 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(errors['unexpected'], [], errors)
         self.assertEqual(len(errors['recoveredReads']), 1)
         self.assertLess(errors['recoveredReads'][0]['frames'][1]['wall'], 20000)
+
+    def test_cancelled_read_during_a_loop_seek_recovery_is_cleared_by_the_recovered_deck(self):
+        errors = classify_resources(LOOP_SEEK_BLOB)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertGreaterEqual(errors['recoveredReads'][0]['frames'][0]['wall'], 13340)
+
+    def test_loop_seek_recovery_needs_its_own_receipts_and_a_deck_that_plays_on(self):
+        for label, mutation in (
+            ('no receipts', 'receipts.length = 0;'),
+            ('never recovered', 'receipts.pop();'),
+            ('another source', "receipts.forEach(r => r.url = 'blob:other');"),
+            ('another deck', "receipts[1].id = 'loop-2';"),
+            ('another source epoch', 'receipts[1].sourceEpoch = 2;'),
+            ('another attempt', 'receipts[1].attemptedAt = 8;'),
+            ('cancel before the recovery began', 'receipts[0].wall = 12200;'),
+            ('recovered before the cancel', 'receipts[1].wall = 12000;'),
+            ('recovery too slow', 'receipts[0].wall = 10000;'),
+            ('retired first', "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"
+                              " url: seekUrl, wall: 13000, readyState: 0, paused: true});"),
+            ('never plays on', 'for (let i = 95; i <= 110; i++) result.samples[i].decks[0].decoded = 5;'),
+            ('another error on the source', "result.consoleErrors.push({wall: 12100, url: seekUrl, message: 'x'});"),
+            ('not a plain read', "result.requestFailures = [{...result.requestFailures[0], method: 'POST'}];"),
+        ):
+            with self.subTest(label):
+                errors = classify_resources(LOOP_SEEK_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertTrue(errors['unexpected'], errors)
 
     def test_rotated_standby_recovery_still_refuses_other_errors_on_the_source(self):
         rotated = RECORDED_STANDBY_BLOB + ("result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1',"

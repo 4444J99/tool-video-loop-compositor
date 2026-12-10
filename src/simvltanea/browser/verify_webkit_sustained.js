@@ -578,11 +578,17 @@ function recoveredLoadingStandby(result, error, expectedRetirements) {
   const afterIndex = rows.findIndex(row => row.wall >= error.wall);
   if (afterIndex < 1) return null;
   const before = rows[afterIndex - 1], after = rows[afterIndex];
-  if (after.wall - before.wall > 1000 || before.wall > error.wall) return null;
+  if (before.wall > error.wall) return null;
   const present = row => (row.decks || []).filter(deck => deck.populated && deck.src === url);
   const initial = present(before);
   if (initial.length !== 1) return null;
   const owner = initial[0], epoch = owner.progress?.epoch;
+  // One observer-side gap around the cancel may be bridged (run 48459364919: the sampler itself paused 1766 ms while the
+  // page's clock and this deck's frame callbacks advanced). Ownership across the gap is still proven by ownDeck on the
+  // row after it (same deck, url and epoch), so a swapped or retired source is refused. Any other gap refuses as before.
+  const gapMs = after.wall - before.wall;
+  const bridged = gapMs > 1000;
+  if (bridged && (gapMs > OBSERVER_GAP_BRIDGE_MS || !pageAliveAcross(before, after, owner))) return null;
   if (!(owner.ready >= 0 && owner.ready < 4) || owner.active || owner.nativeError || !hiddenStandby(owner) ||
       !validProgress(owner.progress, before.wall) || owner.progress.url !== url ||
       before.running !== true || before.hidden !== false || before.audioState !== 'running' ||
@@ -611,7 +617,7 @@ function recoveredLoadingStandby(result, error, expectedRetirements) {
     const deck = ownDeck(row);
     if (!deck) return null;
     if (!readyRow) {
-      if (row.wall - before.wall > 1000 || deck.active || !hiddenStandby(deck)) return null;
+      if (row.wall - (bridged ? after.wall : before.wall) > 1000 || deck.active || !hiddenStandby(deck)) return null;
       if (deck.ready === 4 && deck.currentSrc === url) readyRow = row;
       continue;
     }

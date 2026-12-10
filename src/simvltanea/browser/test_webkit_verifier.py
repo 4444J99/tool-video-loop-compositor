@@ -1043,6 +1043,28 @@ result.samples[34].progressSummary = {schema: 1, supported: true,
                 summary = classify_resources(LOADING_STANDBY_BLOB + mutation)
                 self.assertEqual(len(summary['resourceErrors']['unexpected']), 1, summary)
 
+    def test_loading_standby_recovery_bridges_one_live_sampler_gap_around_the_cancel(self):
+        # Run 48459364919: the sampler itself paused 1.8 s around the cancel while the page ran on.
+        gap = ("for (let i = 87; i <= 95; i++) result.samples[i].wall += 900;"
+               "for (const row of result.samples) row.simTime = row.wall / 1000;"
+               "for (let i = 87; i <= 95; i++) { const progress = result.samples[i].decks[0].progress;"
+               " progress.lastChangeWall += 900; if (progress.foreground) { progress.foregroundSince += 900;"
+               " progress.lastForegroundChangeWall += 900; } }")
+        summary = classify_resources(LOADING_STANDBY_BLOB + gap)
+        self.assertEqual(summary['resourceErrors']['unexpected'], [], summary)
+        self.assertEqual(len(summary['resourceErrors']['recoveredReads']), 1)
+        for label, mutation in (
+            ('page frozen across the gap', "for (let i = 87; i <= 95; i++) result.samples[i].simTime = result.samples[86].simTime + .1;"),
+            ('deck callbacks stuck across the gap', "result.samples[87].decks[0].callbacks = result.samples[86].decks[0].callbacks;"),
+            ('gap too long', "for (let i = 87; i <= 95; i++) {result.samples[i].wall += 5000; result.samples[i].simTime = result.samples[i].wall / 1000;}"),
+            ('ownership changes inside the gap', "result.samples[87].decks[0].progress.epoch = 2;"),
+            ('source swapped inside the gap', "result.samples[87].decks[0].src = 'blob:other'; result.samples[87].decks[0].currentSrc = 'blob:other';"),
+            ('deck changed inside the gap', "result.samples[87].decks[0].deck = 1;"),
+        ):
+            with self.subTest(label):
+                summary = classify_resources(LOADING_STANDBY_BLOB + gap + mutation)
+                self.assertEqual(len(summary['resourceErrors']['unexpected']), 1, summary)
+
     def test_deliberately_aborted_fetch_is_reported_with_exact_prior_proof(self):
         summary = classify(ABORTED_FETCH)
         self.assertTrue(summary['pass'], summary)

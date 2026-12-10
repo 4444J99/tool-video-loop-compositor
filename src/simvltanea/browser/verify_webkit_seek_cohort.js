@@ -458,7 +458,7 @@ function cohortIncomingObservations(rows, qualified, afterTarget, afterSibling, 
 function overlapEvidence(rows, afterTarget, afterSibling, targetCohort, incomingTarget, bridges = []) {
   const result = {pass: false, observations: 0, advances: 0, evidence: []};
   const promoted = afterSibling?.nodes?.find(node => node.id === incomingTarget.slot);
-  if (!Array.isArray(rows) || rows.length < 3 || !cohortIdentity(promoted)) return result;
+  if (!Array.isArray(rows) || !cohortIdentity(promoted)) return result;
   const promotedIdentity = JSON.stringify([promoted.id, promoted.deck, promoted.progress.url, promoted.progress.epoch]);
   let previous;
   for (const row of rows) {

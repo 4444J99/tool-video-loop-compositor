@@ -129,6 +129,9 @@ function makeShell(defaultView='watch') {
  const context=vm.createContext({document,URL,
   location:{hash:'',search:'?seed=7',origin:'https://example.test',pathname:'/iterations.html'},
   addEventListener:(n,f)=>events[n]=f,
+  // shell.js assigns window.onbeforeprint. The browser already has that binding; the vm does not,
+  // and strict mode throws on an assignment to a name that was never declared.
+  onbeforeprint:null,
   fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
  return {context,document,events,nodes,links,catalogImages,messages,mounted,

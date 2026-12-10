@@ -101,8 +101,10 @@ function makeShell(defaultView='watch') {
   append(...nodes){this.children.push(...nodes);},addEventListener(){}};}
  const links=['watch','compose','iterations','process'].map(name=>
   Object.assign(element(),{dataset:{view:name}}));
+ const catalogImages=[];
  nodes.views={append(frame){mounted.push(frame)}};
  nodes.iterations=element();nodes.process=element();
+ nodes.milestones=Object.assign(element(),{open:false});
  nodes.builds={_text:'',children:[],
   get textContent(){return this._text;},
   set textContent(value){this._text=value;this.children=[];},
@@ -111,7 +113,7 @@ function makeShell(defaultView='watch') {
   open:false,dataset:{history:'iterations.json'},
   addEventListener(name,handler){if(name==='toggle')this.onToggle=handler;}});
  const document={hidden:false,title:'',body:{dataset:{defaultView}},
-  getElementById:id=>nodes[id],querySelectorAll:()=>links,
+  getElementById:id=>nodes[id],querySelectorAll:selector=>String(selector).includes('data-src')?catalogImages:links,
   addEventListener:(n,f)=>events[n]=f,createElement:tag=>{
    const e=element();
    if(tag==='iframe'){
@@ -131,7 +133,7 @@ function makeShell(defaultView='watch') {
   onbeforeprint:null,
   fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
- return {context,document,events,nodes,links,messages,mounted,
+ return {context,document,events,nodes,links,catalogImages,messages,mounted,
   setFetch(fn){fetchImpl=fn;},
   openHistory(){nodes['deployment-history'].open=true;nodes['deployment-history'].onToggle();},
   value:source=>vm.runInContext(source,context),
@@ -172,16 +174,27 @@ assert.equal(s.messages.at(-1),original);
 assert.equal(s.links[0]['aria-current'],'page');
 """)
 
-    def test_beforeprint_promotes_data_src_and_drops_it(self):
+    def test_beforeprint_loads_deferred_images_and_restores_milestones(self):
         self.run_node(r"""
 const s=makeShell();
-const pending={dataset:{src:'still.png'}};
-const ready={dataset:{}};
-s.document.images=[pending, ready];
-s.context.onbeforeprint();
-assert.equal(pending.src,'still.png');
-assert.equal(pending.dataset.src,undefined);
-assert.equal(ready.src,undefined);
+const image={loading:'lazy',dataset:{src:'visual-proof/versions/still.png'}};
+let assigned='';
+Object.defineProperty(image,'src',{
+ set(value){assert.equal(image.loading,'eager');assigned=value;},
+ get(){return assigned;}
+});
+s.catalogImages.push(image);
+assert.equal(s.nodes.milestones.open,false);
+s.events.beforeprint();
+assert.equal(assigned,'visual-proof/versions/still.png');
+assert.equal(image.loading,'eager');
+assert.equal(s.nodes.milestones.open,1);
+s.events.afterprint();
+assert.equal(s.nodes.milestones.open,false);
+s.nodes.milestones.open=true;
+s.events.beforeprint();
+s.events.afterprint();
+assert.equal(s.nodes.milestones.open,true);
 """)
 
     def test_direct_catalog_route_does_not_start_a_watch_session(self):
@@ -369,6 +382,7 @@ for(const c of cases){
                           if tag == 'details' and attrs.get('class') == 'catalog-section']
             self.assertEqual(len(headings), 2)
             self.assertEqual(len(milestones), 1)
+            self.assertEqual(milestones[0].get('id'), 'milestones')
             self.assertNotIn('open', milestones[0])
             unavailable = [attrs for tag, attrs in page.elements
                            if tag == 'strong' and attrs.get('class') == 'not-playable']

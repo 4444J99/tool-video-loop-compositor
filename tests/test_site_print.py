@@ -28,13 +28,16 @@ class PrintStylesStaticTest(unittest.TestCase):
         # Shared (Process/Iterations) block must keep timeline entries whole and print external URLs.
         shared_print = STYLE[STYLE.index("@media print"):]
         self.assertIn(".iteration,.timeline li{page-break-inside:avoid}", shared_print)
-        self.assertIn('a[href^=http]:not([href*="studio.pages"])::after', shared_print)
+        apex = 'a[href^=http]:not([href*="://loop-compositor-studio.pages.dev"])::after'
+        self.assertIn(apex, shared_print)
         self.assertNotIn('a[href^=http]::after', shared_print)  # no unqualified external-link rule
+        self.assertNotIn('[href*="studio.pages"]', shared_print)
         self.assertIn('content:" (" attr(href) ")"', shared_print)
         self.assertIn(".print-permalink", VERSION_STYLE)
         # Pale screen text colours must be overridden for print (white paper), and iteration cards print their permalink.
         self.assertIn("attr(data-permalink)", shared_print)
-        self.assertIn('a[href^=http]:not([href*="studio.pages"])::after,.permanent-link::after{content:" (" attr(href) ")"}', shared_print)
+        self.assertIn(apex + ',.permanent-link::after{content:" (" attr(href) ")"}', shared_print)
+        self.assertIn('.iteration-open[href*="://"]{display:block!important}', shared_print)
         self.assertIn("html,body,body *{color:#000!important;background:#fff!important}", shared_print)
         version_print = VERSION_STYLE[VERSION_STYLE.index("@media print"):]
         self.assertIn(".change h2,.iteration-help h2", version_print)
@@ -46,6 +49,7 @@ class PrintStylesStaticTest(unittest.TestCase):
         self.assertRegex(shared_print, r"\.iteration[^{]*\{[^}]*page-break-inside:avoid")
         self.assertRegex(shared_print, r"\.timeline li\{[^}]*page-break-inside:avoid")
         self.assertRegex(shared_print, r"a\[href\^=http\][^{]*::after")
+        self.assertIn('.open-version[href*="://"]{display:block!important}', version_print)
 
 
 class VersionPageScreenWeightTest(unittest.TestCase):
@@ -137,7 +141,7 @@ class RenderedPrintTest(unittest.TestCase):
 
     def test_version_page_prints_the_record_not_replay_controls(self):
         record = next(item for item in ENGINEERED_ITERATIONS
-                      if item.get("url") and item["slug"] in VERSION_STILL_ALT
+                      if item.get("url") and "://" not in item["url"] and item["slug"] in VERSION_STILL_ALT
                       and VERSION_CONTROLS.get(item["slug"], {}).get("controls"))
         page = self.printed(f'/versions/{record["slug"]}/', {
             "body > header": False, ".open-version": False, ".copy-caption": False,
@@ -203,3 +207,41 @@ class RenderedPrintTest(unittest.TestCase):
                         "a catalog image did not decode for the PDF")
         self.assertGreater(page.evaluate("document.querySelector('.iteration-still').naturalWidth"), 0)
         self.assertEqual(page.evaluate("document.querySelectorAll('[data-src]').length"), 0)
+
+    def test_print_shows_preserved_deployment_urls_without_scrolling_for_images(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(self.origin + "/iterations.html")
+        page.evaluate("dispatchEvent(new Event('beforeprint'))")
+        page.emulate_media(media="print")
+        prepared = page.evaluate("""() => {
+          const images = [...document.querySelectorAll('.iteration-still,.edition-diagram')];
+          const offscreen = images.filter(image => image.getBoundingClientRect().top > innerHeight);
+          const link = document.querySelector('.iteration-open[href^="https://"]');
+          const relative = document.querySelector('.iteration-open:not([href*="://"])');
+          return {
+            offscreen: offscreen.length,
+            eager: offscreen.every(image => image.loading === 'eager' && image.getAttribute('src')),
+            milestones: document.getElementById('milestones').open,
+            display: getComputedStyle(link).display,
+            after: getComputedStyle(link, '::after').content,
+            href: link.href,
+            relativeDisplay: relative ? getComputedStyle(relative).display : null,
+          };
+        }""")
+        self.assertGreater(prepared["offscreen"], 0)
+        self.assertTrue(prepared["eager"])
+        self.assertTrue(prepared["milestones"])
+        self.assertNotEqual(prepared["display"], "none")
+        self.assertIn(prepared["href"], prepared["after"])
+        self.assertEqual(prepared["relativeDisplay"], "none")
+        page.evaluate("dispatchEvent(new Event('afterprint'))")
+        self.assertFalse(page.evaluate("document.getElementById('milestones').open"))
+
+    def test_preserved_deployment_version_page_prints_its_url(self):
+        record = next(item for item in ENGINEERED_ITERATIONS if "://" in item.get("url", ""))
+        page = self.printed(f'/versions/{record["slug"]}/', {"h1": True, ".open-version": True})
+        content = page.evaluate("getComputedStyle(document.querySelector('.open-version'),'::after').content")
+        display = page.evaluate("getComputedStyle(document.querySelector('.open-version')).display")
+        self.assertNotEqual(display, "none")
+        self.assertIn(record["url"], content)

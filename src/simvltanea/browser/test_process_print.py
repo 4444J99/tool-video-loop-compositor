@@ -1,6 +1,8 @@
 """The Process page prints the drawn timeline and narrative on its first sheet (#657)."""
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -8,6 +10,7 @@ from .browser_shell import PROCESS_HTML, ITERATIONS_HTML, STYLE
 from .browser_studio import studio_files
 from .process_graphic import BACKGROUND, EVENT, INK, MUTED
 from .process_print import PROCESS_PRINT_STYLE, with_process_print
+from tools.publishing.process_timeline import load_timeline
 
 try:
     from playwright.sync_api import sync_playwright
@@ -72,6 +75,18 @@ class ProcessPrintRenderedTest(unittest.TestCase):
         self.assertGreaterEqual(box['ttop'], box['gbottom'])
         pages = len(re.findall(rb'/Type\s*/Page[^s]', pdf))
         self.assertGreaterEqual(pages, 2)
+        if shutil.which('pdftotext'):
+            sheets = {}
+            for number in (1, 2):
+                sheets[number] = subprocess.run(
+                    ['pdftotext', '-f', str(number), '-l', str(number), '-', '-'], input=pdf,
+                    capture_output=True, check=True).stdout.decode()
+            entries = load_timeline()
+            self.assertIn('Process', sheets[1])
+            self.assertIn(entries[-1]['title'], sheets[1])  # the legend's final row is on sheet 1
+            first_body = entries[0]['body'].replace('`', '').split('.')[0][:60]
+            self.assertNotIn(first_body, sheets[1].replace('\n', ' '))
+            self.assertIn(first_body, sheets[2].replace('\n', ' '))
 
 
 if __name__ == '__main__':

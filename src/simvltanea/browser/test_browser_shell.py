@@ -9,6 +9,7 @@ from simvltanea import subprocess_retry as retry
 import unittest
 
 from .browser_iterations import ENGINEERED_ITERATIONS
+from .process_print import with_process_print
 from .browser_shell import (ITERATIONS_HTML, ITERATIONS_JSON, PROCESS_HTML, SHELL_HTML, SHELL_JS,
                             VERSION_CONTROLS, version_page_files)
 from .browser_studio import studio_files
@@ -101,8 +102,10 @@ function makeShell(defaultView='watch') {
   append(...nodes){this.children.push(...nodes);},addEventListener(){}};}
  const links=['watch','compose','iterations','process'].map(name=>
   Object.assign(element(),{dataset:{view:name}}));
+ const catalogImages=[];
  nodes.views={append(frame){mounted.push(frame)}};
  nodes.iterations=element();nodes.process=element();
+ nodes.milestones=Object.assign(element(),{open:false});
  nodes.builds={_text:'',children:[],
   get textContent(){return this._text;},
   set textContent(value){this._text=value;this.children=[];},
@@ -111,7 +114,7 @@ function makeShell(defaultView='watch') {
   open:false,dataset:{history:'iterations.json'},
   addEventListener(name,handler){if(name==='toggle')this.onToggle=handler;}});
  const document={hidden:false,title:'',body:{dataset:{defaultView}},
-  getElementById:id=>nodes[id],querySelectorAll:()=>links,
+  getElementById:id=>nodes[id],querySelectorAll:selector=>String(selector).includes('data-src')?catalogImages:links,
   addEventListener:(n,f)=>events[n]=f,createElement:tag=>{
    const e=element();
    if(tag==='iframe'){
@@ -124,11 +127,11 @@ function makeShell(defaultView='watch') {
    return e;
   }};
  const context=vm.createContext({document,URL,
-  location:{hash:'',search:'?seed=7',origin:'https://example.test'},
+  location:{hash:'',search:'?seed=7',origin:'https://example.test',pathname:'/iterations.html'},
   addEventListener:(n,f)=>events[n]=f,
   fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
- return {context,document,events,nodes,links,messages,mounted,
+ return {context,document,events,nodes,links,catalogImages,messages,mounted,
   setFetch(fn){fetchImpl=fn;},
   openHistory(){nodes['deployment-history'].open=true;nodes['deployment-history'].onToggle();},
   value:source=>vm.runInContext(source,context),
@@ -167,6 +170,29 @@ s.go('#nonsense');assert.equal(original.hidden,false);
 s.document.hidden=true;s.events.visibilitychange();
 assert.equal(s.messages.at(-1),original);
 assert.equal(s.links[0]['aria-current'],'page');
+""")
+
+    def test_beforeprint_loads_deferred_images_and_restores_milestones(self):
+        self.run_node(r"""
+const s=makeShell();
+const image={loading:'lazy',dataset:{src:'visual-proof/versions/still.png'}};
+let assigned='';
+Object.defineProperty(image,'src',{
+ set(value){assert.equal(image.loading,'eager');assigned=value;},
+ get(){return assigned;}
+});
+s.catalogImages.push(image);
+assert.equal(s.nodes.milestones.open,false);
+s.events.beforeprint();
+assert.equal(assigned,'visual-proof/versions/still.png');
+assert.equal(image.loading,'eager');
+assert.equal(s.nodes.milestones.open,1);
+s.events.afterprint();
+assert.equal(s.nodes.milestones.open,false);
+s.nodes.milestones.open=true;
+s.events.beforeprint();
+s.events.afterprint();
+assert.equal(s.nodes.milestones.open,true);
 """)
 
     def test_direct_catalog_route_does_not_start_a_watch_session(self):
@@ -230,7 +256,7 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
                            'HNDF-002', 'RCPT-001'):
             self.assertIn(identifier, PROCESS_HTML)
         self.assertNotIn('issue/71', PROCESS_HTML)
-        self.assertEqual(studio_files()['process.html'].decode(), PROCESS_HTML)
+        self.assertEqual(studio_files()['process.html'].decode(), with_process_print(PROCESS_HTML))
 
     def test_version_caption_is_keyboard_focusable_and_selectable_without_select(self):
         from .browser_shell import COPY_SCRIPT
@@ -263,6 +289,27 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
  await s.events.click({target:button});assert.equal(parent.fallback.value,caption.textContent);
  assert.equal(parent.fallback.focused,true);assert.equal(parent.fallback.selected,true);
  assert.equal(status.textContent,'Copy unavailable. The caption is selected; copy it manually.');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+    def test_printed_catalog_permalink_keeps_the_catalog_url_prefix(self):
+        self.assertIn('content:"https://loop-compositor-studio.pages.dev/iterations.html" attr(data-permalink)', ITERATIONS_HTML)
+
+    def test_catalog_copy_link_resolves_fragment_to_full_url(self):
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('iterations');
+ s.context.navigator={clipboard:{writeText:async text=>{s.context.copied=text}}};
+ const status={textContent:''}, card={querySelector(selector){
+  if(selector==='.permalink-tools .copy-status')return status;if(selector==='h2')return {textContent:'Card'};return null}};
+ const button={dataset:{permalink:'#v-demo'},closest(selector){return selector==='.copy-link'?this:selector==='.iteration, .process-event'?card:null},parentNode:{after(){}}};
+ await s.events.click({target:button});
+ assert.equal(s.context.copied,'https://example.test/iterations.html#v-demo');
+ assert.equal(status.textContent,'Link copied.');
+ for(const path of ['/','/process.html','/iterations.html']){
+  s.context.location.pathname=path;await s.events.click({target:button});
+  assert.equal(s.context.copied,'https://example.test/iterations.html#v-demo');
+ }
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)
 
@@ -354,6 +401,7 @@ for(const c of cases){
                           if tag == 'details' and attrs.get('class') == 'catalog-section']
             self.assertEqual(len(headings), 2)
             self.assertEqual(len(milestones), 1)
+            self.assertEqual(milestones[0].get('id'), 'milestones')
             self.assertNotIn('open', milestones[0])
             unavailable = [attrs for tag, attrs in page.elements
                            if tag == 'strong' and attrs.get('class') == 'not-playable']
@@ -398,7 +446,7 @@ for(const c of cases){
                  if tag == 'li' and attrs.get('class') == 'iteration']
         buttons = [attrs for tag, attrs in page.elements
                    if tag == 'button' and attrs.get('class') == 'copy-link' and
-                   attrs.get('data-permalink', '').find('/iterations.html#') != -1]
+                   attrs.get('data-permalink', '').startswith('#v-')]
         statuses = [attrs for tag, attrs in page.elements
                     if tag == 'span' and attrs.get('class') == 'copy-status']
         expected_ids = {f"v-{item['slug']}" for item in ENGINEERED_ITERATIONS}
@@ -409,8 +457,7 @@ for(const c of cases){
         self.assertTrue(all('tabindex' not in card for card in cards))
         self.assertIn('card.tabIndex=-1;card.focus(', SHELL_JS)
         self.assertEqual({button['data-permalink'] for button in buttons}, {
-            f'https://loop-compositor-studio.pages.dev/iterations.html#{identifier}'
-            for identifier in expected_ids})
+            f'#{identifier}' for identifier in expected_ids})
         self.assertEqual(len(statuses), len(cards))
         self.assertTrue(all(status.get('role') == 'status' and
                             status.get('aria-live') == 'polite' for status in statuses))

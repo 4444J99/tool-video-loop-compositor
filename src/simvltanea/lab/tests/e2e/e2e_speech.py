@@ -82,7 +82,12 @@ def test_exclude_never_shows_a_speech_clip_even_one_that_is_already_on_screen(ma
     lab = make_lab((1280, 720))
     lab.open(values={"audio.speech_policy": "play"})
     lab.set_panels(10)
-    lab.settle(600)
+    # Short holds make selection turn over quickly, then wait until a speech clip is actually on screen
+    # (rather than assuming the first 600 ms happened to place one).
+    lab.set("timing.hold_min", 0.5); lab.set("timing.hold_max", 0.8); lab.set("timing.cooldown", 0)
+    speech_ids = [c for c, meta in clips.items() if has_speech(meta)]
+    assert speech_ids, "the fixture library has no speech clip"
+    lab.page.wait_for_function("(ids) => __lab.engine().some((c) => ids.includes(c))", arg=speech_ids, timeout=30000)
     before = lab.js("__lab.engine()")
     assert any(has_speech(clips[c]) for c in before), "precondition: speech on screen"
     pool_before = lab.js("__lab.pool()")

@@ -26,7 +26,7 @@ COPY_SCRIPT = (
     'document.querySelector(".copy-caption")?.addEventListener("click",()=>copyField('
     'document.querySelector(".caption-text"),document.querySelector(".caption .copy-status"),'
     '"Caption copied.","Select the caption and copy it."));'
-    'addEventListener("beforeprint",()=>document.querySelectorAll("img[data-src]").forEach(i=>{i.src=i.dataset.src;}));')
+    'addEventListener("beforeprint",()=>document.querySelectorAll("img[data-src]").forEach(i=>{i.loading="eager";i.src=i.dataset.src;}));')
 COPY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(COPY_SCRIPT.encode()).digest()).decode()
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
 _controls_data = json.loads(
@@ -95,8 +95,9 @@ html,body{height:auto}body,.versions{display:block}main,section{height:auto;over
 .iteration,.timeline li{page-break-inside:avoid}.iteration-still,.edition-diagram{width:240pt;height:auto;max-height:150pt}
 html,body,body *{color:#000!important;background:#fff!important}
 .iteration button{all:unset;display:inline!important;font-size:0}
-.iteration button::after{content:attr(data-permalink);font-size:9pt}
-a[href^=http]:not([href*="studio.pages"])::after,.permanent-link::after{content:" (" attr(href) ")"}}
+.iteration button::after{content:"https://loop-compositor-studio.pages.dev/iterations.html" attr(data-permalink);font-size:9pt}
+a[href^=http]:not([href*="://loop-compositor-studio.pages.dev"])::after,.permanent-link::after{content:" (" attr(href) ")"}
+.iteration-open[href*="://"]{display:block!important}}
 """
 
 REPOSITORY = 'https://github.com/4444J99/tool-video-loop-compositor'
@@ -177,7 +178,9 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
                 '<strong class="not-playable">Not playable here</strong>'
                 f'<p class="not-playable-reason">{("Edition configuration only; no replay was built." if item["kind"] == "edition" else "Repository record only; no replay was built.")}</p>')
         fragment = 'v-' + item['slug']
-        permalink = 'https://loop-compositor-studio.pages.dev/iterations.html#' + fragment
+        # The card is already on iterations.html, so a fragment is enough to open and copy it;
+        # keeping it relative removes a repeated absolute URL from every catalog card.
+        permalink = '#' + fragment
         availability = item.get('availability')
         availability_html = (
             f'<p class="availability"><strong>{escape(availability["status"])}</strong> · automated check '
@@ -215,9 +218,11 @@ def _iteration_cards(items, *, load_diagrams: bool = False) -> str:
         for control in (VERSION_CONTROLS.get(item['slug'], {}).get('controls') or ()):
             search_parts.append(control['text'])
         search_text = ' '.join(part for part in search_parts if part)
+        capability_attr = (' data-capabilities="' + ' '.join(item.get("capabilities", {})) + '"'
+                           if item.get("capabilities") else '')
         cards.append(
             f'<li class="iteration" id="{escape(fragment, quote=True)}" '
-            f'data-kind="{group}" data-year="{stamp.year}" data-capabilities="{" ".join(item.get("capabilities", {}))}"'
+            f'data-kind="{group}" data-year="{stamp.year}"{capability_attr}'
             f' data-search="{escape(search_text, quote=True)}"'
             + (' itemscope' if item['kind'] == 'edition' else '') + '>'
             '<div class="version-meta">'
@@ -277,6 +282,7 @@ background:#fff;border-color:#777;break-inside:avoid;page-break-inside:avoid}.ve
 .print-permalink{display:block!important;color:#000;overflow-wrap:anywhere}.capability-badges li{background:#fff;color:#000;border-color:#777}
 a[href^="http://"]:not([href^="http://loop-compositor-studio.pages.dev/"])::after,
 a[href^="https://"]:not([href^="https://loop-compositor-studio.pages.dev/"])::after{content:" (" attr(href) ")";overflow-wrap:anywhere}
+.open-version[href*="://"]{display:block!important}
 }
 """
 
@@ -453,7 +459,7 @@ def _shell_html(default_view: str) -> str:
         '</select></label><button type="reset">Clear results</button>'
         f'<p class="catalog-results" id="catalog-results" role="status" aria-live="polite">Showing all {len(ENGINEERED_ITERATIONS)} iterations.</p>'
         '</form><p class="catalog-empty" id="catalog-empty" hidden>No iterations match these filters. Clear results to see the complete catalog.</p>'
-        + ''.join((f'<details class="catalog-section">'
+        + ''.join((f'<details id="milestones" class="catalog-section">'
                    f'<summary><h2>{heading} ({len(items)})</h2></summary>'
                    f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></details>'
                    if heading == "Repository milestones" else
@@ -510,7 +516,7 @@ let catalogMediaObserver=null;
 function observeCatalogMedia(){
  const pending=[...document.querySelectorAll('.iteration-still[data-src],.edition-diagram[data-src]')];
  if(!pending.length)return;
- const reveal=image=>{if(!image.dataset.src)return;image.src=image.dataset.src;image.removeAttribute('data-src');};
+ const reveal=image=>{if(!image.dataset.src)return;image.loading='eager';image.src=image.dataset.src;};
  if(!('IntersectionObserver' in globalThis)){pending.forEach(reveal);return;}
  if(!catalogMediaObserver){
   catalogMediaObserver=new IntersectionObserver(entries=>{
@@ -522,7 +528,7 @@ function observeCatalogMedia(){
  }
  pending.forEach(image=>catalogMediaObserver.observe(image));
 }
-addEventListener('beforeprint',()=>document.querySelectorAll('[data-src]').forEach(i=>i.src=i.dataset.src));
+let mOpen;addEventListener('beforeprint',()=>{document.querySelectorAll('[data-src]').forEach(i=>{i.loading='eager';i.src=i.dataset.src});const d=document.getElementById('milestones');if(d){mOpen=d.open;d.open=1}});addEventListener('afterprint',()=>{const d=document.getElementById('milestones');if(d&&mOpen!=null)d.open=mOpen});
 const filterForm=document.getElementById('catalog-filters');
 const filterStorageKey='simvltanea:iteration-filters';
 let catalogCards=[];
@@ -609,15 +615,16 @@ document.addEventListener('click',async event=>{
   return;
  }
  const button=event.target.closest('.copy-link');if(!button)return;
+ const permalink=button.dataset.permalink.startsWith('#')?new URL('iterations.html',location.origin+location.pathname).href+button.dataset.permalink:button.dataset.permalink;
  const card=button.closest('.iteration, .process-event');const status=card.querySelector('.permalink-tools .copy-status');
  let fallback=card.querySelector('.permalink-fallback:not(.caption-fallback)');
  try{
-  await navigator.clipboard.writeText(button.dataset.permalink);
+  await navigator.clipboard.writeText(permalink);
   if(fallback)fallback.hidden=true;status.textContent='Link copied.';
  }catch(error){
   if(!fallback){
    fallback=document.createElement('input');fallback.className='permalink-fallback';fallback.readOnly=true;
-   fallback.value=button.dataset.permalink;fallback.setAttribute('aria-label','Permanent link to '+card.querySelector('h2').textContent);
+   fallback.value=permalink;fallback.setAttribute('aria-label','Permanent link to '+card.querySelector('h2').textContent);
    button.parentNode.after(fallback);
   }
   fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy unavailable. The link is selected; copy it manually.';
@@ -654,9 +661,71 @@ deploymentHistory?.addEventListener('toggle',()=>{if(deploymentHistory.open)load
 navigate();
 revealPermalink();
 """
-# Whole-line comments and indentation are source-only; dropping them keeps shell.js (loaded by Iterations at first
-# paint) inside the non-raisable catalog budget. Safe because the script has no multi-line template literals.
-SHELL_JS = '\n'.join(l.strip() for l in SHELL_JS.split('\n') if l.strip() and not l.strip().startswith('//')) + '\n'
+def _compact_script(source: str) -> str:
+    """Drop source-only comments and whitespace so shell.js stays inside the catalog ceiling.
+
+    Indentation, whole-line // comments, block comments, and whitespace that is not
+    required between identifier characters never reach the page. String and template
+    contents are kept. The script has no multi-line template literals.
+    """
+    lines = [line.strip() for line in source.split('\n')
+             if line.strip() and not line.strip().startswith('//')]
+    text = '\n'.join(lines)
+    out: list[str] = []
+    index = 0
+    quote = None
+    ident = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$')
+    while index < len(text):
+        char = text[index]
+        if quote:
+            out.append(char)
+            if char == '\\' and quote != '`':
+                if index + 1 < len(text):
+                    out.append(text[index + 1])
+                    index += 2
+                    continue
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in "'\"`":
+            quote = char
+            out.append(char)
+            index += 1
+            continue
+        if text.startswith('/*', index):
+            end = text.find('*/', index + 2)
+            if end < 0:
+                raise ValueError('unclosed block comment in shell.js')
+            index = end + 2
+            while index < len(text) and text[index] in ' \n\t':
+                index += 1
+            prev = out[-1] if out else ''
+            nxt = text[index] if index < len(text) else ''
+            if prev in ident and nxt in ident:
+                out.append(' ')
+            continue
+        if char in ' \n\t':
+            nxt_index = index + 1
+            while nxt_index < len(text) and text[nxt_index] in ' \n\t':
+                nxt_index += 1
+            prev = out[-1] if out else ''
+            nxt = text[nxt_index] if nxt_index < len(text) else ''
+            if prev in ident and nxt in ident:
+                out.append(' ')
+            index = nxt_index
+            continue
+        out.append(char)
+        index += 1
+    compacted = ''.join(out)
+    if not compacted.endswith('\n'):
+        compacted += '\n'
+    return compacted
+
+
+# Comments and optional whitespace are source-only so shell.js (loaded by Iterations at first paint)
+# stays inside the non-raisable catalog budget.
+SHELL_JS = _compact_script(SHELL_JS)
 
 
 ITERATIONS_JSON = '[{"url":"https://2056b2b0.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T21:25:14.517203Z","revision":"d6b61b72fc197455837c0fd824a9bfd0dcfafb55","title":"Merge local main (f835939) into GitHub main (e563073) for reconciliation"},{"url":"https://6874f745.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T20:59:38.211031Z","revision":"d6b61b72fc197455837c0fd824a9bfd0dcfafb55","title":"Merge local main (f835939) into GitHub main (e563073) for reconciliation"},{"url":"https://bf6d702a.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T18:00:39.541369Z","revision":"e563073312b7a085d88af5f15acb0d332c5391ed","title":"Merge pull request #97 from 4444J99/feat/parallel-composition-workspace"},{"url":"https://5af076c9.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T17:58:42.829547Z","revision":"ce6c2435f38a17141e777f71b19f440e4c0ef0e5","title":"Give Composition Workspace its own route alongside Studio"},{"url":"https://2ed9367c.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T12:56:25.859939Z","revision":"54ba9512f3f500b52e3542d79f6a7a12a08428ec","title":"fix: retain source-owned recovery across native loop stalls"},{"url":"https://ad500a11.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T11:55:57.967869Z","revision":"f3c724ecd7d4483e11e8d0b623a8e283cf0501a3","title":"Preserve overdue clip priority through loop-boundary deferrals"},{"url":"https://c58f18b7.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T11:23:20.386103Z","revision":"8cc2cf8d55413e80e89c2ea54b999897670721a3","title":"Merge pull request #95 from 4444J99/feat/integrate-adjustable-filters"},{"url":"https://77791df4.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T10:31:24.615525Z","revision":"df3ac1d3c2727f4a3c5ac19e9914b830b7e0e992","title":"Recover stalled loop seams when WebKit omits the seeking flag"},{"url":"https://9b3510be.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T09:45:35.113255Z","revision":"d2b0393f3f068a248061ef213ca857b58de37534","title":"Wait for each clip entrance before checking ecological image stability"},{"url":"https://504efa8c.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T09:05:44.89117Z","revision":"7f4702a63ffe8d35e3ef757779753d2ddd5e8d36","title":"Prioritize native recovery and avoid redundant library decoders"},{"url":"https://77eb8fcc.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T08:16:27.299952Z","revision":"540d7cdfbb4b3681e07dd3b2beab211ace525ed4","title":"Recover frozen native loops without replacing logical residents"},{"url":"https://fd14a75e.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T07:05:23.353053Z","revision":"50c40f3b0c92743ea43d58e36b7d2d41fa12d97a","title":"Preserve pending Studio edits through media preparation"},{"url":"https://24390369.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T05:58:37.720634Z","revision":"207b87f87881b6fce26710b3a7291fc39aa0d7be","title":"Integrate spatial panel workspace with persistent playback repairs"},{"url":"https://1b1f00b6.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T04:39:35.353515Z","revision":"5333bb72baa4e47f85e29e5be700ede724c49c4f","title":"Guard handoff readiness and test native seek recovery"},{"url":"https://fafae868.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T04:10:39.942605Z","revision":"4998d7389418f555e2d75de0a9e1d3b930fc8335","title":"Restore spatial panels in the audiovisual editing workspace"},{"url":"https://677dcc96.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T03:46:51.910662Z","revision":"373e3870a82421ff99a1a3add283ddbece785697","title":"Keep outgoing Lab videos fitted during viewport changes"},{"url":"https://32ac6d2d.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T02:53:04.918887Z","revision":"574249bf48d68b68165875a9471e7df9c0768791","title":"fix: evolve personal clips without crossing pending source pools"},{"url":"https://6888f4c6.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T02:09:40.036148Z","revision":"d071ef373e2b4e7dc3da3fe6c0fa75d4d8deda59","title":"fix: attempt source-isolated recovery of stalled native loop seeks"},{"url":"https://6061fab7.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T01:54:03.513174Z","revision":"1a2742519fc7829431deb58d459e61345d423d5e","title":"feat: integrate editor with adjustable clip filters and native replay coverage"},{"url":"https://2b8d8b66.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T01:31:38.676985Z","revision":"0e885ef584291ef3f9754e722fbc4968c81a3da0","title":"feat: integrate editing workspace with reliable source restoration"},{"url":"https://23fc1c10.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T01:22:51.748017Z","revision":"97e6e3e75fe5b8310603f91e533cbc7c6dfda089","title":"Merge pull request #90 from 4444J99/fix/webkit-continuity"},{"url":"https://9eb72122.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T00:50:01.88666Z","revision":"5dc225a87684012a529bad97770e10a8883d3585","title":"Revert \\"test: evaluate WebKit native-wrap playback reassertion\\""},{"url":"https://97464aea.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T00:38:11.408873Z","revision":"ae4e0dc89932ef66753f3a6cfb3e59358e064f16","title":"test: record source progress across playback sampling gaps"},{"url":"https://7a4ec3e2.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T00:36:41.465422Z","revision":"083110b76c8b343c4217bbd6e8f03ce1477e5d56","title":"test: evaluate WebKit native-wrap playback reassertion"},{"url":"https://b5586918.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T00:16:53.064416Z","revision":"4a9af5d8e539e0af0a9800c9afabbd932f68ece9","title":"Add optional public-domain footage and found-sound sources"},{"url":"https://06279a78.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T00:05:59.989079Z","revision":"f43c62eca4426f949ef7b0efcc81d930111a1b4d","title":"test: reuse correlated WebKit resource verification"},{"url":"https://16d63a9f.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-08T00:05:20.741893Z","revision":"191d400fc1ce6347421c6bceeb186bf06c9834f5","title":"Replace slider lab with direct audiovisual arrangement workspace"},{"url":"https://be6a4dbd.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:59:31.356204Z","revision":"d32a3415a1a61ff179de2e43821a0d6627359620","title":"test: classify delayed media disposal by source identity"},{"url":"https://14238b8f.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:51:07.574622Z","revision":"8fa80cd058dad34c3ebc002742452abf5d922499","title":"test: preserve every decoded frame with FFmpeg 7"},{"url":"https://0620cdd3.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:44:13.439951Z","revision":"0e4f0ba4b1d271f0abdbd12715c6adb71df7adca","title":"Merge clip presence filters into the playback repair"},{"url":"https://3d678bfa.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:34:52.273083Z","revision":"d81eec6dbebb95975f0120427f085989d5803c20","title":"feat: add playable effects lab with independent audiovisual layers"},{"url":"https://e5d9b9de.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:25:30.391672Z","revision":"f8d31201f4c2506a872db97ac472f8136d16cc76","title":"test: expose WebKit failure diagnostics in CI logs"},{"url":"https://22267eb7.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:23:45.423044Z","revision":"e4f4eb467bff9ec69f89e0f9b80009bf41f39ec5","title":"test: use spatial colour fixture for neighbour framing"},{"url":"https://4fd3d646.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:23:39.493987Z","revision":"d25f1c558a5e844e8484887683faf9f354e23130","title":"test: correlate Apple media failures with native playback state"},{"url":"https://0fe8f773.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T23:17:57.061637Z","revision":"d0ed94586192b398be5bdc458e89620b57e19016","title":"feat: synchronize adjustable clip audio and image filters"},{"url":"https://7365f793.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T22:56:00.4179Z","revision":"e523532d14a3be232349de2ee67204f355d80bab","title":"fix: resolve Apple browser cache path on the runner"},{"url":"https://3236dd5f.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T22:53:19.827615Z","revision":"38810e5a794316ccb86cfc7d334f68c7d3f906c3","title":"test: verify sustained Studio playback on Apple WebKit"},{"url":"https://33af4610.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T22:48:17.72819Z","revision":"8e3369fe77de4f50fae671a6f77f97f0b1aa7afd","title":"feat: add per-clip audio and visual presence filters"},{"url":"https://278340dc.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T22:03:58.87307Z","revision":"0f3743769e75011097d781e7d9c14b8fd66681a3","title":"fix: keep resting loops running and verify handoff frames"},{"url":"https://c1054351.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T21:22:23.890564Z","revision":"63612a9a7394d8b4e1ec1d375baaa17eaf265eb9","title":"Merge pull request #88 from 4444J99/docs/studio-ecosystem"},{"url":"https://1ce073eb.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T20:42:26.653193Z","revision":"489c3c39b879f92668d31a868c329af0cb0e6faa","title":"fix: publish boomerang libraries with portable no-clobber writes"},{"url":"https://b459ec4b.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T20:01:55.205037Z","revision":"a41da9ff9d41fa2799b97819e65e67157ce425fb","title":"test: preserve VFR fixtures and verify committed decoded playback"},{"url":"https://5f07482e.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T19:50:59.128801Z","revision":"d7ebe5b1afa82b15b7183fcc1993da3b87f76d28","title":"fix: enforce the four-panel playback budget on touch devices"},{"url":"https://cf2925a6.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T19:10:39.616388Z","revision":"a47578a2b29622ddd389b2a6410ecd6505d815ab","title":"fix: pin Pages builds to the verified boomerang library"},{"url":"https://75cafe28.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T19:08:32.517014Z","revision":"50aba299662fc4ba75aa79835349d9551f3bec7d","title":"Studio ecosystem preview for PR #88"},{"url":"https://c30d12fb.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T19:02:58.003624Z","revision":"50aba299662fc4ba75aa79835349d9551f3bec7d","title":"feat: keep Studio playback continuous and evolve its audiovisual ecosystem"},{"url":"https://be188707.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T17:06:28.235501Z","revision":"b1a35037a01376bfd95bd5b81eb23f3e1471ec0a","title":"docs: propose continuous Studio playback and evolving clip ecology"},{"url":"https://3eb09914.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T16:41:17.261763Z","revision":"8579c13c91018174c0619cab400df82c902174b2","title":"Merge pull request #87 from 4444J99/fix/pages-staged-library"},{"url":"https://559936a6.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T16:37:38.881959Z","revision":"0bee5505d53ab6f1dd8bcda6af251c48536f1cc8","title":"fix(publishing): build Pages from staged Studio and pinned clips"},{"url":"https://7fec0066.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T02:20:41.925379Z","revision":"b81c2170e2d7346a4fcfc2cb6d2fe3775bffee8b","title":"Restore generated fallback audio"},{"url":"https://5fef4067.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-07T02:19:19.02436Z","revision":"b81c2170e2d7346a4fcfc2cb6d2fe3775bffee8b","title":"Restore generated fallback audio"},{"url":"https://439faded.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-06T19:17:56.762274Z","revision":null,"title":"Recorded upload"},{"url":"https://ed33655f.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-06T19:17:05.397855Z","revision":null,"title":"Recorded upload"},{"url":"https://b7ef6276.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-06T18:15:46.418978Z","revision":null,"title":"Recorded upload"},{"url":"https://eae78fa4.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-06T17:45:53.487749Z","revision":null,"title":"Recorded upload"},{"url":"https://d8c2a026.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-06T17:23:16.378185Z","revision":null,"title":"Recorded upload"},{"url":"https://fd79c985.loop-compositor-studio.pages.dev","status":"success","date":"2026-11-06T16:26:59.19257Z","revision":null,"title":"Recorded upload"}]'

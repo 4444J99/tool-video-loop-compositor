@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
+from simvltanea import subprocess_retry as retry
 import unittest
 
 from tools.paths import WORK_DIR
@@ -22,7 +22,7 @@ SILENCE_DB = -60.0
 
 
 def streams(path):
-    done = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,codec_type,pix_fmt',
+    done = retry.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,codec_type,pix_fmt',
                            '-show_entries', 'format=duration', '-of', 'json', str(path)],
                           check=True, capture_output=True, text=True)
     data = json.loads(done.stdout)
@@ -30,13 +30,13 @@ def streams(path):
 
 
 def mean_volume(path):
-    done = subprocess.run(['ffmpeg', '-hide_banner', '-i', str(path), '-vn', '-af', 'volumedetect', '-f', 'null', '-'],
+    done = retry.run(['ffmpeg', '-hide_banner', '-i', str(path), '-vn', '-af', 'volumedetect', '-f', 'null', '-'],
                           check=True, capture_output=True, text=True)
     return float(re.search(r'mean_volume: (-?[\d.]+) dB', done.stderr).group(1))
 
 
 def sample_digests(path):
-    done = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(path), '-an', '-vf', 'fps=1,scale=96:54',
+    done = retry.run(['ffmpeg', '-v', 'error', '-i', str(path), '-an', '-vf', 'fps=1,scale=96:54',
                            '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], check=True, capture_output=True)
     size = 96 * 54 * 3
     return [hashlib.sha256(done.stdout[i:i + size]).hexdigest() for i in range(0, len(done.stdout), size)]

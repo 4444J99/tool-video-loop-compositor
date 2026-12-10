@@ -485,7 +485,9 @@ console.log(JSON.stringify({polled: verdict([1690, 2224]), recorded: verdict(wal
   merged: verdict([1690, ...walls(22).slice(1), 2224].filter((wall, i, all) => all.indexOf(wall) === i))}));
 ''')
         self.assertFalse(result['polled']['gate'], result['polled'])
-        self.assertEqual(result['polled']['overlap']['observations'], 0)
+        # Two valid rows are now counted (every row is validated), but two observations never pass.
+        self.assertEqual(result['polled']['overlap']['observations'], 2)
+        self.assertFalse(result['polled']['overlap']['pass'])
         self.assertTrue(result['recorded']['gate'], result['recorded'])
         self.assertGreaterEqual(result['recorded']['overlap']['observations'], 3)
         self.assertGreaterEqual(result['recorded']['overlap']['advances'], 2)
@@ -538,6 +540,29 @@ console.log(JSON.stringify(mutations.map(mutate => {
 })));
 ''')
         self.assertEqual(result, [{'pass': False, 'gate': False}] * 11)
+
+    def test_short_overlap_sets_still_mark_an_invalid_row_terminal(self):
+        # Fewer than three rows used to return before any row was validated, so a populated: 4 row recorded
+        # invalid: false and the retry classifier allowed a retry that the documented rule forbids.
+        result = execute(COHORT + r'''
+const shortInvalid = count => {
+  const value = structuredClone(replay);
+  value.prelude.siblingOverlap = value.prelude.siblingOverlap.slice(0, count);
+  value.prelude.siblingOverlap[0].populated = 4;
+  const report = api.coverage(value, targets);
+  return {gate: report.checks.siblingIncomingOverlap, invalid: report.overlap.invalid === true};
+};
+const shortValid = count => {
+  const value = structuredClone(replay);
+  value.prelude.siblingOverlap = value.prelude.siblingOverlap.slice(0, count);
+  const report = api.coverage(value, targets);
+  return {gate: report.checks.siblingIncomingOverlap, invalid: report.overlap.invalid === true};
+};
+console.log(JSON.stringify({one: shortInvalid(1), two: shortInvalid(2), validTwo: shortValid(2)}));
+''')
+        self.assertEqual(result['one'], {'gate': False, 'invalid': True})
+        self.assertEqual(result['two'], {'gate': False, 'invalid': True})
+        self.assertEqual(result['validTwo'], {'gate': False, 'invalid': False})
 
     def test_missing_or_invalid_incoming_readiness_cannot_prove_native_admission(self):
         result = execute(COHORT + r'''

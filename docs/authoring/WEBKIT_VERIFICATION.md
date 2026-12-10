@@ -325,7 +325,14 @@ Neither can replace any original phase's full natural-evolution verdict.
 The required candidate has one bounded retry for the observed WebKit setup
 flake. It is eligible only when every ordinary playback check and intervention
 check passed and the only failed source-coverage checks are
-`siblingIncomingOverlap`, `preludeNativeProgress`, or `strategiesMatch`. The
+`siblingIncomingOverlap`, `preludeNativeProgress`, or `strategiesMatch`.
+`preludeNativeProgress` is eligible only when the page lost its progress
+observation. A measured native gap of 2000 ms or more stays terminal. Run
+48023943400 (commit `066ad6c`, the macOS flake named in issue 655) failed
+only that check because prelude samples 101-105 recorded a native gap of
+3929 ms while the page was running and visible; that receipt does not retry.
+An overlap failure retries only when both recorded rows are present and valid.
+A row that fails validation, or a failure with no detail, stays terminal. The
 first attempt and its complete evidence remain in the artifact, the retry uses
 a separately named JSON and journal, and the receipt records the failed checks
 that authorized it. At most one retry runs, and its complete controlled verdict

@@ -614,6 +614,8 @@ function recoveredLoadingStandby(result, error, expectedRetirements) {
   for (let index = afterIndex; index < rows.length; index++) {
     const row = rows[index];
     if (!(row.wall > rows[index - 1].wall)) return null;
+    // The bridge is spent on the gap around the cancel: any later gap through the proof frames refuses.
+    if (bridged && index > afterIndex && row.wall - rows[index - 1].wall > 1000) return null;
     const deck = ownDeck(row);
     if (!deck) return null;
     if (!readyRow) {

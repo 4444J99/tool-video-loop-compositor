@@ -1045,21 +1045,28 @@ result.samples[34].progressSummary = {schema: 1, supported: true,
 
     def test_loading_standby_recovery_bridges_one_live_sampler_gap_around_the_cancel(self):
         # Run 48459364919: the sampler itself paused 1.8 s around the cancel while the page ran on.
-        gap = ("for (let i = 87; i <= 95; i++) result.samples[i].wall += 900;"
-               "for (const row of result.samples) row.simTime = row.wall / 1000;"
-               "for (let i = 87; i <= 95; i++) { const progress = result.samples[i].decks[0].progress;"
-               " progress.lastChangeWall += 900; if (progress.foreground) { progress.foregroundSince += 900;"
-               " progress.lastForegroundChangeWall += 900; } }")
+        def shift(first, extra):
+            return ("for (let i = %d; i <= 95; i++) { const row = result.samples[i]; row.wall += %d;"
+                    " row.simTime = row.wall / 1000; const progress = row.decks[0].progress;"
+                    " progress.lastChangeWall += %d; if (progress.foreground) { progress.foregroundSince += %d;"
+                    " progress.lastForegroundChangeWall += %d; } }" % (first, extra, extra, extra, extra))
+        base = "for (const row of result.samples) row.simTime = row.wall / 1000;"
+        gap = base + shift(87, 900)
         summary = classify_resources(LOADING_STANDBY_BLOB + gap)
         self.assertEqual(summary['resourceErrors']['unexpected'], [], summary)
         self.assertEqual(len(summary['resourceErrors']['recoveredReads']), 1)
+        # The cap: a 5000 ms gap is bridged, 5001 ms is not (140 ms is the normal spacing).
+        at_cap = classify_resources(LOADING_STANDBY_BLOB + base + shift(87, 5000 - 140))
+        self.assertEqual(at_cap['resourceErrors']['unexpected'], [], at_cap)
+        over_cap = classify_resources(LOADING_STANDBY_BLOB + base + shift(87, 5001 - 140))
+        self.assertEqual(len(over_cap['resourceErrors']['unexpected']), 1, over_cap)
         for label, mutation in (
             ('page frozen across the gap', "for (let i = 87; i <= 95; i++) result.samples[i].simTime = result.samples[86].simTime + .1;"),
             ('deck callbacks stuck across the gap', "result.samples[87].decks[0].callbacks = result.samples[86].decks[0].callbacks;"),
-            ('gap too long', "for (let i = 87; i <= 95; i++) {result.samples[i].wall += 5000; result.samples[i].simTime = result.samples[i].wall / 1000;}"),
             ('ownership changes inside the gap', "result.samples[87].decks[0].progress.epoch = 2;"),
             ('source swapped inside the gap', "result.samples[87].decks[0].src = 'blob:other'; result.samples[87].decks[0].currentSrc = 'blob:other';"),
             ('deck changed inside the gap', "result.samples[87].decks[0].deck = 1;"),
+            ('a second gap after the bridge', shift(91, 1200)),
         ):
             with self.subTest(label):
                 summary = classify_resources(LOADING_STANDBY_BLOB + gap + mutation)

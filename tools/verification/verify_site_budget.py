@@ -9,7 +9,8 @@ own (fonts, CDNs, analytics, embeds) fails too, unless the config names the host
 What counts as loaded before interaction:
 
 * from HTML: ``script src``, ``link`` stylesheets, icons, manifest and preloads, ``img``/``source``/``srcset``/
-  ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``;
+  ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``.
+  An ``img`` with both ``hidden`` and ``loading="lazy"`` is not rendered on screen and is not counted (print loads it);
 * from CSS: ``@import`` and ``url()``;
 * from inline SVG in a page: ``image``, ``use``, ``feImage`` and ``script`` ``href``/``xlink:href``;
 * from an embedded SVG: its ``href``/``xlink:href``/``src`` references and CSS ``url()``;
@@ -128,7 +129,9 @@ class _Refs(HTMLParser):
             if a.get("href") and rels & LOADING_RELS:
                 self.loads.append(a["href"])
         elif tag in ("img", "source", "iframe", "embed", "track", "input"):
-            if tag != "input" or a.get("type", "").lower() == "image":
+            # hidden + loading=lazy is not rendered on screen, so the browser does not fetch it until print.
+            print_only = tag == "img" and "hidden" in a and a.get("loading", "").lower() == "lazy"
+            if not print_only and (tag != "input" or a.get("type", "").lower() == "image"):
                 width_set = tag in ("img", "source") and re.search(r"(?:\d\s*w|(?<![\d.])1(?:\.0+)?\s*x)\s*(?:,|$)", a.get("srcset", ""))
                 if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media) \
                         and not (tag == "iframe" and "srcdoc" in a):  # srcdoc wins: the fallback src is never requested
@@ -144,11 +147,13 @@ class _Refs(HTMLParser):
                 self.images.append(a["poster"])
         elif tag == "object" and a.get("data"):
             self.loads.append(a["data"])
-        for name in ("srcset", "imagesrcset"):
-            self.candidates += [c.split()[0] for c in a.get(name, "").split(",") if c.split()]
-            best = _largest_candidate(a.get(name, ""))
-            if best:
-                self._load(best, tag)
+        print_only = tag == "img" and "hidden" in a and a.get("loading", "").lower() == "lazy"
+        if not print_only:
+            for name in ("srcset", "imagesrcset"):
+                self.candidates += [c.split()[0] for c in a.get(name, "").split(",") if c.split()]
+                best = _largest_candidate(a.get(name, ""))
+                if best:
+                    self._load(best, tag)
         if a.get("style"):
             self.inline_css.append(a["style"])
 

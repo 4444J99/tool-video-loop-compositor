@@ -42,6 +42,10 @@ class PrintStylesStaticTest(unittest.TestCase):
         self.assertIn(".capability-none,main a{color:#000}", version_print)
         self.assertIn("main .playback-notice h2,main .playback-notice p{color:#000}", version_print)
         self.assertIn(".version-still{max-width:100%;height:auto}", VERSION_STYLE)
+        # #637: the avoid rule names the card and the timeline entry, and external links print their URL.
+        self.assertRegex(shared_print, r"\.iteration[^{]*\{[^}]*page-break-inside:avoid")
+        self.assertRegex(shared_print, r"\.timeline li\{[^}]*page-break-inside:avoid")
+        self.assertRegex(shared_print, r"a\[href\^=http\][^{]*::after")
 
 
 class VersionPageScreenWeightTest(unittest.TestCase):
@@ -51,8 +55,10 @@ class VersionPageScreenWeightTest(unittest.TestCase):
         page = pages[f"{slug}/index.html"].decode() if f"{slug}/index.html" in pages else next(
             body.decode() for name, body in pages.items() if f"/{slug}/" in name or name.startswith(slug))
         self.assertIn('<p class="still-link"><a href="../../visual-proof/versions/', page)
-        self.assertRegex(page, r'<img class="version-still" data-src="[^"]+"[^>]* hidden>')
-        self.assertNotRegex(page, r'<img class="version-still"[^>]* src=')
+        self.assertRegex(
+            page,
+            r'<img class="version-still" src="[^"]+" width="480" height="270" loading="lazy" alt="[^"]*" hidden>')
+        self.assertNotRegex(page, r'<img class="version-still"[^>]* data-src=')
         self.assertLess(len(page.encode()), 32768)
 
 
@@ -100,16 +106,34 @@ class RenderedPrintTest(unittest.TestCase):
         return page
 
     @staticmethod
-    def decoded(page, selector):
-        """Bounded wait (page CSP forbids wait_for_function) until every image has decoded pixels."""
-        expression = ("[...document.querySelectorAll('" + selector +
-                      "')].every(i=>i.complete&&i.naturalWidth>0)")
+    def decoded(page, selector, *, first=False):
+        """Bounded wait until the matched image, or every match, has decoded pixels.
+
+        Does not scroll. Scrolling would let the catalog observer load the screen copies and hide a print path
+        that never set ``src``. Page CSP forbids ``wait_for_function``. ``first`` waits on only the first match,
+        because print media does not fetch every lazy image the way a real print does.
+        """
+        if first:
+            expression = ("(()=>{const i=document.querySelector('" + selector +
+                          "');return !!(i&&i.complete&&i.naturalWidth>0);})()")
+        else:
+            expression = ("[...document.querySelectorAll('" + selector +
+                          "')].every(i=>i.complete&&i.naturalWidth>0)")
         for _ in range(50):
-            page.evaluate("document.querySelectorAll('" + selector + "').forEach(i=>i.scrollIntoView())")
             if page.evaluate(expression):
                 return True
             time.sleep(0.2)
         return False
+
+    def first_print_pdf(self, path):
+        """The first print, with no media emulation beforehand. Returns ``(page, pdf_bytes)``."""
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(self.origin + path, wait_until="load")
+        pdf = page.pdf(print_background=True)
+        self.assertIn(b"/Subtype /Image", pdf)
+        self.assertGreater(len(pdf), 5000)
+        return page, pdf
 
     def test_version_page_prints_the_record_not_replay_controls(self):
         record = next(item for item in ENGINEERED_ITERATIONS
@@ -126,6 +150,21 @@ class RenderedPrintTest(unittest.TestCase):
                 self.assertEqual(page.evaluate(f"getComputedStyle(document.querySelector({selector!r})).color"),
                                  "rgb(0, 0, 0)", selector)
         self.assertTrue(self.decoded(page, ".version-still"), ".version-still did not decode")
+        self.assertGreater(page.evaluate("document.querySelector('.version-still').naturalWidth"), 0)
+
+    def test_first_print_pdf_contains_the_version_still(self):
+        record = next(item for item in ENGINEERED_ITERATIONS
+                      if item.get("url") and item["slug"] in VERSION_STILL_ALT)
+        requested = []
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.on("request", lambda request: requested.append(request.url))
+        page.goto(f'{self.origin}/versions/{record["slug"]}/', wait_until="load")
+        self.assertFalse([url for url in requested if url.endswith(".png")],
+                         "the hidden still must not load with the screen page")
+        pdf = page.pdf(print_background=True)
+        self.assertIn(b"/Subtype /Image", pdf)
+        self.assertGreater(page.evaluate("document.querySelector('.version-still').naturalWidth"), 0)
 
     def test_process_page_prints_timeline_without_navigation_or_copy_buttons(self):
         page = self.printed("/process.html", {
@@ -152,5 +191,15 @@ class RenderedPrintTest(unittest.TestCase):
             r"iterations\.html#")
         self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.iteration p')).color"),
                          "rgb(0, 0, 0)")
-        # Visibility alone passes for a 404 image with explicit dimensions: require decoded pixels.
-        self.assertTrue(self.decoded(page, ".iteration-still"), ".iteration-still did not decode")
+        # Visibility is not enough: a sized image with no pixels still looks present. The first card's still
+        # has to have decoded, and beforeprint has to drop data-src so the observer cannot set it again.
+        self.assertEqual(page.evaluate("document.querySelectorAll('[data-src]').length"), 0)
+        self.assertTrue(self.decoded(page, ".iteration-still", first=True), ".iteration-still did not decode")
+        self.assertGreater(page.evaluate("document.querySelector('.iteration-still').naturalWidth"), 0)
+
+    def test_first_print_pdf_contains_a_catalog_still(self):
+        page, _pdf = self.first_print_pdf("/iterations.html")
+        self.assertTrue(self.decoded(page, "img.iteration-still, img.edition-diagram"),
+                        "a catalog image did not decode for the PDF")
+        self.assertGreater(page.evaluate("document.querySelector('.iteration-still').naturalWidth"), 0)
+        self.assertEqual(page.evaluate("document.querySelectorAll('[data-src]').length"), 0)

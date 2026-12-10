@@ -126,6 +126,9 @@ function makeShell(defaultView='watch') {
  const context=vm.createContext({document,URL,
   location:{hash:'',search:'?seed=7',origin:'https://example.test'},
   addEventListener:(n,f)=>events[n]=f,
+  // shell.js assigns window.onbeforeprint. The browser already has that binding; the vm does not,
+  // and strict mode throws on an assignment to a name that was never declared.
+  onbeforeprint:null,
   fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
  return {context,document,events,nodes,links,messages,mounted,
@@ -167,6 +170,18 @@ s.go('#nonsense');assert.equal(original.hidden,false);
 s.document.hidden=true;s.events.visibilitychange();
 assert.equal(s.messages.at(-1),original);
 assert.equal(s.links[0]['aria-current'],'page');
+""")
+
+    def test_beforeprint_promotes_data_src_and_drops_it(self):
+        self.run_node(r"""
+const s=makeShell();
+const pending={dataset:{src:'still.png'}};
+const ready={dataset:{}};
+s.document.images=[pending, ready];
+s.context.onbeforeprint();
+assert.equal(pending.src,'still.png');
+assert.equal(pending.dataset.src,undefined);
+assert.equal(ready.src,undefined);
 """)
 
     def test_direct_catalog_route_does_not_start_a_watch_session(self):

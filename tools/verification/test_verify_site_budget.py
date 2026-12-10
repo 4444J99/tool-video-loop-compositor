@@ -45,6 +45,17 @@ class SiteBudgetTests(unittest.TestCase):
         self.assertEqual(index["bytes"], expected)  # css url() and script literal followed; page names are not loads
         self.assertEqual(rows, sorted(rows, key=lambda row: -row["bytes"]))
 
+    def test_hidden_lazy_image_is_not_a_screen_first_load(self):
+        hidden = build({"still.png": b"\0" * 100_000},
+                       PAGE + '<img src="still.png" width="480" height="270" loading="lazy" alt="" hidden>')
+        self.assertNotIn("still.png", budget.first_load(hidden, "index.html"))
+        shown = build({"still.png": b"\0" * 100_000},
+                      PAGE + '<img src="still.png" width="480" height="270" loading="lazy" alt="">')
+        self.assertIn("still.png", budget.first_load(shown, "index.html"))
+        eager = build({"still.png": b"\0" * 100_000},
+                      PAGE + '<img src="still.png" width="480" height="270" alt="" hidden>')
+        self.assertIn("still.png", budget.first_load(eager, "index.html"))
+
     def test_planted_five_megabyte_image_fails(self):
         site = build({"huge.jpg": b"\0" * (5 * 1024 * 1024)}, PAGE + '<img src="huge.jpg" alt="">')
         failures = budget.check(site, CONFIG)[1]

@@ -26,7 +26,7 @@ COPY_SCRIPT = (
     'document.querySelector(".copy-caption")?.addEventListener("click",()=>copyField('
     'document.querySelector(".caption-text"),document.querySelector(".caption .copy-status"),'
     '"Caption copied.","Select the caption and copy it."));'
-    'addEventListener("beforeprint",()=>document.querySelectorAll("img[data-src]").forEach(i=>{i.src=i.dataset.src;}));')
+    'addEventListener("beforeprint",()=>document.querySelectorAll("img[data-src]").forEach(i=>{i.src=i.dataset.src;i.removeAttribute("data-src");}));')
 COPY_SCRIPT_HASH = base64.b64encode(hashlib.sha256(COPY_SCRIPT.encode()).digest()).decode()
 ENGINEERED_ITERATIONS_JSON = json.dumps(ENGINEERED_ITERATIONS, indent=2, ensure_ascii=False) + '\n'
 _controls_data = json.loads(
@@ -323,9 +323,9 @@ def version_page_files(records=ENGINEERED_ITERATIONS) -> dict[str, bytes]:
         still_alt = VERSION_STILL_ALT.get(item['slug'])
         still = (f'<p class="still-link"><a href="../../visual-proof/versions/{slug}.png">'
                  f'{escape(still_alt)}</a></p>'
-                 # Print-only image: no src until beforeprint, so the screen page weight and layout are unchanged.
-                 f'<img class="version-still" data-src="../../visual-proof/versions/{slug}.png" width="480" height="270" '
-                 f'alt="{escape(still_alt, quote=True)}" hidden>') if still_alt else ''
+                 # Real src so print can wait for the file. hidden + loading=lazy keeps it out of the screen load.
+                 f'<img class="version-still" src="../../visual-proof/versions/{slug}.png" width="480" height="270" '
+                 f'loading="lazy" alt="{escape(still_alt, quote=True)}" hidden>') if still_alt else ''
         permalink = f'{PUBLIC_SITE_URL}versions/{slug}/'
         body = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -522,7 +522,7 @@ function observeCatalogMedia(){
  }
  pending.forEach(image=>catalogMediaObserver.observe(image));
 }
-addEventListener('beforeprint',()=>document.querySelectorAll('[data-src]').forEach(i=>i.src=i.dataset.src));
+onbeforeprint=()=>[...document.images].forEach(i=>i.dataset.src&&(i.src=i.dataset.src,delete i.dataset.src));
 const filterForm=document.getElementById('catalog-filters');
 const filterStorageKey='simvltanea:iteration-filters';
 let catalogCards=[];

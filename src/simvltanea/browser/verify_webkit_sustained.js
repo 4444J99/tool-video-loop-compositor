@@ -693,6 +693,68 @@ function loopSeekRecovery(observations, url, wall) {
   }
   return null;
 }
+
+function playbackReceipts(result, summaryKey, typePrefix) {
+  const fromRows = (result.samples || []).flatMap(row => row.progressSummary?.[summaryKey]?.receipts || []);
+  const fromEvents = (result.events || []).filter(event => typeof event?.type === 'string' &&
+    event.type.startsWith(typePrefix));
+  return [...fromRows, ...fromEvents];
+}
+
+// A stalled visible deck whose native loop seek never delivers two frames is replaced by a standby rescue.
+// The seek (currentTime = 1/fps) is what cancels the blob read; the rescue's unload() is later and stamps
+// resource-retired first, so that later cancel cannot precede the retirement. Run 48377913254 (seeded,
+// blob d3caa28c, loop-2 deck 0, active at weight 1): seek recovery at 3276 ms, rescue queued and started at
+// 3482 ms, maxGapMs 1513 while still seeking, cancel reported at 4237 ms, resource-retired at 4563 ms,
+// rescue committed at 4566 ms onto another blob that is then the playing deck. The early receipts fall out of
+// the 16-deep progress-summary ring (dropped: 6), so the page's own event list is read as well.
+// Accepted only for that completed rescue. A visible stall with no committed rescue stays unexpected.
+function rescueOwnedCancellation(result, error, expectedRetirements) {
+  if (!cleanMediaRequest(result, error, expectedRetirements)) return null;
+  const url = error.url, wall = error.wall;
+  const seeks = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-');
+  const rescues = playbackReceipts(result, 'nativeLoopRescue', 'native-loop-rescue-');
+  for (const started of seeks) {
+    if (started.type !== 'native-loop-seek-recovery' || started.url !== url || started.id == null ||
+        !Number.isFinite(started.wall) || !Number.isFinite(started.time) || !Number.isFinite(started.sourceEpoch) ||
+        started.wall > wall || wall - started.wall > LOOP_SEEK_RECOVERY_MS) continue;
+    const sameAttempt = event => event.id === started.id && event.url === url &&
+      event.sourceEpoch === started.sourceEpoch && event.attemptedAt === started.time && Number.isFinite(event.wall);
+    if (seeks.some(event => event.type === 'native-loop-seek-recovered' && sameAttempt(event))) continue;
+    const queued = rescues.find(event => event.type === 'native-loop-rescue-queued' && sameAttempt(event) &&
+      event.wall >= started.wall && event.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    const begun = queued && rescues.find(event => event.type === 'native-loop-rescue-started' && sameAttempt(event) &&
+      event.wall >= queued.wall && event.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    const committed = begun && rescues.find(event => event.type === 'native-loop-rescue-committed' &&
+      sameAttempt(event) && event.wall >= begun.wall && event.wall >= wall &&
+      event.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    if (!committed) continue;
+    if (rescues.some(event => (event.type === 'native-loop-rescue-cancelled' ||
+        event.type === 'native-loop-rescue-deferred') && sameAttempt(event) && event.wall <= committed.wall)) continue;
+    if (typeof committed.successorUrl !== 'string' || !committed.successorUrl.startsWith('blob:') ||
+        committed.successorUrl === url || !Number.isInteger(committed.successorDeck) ||
+        !(committed.promotionChanges >= 2) || !Number.isFinite(committed.promotionDecoded) ||
+        !Number.isFinite(committed.promotionLastWall) || committed.promotionLastWall > committed.wall ||
+        committed.promotionLastWall < begun.wall) continue;
+    const retired = (result.events || []).find(event => event?.type === 'resource-retired' && event.role === 'deck' &&
+      event.url === url && event.id === started.id && event.paused === true && event.readyState === 0 &&
+      Number.isFinite(event.wall) && event.wall >= wall && event.wall <= committed.wall);
+    if (!retired) continue;
+    const observations = result.samples || [];
+    if (observations.some(row => row.wall >= retired.wall && (row.decks || []).some(deck => deck.populated &&
+        (deck.src === url || (deck.active && deck.currentSrc === url))))) continue;
+    const successorPlaying = observations.some(row => row.wall >= committed.wall &&
+      row.wall - committed.wall <= LOOP_SEEK_RECOVERY_MS && (row.decks || []).some(deck => deck.populated &&
+        deck.active && deck.weight > 0 && !deck.paused && !deck.nativeError && deck.id === committed.id &&
+        deck.deck === committed.successorDeck && deck.src === committed.successorUrl &&
+        deck.currentSrc === committed.successorUrl));
+    if (!successorPlaying) continue;
+    return {role: 'deck', id: started.id, retiredAt: retired.wall, lagMs: wall - retired.wall,
+      rescueCommittedAt: committed.wall, seekStartedAt: started.wall};
+  }
+  return null;
+}
+
 function classifyResourceErrors(result) {
   // Prelude reads belong to the same document and native source lifetimes.
   // Include them only in resource evidence, never in sustained timing/progress.
@@ -850,6 +912,12 @@ function classifyResourceErrors(result) {
       if (rotated && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
           (!Number.isFinite(event.wall) || event.wall <= rotated[1].wall))) {
         classified.recoveredReads.push({...reference, frames: rotated}); continue;
+      }
+      // The seek cancelled this read and the rescue then retired the deck. See rescueOwnedCancellation.
+      const rescueRetired = blob && cancelled && rescueOwnedCancellation(evidence, error, classified.expectedRetirements);
+      if (rescueRetired) {
+        classified.expectedRetirements.push({...reference, ...rescueRetired});
+        continue;
       }
       classified.unexpected.push(reference);
     }

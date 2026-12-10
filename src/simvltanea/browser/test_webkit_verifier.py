@@ -143,6 +143,45 @@ result.samples[100].progressSummary = {...result.samples[100].progressSummary, n
 const receipts = result.samples[100].progressSummary.nativeLoopSeek.receipts;
 """
 
+# Run 48377913254 (seeded): the seek cancels the read, then the rescue retires that deck and the successor plays.
+# The commit has already fallen out of the progress-summary ring; only the page event list still has it.
+RESCUE_RETIRED_BLOB = r"""
+const stalledUrl = 'blob:http://127.0.0.1/stalled-rescue';
+const successorUrl = 'blob:http://127.0.0.1/stalled-successor';
+const attempt = 2.105;
+result.progressSchema = 1;
+result.requestFailures = [Object.freeze({wall: 4237, phase: 'sustained', url: stalledUrl, method: 'GET',
+  resourceType: 'other', failure: {errorText: 'cancelled'}})];
+const rescueBase = {id: 'loop-2', url: stalledUrl, sourceEpoch: 1, attemptedAt: attempt, deck: 0};
+result.events.push(
+  {type: 'native-loop-seek-recovery', id: 'loop-2', url: stalledUrl, sourceEpoch: 1, time: attempt, wall: 3276,
+    strategy: 'pause-seek-play'},
+  {...rescueBase, type: 'native-loop-rescue-queued', wall: 3482},
+  {...rescueBase, type: 'native-loop-rescue-started', wall: 3482},
+  {type: 'native-loop-seek-interrupted', id: 'loop-2', url: stalledUrl, sourceEpoch: 1, attemptedAt: attempt,
+    wall: 4562, reason: 'retired'},
+  {type: 'resource-retired', role: 'deck', id: 'loop-2', url: stalledUrl, wall: 4563, readyState: 0, paused: true},
+  {...rescueBase, type: 'native-loop-rescue-committed', wall: 4566, successorUrl, successorEpoch: 1, successorDeck: 1,
+    promotionChanges: 2, promotionDecoded: 0.3333333333333333, promotionLastWall: 4562});
+const stalled = (decoded, seeking, weight, active) => ({id: 'loop-2', deck: 0, active, populated: true,
+  src: stalledUrl, currentSrc: stalledUrl, ready: 4, weight, paused: false, seeking, nativeError: null,
+  decoded, callbacks: decoded ? 25 : 26});
+result.samples[29].wall = 4092;
+result.samples[29].decks = [stalled(0.8333333333333334, true, 1, true)];
+result.samples[30].wall = 4248;
+result.samples[30].decks = [stalled(0, true, 1, true)];
+result.samples[32].wall = 4548;
+result.samples[32].decks = [stalled(0, false, 0, true)];
+result.samples[34].wall = 4765;
+result.samples[34].decks = [{id: 'loop-2', deck: 1, active: true, populated: true, src: successorUrl,
+  currentSrc: successorUrl, ready: 4, weight: 1, paused: false, seeking: false, nativeError: null,
+  decoded: 0.5333333333333333, callbacks: 17}];
+result.samples[40].progressSummary = {schema: 1, supported: true, maxGapMs: 1663,
+  nativeLoopSeek: {dropped: 0, receipts: []},
+  nativeLoopRescue: {dropped: 6, receipts: [{type: 'native-loop-rescue-cancelled', id: 'loop-4',
+    url: 'blob:http://127.0.0.1/later', sourceEpoch: 2, attemptedAt: 70, wall: 173065}]}};
+"""
+
 LOADING_STANDBY_BLOB = r'''
 // Issue 144: a loading hidden standby (ready < 4 at the cancelled read) reaches
 // ready 4 shortly after the cancel, stays continuously owned by the same deck,
@@ -865,6 +904,70 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         ):
             with self.subTest(label):
                 errors = classify_resources(LOOP_SEEK_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertTrue(errors['unexpected'], errors)
+
+    def test_cancelled_read_of_a_stalled_deck_is_cleared_when_its_rescue_commits(self):
+        errors = classify_resources(RESCUE_RETIRED_BLOB)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(errors['recoveredReads'], [], errors)
+        self.assertEqual(len(errors['expectedRetirements']), 1)
+        record = errors['expectedRetirements'][0]
+        self.assertEqual(record['id'], 'loop-2')
+        self.assertEqual(record['lagMs'], 4237 - 4563)
+        self.assertEqual(record['seekStartedAt'], 3276)
+        self.assertEqual(record['rescueCommittedAt'], 4566)
+
+    def test_rescue_receipts_kept_only_on_the_progress_summary_still_clear_the_read(self):
+        moved = RESCUE_RETIRED_BLOB + r"""
+const retired = result.events.filter(event => event.type === 'resource-retired');
+const receipts = result.events.filter(event => event.type !== 'resource-retired');
+result.events = retired;
+result.samples[34].progressSummary = {schema: 1, supported: true,
+  nativeLoopSeek: {receipts: receipts.filter(event => event.type.startsWith('native-loop-seek-'))},
+  nativeLoopRescue: {receipts: receipts.filter(event => event.type.startsWith('native-loop-rescue-'))}};
+"""
+        errors = classify_resources(moved)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['expectedRetirements']), 1)
+
+    def test_a_visible_stall_with_no_completed_rescue_stays_unexpected(self):
+        for label, mutation in (
+            ('rescue never commits',
+             "result.events = result.events.filter(event => event.type !== 'native-loop-rescue-committed' &&"
+             " event.type !== 'resource-retired');"
+             "result.samples[34].decks = [{id: 'loop-2', deck: 0, active: true, populated: true, src: stalledUrl,"
+             " currentSrc: stalledUrl, ready: 4, weight: 1, paused: false, seeking: true, nativeError: null,"
+             " decoded: 0.833, callbacks: 25}];"),
+            ('rescue cancelled before commit',
+             "result.events.splice(result.events.findIndex(event => event.type === 'native-loop-rescue-committed'), 0,"
+             " {...rescueBase, type: 'native-loop-rescue-cancelled', wall: 4500, reason: 'outgoing-recovered'});"),
+            ('no successor on screen', 'result.samples[34].decks = [];'),
+            ('successor is a different deck', 'result.samples[34].decks[0].deck = 0;'),
+            ('promotion never showed two frames',
+             "result.events.find(event => event.type === 'native-loop-rescue-committed').promotionChanges = 1;"),
+            ('no retirement',
+             "result.events = result.events.filter(event => event.type !== 'resource-retired');"),
+            ('retired before the cancel',
+             "result.events.find(event => event.type === 'resource-retired').wall = 4000;"),
+            ('old source still populated after retirement',
+             "result.samples[34].decks.push({id: 'loop-2', deck: 0, active: true, populated: true, src: stalledUrl,"
+             " currentSrc: stalledUrl, ready: 4, weight: 1, paused: false, seeking: true, nativeError: null});"),
+            ('another error on the source',
+             "result.consoleErrors.push({wall: 4237, url: stalledUrl, message: 'x'});"),
+            ('no seek',
+             "result.events = result.events.filter(event => event.type !== 'native-loop-seek-recovery');"),
+            ('rescue of another source',
+             "result.events.forEach(event => { if (String(event.type).startsWith('native-loop-rescue-'))"
+             " event.url = 'blob:other'; });"),
+            ('commit too late',
+             "result.events.find(event => event.type === 'native-loop-rescue-committed').wall = 9000;"),
+            ('not a cancel',
+             "result.requestFailures = [{...result.requestFailures[0], failure: {errorText: 'network failed'}}];"),
+        ):
+            with self.subTest(label):
+                errors = classify_resources(RESCUE_RETIRED_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['expectedRetirements'], [], errors)
                 self.assertEqual(errors['recoveredReads'], [], errors)
                 self.assertTrue(errors['unexpected'], errors)
 

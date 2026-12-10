@@ -127,7 +127,7 @@ function makeShell(defaultView='watch') {
    return e;
   }};
  const context=vm.createContext({document,URL,
-  location:{hash:'',search:'?seed=7',origin:'https://example.test'},
+  location:{hash:'',search:'?seed=7',origin:'https://example.test',pathname:'/iterations.html'},
   addEventListener:(n,f)=>events[n]=f,
   fetch:(...args)=>fetchImpl(...args)});
  vm.runInContext(SOURCE,context);
@@ -289,6 +289,20 @@ s.go('#process');assert.equal(s.nodes.process.hidden,false);assert.equal(s.value
  await s.events.click({target:button});assert.equal(parent.fallback.value,caption.textContent);
  assert.equal(parent.fallback.focused,true);assert.equal(parent.fallback.selected,true);
  assert.equal(status.textContent,'Copy unavailable. The caption is selected; copy it manually.');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+    def test_catalog_copy_link_resolves_fragment_to_full_url(self):
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('iterations');
+ s.context.navigator={clipboard:{writeText:async text=>{s.context.copied=text}}};
+ const status={textContent:''}, card={querySelector(selector){
+  if(selector==='.permalink-tools .copy-status')return status;if(selector==='h2')return {textContent:'Card'};return null}};
+ const button={dataset:{permalink:'#v-demo'},closest(selector){return selector==='.copy-link'?this:selector==='.iteration, .process-event'?card:null},parentNode:{after(){}}};
+ await s.events.click({target:button});
+ assert.equal(s.context.copied,'https://example.test/iterations.html#v-demo');
+ assert.equal(status.textContent,'Link copied.');
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)
 

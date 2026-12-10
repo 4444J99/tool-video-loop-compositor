@@ -615,15 +615,16 @@ document.addEventListener('click',async event=>{
   return;
  }
  const button=event.target.closest('.copy-link');if(!button)return;
+ const permalink=button.dataset.permalink.startsWith('#')?location.origin+location.pathname+button.dataset.permalink:button.dataset.permalink;
  const card=button.closest('.iteration, .process-event');const status=card.querySelector('.permalink-tools .copy-status');
  let fallback=card.querySelector('.permalink-fallback:not(.caption-fallback)');
  try{
-  await navigator.clipboard.writeText(button.dataset.permalink);
+  await navigator.clipboard.writeText(permalink);
   if(fallback)fallback.hidden=true;status.textContent='Link copied.';
  }catch(error){
   if(!fallback){
    fallback=document.createElement('input');fallback.className='permalink-fallback';fallback.readOnly=true;
-   fallback.value=button.dataset.permalink;fallback.setAttribute('aria-label','Permanent link to '+card.querySelector('h2').textContent);
+   fallback.value=permalink;fallback.setAttribute('aria-label','Permanent link to '+card.querySelector('h2').textContent);
    button.parentNode.after(fallback);
   }
   fallback.hidden=false;fallback.focus();fallback.select();status.textContent='Copy unavailable. The link is selected; copy it manually.';

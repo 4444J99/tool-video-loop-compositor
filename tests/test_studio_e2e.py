@@ -269,6 +269,7 @@ class StudioEndToEndTests(unittest.TestCase):
         # Measure from the switch: every pane's first presented frame, polled every animation frame.
         watcher = '''() => new Promise(resolve => {
           const start = performance.now(), seen = {};
+          location.hash = 'watch';  // the stopwatch and the switch start in the same task
           const frameOf = () => [...document.querySelectorAll('iframe')]
             .find(frame => frame.title === 'Watch composition');
           (function poll() {
@@ -283,7 +284,6 @@ class StudioEndToEndTests(unittest.TestCase):
             requestAnimationFrame(poll);
           })();
         })''' % PANELS
-        page.evaluate("() => { location.hash = 'watch'; }")
         cold = page.evaluate(watcher)
         self.assertNotIn('timeout', cold)
         self.assertEqual(len(cold), PANELS)

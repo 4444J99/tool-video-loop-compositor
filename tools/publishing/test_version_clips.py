@@ -12,6 +12,7 @@ import re
 import shutil
 from simvltanea import subprocess_retry as retry
 import unittest
+from unittest import mock
 
 from tools.paths import WORK_DIR
 from tools.publishing import version_clips as vc
@@ -76,10 +77,30 @@ class VersionClipLibraryTests(unittest.TestCase):
         make_library(cls.root)
         cls.library = cls.root / 'library'
 
-    def test_sound_is_the_first_three_clips_of_the_library(self):
+    def test_sound_is_the_clips_the_replays_show_not_the_first_in_manifest_order(self):
         manifest = json.loads((self.library / 'manifest.json').read_text())
-        expected = [self.library / clip['file'] for clip in manifest['clips'][:3]]
-        self.assertEqual(vc.chosen_audio(self.library), expected)
+        shown = sorted(manifest['clips'], key=lambda clip: (clip['id'], clip['file']))[:3]
+        self.assertEqual(sorted(vc.chosen_audio(self.library)), sorted(self.library / clip['file'] for clip in shown))
+
+    def test_a_library_with_fewer_than_three_clips_is_refused_before_recording(self):
+        small = self.root / 'two'
+        shutil.copytree(self.library, small)
+        document = json.loads((small / 'manifest.json').read_text())
+        for clip in document['clips'][2:]:
+            (small / clip['file']).unlink()
+        document['clips'] = document['clips'][:2]
+        (small / 'manifest.json').write_text(json.dumps(document))
+        with self.assertRaises(vc.CaptureError):
+            vc.chosen_audio(small)
+
+    def test_a_library_without_sound_is_allowed_for_silent_versions_only(self):
+        quiet = self.root / 'quiet'
+        shutil.copytree(self.library, quiet)
+        with mock.patch.object(vc.clip_sound, 'has_audio', return_value=False):
+            files = vc.chosen_audio(quiet)
+            self.assertEqual(files, [])
+            with self.assertRaises(vc.CaptureError):
+                vc.require_sound(files, quiet)
 
     def test_a_folder_that_is_not_a_library_is_refused(self):
         (self.root / 'empty').mkdir(exist_ok=True)
@@ -91,7 +112,6 @@ class VersionClipLibraryTests(unittest.TestCase):
         self.assertEqual(vc.main(['--library', str(self.root / 'empty'), '--output', str(self.root / 'o')]), 1)
 
     def test_build_site_takes_the_chosen_library(self):
-        from unittest import mock
         with mock.patch('tools.publishing.version_stills.assemble_release') as assemble:
             from tools.publishing.version_stills import build_site
             build_site(self.root / 'site-build', self.library)

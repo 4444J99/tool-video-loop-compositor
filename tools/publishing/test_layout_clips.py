@@ -113,9 +113,12 @@ class LayoutClipLibraryTests(unittest.TestCase):
         cls.mixed = []
         real = lc.add_sound
 
-        def spy(silent, loops, target):
+        cls.clocks = {}
+
+        def spy(silent, loops, target, clocks=None):
             cls.mixed.append((target.name, [path.name for path in loops]))
-            return real(silent, loops, target)
+            cls.clocks[target.name] = clocks
+            return real(silent, loops, target, clocks)
 
         with mock.patch.object(lc, 'add_sound', spy):
             cls.written = lc.make_clips(cls.root / 'out', library=cls.library)
@@ -141,6 +144,16 @@ class LayoutClipLibraryTests(unittest.TestCase):
             count = int(name.split('-')[1])
             with self.subTest(name):
                 self.assertEqual(loops, [f'loop-{n}.mp4' for n in range(1, count + 1)])
+
+    def test_sound_follows_each_loops_own_clock(self):
+        clocks = self.clocks['layout-3-portrait.mp4']
+        self.assertEqual([round(rate, 2) for _, rate in clocks], [1.0, 1.07, 1.14])
+        self.assertEqual([round(start, 2) for start, _ in clocks], [0.0, 0.31, 0.62])
+
+    def test_mix_filter_applies_start_and_rate(self):
+        text = clip_sound.mix_filter(1, 2, 8, [(0.0, 1.0), (0.31, 1.07)])
+        self.assertIn('atrim=start=0.310000', text)
+        self.assertIn('atempo=1.070000', text)
 
     def test_default_behaviour_is_unchanged_and_silent(self):
         silent = lc.make_clips(self.root / 'default')

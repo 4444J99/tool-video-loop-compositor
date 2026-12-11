@@ -28,6 +28,8 @@ from pathlib import Path
 
 from tools.paths import WORK_DIR
 from tools.publishing import clip_sound
+from tools.publishing.iteration_replays import _select_clips
+from tools.publishing.stage_library_site import check_library
 from tools.publishing.launch_captures import CaptureError, serve
 from tools.publishing.version_stills import build_site, records, seed_script
 from tools.verification.verify_library_playback import Unprepared, browser_executable
@@ -112,14 +114,24 @@ def library_audio(site: Path) -> list[Path]:
 
 
 def chosen_audio(library: Path) -> list[Path]:
-    """The sound of a chosen library: its first ``AUDIO_CLIPS`` clips, those that have a track (the clips the replays play)."""
+    """The sound of a chosen library: the clips the replays show (``iteration_replays._select_clips``' three), those with a track.
+
+    The library must hold at least ``AUDIO_CLIPS`` clips, as the replays wait for that many videos. A library whose
+    chosen clips are all silent returns an empty list; only a version that has sound then refuses it."""
     try:
-        files = clip_sound.with_audio(clip_sound.library_clips(library)[:AUDIO_CLIPS])
+        clips = clip_sound.library_clips(library)
+        listed = check_library(Path(library))
     except clip_sound.SoundError as error:
         raise CaptureError(str(error)) from None
+    if len(listed) < AUDIO_CLIPS:
+        raise CaptureError(f'--library {library}: holds {len(listed)} clips; the replays need {AUDIO_CLIPS}')
+    shown = {clip['file'] for clip in _select_clips(listed)}
+    return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
+
+
+def require_sound(files: list[Path], library: Path) -> None:
     if not files:
-        raise CaptureError(f'--library {library}: none of its first {AUDIO_CLIPS} clips has sound')
-    return files
+        raise CaptureError(f'--library {library}: none of the clips the replays show has sound')
 
 
 def _ready(page, slug: str) -> None:
@@ -228,6 +240,8 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
     unknown = sorted(set(slugs or ()) - known)
     if unknown:
         raise CaptureError(f'unknown version: {", ".join(unknown)}')
+    if sound is not None and not sound and any(has_sound(item) for item in chosen):
+        require_sound(sound, library)
     site = build_site(work / 'build', library)
     if sound is None:
         sound = library_audio(site)

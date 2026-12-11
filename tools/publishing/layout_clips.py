@@ -24,6 +24,7 @@ Output goes to the ignored ``var/work/layout-clips`` by default.
 from __future__ import annotations
 
 import argparse
+from fractions import Fraction
 import os
 import shutil
 import subprocess
@@ -33,6 +34,7 @@ from pathlib import Path
 from tools.paths import REPO_ROOT, WORK_DIR  # (tools.paths puts src on the path)
 from tools.publishing import clip_sound
 from simvltanea.authoring import StateError, build_strips, save_state, sha256_file
+from simvltanea.authoring.composition import resolve_at
 
 OUTPUT_DIR = WORK_DIR / 'layout-clips'
 COUNTS = (3, 4, 5, 6)
@@ -124,16 +126,20 @@ def run_capture(command: list[str]) -> str:
     return done.stdout
 
 
-def add_sound(silent: Path, loops: list[Path], target: Path) -> None:
-    """Copy ``silent``'s picture to ``target`` with the mixed sound of ``loops`` (none with sound: no track)."""
-    tracks = clip_sound.with_audio(loops)
+def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[float, float]] | None = None) -> None:
+    """Copy ``silent``'s picture to ``target`` with the mixed sound of ``loops`` (none with sound: no track).
+
+    ``clocks`` is each loop's ``(start second, rate)`` as the picture plays it, so a sound sits with its panel's picture."""
+    keep = [n for n, path in enumerate(loops) if clip_sound.has_audio(path)]
+    tracks = [loops[n] for n in keep]
     if not tracks:
         shutil.copyfile(silent, target)
         return
+    clocks = None if clocks is None else [clocks[n] for n in keep]
     command = [tool('ffmpeg'), '-v', 'error', '-y', '-i', str(silent)]
     for path in tracks:
         command += ['-i', str(path)]
-    command += ['-filter_complex', clip_sound.mix_filter(1, len(tracks), SECONDS), '-map', '0:v', '-map', '[a]',
+    command += ['-filter_complex', clip_sound.mix_filter(1, len(tracks), SECONDS, clocks), '-map', '0:v', '-map', '[a]',
                 '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-t', str(SECONDS), '-map_metadata', '-1',
                 '-movflags', '+faststart', str(target)]
     run(command)
@@ -157,7 +163,9 @@ def render_layout(sources: list[dict], folder: Path, count: int, orientation: st
          '-t', str(SECONDS), '-r', str(FPS), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
          '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(picture)])
     if loops is not None:
-        add_sound(picture, loops[:count], target)
+        first = resolve_at(state, 0)['loops']
+        clocks = [(float(Fraction(entry['source_offset'])), float(Fraction(entry['rate']))) for entry in first]
+        add_sound(picture, loops[:count], target, clocks)
 
 
 def make_clips(output: Path, work: Path | None = None, library: Path | None = None) -> list[Path]:

@@ -45,10 +45,14 @@ def with_audio(paths: list[Path]) -> list[Path]:
     return [path for path in paths if has_audio(path)]
 
 
-def mix_filter(first_input: int, count: int, seconds: int) -> str:
+def mix_filter(first_input: int, count: int, seconds: int,
+               clocks: list[tuple[float, float]] | None = None) -> str:
     """Filter graph text producing ``[a]``: inputs ``first_input`` .. ``first_input + count - 1`` each looped
-    for ``seconds`` s and summed without normalising, as stereo 48 kHz."""
+    for ``seconds`` s and summed without normalising, as stereo 48 kHz. ``clocks`` gives each track's
+    ``(start second, playback rate)`` in its loop, so the sound follows the picture's own loop clock."""
+    clocks = clocks or [(0.0, 1.0)] * count
     legs = ''.join(f'[{first_input + n}:a]aresample=48000,aformat=channel_layouts=stereo,'
-                   f'aloop=loop=-1:size=2147483647,atrim=0:{seconds},asetpts=N/SR/TB[t{n}];' for n in range(count))
+                   f'aloop=loop=-1:size=2147483647,atrim=start={clocks[n][0]:.6f},asetpts=PTS-STARTPTS,'
+                   f'atempo={clocks[n][1]:.6f},atrim=0:{seconds},asetpts=N/SR/TB[t{n}];' for n in range(count))
     joined = ''.join(f'[t{n}]' for n in range(count))
     return f'{legs}{joined}amix=inputs={count}:normalize=0:duration=longest,atrim=0:{seconds},asetpts=N/SR/TB[a]'

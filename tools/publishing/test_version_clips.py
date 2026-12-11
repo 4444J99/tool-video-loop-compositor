@@ -17,8 +17,10 @@ from tools.paths import WORK_DIR
 from tools.publishing import version_clips as vc
 from tools.publishing.version_stills import records
 
+PERSPECTIVE = ('authored-loops', 'seamed-slices', 'spatial-audio', 'viewport-composition')
 OUTPUT = WORK_DIR / 'version-clips-test'
 SILENCE_DB = -60.0
+LIT, DARK = 60, 20  # side-bar brightness (0-255) of a landscape field and of a portrait player's empty sides
 
 
 def streams(path):
@@ -33,6 +35,26 @@ def mean_volume(path):
     done = retry.run(['ffmpeg', '-hide_banner', '-i', str(path), '-vn', '-af', 'volumedetect', '-f', 'null', '-'],
                           check=True, capture_output=True, text=True)
     return float(re.search(r'mean_volume: (-?[\d.]+) dB', done.stderr).group(1))
+
+
+def frames_at(path, rate=2):
+    """Decoded 96x54 RGB frames, ``rate`` per second, as byte strings."""
+    done = retry.run(['ffmpeg', '-v', 'error', '-i', str(path), '-an', '-vf', f'fps={rate},scale=96:54',
+                      '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], check=True, capture_output=True)
+    size = 96 * 54 * 3
+    return [done.stdout[i:i + size] for i in range(0, len(done.stdout) - size + 1, size)]
+
+
+def difference(a, b):
+    """Mean absolute difference per channel value (0-255) between two frames."""
+    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+def side_bars(frame, columns=12):
+    """Mean brightness of the outermost ``columns`` pixel columns on each side (a portrait player leaves them dark)."""
+    rows = [frame[r * 96 * 3:(r + 1) * 96 * 3] for r in range(54)]
+    edge = [value for row in rows for value in (*row[:columns * 3], *row[-columns * 3:])]
+    return sum(edge) / len(edge)
 
 
 def sample_digests(path):
@@ -58,6 +80,29 @@ class VersionClipDefinitionTests(unittest.TestCase):
     def test_unknown_version_is_refused(self):
         with self.assertRaises(vc.CaptureError):
             vc.make_clips(OUTPUT, ['no-such-version'])
+
+
+class VersionClipCaptureScriptTests(unittest.TestCase):
+    def test_the_four_named_versions_have_capture_scripts_of_known_operations(self):
+        self.assertEqual(set(vc.CAPTURE_SCRIPTS), set(PERSPECTIVE))
+        for slug, steps in vc.CAPTURE_SCRIPTS.items():
+            with self.subTest(slug):
+                self.assertEqual([second for second, _ in steps], sorted(second for second, _ in steps))
+                for second, operation in steps:
+                    self.assertIn(operation, vc.OPERATIONS)
+                    self.assertTrue(0 < second < vc.SECONDS - 1)
+
+    def test_operations_due_run_once_in_order(self):
+        ran = []
+
+        class Page:
+            def evaluate(self, script):
+                ran.append(script)
+
+        steps = ((1.0, 'portrait'), (2.0, 'landscape'))
+        self.assertEqual(vc.operate(Page(), steps, vc.time.monotonic() - 1.5, 0), 1)
+        self.assertEqual(vc.operate(Page(), steps, vc.time.monotonic() - 2.5, 1), 2)
+        self.assertEqual(ran, [vc.OPERATIONS['portrait'], vc.OPERATIONS['landscape']])
 
 
 class VersionClipSoundTests(unittest.TestCase):
@@ -89,3 +134,46 @@ class VersionClipSoundTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VersionClipDistinctTests(unittest.TestCase):
+    """Record the four named versions once and compare their decoded frames."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = WORK_DIR / 'version-clips-distinct'
+        shutil.rmtree(folder, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, folder, True)
+        cls.addClassCleanup(shutil.rmtree, WORK_DIR / 'version-clips-distinct-build', True)
+        paths = vc.make_clips(folder, list(PERSPECTIVE), WORK_DIR / 'version-clips-distinct-build')
+        cls.frames = {path.stem: frames_at(path) for path in paths}
+
+    def test_every_pair_of_versions_differs_in_most_frames(self):
+        slugs = sorted(self.frames)
+        for index, first in enumerate(slugs):
+            for second in slugs[index + 1:]:
+                with self.subTest(first=first, second=second):
+                    pairs = list(zip(self.frames[first], self.frames[second]))
+                    differing = sum(1 for a, b in pairs if difference(a, b) > 4.0)
+                    self.assertGreaterEqual(differing, len(pairs) // 2, (first, second))
+
+    def test_authored_loops_turn_to_portrait_and_back(self):
+        frames = self.frames['authored-loops']
+        self.assertGreater(side_bars(frames[1]), LIT)  # 0.5 s: landscape, the loops reach the edges
+        self.assertLess(max(side_bars(frames[n]) for n in (7, 8, 9)), DARK)  # portrait, bars at both sides
+        self.assertGreater(side_bars(frames[14]), LIT)  # back in landscape
+
+    def test_spatial_audio_holds_still_while_paused_then_goes_on(self):
+        frames = self.frames['spatial-audio']
+        self.assertLess(side_bars(frames[4]), DARK)  # portrait from 1.5 s
+        self.assertLess(difference(frames[9], frames[10]), 1.5)  # 4.5 s and 5.0 s: paused
+        self.assertGreater(difference(frames[13], frames[14]), 1.0)  # 6.5 s and 7.0 s: running again
+
+    def test_seamed_slices_stay_in_landscape(self):
+        for frame in self.frames['seamed-slices'][1:]:
+            self.assertGreater(side_bars(frame), LIT)
+
+    def test_viewport_composition_turns_to_portrait_at_four_seconds(self):
+        frames = self.frames['viewport-composition']
+        self.assertGreater(side_bars(frames[4]), LIT)
+        self.assertLess(side_bars(frames[12]), DARK)

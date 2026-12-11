@@ -112,6 +112,22 @@ class VersionClipLibraryTests(unittest.TestCase):
         self.assertEqual(text.count('aloop'), 3)
         self.assertLess(text.rindex('aloop'), text.index('amix'))
 
+    def test_encode_fits_each_track_to_its_picture_period(self):
+        frames = self.root / 'frames'
+        frames.mkdir(exist_ok=True)
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=96x54:d=1:r=1', '-frames:v', '1',
+                   str(frames / '00000.jpg')], check=True, capture_output=True)
+        tone = self.root / 'short-sound.mp4'  # 3 s of picture, 1 s of sound
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64:d=3:r=24', '-f', 'lavfi',
+                   '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac',
+                   '-pix_fmt', 'yuv420p', str(tone)], check=True, capture_output=True)
+        self.assertAlmostEqual(vc.clip_sound.picture_period(tone), 3.0, delta=0.1)
+        target = self.root / 'encoded.mp4'
+        with mock.patch.object(vc.clip_sound, 'mix_filter', wraps=vc.clip_sound.mix_filter) as mix:
+            vc.encode(frames, [0.0], target, [tone])
+        self.assertAlmostEqual(mix.call_args.args[4][0], 3.0, delta=0.1)
+        self.assertTrue(target.is_file())
+
     def test_a_folder_that_is_not_a_library_is_refused(self):
         (self.root / 'empty').mkdir(exist_ok=True)
         with self.assertRaises(vc.CaptureError):

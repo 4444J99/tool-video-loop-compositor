@@ -218,7 +218,7 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
             command += ['-i', str(path)]
         command += ['-filter_complex',
                     f'[0:v]fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p[v];'
-                    + clip_sound.mix_filter(1, len(sound), SECONDS),  # each track loops on its own period, then they mix
+                    + clip_sound.mix_filter(1, len(sound), SECONDS, None, [clip_sound.picture_period(path) for path in sound]),  # each track wraps with its picture, then they mix
                     '-map', '[v]', '-map', '[a]', '-c:a', 'aac', '-b:a', '128k']
     else:
         command += ['-vf', f'fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p', '-an']

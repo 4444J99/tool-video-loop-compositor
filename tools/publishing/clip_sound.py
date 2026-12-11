@@ -40,6 +40,25 @@ def has_audio(path: Path) -> bool:
     return bool(json.loads(done.stdout).get('streams'))
 
 
+def picture_period(path: Path) -> float:
+    """The clip's picture length in seconds (its video stream, else the container): the period its sound must wrap on."""
+    probe = shutil.which('ffprobe')
+    if not probe:
+        raise SoundError('ffprobe must be on PATH to read the clips\' length')
+    for entry in ('stream=duration', 'format=duration'):
+        done = subprocess.run([probe, '-v', 'error', *(['-select_streams', 'v:0'] if entry.startswith('stream') else []),
+                               '-show_entries', entry, '-of', 'default=nw=1:nk=1', str(path)],
+                              capture_output=True, text=True)
+        text = done.stdout.strip().splitlines()[0] if done.returncode == 0 and done.stdout.strip() else ''
+        try:
+            value = float(text)
+        except ValueError:
+            continue
+        if value > 0:
+            return value
+    raise SoundError(f'ffprobe could not read the length of {path.name}')
+
+
 def with_audio(paths: list[Path]) -> list[Path]:
     """The tracks of ``paths`` that have sound (a silent loop adds nothing to the mix)."""
     return [path for path in paths if has_audio(path)]

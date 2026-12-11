@@ -67,6 +67,10 @@ class JoinTests(unittest.TestCase):
         report = 'Duration: 00:00:04.00, start\nfreeze_start: 1.4\n'
         self.assertAlmostEqual(cm.longest_stretch(report, length=2.0), 0.6)
 
+    def test_holds_exactly_the_gap_apart_join_despite_float_error(self):
+        report = 'freeze_start: 0\nfreeze_duration: 0.6\nfreeze_start: 0.685\nfreeze_duration: 0.6\n'
+        self.assertAlmostEqual(cm.longest_stretch(report), 1.285)
+
     def test_no_freeze_is_zero(self):
         self.assertEqual(cm.longest_stretch('Duration: 00:00:04.00\n'), 0.0)
 
@@ -117,6 +121,24 @@ class ClipTests(unittest.TestCase):
                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(FOLDER / 'audio-long.mp4')],
                   check=True, capture_output=True)
         self.assertLess(cm.check_motion(FOLDER / 'audio-long.mp4'), 1.0)
+
+    def _audio_clip(self, name, extra_in, filters):
+        target = FOLDER / name
+        retry.run(['ffmpeg', '-v', 'error', '-y', *extra_in, '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=25',
+                   '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '4', '-map', '1:v', '-map', '2:a',
+                   '-vf', filters, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(target)],
+                  check=True, capture_output=True)
+        return target
+
+    def test_matroska_with_longer_audio_stops_at_the_video_end(self):
+        target = self._audio_clip('audio-long.mkv', ['-f', 'lavfi', '-i', 'anullsrc'],
+                                  'trim=end=1.4,tpad=stop_mode=clone:stop=15')
+        self.assertLess(cm.check_motion(target), 1.0)
+
+    def test_video_delayed_against_the_audio_keeps_its_terminal_hold(self):
+        target = self._audio_clip('delayed.mp4', ['-f', 'lavfi', '-i', 'anullsrc'],
+                                  'trim=end=1.4,tpad=stop_mode=clone:stop=15,setpts=PTS+1/TB')
+        self.assertGreater(cm.check_motion(target), 0.5)
 
     def test_whole_clip_passes_when_only_a_corner_moves(self):
         self.assertLess(cm.check_motion(self.corner), 1.0)

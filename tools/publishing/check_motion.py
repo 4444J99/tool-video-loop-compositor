@@ -13,13 +13,12 @@ Requires FFmpeg on PATH.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-
-from tools.publishing.clip_sound import SoundError, picture_period
 
 NOISE = '-50dB'
 MIN_FREEZE = 0.24
@@ -58,7 +57,7 @@ def joins(runs: list[tuple[float, float]], gap: float = JOIN_GAP) -> list[tuple[
     """Merge freeze runs whose gaps are ``gap`` seconds or less into stretches."""
     stretched: list[tuple[float, float]] = []
     for start, end in sorted(runs):
-        if stretched and start - stretched[-1][1] <= gap:
+        if stretched and start - stretched[-1][1] <= gap + TOLERANCE:
             stretched[-1] = (stretched[-1][0], max(stretched[-1][1], end))
         else:
             stretched.append((start, end))
@@ -68,6 +67,37 @@ def joins(runs: list[tuple[float, float]], gap: float = JOIN_GAP) -> list[tuple[
 def longest_stretch(report: str, gap: float = JOIN_GAP, length: float | None = None) -> float:
     """The longest joined freeze stretch in a ``freezedetect`` report, in seconds."""
     return max((end - start for start, end in joins(freezes(report, length), gap)), default=0.0)
+
+
+def video_end(path: Path) -> float:
+    """The end of the first video stream's last frame, in the timestamp origin ``freezedetect`` reports.
+
+    Read from the video packets themselves, so a longer audio track (or a container whose video
+    stream has no ``duration``) cannot extend it; the container start time is subtracted because
+    ffmpeg shifts input timestamps by it.
+    """
+    probe = shutil.which('ffprobe')
+    if not probe:
+        raise RuntimeError('ffprobe must be on PATH to check that clips keep moving')
+    done = subprocess.run([probe, '-v', 'error', '-select_streams', 'v:0',
+                           '-show_entries', 'packet=pts_time,duration_time:format=start_time',
+                           '-of', 'json', str(path)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f'ffprobe could not read the video of {path.name}')
+    data = json.loads(done.stdout)
+    ends = []
+    for packet in data.get('packets', []):
+        try:
+            ends.append(float(packet['pts_time']) + float(packet.get('duration_time') or 0))
+        except (KeyError, ValueError):
+            continue
+    if not ends:
+        raise RuntimeError(f'ffprobe found no video frames in {path.name}')
+    try:
+        begin = float(data.get('format', {}).get('start_time') or 0)
+    except ValueError:
+        begin = 0.0
+    return max(ends) - begin
 
 
 def check_motion(path: Path, crop: str | None = None, ffmpeg: str | None = None) -> float:
@@ -88,11 +118,7 @@ def check_motion(path: Path, crop: str | None = None, ffmpeg: str | None = None)
     if done.returncode != 0:
         raise RuntimeError(f'ffmpeg freezedetect failed on {path.name} with exit status {done.returncode}:\n'
                            + '\n'.join(done.stderr.strip().splitlines()[-12:]))
-    try:
-        length = picture_period(path)
-    except SoundError:
-        length = None
-    return longest_stretch(done.stderr, length=length)
+    return longest_stretch(done.stderr, length=video_end(path))
 
 
 def main(argv: list[str] | None = None) -> int:

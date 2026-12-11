@@ -211,12 +211,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--library', type=Path, default=None,
                         help='manifest.json + clips/ folder to take the loops and their sound from.')
     parser.add_argument('--allowlist', type=Path, default=None,
-                        help='checked-in id-to-description allowlist (default: tools/publishing/post_kit_allowlist.json).')
+                        help='checked-in id-to-description allowlist (default: config/post-kit-allowlist.json).')
     args = parser.parse_args(argv)
     try:
         allowlist = None
         if args.library is not None:
-            allowlist_path = args.allowlist or Path(__file__).resolve().parent / 'post_kit_allowlist.json'
+            allowlist_path = args.allowlist or Path(__file__).resolve().parents[2] / 'config' / 'post-kit-allowlist.json'
             allowlist = load_allowlist(allowlist_path)
         make_clips(args.output, library=args.library, allowlist=allowlist)
     except (LayoutClipError, StateError, clip_sound.SoundError, AllowlistError) as error:

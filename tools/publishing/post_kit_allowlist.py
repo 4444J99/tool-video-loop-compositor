@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 
 ALLOWLIST_ID = re.compile(r'^[0-9a-f]{12}$')
-DEFAULT = Path(__file__).resolve().parent / 'post_kit_allowlist.json'
+DEFAULT = Path(__file__).resolve().parents[2] / 'config' / 'post-kit-allowlist.json'
 
 
 class AllowlistError(RuntimeError):

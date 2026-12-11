@@ -132,9 +132,6 @@ class VersionClipSoundTests(unittest.TestCase):
                 self.assertGreater(len(set(sample_digests(path))), 1)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class VersionClipDistinctTests(unittest.TestCase):
     """Record the four named versions once and compare their decoded frames."""
@@ -177,3 +174,7 @@ class VersionClipDistinctTests(unittest.TestCase):
         frames = self.frames['viewport-composition']
         self.assertGreater(side_bars(frames[4]), LIT)
         self.assertLess(side_bars(frames[12]), DARK)
+
+
+if __name__ == '__main__':
+    unittest.main()

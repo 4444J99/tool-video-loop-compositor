@@ -38,8 +38,17 @@ def load_allowlist(path: Path = DEFAULT) -> dict[str, str]:
     non-12-hex id, a missing or duplicate description, or a duplicate id.
     """
     path = Path(path)
+    def no_duplicates(pairs):
+        keys = [key for key, _ in pairs]
+        for key in keys:
+            if keys.count(key) > 1:
+                raise AllowlistError(f'{path}: {key} is listed twice')
+        return dict(pairs)
+
     try:
-        document = json.loads(path.read_text(encoding='utf-8'))
+        document = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=no_duplicates)
+    except OSError as error:
+        raise AllowlistError(f'{path}: cannot read allowlist ({error.strerror or error.__class__.__name__})') from None
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AllowlistError(f'{path}: allowlist is not JSON ({error.__class__.__name__})') from None
     if not isinstance(document, dict):

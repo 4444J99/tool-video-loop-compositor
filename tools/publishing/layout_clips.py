@@ -131,7 +131,7 @@ def library_sources(library: Path, folder: Path,
         duration = repr(round(clip_sound.picture_period(target), 6))  # the video stream's length, as the state's probe check reads it
         sources.append(dict(id=f'loop-source-{index + 1}', path=f'media/loop-{index + 1}.mp4',
                             sha256=sha256_file(target), kind='video', duration=duration))
-        originals.append(clip)
+        originals.append(target)
     return sources, originals
 
 

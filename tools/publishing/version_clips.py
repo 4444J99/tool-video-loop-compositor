@@ -141,15 +141,11 @@ def chosen_audio(library: Path, archived: bool = False,
     that cannot supply them is refused here, before any browser work. A library whose chosen clips are all silent
     returns an empty list; only a version that has sound then refuses it.
 
-    When ``allowlist`` is given, only clips whose id is on the checked-in allowlist
-    are eligible, so no unlisted identifier reaches the replays' sound."""
+    When ``allowlist`` is given, every clip the replays would show (and so whose sound is used) must have its id on
+    the checked-in allowlist; otherwise the library is refused, since the replays build from the whole library."""
     try:
         clips = clip_sound.library_clips(library)
         listed = check_library(Path(library))
-        if allowlist is not None:
-            paired = [(path, clip) for path, clip in zip(clips, listed)
-                      if clip['id'] in allowlist]
-            clips, listed = (list(column) for column in zip(*paired)) if paired else ([], [])
         if archived:
             low, high = ARCHIVED_SECONDS
             chosen = [clip for clip in listed if low <= clip['duration_seconds'] <= high][:AUDIO_CLIPS]
@@ -158,6 +154,11 @@ def chosen_audio(library: Path, archived: bool = False,
         if len(chosen) < AUDIO_CLIPS:
             raise CaptureError(f'--library {library}: only {len(chosen)} of its {len(listed)} clips are usable by the '
                                f'{"archived" if archived else "early"} replays; they wait for {AUDIO_CLIPS}')
+        if allowlist is not None:
+            unlisted = [clip['id'] for clip in chosen if clip['id'] not in allowlist]
+            if unlisted:
+                raise CaptureError(f'--library {library}: the replays would show clips that are not on the post-kit '
+                                   f'allowlist ({", ".join(unlisted)}); review them first or use another library')
         shown = {clip['file'] for clip in chosen}
         return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
     except clip_sound.SoundError as error:
@@ -268,7 +269,7 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
                library: Path | None = None,
                allowlist: dict[str, str] | None = None) -> list[Path]:
     """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library.
-    With ``allowlist`` only allowlisted clip ids are eligible for the replays' sound."""
+    With ``allowlist`` a library whose replays would show an unlisted clip is refused."""
     # Refuse a library the replays cannot use before any browser work (early and archived replays choose differently).
     sounds = ({'early': chosen_audio(library, allowlist=allowlist),
                'archived': chosen_audio(library, archived=True, allowlist=allowlist)}

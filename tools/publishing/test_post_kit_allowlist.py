@@ -12,7 +12,9 @@ from pathlib import Path
 
 from tools.paths import WORK_DIR
 from tools.publishing import layout_clips, version_clips
+from simvltanea.authoring import sha256_file
 from tools.publishing.launch_captures import make_library
+from tools.publishing.stage_library_site import check_library
 from tools.publishing.post_kit_allowlist import (AllowlistError, allowlisted,
                                                  DEFAULT, load_allowlist)
 
@@ -28,6 +30,7 @@ def write_allowlist(entries: dict[str, str], path: Path) -> Path:
 class AllowlistLoadTests(unittest.TestCase):
     def setUp(self):
         self.path = ROOT / 'allowlist.json'
+        self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def test_loads_each_id_with_what_it_shows(self):
         write_allowlist({'aaaa1111aaaa': 'wide shot of still water',
@@ -50,6 +53,15 @@ class AllowlistLoadTests(unittest.TestCase):
         write_allowlist({'aaaa1111aaaa': ''}, self.path)
         with self.assertRaises(AllowlistError):
             load_allowlist(self.path)
+
+    def test_rejects_a_duplicate_id_in_the_document(self):
+        self.path.write_text('{"aaaa1111aaaa": "water", "aaaa1111aaaa": "trees"}', encoding='utf-8')
+        with self.assertRaises(AllowlistError):
+            load_allowlist(self.path)
+
+    def test_a_missing_file_is_an_allowlist_error(self):
+        with self.assertRaises(AllowlistError):
+            load_allowlist(ROOT / 'does-not-exist.json')
 
     def test_rejects_bad_json(self):
         self.path.write_text('{not closed', encoding='utf-8')
@@ -102,8 +114,10 @@ class LayoutClipAllowlistTests(unittest.TestCase):
         sources, originals = layout_clips.library_sources(self.library, self.root / 'media',
                                                           allowlist)
         self.assertEqual(len(sources), 6)
-        expected = {f'{clip_id}.mp4' for clip_id in self.ids[:6]}
-        self.assertEqual({original.name for original in originals}, expected)
+        self.assertEqual([original.name for original in originals], [f'loop-{n}.mp4' for n in range(1, 7)])
+        listed = check_library(self.library)
+        self.assertEqual([sha256_file(original) for original in originals],
+                         [sha256_file(self.library / clip['file']) for clip in listed[:6]])
 
     def test_refuses_a_library_with_fewer_than_six_allowlisted_clips(self):
         allowlist = {clip_id: 'scenery' for clip_id in self.ids[:4]}
@@ -132,10 +146,14 @@ class VersionClipAllowlistTests(unittest.TestCase):
         tracks = version_clips.chosen_audio(self.library, allowlist=allowlist)
         self.assertEqual(len(tracks), version_clips.AUDIO_CLIPS)
 
-    def test_refuses_when_the_allowlist_covers_too_few_clips(self):
+    def test_refuses_when_a_clip_the_replays_show_is_unlisted(self):
         allowlist = {clip_id: 'scenery' for clip_id in self.ids[:1]}
         with self.assertRaises(version_clips.CaptureError):
             version_clips.chosen_audio(self.library, allowlist=allowlist)
+
+    def test_refuses_an_allowlist_that_lists_nothing_in_the_library(self):
+        with self.assertRaises(version_clips.CaptureError):
+            version_clips.chosen_audio(self.library, allowlist={'ffffffffffff': 'elsewhere'})
 
 
 if __name__ == '__main__':

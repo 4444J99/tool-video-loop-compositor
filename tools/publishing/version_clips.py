@@ -11,6 +11,7 @@ clip also carries one AAC track. No owner footage is read.
     python3 -m tools.publishing.version_clips                       # every version
     python3 -m tools.publishing.version_clips spatial-audio         # named versions
     python3 -m tools.publishing.version_clips --output var/work/version-clips/check
+    python3 -m tools.publishing.version_clips --library path/to/library     # the replays play, and sound comes from, that folder
 
 Requires Python Playwright with a Chromium (``PORTVS_BROWSER_EXECUTABLE`` or one on PATH), FFmpeg and ffprobe.
 Output goes to the ignored ``var/work/version-clips`` by default.
@@ -26,6 +27,9 @@ import time
 from pathlib import Path
 
 from tools.paths import WORK_DIR
+from tools.publishing import clip_sound
+from tools.publishing.iteration_replays import _select_clips
+from tools.publishing.stage_library_site import check_library
 from tools.publishing.launch_captures import CaptureError, serve
 from tools.publishing.version_stills import build_site, records, seed_script
 from tools.verification.verify_library_playback import Unprepared, browser_executable
@@ -107,6 +111,38 @@ def library_audio(site: Path) -> list[Path]:
     if len(files) < AUDIO_CLIPS:
         raise CaptureError('the staged library has too few clips to mix the sound')
     return files
+
+
+ARCHIVED_SECONDS = (1, 15)  # the archived interfaces load the first three manifest clips whose length lies in this range
+
+
+def chosen_audio(library: Path, archived: bool = False) -> list[Path]:
+    """The sound of a chosen library: the three clips the replays show, those of them with a track.
+
+    The early replays show ``iteration_replays._select_clips``' three; the archived interfaces load the first three
+    manifest clips of ``ARCHIVED_SECONDS``. Either way the replays wait for ``AUDIO_CLIPS`` videos, so a library
+    that cannot supply them is refused here, before any browser work. A library whose chosen clips are all silent
+    returns an empty list; only a version that has sound then refuses it."""
+    try:
+        clips = clip_sound.library_clips(library)
+        listed = check_library(Path(library))
+        if archived:
+            low, high = ARCHIVED_SECONDS
+            chosen = [clip for clip in listed if low <= clip['duration_seconds'] <= high][:AUDIO_CLIPS]
+        else:
+            chosen = _select_clips(listed)  # the clips the replays will actually show (it may skip unusable ones)
+        if len(chosen) < AUDIO_CLIPS:
+            raise CaptureError(f'--library {library}: only {len(chosen)} of its {len(listed)} clips are usable by the '
+                               f'{"archived" if archived else "early"} replays; they wait for {AUDIO_CLIPS}')
+        shown = {clip['file'] for clip in chosen}
+        return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
+    except clip_sound.SoundError as error:
+        raise CaptureError(str(error)) from None
+
+
+def require_sound(files: list[Path], library: Path) -> None:
+    if not files:
+        raise CaptureError(f'--library {library}: none of the clips the replays show has sound')
 
 
 def _ready(page, slug: str) -> None:
@@ -191,11 +227,9 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
     if sound:
         for path in sound:
             command += ['-i', str(path)]
-        mix = ''.join(f'[{n + 1}:a]' for n in range(len(sound)))
         command += ['-filter_complex',
                     f'[0:v]fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p[v];'
-                    f'{mix}amix=inputs={len(sound)}:normalize=0,aloop=loop=-1:size=2147483647,atrim=0:{SECONDS},'
-                    'aresample=48000,aformat=channel_layouts=stereo[a]',
+                    + clip_sound.mix_filter(1, len(sound), SECONDS, None, [clip_sound.picture_period(path) for path in sound]),  # each track wraps with its picture, then they mix
                     '-map', '[v]', '-map', '[a]', '-c:a', 'aac', '-b:a', '128k']
     else:
         command += ['-vf', f'fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p', '-an']
@@ -204,8 +238,12 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
     run(command)
 
 
-def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) -> list[Path]:
-    """Record the named versions (all by default) into ``output``."""
+def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
+               library: Path | None = None) -> list[Path]:
+    """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library."""
+    # Refuse a library the replays cannot use before any browser work (early and archived replays choose differently).
+    sounds = ({'early': chosen_audio(library), 'archived': chosen_audio(library, archived=True)}
+              if library is not None else None)
     from playwright.sync_api import sync_playwright
 
     chosen = [item for item in records() if slugs is None or item['slug'] in slugs]
@@ -213,8 +251,15 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) 
     unknown = sorted(set(slugs or ()) - known)
     if unknown:
         raise CaptureError(f'unknown version: {", ".join(unknown)}')
-    site = build_site(work / 'build')
-    sound = library_audio(site)
+    early = {item['slug'] for item in EARLY_ITERATIONS}
+    if sounds is not None:
+        for item in chosen:
+            if has_sound(item):
+                require_sound(sounds['early' if item['slug'] in early else 'archived'], library)
+    site = build_site(work / 'build', library)
+    if sounds is None:
+        generated = library_audio(site)
+        sounds = {'early': generated, 'archived': generated}
     shots = work / 'frames'
     shutil.rmtree(shots, ignore_errors=True)
     shots.mkdir(parents=True)
@@ -240,7 +285,8 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) 
                 stamps = record(page, folder, CAPTURE_SCRIPTS.get(slug, ()))
                 context.close()
                 target = output / clip_name(slug)
-                encode(folder, stamps, target, sound if has_sound(item) else None)
+                encode(folder, stamps, target,
+                       sounds['early' if slug in early else 'archived'] if has_sound(item) else None)
                 written.append(target)
                 print(f'wrote {target}', flush=True)
         finally:
@@ -253,9 +299,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('slugs', nargs='*', help='versions to record (default: every version)')
     parser.add_argument('--output', type=Path, default=OUTPUT_DIR)
+    parser.add_argument('--library', type=Path, default=None,
+                        help='manifest.json + clips/ folder to play and take sound from (default: a generated library).')
     args = parser.parse_args(argv)
     try:
-        make_clips(args.output, args.slugs or None)
+        make_clips(args.output, args.slugs or None, library=args.library)
     except (CaptureError, Unprepared) as error:
         print(f'version_clips: error: {error}', file=sys.stderr)
         return 1

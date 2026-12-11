@@ -12,6 +12,7 @@ import re
 import shutil
 from simvltanea import subprocess_retry as retry
 import unittest
+from unittest import mock
 
 from tools.paths import WORK_DIR
 from tools.publishing import version_clips as vc
@@ -62,6 +63,100 @@ def sample_digests(path):
                            '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], check=True, capture_output=True)
     size = 96 * 54 * 3
     return [hashlib.sha256(done.stdout[i:i + size]).hexdigest() for i in range(0, len(done.stdout), size)]
+
+
+class VersionClipLibraryTests(unittest.TestCase):
+    """``--library``: the sound comes from the chosen folder's clips (no browser needed to check the choice)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tools.publishing.launch_captures import make_library
+        cls.root = WORK_DIR / 'version-clips-library-test'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        make_library(cls.root)
+        cls.library = cls.root / 'library'
+
+    def test_sound_is_the_clips_the_replays_show_not_the_first_in_manifest_order(self):
+        manifest = json.loads((self.library / 'manifest.json').read_text())
+        shown = sorted(manifest['clips'], key=lambda clip: (clip['id'], clip['file']))[:3]
+        self.assertEqual(sorted(vc.chosen_audio(self.library)), sorted(self.library / clip['file'] for clip in shown))
+
+    def test_a_library_with_fewer_than_three_clips_is_refused_before_recording(self):
+        small = self.root / 'two'
+        shutil.copytree(self.library, small)
+        document = json.loads((small / 'manifest.json').read_text())
+        for clip in document['clips'][2:]:
+            (small / clip['file']).unlink()
+        document['clips'] = document['clips'][:2]
+        (small / 'manifest.json').write_text(json.dumps(document))
+        with self.assertRaises(vc.CaptureError):
+            vc.chosen_audio(small)
+
+    def test_archived_replays_take_the_first_three_clips_of_one_to_fifteen_seconds_in_manifest_order(self):
+        manifest = json.loads((self.library / 'manifest.json').read_text())
+        eligible = [clip for clip in manifest['clips'] if 1 <= clip['duration_seconds'] <= 15][:3]
+        self.assertEqual(vc.chosen_audio(self.library, archived=True), [self.library / clip['file'] for clip in eligible])
+
+    def test_a_library_of_clips_outside_one_to_fifteen_seconds_is_refused_for_archived_replays(self):
+        lib = self.root / 'long'
+        shutil.copytree(self.library, lib)
+        document = json.loads((lib / 'manifest.json').read_text())
+        for clip in document['clips']:
+            clip['duration_seconds'] = 40
+        (lib / 'manifest.json').write_text(json.dumps(document))
+        with self.assertRaises(vc.CaptureError):
+            vc.chosen_audio(lib, archived=True)
+
+    def test_a_library_without_sound_is_allowed_for_silent_versions_only(self):
+        quiet = self.root / 'quiet'
+        shutil.copytree(self.library, quiet)
+        with mock.patch.object(vc.clip_sound, 'has_audio', return_value=False):
+            files = vc.chosen_audio(quiet)
+            self.assertEqual(files, [])
+            with self.assertRaises(vc.CaptureError):
+                vc.require_sound(files, quiet)
+
+    def test_audio_probe_failure_becomes_a_capture_error(self):
+        with mock.patch.object(vc.clip_sound, 'has_audio', side_effect=vc.clip_sound.SoundError('no ffprobe')):
+            with self.assertRaises(vc.CaptureError):
+                vc.chosen_audio(self.library)
+
+    def test_each_track_loops_on_its_own_period_before_mixing(self):
+        text = vc.clip_sound.mix_filter(1, 3, vc.SECONDS)
+        self.assertEqual(text.count('aloop'), 3)
+        self.assertLess(text.rindex('aloop'), text.index('amix'))
+
+    def test_encode_fits_each_track_to_its_picture_period(self):
+        frames = self.root / 'frames'
+        frames.mkdir(exist_ok=True)
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=96x54:d=1:r=1', '-frames:v', '1',
+                   str(frames / '00000.jpg')], check=True, capture_output=True)
+        tone = self.root / 'short-sound.mp4'  # 3 s of picture, 1 s of sound
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64:d=3:r=24', '-f', 'lavfi',
+                   '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac',
+                   '-pix_fmt', 'yuv420p', str(tone)], check=True, capture_output=True)
+        self.assertAlmostEqual(vc.clip_sound.picture_period(tone), 3.0, delta=0.1)
+        target = self.root / 'encoded.mp4'
+        with mock.patch.object(vc.clip_sound, 'mix_filter', wraps=vc.clip_sound.mix_filter) as mix:
+            vc.encode(frames, [0.0], target, [tone])
+        self.assertAlmostEqual(mix.call_args.args[4][0], 3.0, delta=0.1)
+        self.assertTrue(target.is_file())
+
+    def test_a_folder_that_is_not_a_library_is_refused(self):
+        (self.root / 'empty').mkdir(exist_ok=True)
+        with self.assertRaises(vc.CaptureError):
+            vc.chosen_audio(self.root / 'empty')
+
+    def test_command_reports_a_bad_library_without_a_browser_run(self):
+        (self.root / 'empty').mkdir(exist_ok=True)
+        self.assertEqual(vc.main(['--library', str(self.root / 'empty'), '--output', str(self.root / 'o')]), 1)
+
+    def test_build_site_takes_the_chosen_library(self):
+        with mock.patch('tools.publishing.version_stills.assemble_release') as assemble:
+            from tools.publishing.version_stills import build_site
+            build_site(self.root / 'site-build', self.library)
+        self.assertEqual(assemble.call_args.args[1], self.library)
 
 
 class VersionClipDefinitionTests(unittest.TestCase):

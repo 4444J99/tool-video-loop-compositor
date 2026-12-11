@@ -73,12 +73,14 @@ def records() -> tuple[dict, ...]:
     return (*EARLY_ITERATIONS, *ARCHIVED_ITERATIONS)
 
 
-def build_site(folder: Path) -> Path:
+def build_site(folder: Path, library: Path | None = None) -> Path:
+    """The assembled site; ``library`` (a checked manifest + clips folder) stands in for the generated one."""
     if folder.exists():
         shutil.rmtree(folder)
-    library = folder / 'library-source'
-    make_library(folder / 'generated')
-    shutil.move(str(folder / 'generated' / 'library'), library)
+    if library is None:
+        library = folder / 'library-source'
+        make_library(folder / 'generated')
+        shutil.move(str(folder / 'generated' / 'library'), library)
     release = folder / 'site'
     assemble_release(release, library, '0' * 40)
     return release

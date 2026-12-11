@@ -9,8 +9,13 @@ same FFmpeg export as ``simvltanea.rendering.render_triptych``.
 
     python3 -m tools.publishing.layout_clips
     python3 -m tools.publishing.layout_clips --output var/work/layout-clips/check
+    python3 -m tools.publishing.layout_clips --library path/to/library
 
-Every file is H.264 yuv420p, 1080x1350, 24 fps, 8 s, without sound. A portrait layout fills the frame. A
+With ``--library DIR`` (a ``manifest.json`` + ``clips/`` folder, as ``check_library`` accepts) the loops are the
+library's first six clips instead, and each layout carries one AAC track: exactly the sound of the loops on
+screen (the first 3, 4, 5 or 6 clips), each looped over the 8 s and mixed. Without it every file is silent.
+
+Every file is H.264 yuv420p, 1080x1350, 24 fps, 8 s, without sound unless ``--library`` is given. A portrait layout fills the frame. A
 landscape layout is rendered on a true landscape canvas (1350x1080) and fitted to the width of the 1080x1350
 frame with black bars above and below, so it shows the layout as a landscape window shows it.
 Output goes to the ignored ``var/work/layout-clips`` by default.
@@ -19,6 +24,7 @@ Output goes to the ignored ``var/work/layout-clips`` by default.
 from __future__ import annotations
 
 import argparse
+from fractions import Fraction
 import os
 import shutil
 import subprocess
@@ -26,7 +32,8 @@ import sys
 from pathlib import Path
 
 from tools.paths import REPO_ROOT, WORK_DIR  # (tools.paths puts src on the path)
-from simvltanea.authoring import StateError, build_strips, save_state, sha256_file
+from tools.publishing import clip_sound
+from simvltanea.authoring import StateError, build_strips, resolve_at, save_state, sha256_file
 
 OUTPUT_DIR = WORK_DIR / 'layout-clips'
 COUNTS = (3, 4, 5, 6)
@@ -92,8 +99,48 @@ def make_sources(folder: Path) -> list[dict]:
     return sources
 
 
-def render_layout(sources: list[dict], folder: Path, count: int, orientation: str, target: Path) -> None:
-    """Render ``count`` loops in ``orientation`` to ``target`` at 1080x1350."""
+def library_sources(library: Path, folder: Path) -> tuple[list[dict], list[Path]]:
+    """The library's first six clips as hashed state sources under ``folder/media``, and their original files."""
+    clips = clip_sound.library_clips(library)
+    if len(clips) < max(COUNTS):
+        raise LayoutClipError(f'--library holds {len(clips)} clips; the layouts need {max(COUNTS)}')
+    media = folder / 'media'
+    media.mkdir(parents=True, exist_ok=True)
+    sources, originals = [], []
+    for index, clip in enumerate(clips[:max(COUNTS)]):
+        target = media / f'loop-{index + 1}.mp4'
+        shutil.copyfile(clip, target)
+        duration = repr(round(clip_sound.picture_period(target), 6))  # the video stream's length, as the state's probe check reads it
+        sources.append(dict(id=f'loop-source-{index + 1}', path=f'media/loop-{index + 1}.mp4',
+                            sha256=sha256_file(target), kind='video', duration=duration))
+        originals.append(target)
+    return sources, originals
+
+
+def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[float, float]] | None = None,
+              periods: list[float] | None = None) -> None:
+    """Copy ``silent``'s picture to ``target`` with the mixed sound of ``loops`` (none with sound: no track).
+
+    ``clocks`` is each loop's ``(start second, rate)`` as the picture plays it, so a sound sits with its panel's picture."""
+    keep = [n for n, path in enumerate(loops) if clip_sound.has_audio(path)]
+    tracks = [loops[n] for n in keep]
+    if not tracks:
+        shutil.copyfile(silent, target)
+        return
+    clocks = None if clocks is None else [clocks[n] for n in keep]
+    periods = None if periods is None else [periods[n] for n in keep]
+    command = [tool('ffmpeg'), '-v', 'error', '-y', '-i', str(silent)]
+    for path in tracks:
+        command += ['-i', str(path)]
+    command += ['-filter_complex', clip_sound.mix_filter(1, len(tracks), SECONDS, clocks, periods), '-map', '0:v', '-map', '[a]',
+                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-t', str(SECONDS), '-map_metadata', '-1',
+                '-movflags', '+faststart', str(target)]
+    run(command)
+
+
+def render_layout(sources: list[dict], folder: Path, count: int, orientation: str, target: Path,
+                  loops: list[Path] | None = None) -> None:
+    """Render ``count`` loops in ``orientation`` to ``target`` at 1080x1350 (with their mixed sound if ``loops``)."""
     state = build_strips(count, 'strips', sources=sources[:count], frames=FPS * SECONDS, fps=FPS)
     state_path = folder / f'state-{count}.json'
     save_state(state, state_path)
@@ -104,24 +151,33 @@ def render_layout(sources: list[dict], folder: Path, count: int, orientation: st
          '--preset', 'veryfast', '--crf', '20', '--output', str(native)])
     fit = ('' if orientation == 'portrait' else
            f'scale={WIDTH}:{HEIGHT * WIDTH // width}:flags=lanczos,pad={WIDTH}:{HEIGHT}:0:(oh-ih)/2:black,')
+    picture = target if loops is None else folder / f'picture-{count}-{orientation}.mp4'
     run([tool('ffmpeg'), '-v', 'error', '-y', '-i', str(native), '-vf', fit + 'setsar=1,format=yuv420p',
          '-t', str(SECONDS), '-r', str(FPS), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-         '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(target)])
+         '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(picture)])
+    if loops is not None:
+        first = resolve_at(state, 0)['loops']
+        clocks = [(float(Fraction(entry['source_offset'])), float(Fraction(entry['rate']))) for entry in first]
+        add_sound(picture, loops[:count], target, clocks, [float(Fraction(item['duration'])) for item in sources[:count]])
 
 
-def make_clips(output: Path, work: Path | None = None) -> list[Path]:
-    """Render all eight layouts into ``output``; build files go in ``work``."""
+def make_clips(output: Path, work: Path | None = None, library: Path | None = None) -> list[Path]:
+    """Render all eight layouts into ``output``; build files go in ``work``. With ``library`` the loops and their
+    sound come from that folder."""
     work = work or output / '.work'
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     output.mkdir(parents=True, exist_ok=True)
-    sources = make_sources(work)
+    if library is None:
+        sources, originals = make_sources(work), None
+    else:
+        sources, originals = library_sources(library, work)
     written = []
     for count in COUNTS:
         for orientation in ORIENTATIONS:
             target = output / layout_name(count, orientation)
-            render_layout(sources, work, count, orientation, target)
+            render_layout(sources, work, count, orientation, target, originals)
             written.append(target)
             print(f'wrote {target}', flush=True)
     shutil.rmtree(work)
@@ -132,10 +188,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--output', type=Path, default=OUTPUT_DIR,
                         help='Directory for the eight MP4s (default: var/work/layout-clips, ignored by git).')
+    parser.add_argument('--library', type=Path, default=None,
+                        help='manifest.json + clips/ folder to take the loops and their sound from.')
     args = parser.parse_args(argv)
     try:
-        make_clips(args.output)
-    except (LayoutClipError, StateError) as error:
+        make_clips(args.output, library=args.library)
+    except (LayoutClipError, StateError, clip_sound.SoundError) as error:
         print(f'layout_clips: error: {error}', file=sys.stderr)
         return 1
     return 0

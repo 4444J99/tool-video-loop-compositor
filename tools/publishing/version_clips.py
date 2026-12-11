@@ -11,6 +11,7 @@ clip also carries one AAC track. No owner footage is read.
     python3 -m tools.publishing.version_clips                       # every version
     python3 -m tools.publishing.version_clips spatial-audio         # named versions
     python3 -m tools.publishing.version_clips --output var/work/version-clips/check
+    python3 -m tools.publishing.version_clips --library path/to/library     # the replays play, and sound comes from, that folder
 
 Requires Python Playwright with a Chromium (``PORTVS_BROWSER_EXECUTABLE`` or one on PATH), FFmpeg and ffprobe.
 Output goes to the ignored ``var/work/version-clips`` by default.
@@ -26,6 +27,7 @@ import time
 from pathlib import Path
 
 from tools.paths import WORK_DIR
+from tools.publishing import clip_sound
 from tools.publishing.launch_captures import CaptureError, serve
 from tools.publishing.version_stills import build_site, records, seed_script
 from tools.verification.verify_library_playback import Unprepared, browser_executable
@@ -106,6 +108,17 @@ def library_audio(site: Path) -> list[Path]:
     files = [path for path in files if path.is_file()][:AUDIO_CLIPS]
     if len(files) < AUDIO_CLIPS:
         raise CaptureError('the staged library has too few clips to mix the sound')
+    return files
+
+
+def chosen_audio(library: Path) -> list[Path]:
+    """The sound of a chosen library: its first ``AUDIO_CLIPS`` clips, those that have a track (the clips the replays play)."""
+    try:
+        files = clip_sound.with_audio(clip_sound.library_clips(library)[:AUDIO_CLIPS])
+    except clip_sound.SoundError as error:
+        raise CaptureError(str(error)) from None
+    if not files:
+        raise CaptureError(f'--library {library}: none of its first {AUDIO_CLIPS} clips has sound')
     return files
 
 
@@ -204,8 +217,10 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
     run(command)
 
 
-def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) -> list[Path]:
-    """Record the named versions (all by default) into ``output``."""
+def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
+               library: Path | None = None) -> list[Path]:
+    """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library."""
+    sound = chosen_audio(library) if library is not None else None  # refuse a bad library before any browser work
     from playwright.sync_api import sync_playwright
 
     chosen = [item for item in records() if slugs is None or item['slug'] in slugs]
@@ -213,8 +228,9 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) 
     unknown = sorted(set(slugs or ()) - known)
     if unknown:
         raise CaptureError(f'unknown version: {", ".join(unknown)}')
-    site = build_site(work / 'build')
-    sound = library_audio(site)
+    site = build_site(work / 'build', library)
+    if sound is None:
+        sound = library_audio(site)
     shots = work / 'frames'
     shutil.rmtree(shots, ignore_errors=True)
     shots.mkdir(parents=True)
@@ -253,9 +269,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('slugs', nargs='*', help='versions to record (default: every version)')
     parser.add_argument('--output', type=Path, default=OUTPUT_DIR)
+    parser.add_argument('--library', type=Path, default=None,
+                        help='manifest.json + clips/ folder to play and take sound from (default: a generated library).')
     args = parser.parse_args(argv)
     try:
-        make_clips(args.output, args.slugs or None)
+        make_clips(args.output, args.slugs or None, library=args.library)
     except (CaptureError, Unprepared) as error:
         print(f'version_clips: error: {error}', file=sys.stderr)
         return 1

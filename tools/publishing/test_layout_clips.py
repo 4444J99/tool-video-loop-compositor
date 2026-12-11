@@ -11,9 +11,12 @@ import json
 import shutil
 from simvltanea import subprocess_retry as retry
 import unittest
+from unittest import mock
 
 from tools.paths import WORK_DIR
+from tools.publishing import clip_sound
 from tools.publishing import layout_clips as lc
+from tools.publishing.launch_captures import make_library
 
 OUTPUT = WORK_DIR / 'layout-clips-test'
 SAMPLES = 8
@@ -80,6 +83,92 @@ class LayoutClipRenderTests(unittest.TestCase):
                 digests = frame_digests(path)
                 self.assertEqual(len(digests), SAMPLES)
                 self.assertGreater(len(set(digests)), 1)
+
+
+def audio_info(path):
+    done = retry.run(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries',
+                      'stream=codec_name,sample_rate:format=duration', '-of', 'json', str(path)],
+                     check=True, capture_output=True, text=True)
+    data = json.loads(done.stdout)
+    return data['streams'], float(data['format']['duration'])
+
+
+def mean_volume(path):
+    import re
+    done = retry.run(['ffmpeg', '-hide_banner', '-i', str(path), '-vn', '-af', 'volumedetect', '-f', 'null', '-'],
+                     check=True, capture_output=True, text=True)
+    return float(re.search(r'mean_volume: (-?[\d.]+) dB', done.stderr).group(1))
+
+
+class LayoutClipLibraryTests(unittest.TestCase):
+    """``--library``: the loops are the library's clips and each layout carries the sound of the loops on screen."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = WORK_DIR / 'layout-clips-library-test'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        make_library(cls.root / 'stand-in')  # generated stand-in: no personal media
+        cls.library = cls.root / 'stand-in' / 'library'
+        cls.mixed = []
+        real = lc.add_sound
+
+        def spy(silent, loops, target):
+            cls.mixed.append((target.name, [path.name for path in loops]))
+            return real(silent, loops, target)
+
+        with mock.patch.object(lc, 'add_sound', spy):
+            cls.written = lc.make_clips(cls.root / 'out', library=cls.library)
+
+    def test_every_layout_has_one_aac_track_of_8s(self):
+        for path in self.written:
+            with self.subTest(path.name):
+                streams, duration = audio_info(path)
+                self.assertEqual([s['codec_name'] for s in streams], ['aac'])
+                self.assertAlmostEqual(duration, 8.0, delta=0.2)
+                self.assertGreater(mean_volume(path), -60.0)
+
+    def test_picture_is_still_1080x1350_and_moves(self):
+        for path in self.written:
+            with self.subTest(path.name):
+                stream, _ = probe(path)
+                self.assertEqual((stream['width'], stream['height']), (1080, 1350))
+                self.assertGreater(len(set(frame_digests(path))), 1)
+
+    def test_each_layout_mixes_exactly_the_loops_on_screen(self):
+        self.assertEqual(len(self.mixed), 8)
+        for name, loops in self.mixed:
+            count = int(name.split('-')[1])
+            with self.subTest(name):
+                self.assertEqual(loops, [f'loop-{n}.mp4' for n in range(1, count + 1)])
+
+    def test_default_behaviour_is_unchanged_and_silent(self):
+        silent = lc.make_clips(self.root / 'default')
+        for path in silent:
+            with self.subTest(path.name):
+                self.assertEqual(audio_info(path)[0], [])
+
+    def test_library_with_too_few_clips_is_refused(self):
+        small = self.root / 'small'
+        shutil.copytree(self.library, small)
+        document = json.loads((small / 'manifest.json').read_text())
+        for clip in document['clips'][3:]:
+            (small / clip['file']).unlink()
+        document['clips'] = document['clips'][:3]
+        (small / 'manifest.json').write_text(json.dumps(document))
+        with self.assertRaises(lc.LayoutClipError):
+            lc.make_clips(self.root / 'small-out', library=small)
+
+    def test_a_folder_that_is_not_a_library_is_refused_by_the_command(self):
+        (self.root / 'empty').mkdir(exist_ok=True)
+        self.assertEqual(lc.main(['--output', str(self.root / 'x'), '--library', str(self.root / 'empty')]), 1)
+
+    def test_loops_without_sound_give_no_track(self):
+        loops = [self.root / 'default' / 'layout-3-portrait.mp4']
+        target = self.root / 'silent-copy.mp4'
+        lc.add_sound(loops[0], loops, target)
+        self.assertEqual(audio_info(target)[0], [])
+        self.assertEqual(clip_sound.with_audio(loops), [])
 
 
 if __name__ == '__main__':

@@ -1,0 +1,54 @@
+"""Shared sound handling for the post-kit clips that take their loops from a chosen library folder.
+
+``library_clips`` reads a ``manifest.json`` + ``clips/`` folder the way ``check_library`` accepts it (and
+refuses anything else). ``mix_filter`` builds the FFmpeg filter that loops each given track on its own period and
+mixes exactly those tracks into one stereo 48 kHz stream of a fixed length, ready for AAC.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+from tools.publishing.stage_library_site import LibrarySiteError, check_library
+
+
+class SoundError(RuntimeError):
+    """A library or its sound could not be used."""
+
+
+def library_clips(library: Path) -> list[Path]:
+    """The library's clip files in manifest order, after ``check_library`` has validated the folder."""
+    library = Path(library)
+    try:
+        clips = check_library(library)
+    except LibrarySiteError as error:
+        raise SoundError(f'--library {library}: {error}') from None
+    return [library / clip['file'] for clip in clips]
+
+
+def has_audio(path: Path) -> bool:
+    """True when ``path`` carries at least one audio stream."""
+    probe = shutil.which('ffprobe')
+    if not probe:
+        raise SoundError('ffprobe must be on PATH to read the clips\' sound')
+    done = subprocess.run([probe, '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type',
+                           '-of', 'json', str(path)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise SoundError(f'ffprobe could not read {path.name}')
+    return bool(json.loads(done.stdout).get('streams'))
+
+
+def with_audio(paths: list[Path]) -> list[Path]:
+    """The tracks of ``paths`` that have sound (a silent loop adds nothing to the mix)."""
+    return [path for path in paths if has_audio(path)]
+
+
+def mix_filter(first_input: int, count: int, seconds: int) -> str:
+    """Filter graph text producing ``[a]``: inputs ``first_input`` .. ``first_input + count - 1`` each looped
+    for ``seconds`` s and summed without normalising, as stereo 48 kHz."""
+    legs = ''.join(f'[{first_input + n}:a]aresample=48000,aformat=channel_layouts=stereo,'
+                   f'aloop=loop=-1:size=2147483647,atrim=0:{seconds},asetpts=N/SR/TB[t{n}];' for n in range(count))
+    joined = ''.join(f'[t{n}]' for n in range(count))
+    return f'{legs}{joined}amix=inputs={count}:normalize=0:duration=longest,atrim=0:{seconds},asetpts=N/SR/TB[a]'

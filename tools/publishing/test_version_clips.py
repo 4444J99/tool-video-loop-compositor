@@ -64,6 +64,40 @@ def sample_digests(path):
     return [hashlib.sha256(done.stdout[i:i + size]).hexdigest() for i in range(0, len(done.stdout), size)]
 
 
+class VersionClipLibraryTests(unittest.TestCase):
+    """``--library``: the sound comes from the chosen folder's clips (no browser needed to check the choice)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tools.publishing.launch_captures import make_library
+        cls.root = WORK_DIR / 'version-clips-library-test'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        make_library(cls.root)
+        cls.library = cls.root / 'library'
+
+    def test_sound_is_the_first_three_clips_of_the_library(self):
+        manifest = json.loads((self.library / 'manifest.json').read_text())
+        expected = [self.library / clip['file'] for clip in manifest['clips'][:3]]
+        self.assertEqual(vc.chosen_audio(self.library), expected)
+
+    def test_a_folder_that_is_not_a_library_is_refused(self):
+        (self.root / 'empty').mkdir(exist_ok=True)
+        with self.assertRaises(vc.CaptureError):
+            vc.chosen_audio(self.root / 'empty')
+
+    def test_command_reports_a_bad_library_without_a_browser_run(self):
+        (self.root / 'empty').mkdir(exist_ok=True)
+        self.assertEqual(vc.main(['--library', str(self.root / 'empty'), '--output', str(self.root / 'o')]), 1)
+
+    def test_build_site_takes_the_chosen_library(self):
+        from unittest import mock
+        with mock.patch('tools.publishing.version_stills.assemble_release') as assemble:
+            from tools.publishing.version_stills import build_site
+            build_site(self.root / 'site-build', self.library)
+        self.assertEqual(assemble.call_args.args[1], self.library)
+
+
 class VersionClipDefinitionTests(unittest.TestCase):
     def test_sound_follows_the_catalog_record(self):
         by_slug = {item['slug']: vc.has_sound(item) for item in records()}

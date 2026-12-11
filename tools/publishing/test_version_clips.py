@@ -121,6 +121,30 @@ class VersionClipCaptureScriptTests(unittest.TestCase):
         self.assertEqual(ran, [vc.OPERATIONS['portrait'], vc.OPERATIONS['landscape']])
 
 
+class VersionClipTimingTests(unittest.TestCase):
+    def test_frames_keep_their_capture_times(self):
+        # 6 quick frames in the first second, then 2 slow ones: a uniform-rate encode would stretch the first second.
+        stamps = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 4.0, 7.0]
+        folder = WORK_DIR / 'version-clips-timing'
+        shutil.rmtree(folder, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.mkdir(parents=True)
+        for number in range(len(stamps)):
+            shade = 255 if number == 5 else 0
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c=0x{shade:02x}{shade:02x}{shade:02x}:s=64x36',
+                       '-frames:v', '1', str(folder / f'{number:05d}.jpg')], check=True)
+        listing = vc.frame_list(folder, stamps).read_text(encoding='utf-8').splitlines()
+        durations = [float(line.split()[1]) for line in listing if line.startswith('duration')]
+        self.assertEqual(len(durations), len(stamps))
+        self.assertAlmostEqual(sum(durations), 7.0 + durations[-1], places=4)
+        self.assertAlmostEqual(durations[5], 3.0, places=4)  # the frame at 1.0 s stays until 4.0 s
+        target = folder / 'timed.mp4'
+        vc.encode(folder, stamps, target, None)
+        white_second = sample_digests(target)
+        self.assertEqual(len(white_second), 8)
+        self.assertEqual(len({white_second[1], white_second[2], white_second[3]}), 1)  # 1-3.x s is the held white frame
+
+
 class VersionClipSoundTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

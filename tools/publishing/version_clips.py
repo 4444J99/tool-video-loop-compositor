@@ -145,28 +145,41 @@ def operate(page, steps, began: float, done: int) -> int:
     return done
 
 
-def record(page, folder: Path, steps=()) -> float:
-    """Screenshot the playing page for ``SECONDS`` into ``folder/NNNNN.jpg``; return the rate those frames were taken at.
+def record(page, folder: Path, steps=()) -> list[float]:
+    """Screenshot the playing page for ``SECONDS`` into ``folder/NNNNN.jpg``; return each frame's capture time in seconds.
 
     Screenshots need no recorder binary beyond the browser itself, so the same command works wherever the
-    browser does. The frames are timed on the wall clock and later encoded at the rate they were really taken.
+    browser does. Every frame keeps its own wall-clock time, so ``encode`` puts a scripted operation at the
+    second it ran even when screenshots were slower before it than after it.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    began, count, done = time.monotonic(), 0, 0
+    began, stamps, done = time.monotonic(), [], 0
     while time.monotonic() - began < SECONDS:
         done = operate(page, steps, began, done)
-        (folder / f'{count:05d}.jpg').write_bytes(page.screenshot(type='jpeg', quality=85, animations='allow',
+        (folder / f'{len(stamps):05d}.jpg').write_bytes(page.screenshot(type='jpeg', quality=85, animations='allow',
                                                                   caret='hide'))
-        count += 1
-    elapsed = time.monotonic() - began
-    if count < SECONDS:
-        raise CaptureError(f'only {count} frames in {elapsed:.1f} s; the page is too slow to record')
-    return count / elapsed
+        stamps.append(time.monotonic() - began)
+    if len(stamps) < SECONDS:
+        raise CaptureError(f'only {len(stamps)} frames in {stamps[-1]:.1f} s; the page is too slow to record')
+    return stamps
 
 
-def encode(frames: Path, rate: float, target: Path, sound: list[Path] | None) -> None:
-    """Encode the frames taken at ``rate`` to ``SECONDS`` of H.264 yuv420p, muxing the mixed ``sound`` when given."""
-    command = [tool('ffmpeg'), '-v', 'error', '-y', '-framerate', f'{rate:.4f}', '-i', str(frames / '%05d.jpg')]
+def frame_list(frames: Path, stamps: list[float]) -> Path:
+    """Write an FFmpeg concat list that shows frame ``n`` from its capture time until the next frame's."""
+    last = (stamps[-1] - stamps[0]) / max(1, len(stamps) - 1)
+    lines = []
+    for number, stamp in enumerate(stamps):
+        after = stamps[number + 1] if number + 1 < len(stamps) else stamp + last
+        lines += [f"file '{(frames / f'{number:05d}.jpg').resolve()}'", f'duration {after - stamp:.6f}']
+    lines.append(lines[-2])  # the concat demuxer needs the last file named again for its duration to count
+    listing = frames / 'frames.txt'
+    listing.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return listing
+
+
+def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | None) -> None:
+    """Encode the frames, each shown from its capture time, to ``SECONDS`` of H.264 yuv420p, muxing the mixed ``sound`` when given."""
+    command = [tool('ffmpeg'), '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(frame_list(frames, stamps))]
     if sound:
         for path in sound:
             command += ['-i', str(path)]
@@ -216,10 +229,10 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) 
                 # Frame the player alone, in the whole viewport, with the wrapper hidden (as the stills do).
                 page.add_style_tag(content=FRAME_CSS % (SIZE[0], SIZE[1], SIZE[0], SIZE[1], PORTRAIT_WIDTH // 2, PORTRAIT_WIDTH))
                 page.wait_for_timeout(500)
-                rate = record(page, folder, CAPTURE_SCRIPTS.get(slug, ()))
+                stamps = record(page, folder, CAPTURE_SCRIPTS.get(slug, ()))
                 context.close()
                 target = output / clip_name(slug)
-                encode(folder, rate, target, sound if has_sound(item) else None)
+                encode(folder, stamps, target, sound if has_sound(item) else None)
                 written.append(target)
                 print(f'wrote {target}', flush=True)
         finally:

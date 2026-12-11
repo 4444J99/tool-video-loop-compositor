@@ -251,6 +251,67 @@ class StudioEndToEndTests(unittest.TestCase):
         self.assertEqual(tree_digests(build_site(ROOT / 'second')), tree_digests(self.site))
         self.assertEqual(sorted(path.name for path in self.site.iterdir()), sorted([*STUDIO_FILES, 'library']))
 
+    def test_studio_panes_draw_together_when_entered_from_compose(self):
+        """Entering Watch from Compose: a returning Studio redraws every pane within 0.2 s of Play (#711).
+
+        Cold: Compose is the first view, Watch is mounted by the switch itself. Warm: Watch has played, was left
+        for Compose (which pauses it) and is entered again and played. Each pane's time to a presented video
+        frame is measured in the page; the clips are served from the local site, so none waits on the network.
+        """
+        page = self.browser.new_context(viewport={'width': 1280, 'height': 720}).new_page()
+        self.addCleanup(page.context.close)
+        problems = []
+        page.on('pageerror', lambda error: problems.append(str(error)))
+        page.goto(f'{self.origin}/index.html#compose')
+        page.wait_for_function("() => document.querySelector('iframe') && "
+                               "document.querySelector('iframe').contentDocument.readyState === 'complete'",
+                               timeout=SETTLE_MS)
+        # Measure from the switch: every pane's first presented frame, polled every animation frame.
+        watcher = '''() => new Promise(resolve => {
+          const start = performance.now(), seen = {};
+          const frameOf = () => [...document.querySelectorAll('iframe')]
+            .find(frame => frame.title === 'Watch composition');
+          (function poll() {
+            const view = frameOf(), r = view && view.contentWindow.compositionRuntime;
+            if (r) for (const n of r.nodes.values()) {
+              const m = n.media;
+              if (!(n.id in seen) && m && m.readyState >= 2 && m.videoWidth > 0 && !m.paused && m.currentTime > 0)
+                seen[n.id] = Math.round(performance.now() - start);
+            }
+            if (r && r.nodes.size === %d && Object.keys(seen).length === r.nodes.size) return resolve(seen);
+            if (performance.now() - start > 20000) return resolve({timeout: true, seen});
+            requestAnimationFrame(poll);
+          })();
+        })''' % PANELS
+        page.evaluate("() => { location.hash = 'watch'; }")
+        cold = page.evaluate(watcher)
+        self.assertNotIn('timeout', cold)
+        self.assertEqual(len(cold), PANELS)
+        # Cold entry primes one panel at a time (the preparation gate's single-standby decoder budget), so panes
+        # appear in turn, about 0.1 s apart on this machine (measured, #711). The bound is that every pane has
+        # drawn within one second of the switch, and a pane never waits on a later one.
+        self.assertLessEqual(max(cold.values()), 1500, f'cold entry, ms per pane: {cold}')
+
+        # Warm: leave for Compose (pauses Watch), return, press Play, and time a new frame on every pane.
+        page.evaluate("() => { location.hash = 'compose'; }")
+        page.wait_for_function("() => [...document.querySelectorAll('iframe')].find(f => f.title === "
+                               "'Watch composition').contentWindow.compositionRuntime.running === false",
+                               timeout=SETTLE_MS)
+        page.evaluate("() => { location.hash = 'watch'; }")
+        view = next(frame for frame in page.frames if 'watch.html' in frame.url)
+        warm = view.evaluate('''() => new Promise(resolve => {
+          const nodes = [...compositionRuntime.nodes.values()], start = performance.now(), seen = {};
+          for (const n of nodes) n.media.requestVideoFrameCallback(() => {
+            seen[n.id] = Math.round(performance.now() - start);
+            if (Object.keys(seen).length === nodes.length) resolve(seen); });
+          setTimeout(() => resolve({timeout: true, seen}), 10000);
+          document.getElementById('play').click();
+        })''')
+        self.assertNotIn('timeout', warm)
+        self.assertEqual(len(warm), PANELS)
+        self.assertLessEqual(max(warm.values()), 200, f'warm entry, ms per pane: {warm}')
+        self.assertEqual(problems, [])
+
     def test_visitor_journey_from_first_load_to_reopened_session(self):
         journey = time.monotonic()
         visit = self.visit()

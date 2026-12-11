@@ -33,8 +33,7 @@ from pathlib import Path
 
 from tools.paths import REPO_ROOT, WORK_DIR  # (tools.paths puts src on the path)
 from tools.publishing import clip_sound
-from simvltanea.authoring import StateError, build_strips, save_state, sha256_file
-from simvltanea.authoring.composition import resolve_at
+from simvltanea.authoring import StateError, build_strips, resolve_at, save_state, sha256_file
 
 OUTPUT_DIR = WORK_DIR / 'layout-clips'
 COUNTS = (3, 4, 5, 6)

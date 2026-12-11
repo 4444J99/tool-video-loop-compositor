@@ -138,10 +138,24 @@ class VersionClipLibraryTests(unittest.TestCase):
                    '-pix_fmt', 'yuv420p', str(tone)], check=True, capture_output=True)
         self.assertAlmostEqual(vc.clip_sound.picture_period(tone), 3.0, delta=0.1)
         target = self.root / 'encoded.mp4'
-        with mock.patch.object(vc.clip_sound, 'mix_filter', wraps=vc.clip_sound.mix_filter) as mix:
+        with mock.patch.object(vc.clip_sound, 'mix_filter', wraps=vc.clip_sound.mix_filter) as mix, \
+                mock.patch.object(vc.freeze_check, 'check_moving'):  # one still frame: the freeze check has its own test
             vc.encode(frames, [0.0], target, [tone])
         self.assertAlmostEqual(mix.call_args.args[4][0], 3.0, delta=0.1)
         self.assertTrue(target.is_file())
+
+    def test_pauses_are_the_scripted_stand_still_intervals(self):
+        self.assertEqual(vc.pauses(vc.CAPTURE_SCRIPTS['spatial-audio']), ((3.5, 6.5),))
+        self.assertEqual(vc.pauses(((2.0, 'pause'),)), ((1.5, 8.0),))
+        self.assertEqual(vc.pauses(vc.CAPTURE_SCRIPTS['authored-loops']), ())
+
+    def test_encode_refuses_a_recording_that_never_moved(self):
+        frames = self.root / 'still-frames'
+        frames.mkdir(exist_ok=True)
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=96x54:d=1:r=1', '-frames:v', '1',
+                   str(frames / '00000.jpg')], check=True, capture_output=True)
+        with self.assertRaisesRegex(vc.CaptureError, r'holds a still picture'):
+            vc.encode(frames, [0.0], self.root / 'still.mp4', None)
 
     def test_a_folder_that_is_not_a_library_is_refused(self):
         (self.root / 'empty').mkdir(exist_ok=True)
@@ -234,7 +248,8 @@ class VersionClipTimingTests(unittest.TestCase):
         self.assertAlmostEqual(sum(durations), float(vc.SECONDS), places=4)
         self.assertAlmostEqual(durations[5], 3.0, places=4)  # the frame at 1.0 s stays until 4.0 s
         target = folder / 'timed.mp4'
-        vc.encode(folder, stamps, target, None)
+        with mock.patch.object(vc.freeze_check, 'check_moving'):  # these fixtures hold frames on purpose; freezes have their own test
+            vc.encode(folder, stamps, target, None)
         white_second = sample_digests(target)
         self.assertEqual(len(white_second), 8)
         self.assertEqual(len({white_second[1], white_second[2], white_second[3]}), 1)  # 1-3.x s is the held frame
@@ -280,7 +295,8 @@ class VersionClipTimingTests(unittest.TestCase):
         listing = vc.frame_list(folder, stamps)
         self.assertNotIn("'s apostrophe", listing.read_text(encoding='utf-8'))
         target = folder / 'out.mp4'
-        vc.encode(folder, stamps, target, None)
+        with mock.patch.object(vc.freeze_check, 'check_moving'):  # these fixtures hold frames on purpose; freezes have their own test
+            vc.encode(folder, stamps, target, None)
         self.assertAlmostEqual(streams(target)[1], 8.0, delta=0.2)
 
     def test_a_slow_first_screenshot_keeps_its_offset(self):

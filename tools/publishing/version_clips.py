@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 from tools.paths import WORK_DIR
-from tools.publishing import clip_sound
+from tools.publishing import clip_sound, freeze_check
 from tools.publishing.iteration_replays import _select_clips
 from tools.publishing.stage_library_site import check_library
 from tools.publishing.launch_captures import CaptureError, serve
@@ -70,6 +70,21 @@ OPERATIONS = {
     'pause': "() => document.querySelector('#pause').click()",
     'resume': "() => document.querySelector('#play').click()",
 }
+
+
+def pauses(script, slack: float = 0.5) -> tuple[tuple[float, float], ...]:
+    """The intervals a capture script stands still on purpose: each ``pause`` until the next ``resume`` (or the end),
+    widened by ``slack`` seconds for the press and the first moving frame."""
+    found, began = [], None
+    for second, name in script:
+        if name == 'pause' and began is None:
+            began = second
+        elif name == 'resume' and began is not None:
+            found.append((began - slack, second + slack))
+            began = None
+    if began is not None:
+        found.append((began - slack, float(SECONDS)))
+    return tuple(found)
 
 
 def has_sound(record: dict) -> bool:
@@ -221,7 +236,8 @@ def frame_list(frames: Path, stamps: list[float]) -> Path:
     return listing
 
 
-def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | None) -> None:
+def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | None,
+           still: tuple[tuple[float, float], ...] = ()) -> None:
     """Encode the frames, each shown from its capture time, to ``SECONDS`` of H.264 yuv420p, muxing the mixed ``sound`` when given."""
     command = [tool('ffmpeg'), '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(frame_list(frames, stamps))]
     if sound:
@@ -236,6 +252,7 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
     command += ['-t', str(SECONDS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-threads', '1',
                 '-pix_fmt', 'yuv420p', '-map_metadata', '-1', '-movflags', '+faststart', str(target)]
     run(command)
+    freeze_check.check_moving(target, CaptureError, allowed=still)
 
 
 def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
@@ -286,7 +303,8 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
                 context.close()
                 target = output / clip_name(slug)
                 encode(folder, stamps, target,
-                       sounds['early' if slug in early else 'archived'] if has_sound(item) else None)
+                       sounds['early' if slug in early else 'archived'] if has_sound(item) else None,
+                       pauses(CAPTURE_SCRIPTS.get(slug, ())))
                 written.append(target)
                 print(f'wrote {target}', flush=True)
         finally:

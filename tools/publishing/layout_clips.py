@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 from tools.paths import REPO_ROOT, WORK_DIR  # (tools.paths puts src on the path)
-from tools.publishing import clip_sound
+from tools.publishing import clip_sound, freeze_check
 from simvltanea.authoring import StateError, build_strips, resolve_at, save_state, sha256_file
 
 OUTPUT_DIR = WORK_DIR / 'layout-clips'
@@ -159,6 +159,7 @@ def render_layout(sources: list[dict], folder: Path, count: int, orientation: st
         first = resolve_at(state, 0)['loops']
         clocks = [(float(Fraction(entry['source_offset'])), float(Fraction(entry['rate']))) for entry in first]
         add_sound(picture, loops[:count], target, clocks, [float(Fraction(item['duration'])) for item in sources[:count]])
+    freeze_check.check_moving(target, LayoutClipError)
 
 
 def make_clips(output: Path, work: Path | None = None, library: Path | None = None) -> list[Path]:

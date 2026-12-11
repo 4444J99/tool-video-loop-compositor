@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 from tools.paths import WORK_DIR
-from tools.publishing import clip_sound
+from tools.publishing import clip_sound, freeze_check
 from tools.publishing.iteration_replays import _select_clips
 from tools.publishing.stage_library_site import check_library
 from tools.publishing.launch_captures import CaptureError, serve
@@ -236,6 +236,7 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
     command += ['-t', str(SECONDS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-threads', '1',
                 '-pix_fmt', 'yuv420p', '-map_metadata', '-1', '-movflags', '+faststart', str(target)]
     run(command)
+    freeze_check.check_moving(target, CaptureError)
 
 
 def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,

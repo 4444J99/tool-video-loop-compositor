@@ -1088,6 +1088,32 @@ function applySlice(node) {
         incoming.spectralPriority = rescue ? outgoing.spectralPriority : 1;
         incoming.enteredAt = rescue ? outgoing.enteredAt : null;
         this.applyDeckEffects(incoming, true);
+        // A standby held and possibly loaded a source from a preparation that
+        // never promoted it (a yielded or deferred attempt). Reassigning its
+        // media here would cancel that blob's read natively; WebKit reports the
+        // cancel as an unattributed request failure (workforce #699). Retire
+        // the held source first - the same owned record unload() stamps for an
+        // outgoing deck - so the cancel follows a resource-retired event and
+        // the unexpected-failure allowance stays unchanged.
+        if (incoming.url) {
+          const wall = performance.now();
+          if (incoming.progress) {
+            const nativeError = incoming.media.error;
+            incoming.progress.retire(wall);
+            const progress = incoming.progress.snapshot(wall, true);
+            this.proofMaxGapMs = Math.max(this.proofMaxGapMs, progress.lifetimeMaxGapMs);
+            this.proofRetiredCount++;
+            this.proofRetired.push({id: incoming.media.dataset.loopId, deck: incoming.proofDeck, ...progress,
+              retiredAt: wall, nativeError: nativeError ? {code: nativeError.code, message: nativeError.message} : null});
+            if (this.proofRetired.length > 16) this.proofRetired.shift();
+          }
+          incoming.media.pause(); incoming.media.removeAttribute('src'); incoming.media.load();
+          if (this.proof) this.record('resource-retired', incoming.media.dataset.loopId, {role: 'deck', url: incoming.url,
+            currentSrc: incoming.media.currentSrc, readyState: incoming.media.readyState, paused: incoming.media.paused,
+            wall: wall});
+          URL.revokeObjectURL(incoming.url);
+          incoming.url = null;
+        }
         incoming.url = URL.createObjectURL(item.file);
         incoming.sourceEpoch++; incoming.loopSeek = null; incoming.residentIdentity = null; incoming.residentSource = null;
         incoming.progress?.assign(incoming.url, performance.now());

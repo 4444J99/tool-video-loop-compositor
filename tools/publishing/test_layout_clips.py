@@ -115,10 +115,11 @@ class LayoutClipLibraryTests(unittest.TestCase):
 
         cls.clocks = {}
 
-        def spy(silent, loops, target, clocks=None):
+        def spy(silent, loops, target, clocks=None, periods=None):
             cls.mixed.append((target.name, [path.name for path in loops]))
             cls.clocks[target.name] = clocks
-            return real(silent, loops, target, clocks)
+            cls.periods = periods
+            return real(silent, loops, target, clocks, periods)
 
         with mock.patch.object(lc, 'add_sound', spy):
             cls.written = lc.make_clips(cls.root / 'out', library=cls.library)
@@ -145,10 +146,32 @@ class LayoutClipLibraryTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(loops, [f'loop-{n}.mp4' for n in range(1, count + 1)])
 
+    def test_sound_is_fitted_to_each_source_period(self):
+        self.assertTrue(all(period > 0 for period in self.periods))
+
     def test_sound_follows_each_loops_own_clock(self):
         clocks = self.clocks['layout-3-portrait.mp4']
         self.assertEqual([round(rate, 2) for _, rate in clocks], [1.0, 1.07, 1.14])
         self.assertEqual([round(start, 2) for start, _ in clocks], [0.0, 0.31, 0.62])
+
+    def test_mix_filter_fits_each_track_to_its_picture_period(self):
+        text = clip_sound.mix_filter(1, 2, 8, None, [3.0, 2.5])
+        self.assertIn('apad=whole_dur=3.000000,atrim=0:3.000000', text)
+        self.assertIn('apad=whole_dur=2.500000,atrim=0:2.500000', text)
+        self.assertLess(text.index('apad=whole_dur=3.0'), text.index('aloop'))
+
+    def test_a_short_audio_stream_is_padded_to_the_picture_period(self):
+        video, tone = self.root / 'v3.mp4', self.root / 'tone.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64:d=3:r=24', '-f', 'lavfi',
+                   '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac',
+                   '-pix_fmt', 'yuv420p', str(tone)], check=True, capture_output=True)
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64:d=8:r=24', '-an',
+                   '-pix_fmt', 'yuv420p', str(video)], check=True, capture_output=True)
+        target = self.root / 'padded.mp4'
+        lc.add_sound(video, [tone], target, None, [3.0])
+        streams, duration = audio_info(target)
+        self.assertEqual([s['codec_name'] for s in streams], ['aac'])
+        self.assertAlmostEqual(duration, 8.0, delta=0.3)
 
     def test_mix_filter_applies_start_and_rate(self):
         text = clip_sound.mix_filter(1, 2, 8, [(0.0, 1.0), (0.31, 1.07)])
@@ -177,7 +200,9 @@ class LayoutClipLibraryTests(unittest.TestCase):
         self.assertEqual(lc.main(['--output', str(self.root / 'x'), '--library', str(self.root / 'empty')]), 1)
 
     def test_loops_without_sound_give_no_track(self):
-        loops = [self.root / 'default' / 'layout-3-portrait.mp4']
+        loops = [self.root / 'quiet-source.mp4']
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64:d=1:r=24', '-an',
+                   '-pix_fmt', 'yuv420p', str(loops[0])], check=True, capture_output=True)
         target = self.root / 'silent-copy.mp4'
         lc.add_sound(loops[0], loops, target)
         self.assertEqual(audio_info(target)[0], [])

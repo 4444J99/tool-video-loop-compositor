@@ -102,6 +102,16 @@ class VersionClipLibraryTests(unittest.TestCase):
             with self.assertRaises(vc.CaptureError):
                 vc.require_sound(files, quiet)
 
+    def test_audio_probe_failure_becomes_a_capture_error(self):
+        with mock.patch.object(vc.clip_sound, 'has_audio', side_effect=vc.clip_sound.SoundError('no ffprobe')):
+            with self.assertRaises(vc.CaptureError):
+                vc.chosen_audio(self.library)
+
+    def test_each_track_loops_on_its_own_period_before_mixing(self):
+        text = vc.clip_sound.mix_filter(1, 3, vc.SECONDS)
+        self.assertEqual(text.count('aloop'), 3)
+        self.assertLess(text.rindex('aloop'), text.index('amix'))
+
     def test_a_folder_that_is_not_a_library_is_refused(self):
         (self.root / 'empty').mkdir(exist_ok=True)
         with self.assertRaises(vc.CaptureError):

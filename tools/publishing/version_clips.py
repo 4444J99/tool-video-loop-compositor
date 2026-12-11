@@ -121,12 +121,12 @@ def chosen_audio(library: Path) -> list[Path]:
     try:
         clips = clip_sound.library_clips(library)
         listed = check_library(Path(library))
+        if len(listed) < AUDIO_CLIPS:
+            raise CaptureError(f'--library {library}: holds {len(listed)} clips; the replays need {AUDIO_CLIPS}')
+        shown = {clip['file'] for clip in _select_clips(listed)}
+        return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
     except clip_sound.SoundError as error:
         raise CaptureError(str(error)) from None
-    if len(listed) < AUDIO_CLIPS:
-        raise CaptureError(f'--library {library}: holds {len(listed)} clips; the replays need {AUDIO_CLIPS}')
-    shown = {clip['file'] for clip in _select_clips(listed)}
-    return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
 
 
 def require_sound(files: list[Path], library: Path) -> None:
@@ -216,11 +216,9 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
     if sound:
         for path in sound:
             command += ['-i', str(path)]
-        mix = ''.join(f'[{n + 1}:a]' for n in range(len(sound)))
         command += ['-filter_complex',
                     f'[0:v]fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p[v];'
-                    f'{mix}amix=inputs={len(sound)}:normalize=0,aloop=loop=-1:size=2147483647,atrim=0:{SECONDS},'
-                    'aresample=48000,aformat=channel_layouts=stereo[a]',
+                    + clip_sound.mix_filter(1, len(sound), SECONDS),  # each track loops on its own period, then they mix
                     '-map', '[v]', '-map', '[a]', '-c:a', 'aac', '-b:a', '128k']
     else:
         command += ['-vf', f'fps={FPS},scale={SIZE[0]}:{SIZE[1]},format=yuv420p', '-an']

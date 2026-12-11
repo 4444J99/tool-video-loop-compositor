@@ -125,7 +125,8 @@ def run_capture(command: list[str]) -> str:
     return done.stdout
 
 
-def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[float, float]] | None = None) -> None:
+def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[float, float]] | None = None,
+              periods: list[float] | None = None) -> None:
     """Copy ``silent``'s picture to ``target`` with the mixed sound of ``loops`` (none with sound: no track).
 
     ``clocks`` is each loop's ``(start second, rate)`` as the picture plays it, so a sound sits with its panel's picture."""
@@ -135,10 +136,11 @@ def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[
         shutil.copyfile(silent, target)
         return
     clocks = None if clocks is None else [clocks[n] for n in keep]
+    periods = None if periods is None else [periods[n] for n in keep]
     command = [tool('ffmpeg'), '-v', 'error', '-y', '-i', str(silent)]
     for path in tracks:
         command += ['-i', str(path)]
-    command += ['-filter_complex', clip_sound.mix_filter(1, len(tracks), SECONDS, clocks), '-map', '0:v', '-map', '[a]',
+    command += ['-filter_complex', clip_sound.mix_filter(1, len(tracks), SECONDS, clocks, periods), '-map', '0:v', '-map', '[a]',
                 '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-t', str(SECONDS), '-map_metadata', '-1',
                 '-movflags', '+faststart', str(target)]
     run(command)
@@ -164,7 +166,7 @@ def render_layout(sources: list[dict], folder: Path, count: int, orientation: st
     if loops is not None:
         first = resolve_at(state, 0)['loops']
         clocks = [(float(Fraction(entry['source_offset'])), float(Fraction(entry['rate']))) for entry in first]
-        add_sound(picture, loops[:count], target, clocks)
+        add_sound(picture, loops[:count], target, clocks, [float(Fraction(item['duration'])) for item in sources[:count]])
 
 
 def make_clips(output: Path, work: Path | None = None, library: Path | None = None) -> list[Path]:

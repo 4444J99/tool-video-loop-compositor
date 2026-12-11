@@ -54,6 +54,20 @@ class JoinTests(unittest.TestCase):
         report = 'Duration: 00:00:04.00, start\nfreeze_start: 2.0\n'
         self.assertAlmostEqual(cm.longest_stretch(report), 2.0)
 
+    def test_a_freeze_of_exactly_the_threshold_fails(self):
+        stretch = cm.longest_stretch('freeze_start: 0.4\nfreeze_duration: 1\n')
+        self.assertLess(stretch, 1.0)  # float error: 0.9999999999999999
+        result = subprocess.run([sys.executable, '-c',
+                                 'import sys\nfrom unittest import mock\nfrom tools.publishing import check_motion as cm\n'
+                                 'with mock.patch.object(cm, "check_motion", return_value=%r):\n'
+                                 '    sys.exit(cm.main(["x.mp4"]))' % stretch],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_a_hold_ends_at_the_given_video_length_not_the_container(self):
+        report = 'Duration: 00:00:04.00, start\nfreeze_start: 1.4\n'
+        self.assertAlmostEqual(cm.longest_stretch(report, length=2.0), 0.6)
+
     def test_no_freeze_is_zero(self):
         self.assertEqual(cm.longest_stretch('Duration: 00:00:04.00\n'), 0.0)
 
@@ -96,6 +110,14 @@ class ClipTests(unittest.TestCase):
 
     def test_a_hold_that_runs_to_the_end_counts(self):
         self.assertGreaterEqual(cm.check_motion(self.tail), 6.0)
+
+    def test_a_hold_stops_at_the_video_end_when_audio_is_longer(self):
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=25',
+                   '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '4', '-map', '0:v', '-map', '1:a',
+                   '-vf', 'trim=end=1.4,tpad=stop_mode=clone:stop=15', '-c:v', 'libx264',
+                   '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(FOLDER / 'audio-long.mp4')],
+                  check=True, capture_output=True)
+        self.assertLess(cm.check_motion(FOLDER / 'audio-long.mp4'), 1.0)
 
     def test_whole_clip_passes_when_only_a_corner_moves(self):
         self.assertLess(cm.check_motion(self.corner), 1.0)

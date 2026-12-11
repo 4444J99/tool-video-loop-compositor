@@ -19,23 +19,26 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tools.publishing.clip_sound import SoundError, picture_period
+
 NOISE = '-50dB'
 MIN_FREEZE = 0.24
 JOIN_GAP = 0.085
 FAIL_AT = 1.0
+TOLERANCE = 1e-6  # timestamp float error: a freeze of exactly FAIL_AT must still fail
 
 _START = re.compile(r'freeze_start:\s*(-?[0-9.]+)')
 _DURATION = re.compile(r'freeze_duration:\s*([0-9.]+)')
 _LENGTH = re.compile(r'Duration:\s*(\d+):(\d+):([0-9.]+)')
 
 
-def freezes(report: str) -> list[tuple[float, float]]:
+def freezes(report: str, length: float | None = None) -> list[tuple[float, float]]:
     """The ``(start, end)`` of each freeze in an ffmpeg ``freezedetect`` report.
 
-    A freeze with no duration runs to the end of the clip.
+    A freeze with no duration runs to ``length`` (the video stream's end); when not given, the
+    report's container ``Duration`` is used.
     """
-    length = None
-    found = _LENGTH.search(report)
+    found = _LENGTH.search(report) if length is None else None
     if found:
         length = int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3])
     runs, open_at = [], None
@@ -62,9 +65,9 @@ def joins(runs: list[tuple[float, float]], gap: float = JOIN_GAP) -> list[tuple[
     return stretched
 
 
-def longest_stretch(report: str, gap: float = JOIN_GAP) -> float:
+def longest_stretch(report: str, gap: float = JOIN_GAP, length: float | None = None) -> float:
     """The longest joined freeze stretch in a ``freezedetect`` report, in seconds."""
-    return max((end - start for start, end in joins(freezes(report), gap)), default=0.0)
+    return max((end - start for start, end in joins(freezes(report, length), gap)), default=0.0)
 
 
 def check_motion(path: Path, crop: str | None = None, ffmpeg: str | None = None) -> float:
@@ -85,7 +88,11 @@ def check_motion(path: Path, crop: str | None = None, ffmpeg: str | None = None)
     if done.returncode != 0:
         raise RuntimeError(f'ffmpeg freezedetect failed on {path.name} with exit status {done.returncode}:\n'
                            + '\n'.join(done.stderr.strip().splitlines()[-12:]))
-    return longest_stretch(done.stderr)
+    try:
+        length = picture_period(path)
+    except SoundError:
+        length = None
+    return longest_stretch(done.stderr, length=length)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -104,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f'{clip}: longest still stretch {stretch:.2f} s')
         if stretch > worst:
             worst, worst_name = stretch, clip
-    if worst >= FAIL_AT:
+    if worst >= FAIL_AT - TOLERANCE:
         print(f'FAIL: {worst_name} holds nearly motionless for {worst:.2f} s '
               f'(>= {FAIL_AT:g} s)', file=sys.stderr)
         return 1

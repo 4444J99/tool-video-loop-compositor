@@ -144,6 +144,11 @@ class VersionClipLibraryTests(unittest.TestCase):
         self.assertAlmostEqual(mix.call_args.args[4][0], 3.0, delta=0.1)
         self.assertTrue(target.is_file())
 
+    def test_pauses_are_the_scripted_stand_still_intervals(self):
+        self.assertEqual(vc.pauses(vc.CAPTURE_SCRIPTS['spatial-audio']), ((3.5, 6.5),))
+        self.assertEqual(vc.pauses(((2.0, 'pause'),)), ((1.5, 8.0),))
+        self.assertEqual(vc.pauses(vc.CAPTURE_SCRIPTS['authored-loops']), ())
+
     def test_encode_refuses_a_recording_that_never_moved(self):
         frames = self.root / 'still-frames'
         frames.mkdir(exist_ok=True)

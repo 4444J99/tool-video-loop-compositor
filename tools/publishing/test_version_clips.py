@@ -340,6 +340,25 @@ class VersionClipSoundTests(unittest.TestCase):
 
 
 
+class ModularContinuousClipTests(unittest.TestCase):
+    """The modular-continuous replay (an archived interface that waits for its own Start control) moves for all 8 s (#703)."""
+
+    def test_modular_continuous_clip_has_no_frozen_stretch(self):
+        build = WORK_DIR / 'version-clips-test-modular-build'
+        output = WORK_DIR / 'version-clips-test-modular'
+        self.addCleanup(shutil.rmtree, build, True)
+        self.addCleanup(shutil.rmtree, output, True)
+        written = vc.make_clips(output, ['modular-continuous'], build)
+        report = retry.run(['ffmpeg', '-hide_banner', '-i', str(written[0]), '-vf', 'freezedetect=n=-50dB:d=1',
+                            '-f', 'null', '-'], check=True, capture_output=True, text=True).stderr
+        self.assertLessEqual(vc.freeze_check.frozen_seconds(report), vc.freeze_check.MAX_FROZEN)
+        self.assertGreater(len(set(sample_digests(written[0]))), 3)
+
+    def test_the_two_workspace_deployments_are_not_replays_this_tool_can_record(self):
+        with self.assertRaises(vc.CaptureError):
+            vc.make_clips(OUTPUT, ['panel-workspace', 'parallel-workspace'], WORK_DIR / 'version-clips-test-unknown')
+
+
 class VersionClipDistinctTests(unittest.TestCase):
     """Record the four named versions once and compare their decoded frames."""
 

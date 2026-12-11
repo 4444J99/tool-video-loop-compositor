@@ -29,6 +29,7 @@ from pathlib import Path
 from tools.paths import WORK_DIR
 from tools.publishing import clip_sound, freeze_check
 from tools.publishing.iteration_replays import _select_clips
+from tools.publishing.post_kit_allowlist import AllowlistError, load_allowlist
 from tools.publishing.stage_library_site import check_library
 from tools.publishing.launch_captures import CaptureError, serve
 from tools.publishing.version_stills import build_site, records, seed_script
@@ -131,16 +132,24 @@ def library_audio(site: Path) -> list[Path]:
 ARCHIVED_SECONDS = (1, 15)  # the archived interfaces load the first three manifest clips whose length lies in this range
 
 
-def chosen_audio(library: Path, archived: bool = False) -> list[Path]:
+def chosen_audio(library: Path, archived: bool = False,
+                 allowlist: dict[str, str] | None = None) -> list[Path]:
     """The sound of a chosen library: the three clips the replays show, those of them with a track.
 
     The early replays show ``iteration_replays._select_clips``' three; the archived interfaces load the first three
     manifest clips of ``ARCHIVED_SECONDS``. Either way the replays wait for ``AUDIO_CLIPS`` videos, so a library
     that cannot supply them is refused here, before any browser work. A library whose chosen clips are all silent
-    returns an empty list; only a version that has sound then refuses it."""
+    returns an empty list; only a version that has sound then refuses it.
+
+    When ``allowlist`` is given, only clips whose id is on the checked-in allowlist
+    are eligible, so no unlisted identifier reaches the replays' sound."""
     try:
         clips = clip_sound.library_clips(library)
         listed = check_library(Path(library))
+        if allowlist is not None:
+            paired = [(path, clip) for path, clip in zip(clips, listed)
+                      if clip['id'] in allowlist]
+            clips, listed = (list(column) for column in zip(*paired)) if paired else ([], [])
         if archived:
             low, high = ARCHIVED_SECONDS
             chosen = [clip for clip in listed if low <= clip['duration_seconds'] <= high][:AUDIO_CLIPS]
@@ -256,10 +265,13 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
 
 
 def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
-               library: Path | None = None) -> list[Path]:
-    """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library."""
+               library: Path | None = None,
+               allowlist: dict[str, str] | None = None) -> list[Path]:
+    """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library.
+    With ``allowlist`` only allowlisted clip ids are eligible for the replays' sound."""
     # Refuse a library the replays cannot use before any browser work (early and archived replays choose differently).
-    sounds = ({'early': chosen_audio(library), 'archived': chosen_audio(library, archived=True)}
+    sounds = ({'early': chosen_audio(library, allowlist=allowlist),
+               'archived': chosen_audio(library, archived=True, allowlist=allowlist)}
               if library is not None else None)
     from playwright.sync_api import sync_playwright
 
@@ -319,10 +331,16 @@ def main(argv=None) -> int:
     parser.add_argument('--output', type=Path, default=OUTPUT_DIR)
     parser.add_argument('--library', type=Path, default=None,
                         help='manifest.json + clips/ folder to play and take sound from (default: a generated library).')
+    parser.add_argument('--allowlist', type=Path, default=None,
+                        help='checked-in id-to-description allowlist (default: tools/publishing/post_kit_allowlist.json).')
     args = parser.parse_args(argv)
     try:
-        make_clips(args.output, args.slugs or None, library=args.library)
-    except (CaptureError, Unprepared) as error:
+        allowlist = None
+        if args.library is not None:
+            allowlist_path = args.allowlist or Path(__file__).resolve().parent / 'post_kit_allowlist.json'
+            allowlist = load_allowlist(allowlist_path)
+        make_clips(args.output, args.slugs or None, library=args.library, allowlist=allowlist)
+    except (CaptureError, Unprepared, AllowlistError) as error:
         print(f'version_clips: error: {error}', file=sys.stderr)
         return 1
     return 0

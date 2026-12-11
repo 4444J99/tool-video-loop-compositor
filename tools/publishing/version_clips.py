@@ -165,12 +165,16 @@ def record(page, folder: Path, steps=()) -> list[float]:
 
 
 def frame_list(frames: Path, stamps: list[float]) -> Path:
-    """Write an FFmpeg concat list that shows frame ``n`` from its capture time until the next frame's."""
-    last = (stamps[-1] - stamps[0]) / max(1, len(stamps) - 1)
+    """Write an FFmpeg concat list that shows each frame from its capture time until the next frame's.
+
+    The first frame is shown from time zero (the recording began there, even if the first screenshot was slow) and
+    the last is held to ``SECONDS``, so the timeline is exactly ``SECONDS`` long with every frame at its real time.
+    """
     lines = []
     for number, stamp in enumerate(stamps):
-        after = stamps[number + 1] if number + 1 < len(stamps) else stamp + last
-        lines += [f"file '{(frames / f'{number:05d}.jpg').resolve()}'", f'duration {after - stamp:.6f}']
+        start = 0.0 if number == 0 else stamp
+        after = stamps[number + 1] if number + 1 < len(stamps) else max(float(SECONDS), stamp + 1 / FPS)
+        lines += [f"file '{(frames / f'{number:05d}.jpg').resolve()}'", f'duration {after - start:.6f}']
     lines.append(lines[-2])  # the concat demuxer needs the last file named again for its duration to count
     listing = frames / 'frames.txt'
     listing.write_text('\n'.join(lines) + '\n', encoding='utf-8')

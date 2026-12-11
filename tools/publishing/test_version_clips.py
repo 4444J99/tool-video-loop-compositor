@@ -136,13 +136,26 @@ class VersionClipTimingTests(unittest.TestCase):
         listing = vc.frame_list(folder, stamps).read_text(encoding='utf-8').splitlines()
         durations = [float(line.split()[1]) for line in listing if line.startswith('duration')]
         self.assertEqual(len(durations), len(stamps))
-        self.assertAlmostEqual(sum(durations), 7.0 + durations[-1], places=4)
+        self.assertAlmostEqual(sum(durations), float(vc.SECONDS), places=4)
         self.assertAlmostEqual(durations[5], 3.0, places=4)  # the frame at 1.0 s stays until 4.0 s
         target = folder / 'timed.mp4'
         vc.encode(folder, stamps, target, None)
         white_second = sample_digests(target)
         self.assertEqual(len(white_second), 8)
         self.assertEqual(len({white_second[1], white_second[2], white_second[3]}), 1)  # 1-3.x s is the held white frame
+
+
+    def test_a_slow_first_screenshot_keeps_its_offset(self):
+        stamps = [1.0] + [1.0 + 0.1 * n for n in range(1, 70)]  # first frame at 1.0 s, the 4.0 s frame is index 30
+        folder = WORK_DIR / 'version-clips-offset'
+        shutil.rmtree(folder, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.mkdir(parents=True)
+        listing = vc.frame_list(folder, stamps).read_text(encoding='utf-8').splitlines()
+        durations = [float(line.split()[1]) for line in listing if line.startswith('duration')]
+        self.assertAlmostEqual(sum(durations), float(vc.SECONDS), places=4)
+        self.assertAlmostEqual(durations[0], 1.1, places=4)  # shown from 0 s until the second frame at 1.1 s
+        self.assertAlmostEqual(sum(durations[:30]), stamps[30], places=4)  # frame 30 starts at its capture time
 
 
 class VersionClipSoundTests(unittest.TestCase):

@@ -142,8 +142,51 @@ class VersionClipTimingTests(unittest.TestCase):
         vc.encode(folder, stamps, target, None)
         white_second = sample_digests(target)
         self.assertEqual(len(white_second), 8)
-        self.assertEqual(len({white_second[1], white_second[2], white_second[3]}), 1)  # 1-3.x s is the held white frame
+        self.assertEqual(len({white_second[1], white_second[2], white_second[3]}), 1)  # 1-3.x s is the held frame
+        brightness = [sum(frame) / len(frame) for frame in frames_at(target, rate=1)]
+        self.assertTrue(all(value > 200 for value in brightness[1:4]), brightness)  # the held frame is the white one
+        self.assertTrue(all(value < 40 for value in (brightness[0], brightness[5], brightness[7])), brightness)
 
+
+    def test_a_capture_that_skips_a_scripted_operation_is_refused(self):
+        class Page:
+            def __init__(self, pause):
+                self.pause, self.ran = pause, []
+
+            def evaluate(self, script):
+                self.ran.append(script)
+
+            def screenshot(self, **options):
+                vc.time.sleep(self.pause)
+                return b'jpeg'
+
+        folder = WORK_DIR / 'version-clips-slow'
+        self.addCleanup(shutil.rmtree, folder, True)
+        steps = ((0.3, 'pause'), (0.7, 'resume'))
+        original = vc.SECONDS
+        vc.SECONDS = 1
+        self.addCleanup(setattr, vc, 'SECONDS', original)
+        slow = Page(0.6)  # one frame spans 0.6-1.2 s, so the resume at 0.7 s never runs
+        with self.assertRaisesRegex(vc.CaptureError, 'resume at 0.7 s'):
+            vc.record(slow, folder, steps)
+        fast = Page(0.05)
+        stamps = vc.record(fast, folder, steps)
+        self.assertEqual(fast.ran, [vc.OPERATIONS['pause'], vc.OPERATIONS['resume']])
+        self.assertGreaterEqual(len(stamps), 2)
+
+    def test_the_frame_list_names_frames_relative_to_itself(self):
+        folder = WORK_DIR / "version-clips-it's apostrophe"
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.mkdir(parents=True, exist_ok=True)
+        for number in range(2):
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=64x36', '-frames:v', '1',
+                       str(folder / f'{number:05d}.jpg')], check=True)
+        stamps = [0.1, 4.0]
+        listing = vc.frame_list(folder, stamps)
+        self.assertNotIn("'s apostrophe", listing.read_text(encoding='utf-8'))
+        target = folder / 'out.mp4'
+        vc.encode(folder, stamps, target, None)
+        self.assertAlmostEqual(streams(target)[1], 8.0, delta=0.2)
 
     def test_a_slow_first_screenshot_keeps_its_offset(self):
         stamps = [1.0] + [1.0 + 0.1 * n for n in range(1, 70)]  # first frame at 1.0 s, the 4.0 s frame is index 30

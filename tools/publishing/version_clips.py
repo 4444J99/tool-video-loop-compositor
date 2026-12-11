@@ -161,6 +161,10 @@ def record(page, folder: Path, steps=()) -> list[float]:
         stamps.append(time.monotonic() - began)
     if len(stamps) < SECONDS:
         raise CaptureError(f'only {len(stamps)} frames in {stamps[-1]:.1f} s; the page is too slow to record')
+    if done < len(steps):
+        missed = ', '.join(f'{operation} at {second} s' for second, operation in steps[done:])
+        raise CaptureError(f'the page was too slow to run every scripted operation in {SECONDS} s (not run: {missed}); '
+                           'the clip would not show the behaviour it is meant to')
     return stamps
 
 
@@ -174,7 +178,7 @@ def frame_list(frames: Path, stamps: list[float]) -> Path:
     for number, stamp in enumerate(stamps):
         start = 0.0 if number == 0 else stamp
         after = stamps[number + 1] if number + 1 < len(stamps) else max(float(SECONDS), stamp + 1 / FPS)
-        lines += [f"file '{(frames / f'{number:05d}.jpg').resolve()}'", f'duration {after - start:.6f}']
+        lines += [f"file '{number:05d}.jpg'", f'duration {after - start:.6f}']  # relative to the list: no path to escape
     lines.append(lines[-2])  # the concat demuxer needs the last file named again for its duration to count
     listing = frames / 'frames.txt'
     listing.write_text('\n'.join(lines) + '\n', encoding='utf-8')

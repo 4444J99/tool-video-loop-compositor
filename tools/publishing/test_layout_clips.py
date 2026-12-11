@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-import subprocess
+from simvltanea import subprocess_retry as retry
 import unittest
 
 from tools.paths import WORK_DIR
@@ -20,7 +20,7 @@ SAMPLES = 8
 
 
 def probe(path):
-    done = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    done = retry.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
                            'stream=codec_name,pix_fmt,width,height:format=duration',
                            '-of', 'json', str(path)], check=True, capture_output=True, text=True)
     data = json.loads(done.stdout)
@@ -30,7 +30,7 @@ def probe(path):
 def frame_digests(path):
     """Digests of ``SAMPLES`` frames spread across the clip, decoded to raw RGB."""
     step = lc.FPS * lc.SECONDS // SAMPLES
-    done = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf',
+    done = retry.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf',
                            f'select=not(mod(n\\,{step})),scale=108:135',
                            '-vsync', '0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                           check=True, capture_output=True)

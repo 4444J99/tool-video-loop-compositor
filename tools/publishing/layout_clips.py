@@ -26,8 +26,7 @@ import sys
 from pathlib import Path
 
 from tools.paths import REPO_ROOT, WORK_DIR  # (tools.paths puts src on the path)
-import simvltanea.authoring.composition as composition
-from simvltanea.authoring import build_strips
+from simvltanea.authoring import StateError, build_strips, save_state, sha256_file
 
 OUTPUT_DIR = WORK_DIR / 'layout-clips'
 COUNTS = (3, 4, 5, 6)
@@ -89,7 +88,7 @@ def make_sources(folder: Path) -> list[dict]:
              '-pix_fmt', 'yuv420p', '-map_metadata', '-1', '-fflags', '+bitexact', '-flags', '+bitexact',
              str(target)])
         sources.append(dict(id=f'loop-source-{index + 1}', path=f'media/loop-{index + 1}.mp4',
-                            sha256=composition.sha256_file(target), kind='video', duration=str(SECONDS)))
+                            sha256=sha256_file(target), kind='video', duration=str(SECONDS)))
     return sources
 
 
@@ -97,7 +96,7 @@ def render_layout(sources: list[dict], folder: Path, count: int, orientation: st
     """Render ``count`` loops in ``orientation`` to ``target`` at 1080x1350."""
     state = build_strips(count, 'strips', sources=sources[:count], frames=FPS * SECONDS, fps=FPS)
     state_path = folder / f'state-{count}.json'
-    composition.save_state(state, state_path)
+    save_state(state, state_path)
     width, height = NATIVE[orientation]
     native = folder / f'native-{count}-{orientation}.mp4'
     run([sys.executable, '-m', 'simvltanea.rendering.render_triptych', '--state', str(state_path),
@@ -136,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         make_clips(args.output)
-    except (LayoutClipError, composition.StateError) as error:
+    except (LayoutClipError, StateError) as error:
         print(f'layout_clips: error: {error}', file=sys.stderr)
         return 1
     return 0

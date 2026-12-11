@@ -93,6 +93,21 @@ class VersionClipLibraryTests(unittest.TestCase):
         with self.assertRaises(vc.CaptureError):
             vc.chosen_audio(small)
 
+    def test_archived_replays_take_the_first_three_clips_of_one_to_fifteen_seconds_in_manifest_order(self):
+        manifest = json.loads((self.library / 'manifest.json').read_text())
+        eligible = [clip for clip in manifest['clips'] if 1 <= clip['duration_seconds'] <= 15][:3]
+        self.assertEqual(vc.chosen_audio(self.library, archived=True), [self.library / clip['file'] for clip in eligible])
+
+    def test_a_library_of_clips_outside_one_to_fifteen_seconds_is_refused_for_archived_replays(self):
+        lib = self.root / 'long'
+        shutil.copytree(self.library, lib)
+        document = json.loads((lib / 'manifest.json').read_text())
+        for clip in document['clips']:
+            clip['duration_seconds'] = 40
+        (lib / 'manifest.json').write_text(json.dumps(document))
+        with self.assertRaises(vc.CaptureError):
+            vc.chosen_audio(lib, archived=True)
+
     def test_a_library_without_sound_is_allowed_for_silent_versions_only(self):
         quiet = self.root / 'quiet'
         shutil.copytree(self.library, quiet)

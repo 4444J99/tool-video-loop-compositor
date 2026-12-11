@@ -113,18 +113,27 @@ def library_audio(site: Path) -> list[Path]:
     return files
 
 
-def chosen_audio(library: Path) -> list[Path]:
-    """The sound of a chosen library: the clips the replays show (``iteration_replays._select_clips``' three), those with a track.
+ARCHIVED_SECONDS = (1, 15)  # the archived interfaces load the first three manifest clips whose length lies in this range
 
-    The library must hold at least ``AUDIO_CLIPS`` clips, as the replays wait for that many videos. A library whose
-    chosen clips are all silent returns an empty list; only a version that has sound then refuses it."""
+
+def chosen_audio(library: Path, archived: bool = False) -> list[Path]:
+    """The sound of a chosen library: the three clips the replays show, those of them with a track.
+
+    The early replays show ``iteration_replays._select_clips``' three; the archived interfaces load the first three
+    manifest clips of ``ARCHIVED_SECONDS``. Either way the replays wait for ``AUDIO_CLIPS`` videos, so a library
+    that cannot supply them is refused here, before any browser work. A library whose chosen clips are all silent
+    returns an empty list; only a version that has sound then refuses it."""
     try:
         clips = clip_sound.library_clips(library)
         listed = check_library(Path(library))
-        chosen = _select_clips(listed)  # the clips the replays will actually show (it may skip unusable ones)
+        if archived:
+            low, high = ARCHIVED_SECONDS
+            chosen = [clip for clip in listed if low <= clip['duration_seconds'] <= high][:AUDIO_CLIPS]
+        else:
+            chosen = _select_clips(listed)  # the clips the replays will actually show (it may skip unusable ones)
         if len(chosen) < AUDIO_CLIPS:
             raise CaptureError(f'--library {library}: only {len(chosen)} of its {len(listed)} clips are usable by the '
-                               f'replays; they wait for {AUDIO_CLIPS}')
+                               f'{"archived" if archived else "early"} replays; they wait for {AUDIO_CLIPS}')
         shown = {clip['file'] for clip in chosen}
         return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
     except clip_sound.SoundError as error:
@@ -232,7 +241,9 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
 def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
                library: Path | None = None) -> list[Path]:
     """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library."""
-    sound = chosen_audio(library) if library is not None else None  # refuse a bad library before any browser work
+    # Refuse a library the replays cannot use before any browser work (early and archived replays choose differently).
+    sounds = ({'early': chosen_audio(library), 'archived': chosen_audio(library, archived=True)}
+              if library is not None else None)
     from playwright.sync_api import sync_playwright
 
     chosen = [item for item in records() if slugs is None or item['slug'] in slugs]
@@ -240,11 +251,15 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
     unknown = sorted(set(slugs or ()) - known)
     if unknown:
         raise CaptureError(f'unknown version: {", ".join(unknown)}')
-    if sound is not None and not sound and any(has_sound(item) for item in chosen):
-        require_sound(sound, library)
+    early = {item['slug'] for item in EARLY_ITERATIONS}
+    if sounds is not None:
+        for item in chosen:
+            if has_sound(item):
+                require_sound(sounds['early' if item['slug'] in early else 'archived'], library)
     site = build_site(work / 'build', library)
-    if sound is None:
-        sound = library_audio(site)
+    if sounds is None:
+        generated = library_audio(site)
+        sounds = {'early': generated, 'archived': generated}
     shots = work / 'frames'
     shutil.rmtree(shots, ignore_errors=True)
     shots.mkdir(parents=True)
@@ -270,7 +285,8 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
                 stamps = record(page, folder, CAPTURE_SCRIPTS.get(slug, ()))
                 context.close()
                 target = output / clip_name(slug)
-                encode(folder, stamps, target, sound if has_sound(item) else None)
+                encode(folder, stamps, target,
+                       sounds['early' if slug in early else 'archived'] if has_sound(item) else None)
                 written.append(target)
                 print(f'wrote {target}', flush=True)
         finally:

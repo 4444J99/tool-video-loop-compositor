@@ -244,8 +244,10 @@
   }
 
   class FlashMeter {
-    constructor({cols = COLS, rows = ROWS, regionCols = REGION_COLS, regionRows = REGION_ROWS} = {}) {
-      Object.assign(this, {cols, rows, regionCols: Math.min(regionCols, cols), regionRows: Math.min(regionRows, rows)});
+    /* `delta` is the luminance movement that makes a transition (TRANSITION_DELTA unless a caller wants
+     * a more sensitive meter, as the export's guard does to leave room for its encoder's rounding). */
+    constructor({cols = COLS, rows = ROWS, regionCols = REGION_COLS, regionRows = REGION_ROWS, delta = TRANSITION_DELTA} = {}) {
+      Object.assign(this, {delta, cols, rows, regionCols: Math.min(regionCols, cols), regionRows: Math.min(regionRows, rows)});
       const cells = cols * rows;
       this.reference = null; this.initialLow = null; this.initialHigh = null; this.direction = new Int8Array(cells);
       this.luminanceTrack = new TransitionTrack(cols, rows, this.regionCols, this.regionRows);
@@ -280,14 +282,14 @@
         const v = luminance[i], r = ref[i];
         if (dir[i] === 1) { // rising: extend, or fall far enough to turn
           if (v > r) ref[i] = v;
-          else if (r - v >= TRANSITION_DELTA && v < DARK_LIMIT) turn(i, -1, v);
+          else if (r - v >= this.delta && v < DARK_LIMIT) turn(i, -1, v);
         } else if (dir[i] === -1) { // falling: extend, or rise far enough to turn
           if (v < r) ref[i] = v;
-          else if (v - r >= TRANSITION_DELTA && r < DARK_LIMIT) turn(i, 1, v);
+          else if (v - r >= this.delta && r < DARK_LIMIT) turn(i, 1, v);
         } else {
           this.initialLow[i] = Math.min(this.initialLow[i], v);
           this.initialHigh[i] = Math.max(this.initialHigh[i], v);
-          if (this.initialHigh[i] - this.initialLow[i] >= TRANSITION_DELTA && this.initialLow[i] < DARK_LIMIT)
+          if (this.initialHigh[i] - this.initialLow[i] >= this.delta && this.initialLow[i] < DARK_LIMIT)
             turn(i, v === this.initialHigh[i] ? 1 : -1, v);
         }
       }
@@ -344,9 +346,9 @@
   }
 
   class FlashLimiter {
-    constructor({calm = false, cols = COLS, rows = ROWS} = {}) {
+    constructor({calm = false, cols = COLS, rows = ROWS, delta = TRANSITION_DELTA} = {}) {
       this.cols = cols; this.rows = rows;
-      this.meter = new FlashMeter({cols, rows});
+      this.meter = new FlashMeter({cols, rows, delta});
       this.contrast = 1; this.ceiling = 1; this.time = null;
       this.clamps = 0; this.lastQuiet = -Infinity; this.peakTransitions = 0; this.peakRedTransitions = 0;
       this.setCalm(calm);

@@ -29,6 +29,7 @@ from pathlib import Path
 from tools.paths import WORK_DIR
 from tools.publishing import clip_sound, freeze_check
 from tools.publishing.iteration_replays import _select_clips
+from tools.publishing.post_kit_allowlist import AllowlistError, load_allowlist
 from tools.publishing.stage_library_site import check_library
 from tools.publishing.launch_captures import CaptureError, serve
 from tools.publishing.version_stills import build_site, records, seed_script
@@ -131,13 +132,17 @@ def library_audio(site: Path) -> list[Path]:
 ARCHIVED_SECONDS = (1, 15)  # the archived interfaces load the first three manifest clips whose length lies in this range
 
 
-def chosen_audio(library: Path, archived: bool = False) -> list[Path]:
+def chosen_audio(library: Path, archived: bool = False,
+                 allowlist: dict[str, str] | None = None) -> list[Path]:
     """The sound of a chosen library: the three clips the replays show, those of them with a track.
 
     The early replays show ``iteration_replays._select_clips``' three; the archived interfaces load the first three
     manifest clips of ``ARCHIVED_SECONDS``. Either way the replays wait for ``AUDIO_CLIPS`` videos, so a library
     that cannot supply them is refused here, before any browser work. A library whose chosen clips are all silent
-    returns an empty list; only a version that has sound then refuses it."""
+    returns an empty list; only a version that has sound then refuses it.
+
+    When ``allowlist`` is given, every clip the replays would show (and so whose sound is used) must have its id on
+    the checked-in allowlist; otherwise the library is refused, since the replays build from the whole library."""
     try:
         clips = clip_sound.library_clips(library)
         listed = check_library(Path(library))
@@ -149,6 +154,11 @@ def chosen_audio(library: Path, archived: bool = False) -> list[Path]:
         if len(chosen) < AUDIO_CLIPS:
             raise CaptureError(f'--library {library}: only {len(chosen)} of its {len(listed)} clips are usable by the '
                                f'{"archived" if archived else "early"} replays; they wait for {AUDIO_CLIPS}')
+        if allowlist is not None:
+            unlisted = [clip['id'] for clip in chosen if clip['id'] not in allowlist]
+            if unlisted:
+                raise CaptureError(f'--library {library}: the replays would show clips that are not on the post-kit '
+                                   f'allowlist ({", ".join(unlisted)}); review them first or use another library')
         shown = {clip['file'] for clip in chosen}
         return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
     except clip_sound.SoundError as error:
@@ -256,10 +266,13 @@ def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | 
 
 
 def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
-               library: Path | None = None) -> list[Path]:
-    """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library."""
+               library: Path | None = None,
+               allowlist: dict[str, str] | None = None) -> list[Path]:
+    """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library.
+    With ``allowlist`` a library whose replays would show an unlisted clip is refused."""
     # Refuse a library the replays cannot use before any browser work (early and archived replays choose differently).
-    sounds = ({'early': chosen_audio(library), 'archived': chosen_audio(library, archived=True)}
+    sounds = ({'early': chosen_audio(library, allowlist=allowlist),
+               'archived': chosen_audio(library, archived=True, allowlist=allowlist)}
               if library is not None else None)
     from playwright.sync_api import sync_playwright
 
@@ -319,10 +332,16 @@ def main(argv=None) -> int:
     parser.add_argument('--output', type=Path, default=OUTPUT_DIR)
     parser.add_argument('--library', type=Path, default=None,
                         help='manifest.json + clips/ folder to play and take sound from (default: a generated library).')
+    parser.add_argument('--allowlist', type=Path, default=None,
+                        help='checked-in id-to-description allowlist (default: config/post-kit-allowlist.json).')
     args = parser.parse_args(argv)
     try:
-        make_clips(args.output, args.slugs or None, library=args.library)
-    except (CaptureError, Unprepared) as error:
+        allowlist = None
+        if args.library is not None:
+            allowlist_path = args.allowlist or Path(__file__).resolve().parents[2] / 'config' / 'post-kit-allowlist.json'
+            allowlist = load_allowlist(allowlist_path)
+        make_clips(args.output, args.slugs or None, library=args.library, allowlist=allowlist)
+    except (CaptureError, Unprepared, AllowlistError) as error:
         print(f'version_clips: error: {error}', file=sys.stderr)
         return 1
     return 0

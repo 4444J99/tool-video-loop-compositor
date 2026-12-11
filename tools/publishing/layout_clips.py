@@ -33,6 +33,8 @@ from pathlib import Path
 
 from tools.paths import REPO_ROOT, WORK_DIR  # (tools.paths puts src on the path)
 from tools.publishing import clip_sound, freeze_check
+from tools.publishing.post_kit_allowlist import AllowlistError, load_allowlist
+from tools.publishing.stage_library_site import LibrarySiteError, check_library
 from simvltanea.authoring import StateError, build_strips, resolve_at, save_state, sha256_file
 
 OUTPUT_DIR = WORK_DIR / 'layout-clips'
@@ -99,15 +101,31 @@ def make_sources(folder: Path) -> list[dict]:
     return sources
 
 
-def library_sources(library: Path, folder: Path) -> tuple[list[dict], list[Path]]:
-    """The library's first six clips as hashed state sources under ``folder/media``, and their original files."""
-    clips = clip_sound.library_clips(library)
-    if len(clips) < max(COUNTS):
-        raise LayoutClipError(f'--library holds {len(clips)} clips; the layouts need {max(COUNTS)}')
+def library_sources(library: Path, folder: Path,
+                    allowlist: dict[str, str] | None = None) -> tuple[list[dict], list[Path]]:
+    """The library's first six clips as hashed state sources under ``folder/media``, and their original files.
+
+    When ``allowlist`` is given, only clips whose id is on the checked-in allowlist
+    are eligible, and the selection refuses to fall back to footage that has not been
+    reviewed: fewer than ``max(COUNTS)`` allowlisted clips is an error, so every loop
+    of every layout clip comes from an identifier that is on the list.
+    """
+    try:
+        listed = check_library(library)
+    except LibrarySiteError as error:
+        raise clip_sound.SoundError(f'--library {library}: {error}') from None
+    paths = [library / clip['file'] for clip in listed]
+    if allowlist is not None:
+        paired = [(path, clip) for path, clip in zip(paths, listed)
+                  if clip['id'] in allowlist]
+        paths, listed = (list(column) for column in zip(*paired)) if paired else ([], [])
+    if len(paths) < max(COUNTS):
+        kind = 'allowlisted ' if allowlist is not None else ''
+        raise LayoutClipError(f'--library holds {len(paths)} {kind}clips; the layouts need {max(COUNTS)}')
     media = folder / 'media'
     media.mkdir(parents=True, exist_ok=True)
     sources, originals = [], []
-    for index, clip in enumerate(clips[:max(COUNTS)]):
+    for index, clip in enumerate(paths[:max(COUNTS)]):
         target = media / f'loop-{index + 1}.mp4'
         shutil.copyfile(clip, target)
         duration = repr(round(clip_sound.picture_period(target), 6))  # the video stream's length, as the state's probe check reads it
@@ -162,9 +180,10 @@ def render_layout(sources: list[dict], folder: Path, count: int, orientation: st
     freeze_check.check_moving(target, LayoutClipError)
 
 
-def make_clips(output: Path, work: Path | None = None, library: Path | None = None) -> list[Path]:
+def make_clips(output: Path, work: Path | None = None, library: Path | None = None,
+               allowlist: dict[str, str] | None = None) -> list[Path]:
     """Render all eight layouts into ``output``; build files go in ``work``. With ``library`` the loops and their
-    sound come from that folder."""
+    sound come from that folder. With ``allowlist`` only allowlisted clip ids are eligible."""
     work = work or output / '.work'
     if work.exists():
         shutil.rmtree(work)
@@ -173,7 +192,7 @@ def make_clips(output: Path, work: Path | None = None, library: Path | None = No
     if library is None:
         sources, originals = make_sources(work), None
     else:
-        sources, originals = library_sources(library, work)
+        sources, originals = library_sources(library, work, allowlist)
     written = []
     for count in COUNTS:
         for orientation in ORIENTATIONS:
@@ -191,10 +210,16 @@ def main(argv: list[str] | None = None) -> int:
                         help='Directory for the eight MP4s (default: var/work/layout-clips, ignored by git).')
     parser.add_argument('--library', type=Path, default=None,
                         help='manifest.json + clips/ folder to take the loops and their sound from.')
+    parser.add_argument('--allowlist', type=Path, default=None,
+                        help='checked-in id-to-description allowlist (default: config/post-kit-allowlist.json).')
     args = parser.parse_args(argv)
     try:
-        make_clips(args.output, library=args.library)
-    except (LayoutClipError, StateError, clip_sound.SoundError) as error:
+        allowlist = None
+        if args.library is not None:
+            allowlist_path = args.allowlist or Path(__file__).resolve().parents[2] / 'config' / 'post-kit-allowlist.json'
+            allowlist = load_allowlist(allowlist_path)
+        make_clips(args.output, library=args.library, allowlist=allowlist)
+    except (LayoutClipError, StateError, clip_sound.SoundError, AllowlistError) as error:
         print(f'layout_clips: error: {error}', file=sys.stderr)
         return 1
     return 0

@@ -42,7 +42,30 @@ FRAME_CSS = (
     'html,body{margin:0!important;width:%dpx!important;height:%dpx!important;overflow:hidden!important}'
     '#stage,#original{position:fixed!important;inset:0!important;width:%dpx!important;height:%dpx!important;'
     'max-width:none!important;aspect-ratio:auto!important;margin:0!important;border:0!important}'
-    'body>header,body>main>header,#status,#replay-status,.intro,.transport,.hint,details{display:none!important}')
+    'body>header,body>main>header,#status,#replay-status,.intro,.transport,.hint,details{display:none!important}'
+    # The portrait view is a 9:16 player centred in the frame (the replay chooses its layout from the player's shape).
+    '#stage.portrait{inset:0 auto 0 calc(50%% - %dpx)!important;width:%dpx!important}')
+PORTRAIT_WIDTH = SIZE[1] * 9 // 16
+# What each version's clip shows beyond playing: (second, operation) pairs run on the replay's own controls, so the
+# 8 s clip holds the behaviour that sets that version apart. Operations: ``portrait`` / ``landscape`` press the
+# orientation button, ``pause`` / ``resume`` press the transport. A version that has no operation is held as it opens.
+CAPTURE_SCRIPTS = {
+    # Independent clocks that keep their places when the screen turns: turn to portrait, then back.
+    'authored-loops': ((2.5, 'portrait'), (5.5, 'landscape')),
+    # Cropped windows and feathered joins are visible from the first frame: hold the landscape field.
+    'seamed-slices': (),
+    # The first renderer with its own pause and resume: turn to portrait, stop all loops at 4 s, and let them go on
+    # from where they stopped at 6 s (the sound itself is the soundtrack muxed into the clip).
+    'spatial-audio': ((1.5, 'portrait'), (4.0, 'pause'), (6.0, 'resume')),
+    # Per-source viewports: turn to portrait at 4 s so the viewports are seen reframed.
+    'viewport-composition': ((4.0, 'portrait'),),
+}
+OPERATIONS = {
+    'portrait': "() => { const b=document.querySelector('#orientation'); if (!b.matches('[aria-pressed=true]')) b.click(); }",
+    'landscape': "() => { const b=document.querySelector('#orientation'); if (b.matches('[aria-pressed=true]')) b.click(); }",
+    'pause': "() => document.querySelector('#pause').click()",
+    'resume': "() => document.querySelector('#play').click()",
+}
 
 
 def has_sound(record: dict) -> bool:
@@ -108,27 +131,63 @@ def _ready(page, slug: str) -> None:
             "return active.length >= 3 && active.every(x => x.readyState >= 2); }", polling=250, timeout=60000)
 
 
-def record(page, folder: Path) -> float:
-    """Screenshot the playing page for ``SECONDS`` into ``folder/NNNNN.jpg``; return the rate those frames were taken at.
+def operate(page, steps, began: float, done: int) -> int:
+    """Run the next scripted operation now due (``steps[done:]``, ordered by second); return how many have run.
+
+    Only one operation runs per call, so overdue actions are never applied
+    back-to-back without a captured frame between them: ``record`` captures a
+    frame after every call, so each operation's effect is photographed before
+    the next one starts.
+    """
+    if done < len(steps) and time.monotonic() - began >= steps[done][0]:
+        page.evaluate(OPERATIONS[steps[done][1]])
+        done += 1
+    return done
+
+
+def record(page, folder: Path, steps=()) -> list[float]:
+    """Screenshot the playing page for ``SECONDS`` into ``folder/NNNNN.jpg``; return each frame's capture time in seconds.
 
     Screenshots need no recorder binary beyond the browser itself, so the same command works wherever the
-    browser does. The frames are timed on the wall clock and later encoded at the rate they were really taken.
+    browser does. Every frame keeps its own wall-clock time, so ``encode`` puts a scripted operation at the
+    second it ran even when screenshots were slower before it than after it.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    began, count = time.monotonic(), 0
+    began, stamps, done = time.monotonic(), [], 0
     while time.monotonic() - began < SECONDS:
-        (folder / f'{count:05d}.jpg').write_bytes(page.screenshot(type='jpeg', quality=85, animations='allow',
+        done = operate(page, steps, began, done)
+        (folder / f'{len(stamps):05d}.jpg').write_bytes(page.screenshot(type='jpeg', quality=85, animations='allow',
                                                                   caret='hide'))
-        count += 1
-    elapsed = time.monotonic() - began
-    if count < SECONDS:
-        raise CaptureError(f'only {count} frames in {elapsed:.1f} s; the page is too slow to record')
-    return count / elapsed
+        stamps.append(time.monotonic() - began)
+    if len(stamps) < SECONDS:
+        raise CaptureError(f'only {len(stamps)} frames in {stamps[-1]:.1f} s; the page is too slow to record')
+    if done < len(steps):
+        missed = ', '.join(f'{operation} at {second} s' for second, operation in steps[done:])
+        raise CaptureError(f'the page was too slow to run every scripted operation in {SECONDS} s (not run: {missed}); '
+                           'the clip would not show the behaviour it is meant to')
+    return stamps
 
 
-def encode(frames: Path, rate: float, target: Path, sound: list[Path] | None) -> None:
-    """Encode the frames taken at ``rate`` to ``SECONDS`` of H.264 yuv420p, muxing the mixed ``sound`` when given."""
-    command = [tool('ffmpeg'), '-v', 'error', '-y', '-framerate', f'{rate:.4f}', '-i', str(frames / '%05d.jpg')]
+def frame_list(frames: Path, stamps: list[float]) -> Path:
+    """Write an FFmpeg concat list that shows each frame from its capture time until the next frame's.
+
+    The first frame is shown from time zero (the recording began there, even if the first screenshot was slow) and
+    the last is held to ``SECONDS``, so the timeline is exactly ``SECONDS`` long with every frame at its real time.
+    """
+    lines = []
+    for number, stamp in enumerate(stamps):
+        start = 0.0 if number == 0 else stamp
+        after = stamps[number + 1] if number + 1 < len(stamps) else max(float(SECONDS), stamp + 1 / FPS)
+        lines += [f"file '{number:05d}.jpg'", f'duration {after - start:.6f}']  # relative to the list: no path to escape
+    lines.append(lines[-2])  # the concat demuxer needs the last file named again for its duration to count
+    listing = frames / 'frames.txt'
+    listing.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return listing
+
+
+def encode(frames: Path, stamps: list[float], target: Path, sound: list[Path] | None) -> None:
+    """Encode the frames, each shown from its capture time, to ``SECONDS`` of H.264 yuv420p, muxing the mixed ``sound`` when given."""
+    command = [tool('ffmpeg'), '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(frame_list(frames, stamps))]
     if sound:
         for path in sound:
             command += ['-i', str(path)]
@@ -176,12 +235,12 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK) 
                 page.goto(f'{origin}/iterations/{slug}/')
                 _ready(page, slug)
                 # Frame the player alone, in the whole viewport, with the wrapper hidden (as the stills do).
-                page.add_style_tag(content=FRAME_CSS % (SIZE[0], SIZE[1], SIZE[0], SIZE[1]))
+                page.add_style_tag(content=FRAME_CSS % (SIZE[0], SIZE[1], SIZE[0], SIZE[1], PORTRAIT_WIDTH // 2, PORTRAIT_WIDTH))
                 page.wait_for_timeout(500)
-                rate = record(page, folder)
+                stamps = record(page, folder, CAPTURE_SCRIPTS.get(slug, ()))
                 context.close()
                 target = output / clip_name(slug)
-                encode(folder, rate, target, sound if has_sound(item) else None)
+                encode(folder, stamps, target, sound if has_sound(item) else None)
                 written.append(target)
                 print(f'wrote {target}', flush=True)
         finally:

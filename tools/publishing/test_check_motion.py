@@ -5,7 +5,6 @@ Requires FFmpeg; a missing tool fails, nothing skips.
 from __future__ import annotations
 
 import shutil
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -57,7 +56,7 @@ class JoinTests(unittest.TestCase):
     def test_a_freeze_of_exactly_the_threshold_fails(self):
         stretch = cm.longest_stretch('freeze_start: 0.4\nfreeze_duration: 1\n')
         self.assertLess(stretch, 1.0)  # float error: 0.9999999999999999
-        result = subprocess.run([sys.executable, '-c',
+        result = retry.run([sys.executable, '-c',
                                  'import sys\nfrom unittest import mock\nfrom tools.publishing import check_motion as cm\n'
                                  'with mock.patch.object(cm, "check_motion", return_value=%r):\n'
                                  '    sys.exit(cm.main(["x.mp4"]))' % stretch],
@@ -126,14 +125,14 @@ class ClipTests(unittest.TestCase):
         self.assertGreaterEqual(cm.check_motion(self.corner, crop='80:120:80:0'), 4.0)
 
     def test_command_exits_one_on_a_long_stretch(self):
-        result = subprocess.run([sys.executable, '-m', 'tools.publishing.check_motion', str(self.holds)],
+        result = retry.run([sys.executable, '-m', 'tools.publishing.check_motion', str(self.holds)],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn('1.24', result.stdout)
         self.assertIn('FAIL', result.stderr)
 
     def test_command_exits_zero_on_moving_clips(self):
-        result = subprocess.run([sys.executable, '-m', 'tools.publishing.check_motion',
+        result = retry.run([sys.executable, '-m', 'tools.publishing.check_motion',
                                  str(self.moving), str(self.corner)],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

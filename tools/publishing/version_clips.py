@@ -132,8 +132,14 @@ def _ready(page, slug: str) -> None:
 
 
 def operate(page, steps, began: float, done: int) -> int:
-    """Run every scripted operation now due (``steps[done:]``, ordered by second); return how many have run."""
-    while done < len(steps) and time.monotonic() - began >= steps[done][0]:
+    """Run the next scripted operation now due (``steps[done:]``, ordered by second); return how many have run.
+
+    Only one operation runs per call, so overdue actions are never applied
+    back-to-back without a captured frame between them: ``record`` captures a
+    frame after every call, so each operation's effect is photographed before
+    the next one starts.
+    """
+    if done < len(steps) and time.monotonic() - began >= steps[done][0]:
         page.evaluate(OPERATIONS[steps[done][1]])
         done += 1
     return done

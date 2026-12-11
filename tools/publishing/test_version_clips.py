@@ -104,6 +104,22 @@ class VersionClipCaptureScriptTests(unittest.TestCase):
         self.assertEqual(vc.operate(Page(), steps, vc.time.monotonic() - 2.5, 1), 2)
         self.assertEqual(ran, [vc.OPERATIONS['portrait'], vc.OPERATIONS['landscape']])
 
+    def test_overdue_actions_run_one_at_a_time_with_a_frame_between(self):
+        ran = []
+
+        class Page:
+            def evaluate(self, script):
+                ran.append(script)
+
+        # Both operations are overdue: operate must run only the first, so a
+        # captured frame separates it from the second.
+        steps = ((1.0, 'portrait'), (2.0, 'landscape'))
+        began = vc.time.monotonic() - 3.0
+        self.assertEqual(vc.operate(Page(), steps, began, 0), 1)
+        self.assertEqual(ran, [vc.OPERATIONS['portrait']])
+        self.assertEqual(vc.operate(Page(), steps, began, 1), 2)
+        self.assertEqual(ran, [vc.OPERATIONS['portrait'], vc.OPERATIONS['landscape']])
+
 
 class VersionClipSoundTests(unittest.TestCase):
     @classmethod

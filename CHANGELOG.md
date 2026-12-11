@@ -173,6 +173,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - Site builds are reproducible and publish a SHA-256 manifest of their commit, paths, sizes and contents ([#395](https://github.com/4444J99/tool-video-loop-compositor/pull/395))
 - The live-site check verifies the deployed pages, assets, headers and feeds; a separate browser check exercises the deployed Studio end to end ([#335](https://github.com/4444J99/tool-video-loop-compositor/pull/335), [#384](https://github.com/4444J99/tool-video-loop-compositor/pull/384))
 - Process-page publishing, the public-record allowlist and frame probing were repaired after the timeline landed ([#402](https://github.com/4444J99/tool-video-loop-compositor/pull/402))
+- The post kit refuses footage not on a checked-in clip allowlist: `tools/publishing/post_kit_allowlist.json` pairs each pinned public-library clip id with what it shows, `post_kit_allowlist.py` raises on any unlisted identifier, and `layout_clips --library` / `version_clips --library` select only allowlisted clips ([#713](https://github.com/4444J99/tool-video-loop-compositor/pull/713))
 
 ### Tooling
 

@@ -5,9 +5,10 @@ Requires FFmpeg; a missing tool fails, nothing skips.
 from __future__ import annotations
 
 import shutil
-import subprocess
 import unittest
+from unittest import mock
 
+from simvltanea import subprocess_retry as retry
 from tools.paths import WORK_DIR
 from tools.publishing import freeze_check as fc
 from tools.publishing import layout_clips, version_clips
@@ -17,7 +18,7 @@ FOLDER = WORK_DIR / 'freeze-check-test'
 
 def make(name, source, seconds=4, extra=()):
     target = FOLDER / name
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', source, '-t', str(seconds), *extra,
+    retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', source, '-t', str(seconds), *extra,
                     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(target)], check=True, capture_output=True)
     return target
 
@@ -81,6 +82,24 @@ class FreezeCheckTests(unittest.TestCase):
         with self.assertRaises(version_clips.CaptureError):
             fc.check_moving(self.still, version_clips.CaptureError)
 
-    def test_both_recorders_run_the_check_after_encoding(self):
-        for module in (layout_clips, version_clips):
-            self.assertIn('freeze_check', vars(module))
+    def test_render_layout_checks_the_written_clip_and_propagates_the_refusal(self):
+        seen = []
+
+        def fake_run(command):
+            if command[0] == 'ffmpeg-bin':
+                pathlib_target = layout_clips.Path(command[-1])
+                pathlib_target.write_bytes(b'clip')
+                seen.append('written')
+
+        def refuse(path, error, **kwargs):
+            seen.append(('checked', path.read_bytes(), error))
+            raise error('frozen')
+
+        with mock.patch.object(layout_clips, 'tool', return_value='ffmpeg-bin'), \
+                mock.patch.object(layout_clips, 'run', side_effect=fake_run), \
+                mock.patch.object(layout_clips, 'build_strips'), mock.patch.object(layout_clips, 'save_state'), \
+                mock.patch.object(layout_clips.freeze_check, 'check_moving', side_effect=refuse):
+            target = FOLDER / 'layout.mp4'
+            with self.assertRaisesRegex(layout_clips.LayoutClipError, 'frozen'):
+                layout_clips.render_layout([], FOLDER, 3, 'portrait', target)
+        self.assertEqual(seen[-1], ('checked', b'clip', layout_clips.LayoutClipError))

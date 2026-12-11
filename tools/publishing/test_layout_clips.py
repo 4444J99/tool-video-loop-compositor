@@ -173,6 +173,13 @@ class LayoutClipLibraryTests(unittest.TestCase):
         self.assertEqual([s['codec_name'] for s in streams], ['aac'])
         self.assertAlmostEqual(duration, 8.0, delta=0.3)
 
+    def test_source_period_is_the_video_streams_not_the_longer_audio(self):
+        long_audio = self.root / 'long-audio.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64:d=2:r=24', '-f', 'lavfi',
+                   '-i', 'sine=frequency=440:sample_rate=48000:duration=4', '-c:v', 'libx264', '-c:a', 'aac',
+                   '-pix_fmt', 'yuv420p', str(long_audio)], check=True, capture_output=True)
+        self.assertAlmostEqual(clip_sound.picture_period(long_audio), 2.0, delta=0.1)
+
     def test_mix_filter_applies_start_and_rate(self):
         text = clip_sound.mix_filter(1, 2, 8, [(0.0, 1.0), (0.31, 1.07)])
         self.assertIn('atrim=start=0.310000', text)

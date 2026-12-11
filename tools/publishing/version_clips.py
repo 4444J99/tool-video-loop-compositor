@@ -121,9 +121,11 @@ def chosen_audio(library: Path) -> list[Path]:
     try:
         clips = clip_sound.library_clips(library)
         listed = check_library(Path(library))
-        if len(listed) < AUDIO_CLIPS:
-            raise CaptureError(f'--library {library}: holds {len(listed)} clips; the replays need {AUDIO_CLIPS}')
-        shown = {clip['file'] for clip in _select_clips(listed)}
+        chosen = _select_clips(listed)  # the clips the replays will actually show (it may skip unusable ones)
+        if len(chosen) < AUDIO_CLIPS:
+            raise CaptureError(f'--library {library}: only {len(chosen)} of its {len(listed)} clips are usable by the '
+                               f'replays; they wait for {AUDIO_CLIPS}')
+        shown = {clip['file'] for clip in chosen}
         return clip_sound.with_audio([path for path, clip in zip(clips, listed) if clip['file'] in shown])
     except clip_sound.SoundError as error:
         raise CaptureError(str(error)) from None

@@ -110,19 +110,11 @@ def library_sources(library: Path, folder: Path) -> tuple[list[dict], list[Path]
     for index, clip in enumerate(clips[:max(COUNTS)]):
         target = media / f'loop-{index + 1}.mp4'
         shutil.copyfile(clip, target)
-        duration = run_capture([tool('ffprobe'), '-v', 'error', '-show_entries', 'format=duration',
-                                '-of', 'default=nw=1:nk=1', str(target)]).strip()
+        duration = repr(round(clip_sound.picture_period(target), 6))  # the video stream's length, as the state's probe check reads it
         sources.append(dict(id=f'loop-source-{index + 1}', path=f'media/loop-{index + 1}.mp4',
                             sha256=sha256_file(target), kind='video', duration=duration))
         originals.append(target)
     return sources, originals
-
-
-def run_capture(command: list[str]) -> str:
-    done = subprocess.run(command, capture_output=True, text=True)
-    if done.returncode != 0:
-        raise LayoutClipError(f'{Path(command[0]).name} failed with exit status {done.returncode}')
-    return done.stdout
 
 
 def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[float, float]] | None = None,

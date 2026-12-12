@@ -100,6 +100,75 @@ process.stdout.write(JSON.stringify({
         self.assertTrue(all(b > a for a, b in zip(recordWalls, recordWalls[1:])), recordWalls)
         self.assertLess(len(recordWalls), out['samples'])
 
+    PAGE = r'''
+let wall = 0;
+const page = {evaluate: async () => { wall += 50; return {wall, simTime: wall / 1000,
+  decks: [], nodes: [], running: true, hidden: false, audioState: 'running', lastFailure: null,
+  foregroundLimit: 4, populated: 1, playing: 1, standbys: 0, maxStandbys: 1}; }};
+'''
+
+    def test_a_journal_failure_rejects_the_session_without_an_unhandled_rejection(self):
+        out = node_run(r'''
+const {observeSession} = require(process.argv[1]);
+let unhandled = 0; process.on('unhandledRejection', () => { unhandled++; });
+''' + self.PAGE + r'''
+const journal = {append: async () => { throw new Error('journal stream error'); }};
+const samples = [], coarse = [];
+(async () => {
+  let message = null;
+  try { await observeSession(page, journal, {durationMs: 2000, sampleMs: 10, samples, coarse}); }
+  catch (error) { message = error.message; }
+  await new Promise(resolve => setTimeout(resolve, 50));
+  process.stdout.write(JSON.stringify({message, unhandled, kept: samples.length}));
+})();
+''', str(MODULE))
+        self.assertEqual(out['message'], 'journal stream error')
+        self.assertEqual(out['unhandled'], 0)
+        # Observations taken before the failure stay in the caller's arrays.
+        self.assertGreaterEqual(out['kept'], 1)
+
+    def test_a_later_observation_failure_keeps_earlier_samples(self):
+        out = node_run(r'''
+const {observeSession} = require(process.argv[1]);
+''' + self.PAGE + r'''
+let calls = 0; const inner = page.evaluate;
+page.evaluate = async () => { if (++calls > 5) throw new Error('browser gone'); return inner(); };
+const journal = {append: async () => {}};
+const samples = [], coarse = [];
+(async () => {
+  let message = null;
+  try { await observeSession(page, journal, {durationMs: 2000, sampleMs: 10, samples, coarse}); }
+  catch (error) { message = error.message; }
+  process.stdout.write(JSON.stringify({message, kept: samples.length, coarse: coarse.length}));
+})();
+''', str(MODULE))
+        self.assertEqual(out['message'], 'browser gone')
+        self.assertGreaterEqual(out['kept'], 3)
+        self.assertGreaterEqual(out['coarse'], 1)
+
+    def test_delivery_timings_are_persisted_in_the_journal(self):
+        out = node_run(r'''
+const {observeSession} = require(process.argv[1]);
+''' + self.PAGE + r'''
+const records = [];
+const journal = {append: async (type, value) => { records.push({type, json: JSON.stringify(value)}); }};
+(async () => {
+  const session = await observeSession(page, journal, {durationMs: 300, sampleMs: 10});
+  const rows = records.filter(r => r.type === 'sample').map(r => JSON.parse(r.json));
+  const timings = records.filter(r => r.type === 'sample-timing').map(r => JSON.parse(r.json));
+  process.stdout.write(JSON.stringify({samples: session.samples.length, rows: rows.length,
+    queuedInRow: rows.every(row => Number.isFinite(row.measurement.queuedMs)),
+    timings: timings.length,
+    timingsValid: timings.every(t => Number.isFinite(t.queuedMs) && Number.isFinite(t.writtenMs)),
+    walls: timings.map(t => t.wall), rowWalls: rows.map(row => row.wall)}));
+})();
+''', str(MODULE))
+        self.assertGreater(out['rows'], 0)
+        self.assertTrue(out['queuedInRow'])
+        self.assertEqual(out['timings'], out['rows'])
+        self.assertTrue(out['timingsValid'])
+        self.assertEqual(out['walls'], out['rowWalls'])
+
     def test_an_observer_delay_is_attributed_to_the_host_not_the_page(self):
         out = node_run(r'''
 const diagnostics = require(process.argv[1]);

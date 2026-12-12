@@ -1278,9 +1278,11 @@ function sampleControls(page, result) {
 async function observeSession(page, journal, {
   durationMs = DURATION_MS, sampleMs = SAMPLE_MS,
   coarseIntervalMs = COARSE_INTERVAL_MS, journalErrors = async () => {},
+  samples = [], coarse = [],
 } = {}) {
-  const samples = []; const coarse = []; let began = performance.now(), nextCoarse = 0;
-  const pending = []; let overflowed = 0; let writer = null;
+  // Callers may pass their own arrays so observations survive a session failure.
+  let began = performance.now(), nextCoarse = 0;
+  const pending = []; let overflowed = 0; let writer = null; let writerFailure = null;
   const take = async (includeTrace) => {
     const row = await observe(page, sample, includeTrace);
     const enqueuedAt = performance.now();
@@ -1301,15 +1303,21 @@ async function observeSession(page, journal, {
   };
   const deliver = async entry => {
     const writtenAt = performance.now();
+    // The queue timing is known before serialization, so the persisted row has it.
+    entry.row.measurement = {...entry.row.measurement, queuedMs: writtenAt - entry.enqueuedAt};
     await journal.append(entry.type, entry.row);
-    entry.row.measurement = {
-      ...entry.row.measurement,
-      queuedMs: writtenAt - entry.enqueuedAt,
-      writtenMs: performance.now() - writtenAt,
-    };
+    entry.row.measurement.writtenMs = performance.now() - writtenAt;
+    // The write time exists only after the row was serialized: persist it as a
+    // follow-up record so partial NDJSON evidence carries it too.
+    await journal.append('sample-timing', {wall: entry.row.wall,
+      queuedMs: entry.row.measurement.queuedMs, writtenMs: entry.row.measurement.writtenMs});
   };
+  // A journal failure is captured here and rethrown inside the session, so it
+  // reaches the caller's catch/finally instead of becoming an unhandled rejection.
   const drain = async () => {
-    while (pending.length) await deliver(pending.shift());
+    try {
+      while (pending.length) await deliver(pending.shift());
+    } catch (error) { writerFailure = error; pending.length = 0; }
     writer = null;
   };
   while (performance.now() - began < durationMs) {
@@ -1321,11 +1329,13 @@ async function observeSession(page, journal, {
       // instead of stalling the next poll or letting the backlog grow silently.
       overflowed++; pending.shift();
     }
-    if (!writer) { writer = drain().finally(() => { writer = null; }); }
+    if (!writer) writer = drain();
+    if (writerFailure) throw writerFailure;
     await journalErrors();
     await pause(sampleMs);
   }
   if (writer) await writer;
+  if (writerFailure) throw writerFailure;
   return {samples, coarse, overflowed, began, ended: performance.now()};
 }
 
@@ -1447,9 +1457,7 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     }
     result.actualUrl = page.url(); result.initialStudio = await page.evaluate(() => SimvltaneaStudio.snapshot());
     result.phase = 'sustained';
-    const session = await observeSession(page, journal, {journalErrors});
-    result.samples.push(...session.samples);
-    result.coarse.push(...session.coarse);
+    const session = await observeSession(page, journal, {journalErrors, samples: result.samples, coarse: result.coarse});
     const began = session.began; let nextReport = 20000;
     // Replay the original progress cadence over the samples that were taken.
     for (const row of session.samples) {

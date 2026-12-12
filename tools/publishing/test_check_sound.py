@@ -17,6 +17,15 @@ ROOT = Path(__file__).resolve().parents[2]
 VIDEO = ['-f', 'lavfi', '-i', 'color=c=gray:s=64x64:r=10']
 
 
+def make_short_audio(name):
+    """A 6 s video whose 1.5 s audible soundtrack ends early."""
+    target = FOLDER / name
+    retry.run(['ffmpeg', '-v', 'error', '-y', *VIDEO, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.5',
+               '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(target)],
+              check=True, capture_output=True)
+    return target
+
+
 def make(name, audio=None, seconds=3):
     """A clip of ``seconds`` with an optional lavfi audio source or filter graph."""
     target = FOLDER / name
@@ -56,6 +65,7 @@ class ClipTests(unittest.TestCase):
         cls.silent = make('silent.mp4', 'anullsrc=r=44100:cl=mono')
         cls.none = make('none.mp4')
         cls.mixed = make('mixed.mp4', 'aevalsrc=if(lt(t\\,1)\\,sin(440*2*PI*t)\\,0):s=44100:d=4', seconds=4)
+        cls.truncated = make_short_audio('truncated.mp4')
         cls.quiet = make('quiet.mp4', 'sine=frequency=440:duration=3,volume=-45dB')
 
     def test_a_normal_clip_passes(self):
@@ -71,6 +81,10 @@ class ClipTests(unittest.TestCase):
     def test_a_long_silent_tail_fails(self):
         self.assertGreaterEqual(cs.measure(self.mixed)['silence'], 2.5)
         self.assertTrue(cs.check_sound(self.mixed))
+
+    def test_audio_ending_before_the_video_fails(self):
+        self.assertGreaterEqual(cs.measure(self.truncated)['silence'], 3.5)
+        self.assertTrue(any('silent for' in t for t in cs.check_sound(self.truncated)))
 
     def test_a_quiet_mix_fails_on_level(self):
         found = cs.check_sound(self.quiet)

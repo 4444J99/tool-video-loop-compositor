@@ -76,6 +76,22 @@ def has_audio(path: Path) -> bool:
     return 'audio' in done.stdout
 
 
+def video_length(path: Path) -> float | None:
+    """The first video stream's duration (else the container's) in seconds, or None when unknown."""
+    probe = shutil.which('ffprobe')
+    if not probe:
+        raise RuntimeError('ffprobe must be on PATH to check that clips carry sound')
+    for select, entry in (('v:0', 'stream=duration'), (None, 'format=duration')):
+        cmd = [probe, '-v', 'error', *(['-select_streams', select] if select else []),
+               '-show_entries', entry, '-of', 'csv=p=0', str(path)]
+        done = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            return float(done.stdout.split()[0])
+        except (IndexError, ValueError):
+            continue
+    return None
+
+
 def measure(path: Path, ffmpeg: str | None = None) -> dict:
     """Measure ``path``: ``audio`` (bool), ``mean`` and ``max`` dB, ``silence`` (longest stretch, s)."""
     ffmpeg = ffmpeg or shutil.which('ffmpeg')
@@ -83,8 +99,11 @@ def measure(path: Path, ffmpeg: str | None = None) -> dict:
         raise RuntimeError('ffmpeg must be on PATH to check that clips carry sound')
     if not has_audio(path):
         return dict(audio=False, mean=float('-inf'), max=float('-inf'), silence=0.0)
+    # Pad the soundtrack with silence to the video's end so audio that stops early counts as silent.
+    length = video_length(path)
+    pad = f',apad=whole_dur={length:.3f}' if length else ''
     done = subprocess.run([ffmpeg, '-hide_banner', '-v', 'info', '-i', str(path), '-map', '0:a:0',
-                           '-af', f'volumedetect,silencedetect=n={NOISE}:d={MIN_SILENCE:g}',
+                           '-af', f'volumedetect{pad},silencedetect=n={NOISE}:d={MIN_SILENCE:g}',
                            '-f', 'null', '-'], capture_output=True, text=True)
     if done.returncode != 0:
         raise RuntimeError(f'ffmpeg sound check failed on {path.name} with exit status {done.returncode}:\n'

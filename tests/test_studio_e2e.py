@@ -30,6 +30,7 @@ import hashlib
 import io
 import http.server
 import json
+import os
 import shutil
 import threading
 import time
@@ -39,10 +40,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from simvltanea import subprocess_retry as retry
 from simvltanea.browser import STUDIO_FILES, stage_studio
-from simvltanea.browser.silent_browser import silent_launch
+from simvltanea.browser.silent_browser import assert_no_closed_shadow_roots, silent_launch
 from simvltanea.browser.test_browser_runtime import browser_executable
 from simvltanea.paths import WORK_DIR
 from tools.media import build_boomerangs
+from tools.media.build_library_manifest import make_thumbnail
 from tools.publishing.stage_library_site import stage_library_site
 
 ROOT = WORK_DIR / 'studio-e2e'
@@ -67,6 +69,7 @@ def make_library(folder: Path) -> dict:
     raw = folder / 'raw'
     library = folder / 'forward'
     (library / 'clips').mkdir(parents=True)
+    (library / 'thumbs').mkdir()
     raw.mkdir()
     clips = []
     for number, (seconds, hue, tone) in enumerate(CLIPS):
@@ -83,7 +86,8 @@ def make_library(folder: Path) -> dict:
         clip_id = hashlib.sha256(data).hexdigest()[:12]
         (library / 'clips' / f'{clip_id}.mp4').write_bytes(data)
         duration = float(build_boomerangs.probe(source)['format']['duration'])
-        clips.append({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'width': width, 'height': height,
+        make_thumbnail(source, library / 'thumbs' / f'{clip_id}.jpg', duration, width, height)
+        clips.append({'id': clip_id, 'file': f'clips/{clip_id}.mp4', 'thumbnail': f'thumbs/{clip_id}.jpg', 'width': width, 'height': height,
                       'orientation': 'portrait' if height > width else 'landscape',
                       'duration_seconds': round(duration, 3), 'bytes': len(data)})
     manifest = {'schema': 'simvltanea.public-demo/1', 'clips': clips}
@@ -95,7 +99,7 @@ def build_site(folder: Path) -> Path:
     """The Pages build path: forward library, boomerang variants, staged Studio, assembled site."""
     make_library(folder)
     with contextlib.redirect_stdout(io.StringIO()):  # the builder's per-clip progress lines
-        build_boomerangs.build_library(folder / 'forward', folder / 'loops', jobs=4)
+        build_boomerangs.build_library(folder / 'forward', folder / 'loops', jobs=2)
     stage_studio(folder / 'studio')
     stage_library_site(folder / 'studio', folder / 'loops', folder / 'site')
     return folder / 'site'
@@ -107,6 +111,18 @@ def tree_digests(root: Path) -> dict[str, str]:
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    media_gets = []
+
+    def do_GET(self):
+        if self.path.split('?')[0].endswith('.mp4'):
+            self.media_gets.append(self.path)
+        super().do_GET()
+
+    def end_headers(self):
+        if self.path.split('?')[0].endswith(('.mp4', '.jpg')):
+            self.send_header('Cache-Control', 'public, max-age=3600')
+        super().end_headers()
+
     def log_message(self, *args):
         pass
 
@@ -208,8 +224,13 @@ class StudioEndToEndTests(unittest.TestCase):
         cls.thread.start()
         cls.origin = f'http://127.0.0.1:{cls.server.server_port}'
         cls.pw = sync_playwright().start()
-        cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
-                                    args=['--no-sandbox', '--disable-dev-shm-usage'])
+        if os.environ.get('STUDIO_E2E_WEBKIT') == '1':
+            for html in cls.site.rglob('*.html'):
+                assert_no_closed_shadow_roots(html.read_text(encoding='utf-8'), str(html))
+            cls.browser = silent_launch(cls.pw.webkit, headless=True)
+        else:
+            cls.browser = silent_launch(cls.pw.chromium, executable_path=browser_executable(), headless=True,
+                                        args=['--no-sandbox', '--disable-dev-shm-usage'])
 
     @classmethod
     def tearDownClass(cls):
@@ -228,6 +249,7 @@ class StudioEndToEndTests(unittest.TestCase):
         files = {'', *STUDIO_FILES, 'library/manifest.json'}
         for clip in self.manifest['clips']:
             files.add(f"library/{clip['file']}")
+            files.add(f"library/{clip['thumbnail']}")
             files.add(f"library/{clip['variants']['boomerang']['file']}")
         return {f'{self.origin}/{name}' for name in files}
 
@@ -250,6 +272,156 @@ class StudioEndToEndTests(unittest.TestCase):
         # Same input, same bytes: every clip, variant, manifest and Studio file.
         self.assertEqual(tree_digests(build_site(ROOT / 'second')), tree_digests(self.site))
         self.assertEqual(sorted(path.name for path in self.site.iterdir()), sorted([*STUDIO_FILES, 'library']))
+
+    def test_cached_compose_entry_shows_each_pane_within_200ms(self):
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
+        page.frame_locator('iframe[title="Composition workspace"]').locator('#lab-stage').wait_for(state='attached')
+        paths = [f"/library/{clip[key]}" for clip in self.manifest['clips'] for key in ('file', 'thumbnail')]
+        page.evaluate("paths => Promise.all(paths.map(path => fetch(path).then(r => r.arrayBuffer())))", paths)
+        previous_gets = len(QuietHandler.media_gets)
+        page.evaluate('''() => { document.querySelector('[data-view=watch]').addEventListener('click', event => {
+          const start = performance.now(), seen = {}, timing = window.posterTiming = {trusted:event.isTrusted, seen, trace:[]};
+          function poll() {
+            const frame = document.querySelector('iframe[title="Watch composition"]');
+            const win = frame?.contentWindow, doc = frame?.contentDocument, studio = win?.SimvltaneaStudio;
+            const selected = studio?.snapshot().selection || [], state = [];
+            if (frame && !frame.hidden && selected.length === 4) for (let i = 0; i < 4; i++) {
+              const box = doc.querySelector(`#preview .loop[data-loop-id="loop-${i + 1}"]`);
+              const image = box?.querySelector('img'), node = win.compositionRuntime?.nodes.get(`loop-${i + 1}`);
+              const media = node?.media;
+              const visible = image && image.dataset.clipId === selected[i] && image.complete && image.naturalWidth &&
+                box.getBoundingClientRect().width && getComputedStyle(box).display !== 'none' &&
+                getComputedStyle(doc.querySelector('#preview')).opacity === '1';
+              const video = media && node.decoded && media.readyState >= 2 && media.getBoundingClientRect().width &&
+                getComputedStyle(media).opacity !== '0';
+              state.push({id:image?.dataset.clipId, selected:selected[i], complete:image?.complete,
+                width:image?.naturalWidth, display:box && getComputedStyle(box).display, video:Boolean(video)});
+              if ((visible || video) && seen[i] === undefined) seen[i] = performance.now() - start;
+            }
+            timing.trace.push({ms:performance.now() - start, selected, state});
+            if (Object.keys(seen).length === 4 || performance.now() - start > 3000) {
+              timing.done = true; timing.safety = doc?.querySelector('#studio')?.dataset.safety; return;
+            }
+            requestAnimationFrame(poll);
+          }
+          requestAnimationFrame(poll);
+        }, {once:true, capture:true}); }''')
+        page.locator('[data-view=watch]').click()
+        page.wait_for_function('() => window.posterTiming?.done', timeout=10000)
+        timing = page.evaluate('window.posterTiming')
+        timing['media_gets'] = len(QuietHandler.media_gets) - previous_gets
+        timing['browser'] = 'webkit' if os.environ.get('STUDIO_E2E_WEBKIT') == '1' else 'chromium'
+        receipt = os.environ.get('STUDIO_POSTER_RECEIPT')
+        if receipt:
+            Path(receipt).write_text(json.dumps(timing, indent=2) + '\n')
+        self.assertTrue(timing['trusted'])
+        self.assertEqual(timing['media_gets'], 0)
+        self.assertEqual(len(timing['seen']), 4, timing)
+        self.assertLessEqual(max(timing['seen'].values()), 200, timing)
+        self.assertIn(timing['safety'], ('clear', 'limiting', 'unmeasured'))
+
+    def test_posters_follow_selected_clips_until_video_is_ready(self):
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
+        self.addCleanup(context.close)
+        context.add_init_script('''(() => { const original = window.fetch;
+          window.fetch = async (...args) => {
+            if (String(args[0]).includes('/clips/')) await new Promise(resolve => setTimeout(resolve, 1500));
+            return original(...args);
+          }; })();''')
+        page = context.new_page()
+        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
+        page.locator('[data-view=watch]').click()
+        frame = page.frame_locator('iframe[title="Watch composition"]')
+        frame.locator('#preview img').first.wait_for(state='visible', timeout=5000)
+        view = next(f for f in page.frames if 'watch.html' in f.url)
+        selected = view.evaluate('SimvltaneaStudio.snapshot().selection')
+        posters = view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)')
+        self.assertEqual(posters, selected)
+        view.wait_for_function("() => [...document.querySelectorAll('#preview img')].every(img => "
+                               "img.complete && img.naturalWidth > 0)", timeout=5000)
+        view.wait_for_function("() => compositionRuntime.running && compositionRuntime.nodes.size === 4 && "
+                               "[...compositionRuntime.nodes.values()].every(n => n.media?.currentTime > .3)",
+                               timeout=30000)
+        view.wait_for_function("() => [...document.querySelectorAll('#preview img')].every(img => "
+                               "!img.getBoundingClientRect().width || getComputedStyle(img).visibility === 'hidden')",
+                               timeout=5000)
+        initial_times = view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.media.currentTime)")
+        view.wait_for_function("before => [...compositionRuntime.nodes.values()].every((n, i) => "
+                               "Math.abs(n.media.currentTime - before[i]) > .1)", arg=initial_times, timeout=15000)
+
+        view.locator('#shuffle').click()
+        view.wait_for_function("before => JSON.stringify(SimvltaneaStudio.snapshot().selection) !== JSON.stringify(before)",
+                               arg=selected, timeout=10000)
+        view.evaluate('() => compositionIO.plan()')
+        changed = view.evaluate('SimvltaneaStudio.snapshot().selection')
+        posters = view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)')
+        self.assertEqual(posters, changed)
+        before = view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.media.currentTime)")
+        view.wait_for_function("before => [...compositionRuntime.nodes.values()].every((n, i) => "
+                               "n.media && Math.abs(n.media.currentTime - before[i]) > .1)", arg=before, timeout=15000)
+
+    def test_pending_clip_change_cannot_restore_old_posters(self):
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
+        self.addCleanup(context.close)
+        context.add_init_script('''(() => { const original = window.fetch;
+          window.fetch = async (...args) => {
+            if (String(args[0]).includes('/clips/')) await new Promise(resolve => setTimeout(resolve, 2000));
+            return original(...args);
+          }; })();''')
+        page = context.new_page()
+        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
+        page.locator('[data-view=watch]').click()
+        frame = page.frame_locator('iframe[title="Watch composition"]')
+        frame.locator('#preview img').first.wait_for(state='visible', timeout=5000)
+        view = next(f for f in page.frames if 'watch.html' in f.url)
+        old = view.evaluate('SimvltaneaStudio.snapshot().selection')
+        view.locator('#shuffle').click()
+        view.wait_for_function("before => JSON.stringify(SimvltaneaStudio.snapshot().selection) !== JSON.stringify(before)",
+                               arg=old, timeout=10000)
+        selected = view.evaluate('SimvltaneaStudio.snapshot().selection')
+        self.assertEqual(view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)'),
+                         selected)
+        # Let the superseded delayed requests finish; a provisional start may temporarily reduce the field.
+        view.wait_for_timeout(3000)
+        view.evaluate('() => compositionIO.plan()')
+        current = view.evaluate('SimvltaneaStudio.snapshot().selection')
+        self.assertEqual(view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)'),
+                         current)
+        self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)
+
+    def test_failed_still_yields_to_playing_video(self):
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
+        self.addCleanup(context.close)
+        context.route('**/library/thumbs/*.jpg', lambda route: route.fulfill(status=404))
+        page = context.new_page()
+        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
+        page.locator('[data-view=watch]').click()
+        page.wait_for_function("() => { const w = document.querySelector('iframe[title=\"Watch composition\"]')"
+                               "?.contentWindow; return w?.compositionRuntime?.nodes.size === 4 && "
+                               "[...w.compositionRuntime.nodes.values()].every(n => n.media?.currentTime > .2); }",
+                               timeout=30000)
+        view = page.frame_locator('iframe[title="Watch composition"]')
+        self.assertEqual(view.locator('#preview img:visible').count(), 0)
+
+    def test_library_without_posters_still_plays(self):
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
+        self.addCleanup(context.close)
+        manifest = json.loads(json.dumps(self.manifest))
+        for clip in manifest['clips']:
+            clip.pop('thumbnail', None)
+        context.route('**/library/manifest.json', lambda route: route.fulfill(json=manifest))
+        page = context.new_page()
+        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
+        page.locator('[data-view=watch]').click()
+        view = page.frame_locator('iframe[title="Watch composition"]')
+        view.locator('#stage video[data-deck=active]').first.wait_for(state='visible', timeout=30000)
+        self.assertEqual(view.locator('#preview img').count(), 0)
+        page.wait_for_function("() => { const r = document.querySelector('iframe[title=\"Watch composition\"]')"
+                               ".contentWindow.compositionRuntime; return r?.nodes.size === 4 && "
+                               "[...r.nodes.values()].every(n => n.media?.currentTime > .2); }", timeout=30000)
 
     def test_studio_panes_draw_together_when_entered_from_compose(self):
         """Entering Watch from Compose: a returning Studio redraws every pane within 0.2 s of Play (#711).

@@ -1903,6 +1903,19 @@ class LibrarySelectionTests(unittest.TestCase):
         self.assertIsNone(out['badPath'])
         self.assertIsNone(out['badEnergy'])
 
+    def test_library_thumbnail_is_bound_to_the_clip_id(self):
+        manifest = fake_manifest(1)
+        clip = manifest['clips'][0]
+        clip['thumbnail'] = f"thumbs/{clip['id']}.jpg"
+        out = node(r'''const S = require(process.argv[1]); let input = '';
+          process.stdin.on('data', d => input += d).on('end', () => {
+            const m = JSON.parse(input), good = S.libraryClips(m);
+            m.clips[0].thumbnail = '../bad.jpg';
+            process.stdout.write(JSON.stringify({good, bad: S.libraryClips(m)}));
+          });''', manifest)
+        self.assertEqual(out['good'][0]['thumbnail'], clip['thumbnail'])
+        self.assertIsNone(out['bad'])
+
     def test_manifest_gate_accepts_only_a_well_formed_library(self):
         manifest = fake_manifest(4)
         clip = manifest['clips'][0]

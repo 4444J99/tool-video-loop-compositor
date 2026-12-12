@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -81,6 +83,17 @@ jobs:
           command -v ffmpeg >/dev/null || brew install ffmpeg 2>&1 | tail -5
           mkdir -p var/proofs/macos-webkit/sound-check
           SOUND_CHECK_EVIDENCE=var/proofs/macos-webkit/sound-check SILENT_BROWSER_REQUIRE_WEBKIT=1 PYTHONPATH=src "$RUNNER_TEMP/silent-py/bin/python" -m unittest simvltanea.browser.test_webkit_sound_check -v 2>&1 | tee var/proofs/macos-webkit/sound-check/run.log
+
+      - name: Check cached Compose entry with per-clip stills
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          STUDIO_E2E_WEBKIT=1 STUDIO_POSTER_RECEIPT=var/proofs/macos-webkit/poster-timing.json PYTHONPATH=src "$RUNNER_TEMP/silent-py/bin/python" -m unittest \
+            tests.test_studio_e2e.StudioEndToEndTests.test_cached_compose_entry_shows_each_pane_within_200ms \
+            tests.test_studio_e2e.StudioEndToEndTests.test_posters_follow_selected_clips_until_video_is_ready \
+            tests.test_studio_e2e.StudioEndToEndTests.test_pending_clip_change_cannot_restore_old_posters \
+            tests.test_studio_e2e.StudioEndToEndTests.test_failed_still_yields_to_playing_video \
+            tests.test_studio_e2e.StudioEndToEndTests.test_library_without_posters_still_plays -v 2>&1 | tee var/proofs/macos-webkit/poster.log
 
       - name: Prove sustained playback and native audio
         timeout-minutes: 22

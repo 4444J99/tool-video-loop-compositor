@@ -440,6 +440,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (orientation !== (height > width ? 'portrait' : 'landscape')) return null;
     if (!Number.isFinite(seconds) || seconds < MIN_FRAMES / FPS || seconds > LIBRARY_MAX_SECONDS) return null;
     const asset = {id, file, bytes, orientation, width, height, duration_seconds: seconds};
+    if (clip.thumbnail !== undefined) {
+      if (clip.thumbnail !== `thumbs/${id}.jpg`) return null;
+      asset.thumbnail = clip.thumbnail;
+    }
     if (variant) {
       if (clip.fps !== 30 || !size(clip.frame_count, 18000) ||
           Math.abs(clip.frame_count / 30 - seconds) >= 0.001 ||
@@ -2869,13 +2873,41 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const fraction = value => { const [n, d = 1] = String(value).split('/').map(Number); return n / d; };
 
   function renderPreview() {
-    // The generated pictures stand in only for the built-ins; library clips need no preview.
+    // A library still sits beneath the safety guard while the first resident is admitted.
+    // Existing residents remain visible during subsequent edits.
+    if (usingLibrary() && !library.local && selection) {
+      let entry;
+      try { entry = arrangement(selection); } catch (_) { return; }
+      const orientation = orientationNow(), cells = entry.layouts[orientation].cells;
+      const items = selectedItems(), key = `library|${orientation}|${selection.family}|${items.map(item => item.clip.id).join('.')}`;
+      if (ui.preview.dataset.key !== key) {
+        ui.preview.dataset.key = key;
+        ui.preview.replaceChildren(...cells.map((cell, index) => {
+          const box = document.createElement('div'), item = items[index];
+          const [x, y, w, h] = cell.rect.map(fraction);
+          box.className = 'loop'; box.dataset.loopId = `loop-${index + 1}`;
+          Object.assign(box.style, {left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`});
+          if (item?.clip.thumbnail) {
+            const image = document.createElement('img');
+            image.dataset.clipId = item.clip.id; image.alt = ''; image.style.objectFit = 'cover';
+            image.onerror = () => { image.dataset.failed = '1'; box.style.display = 'none'; };
+            image.src = `library/${item.clip.thumbnail}`; box.append(image);
+          } else box.style.display = 'none';
+          return box;
+        }));
+      }
+      ui.preview.style.transition = 'none';
+      ui.preview.classList.add('on');
+      return;
+    }
+    ui.preview.style.transition = '';
+    // The generated pictures stand in only for the built-ins.
     const showing = !own.length && !library.active && selection && (recordMode === 'canvas' || !itemsReady(selectedItems()) ||
       studio.dataset.phase !== 'playing');
     if (!showing) {
       if (ui.preview.childElementCount) {
         ui.preview.classList.remove('on');
-        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, fadeMs() + 60);
+        setTimeout(() => { if (!ui.preview.classList.contains('on')) { ui.preview.replaceChildren(); ui.preview.dataset.key = ''; } }, fadeMs() + 60);
       }
       previewClock = null;
       return;
@@ -2945,6 +2977,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       VISUALS[job.name](job.context, job.canvas.width, phase((now - job.start) / 1000, job.period), job.period);
     }
     const still = hold || paused || calm;
+    if (ui.preview.dataset.key?.startsWith('library|')) {
+      for (const box of ui.preview.children) {
+        const node = live.nodes.get(box.dataset.loopId);
+        const image = box.querySelector('img');
+        const display = image && !image.dataset.failed && !node?.active ? '' : 'none';
+        if (box.style.display !== display) box.style.display = display;
+      }
+    }
     for (const canvas of ui.preview.querySelectorAll('canvas')) {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const elapsed = still ? 0 : (now - (previewClock ? previewClock.start : 0)) / 1000;

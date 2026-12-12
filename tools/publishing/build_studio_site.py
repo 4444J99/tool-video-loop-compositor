@@ -36,7 +36,7 @@ from tools.publishing.launch_files import write_launch_files
 from tools.publishing.page_previews import write_page_previews
 from tools.media.flash_traces import FOLDER as TRACE_FOLDER, TraceError, build_traces, write_index
 from tools.publishing.iteration_replays import historical_replay_files
-from tools.publishing.stage_library_site import (LibrarySiteError, check_library, manifest_assets,
+from tools.publishing.stage_library_site import (MAX_THUMB_BYTES, LibrarySiteError, check_library, manifest_assets,
                                                  stage_library_site, validate_manifest)
 
 
@@ -240,9 +240,17 @@ def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
                 raise LibrarySiteError('downloaded clip size does not match its manifest entry')
             (library / clip['file']).write_bytes(data)
 
-        with ThreadPoolExecutor(max_workers=4) as executor:
+        thumbnails = sorted({clip['thumbnail'] for clip in clips if 'thumbnail' in clip})
+        if thumbnails:
+            (library / 'thumbs').mkdir()
+
+        def fetch_thumbnail(path: str) -> None:
+            (library / path).write_bytes(download(library_url + path, MAX_THUMB_BYTES))
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
             list(executor.map(fetch_clip, assets))
-        # Existing staging checks every content hash before creating the output.
+            list(executor.map(fetch_thumbnail, thumbnails))
+        # Existing staging checks every content hash and JPEG before creating the output.
         return assemble_release(output, library, commit, flash_traces, ffmpeg)
 
 

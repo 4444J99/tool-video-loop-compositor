@@ -99,7 +99,7 @@ def build_site(folder: Path) -> Path:
     """The Pages build path: forward library, boomerang variants, staged Studio, assembled site."""
     make_library(folder)
     with contextlib.redirect_stdout(io.StringIO()):  # the builder's per-clip progress lines
-        build_boomerangs.build_library(folder / 'forward', folder / 'loops', jobs=2)
+        build_boomerangs.build_library(folder / 'forward', folder / 'loops', jobs=4)
     stage_studio(folder / 'studio')
     stage_library_site(folder / 'studio', folder / 'loops', folder / 'site')
     return folder / 'site'

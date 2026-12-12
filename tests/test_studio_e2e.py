@@ -115,7 +115,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.split('?')[0].endswith('.mp4'):
-            self.media_gets.append(self.path)
+            self.media_gets.append((time.time_ns() / 1_000_000, self.path))
         super().do_GET()
 
     def end_headers(self):
@@ -298,12 +298,14 @@ class StudioEndToEndTests(unittest.TestCase):
         initial_gets = len(QuietHandler.media_gets)
         page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
         page.frame_locator('iframe[title="Composition workspace"]').locator('#lab-stage').wait_for(state='attached')
-        preparation_requests = QuietHandler.media_gets[initial_gets:]
+        preparation_requests = [path for _, path in QuietHandler.media_gets[initial_gets:]]
         paths = [f"/library/{clip[key]}" for clip in self.manifest['clips'] for key in ('file', 'thumbnail')]
         page.evaluate("paths => Promise.all(paths.map(path => fetch(path).then(r => r.arrayBuffer())))", paths)
         previous_gets = len(QuietHandler.media_gets)
         page.evaluate('''() => { document.querySelector('[data-view=watch]').addEventListener('click', event => {
-          const start = performance.now(), seen = {}, timing = window.posterTiming = {trusted:event.isTrusted, seen, trace:[]};
+          const start = performance.now(), seen = {}, timing = window.posterTiming = {
+            trusted:event.isTrusted, clickEpochMs:performance.timeOrigin + start, seen, trace:[],
+          };
           function poll() {
             const frame = document.querySelector('iframe[title="Watch composition"]');
             const win = frame?.contentWindow, doc = frame?.contentDocument, studio = win?.SimvltaneaStudio;
@@ -342,7 +344,17 @@ class StudioEndToEndTests(unittest.TestCase):
         page.wait_for_function('() => window.posterTiming?.done', timeout=10000)
         timing = page.evaluate('window.posterTiming')
         timing['preparation_media_requests'] = preparation_requests
-        timing['media_requests'] = QuietHandler.media_gets[previous_gets:]
+        # The browser and HTTP server share a host clock. Count actual GETs through the last first
+        # paint, including a small margin for WebKit's millisecond timestamps. Keep later GETs in
+        # the receipt so a playback request during the Python readback is distinguishable.
+        first_paint_ms = max(timing['seen'].values(), default=3000)
+        timing['media_request_trace'] = [
+            {'ms': received - timing['clickEpochMs'], 'path': path}
+            for received, path in QuietHandler.media_gets[previous_gets:]
+        ]
+        timing['media_requests'] = [
+            request['path'] for request in timing['media_request_trace'] if request['ms'] <= first_paint_ms + 2
+        ]
         timing['media_gets'] = len(timing['media_requests'])
         timing['browser'] = 'webkit' if os.environ.get('STUDIO_E2E_WEBKIT') == '1' else 'chromium'
         receipt = os.environ.get('STUDIO_POSTER_RECEIPT')

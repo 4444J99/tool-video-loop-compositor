@@ -3380,7 +3380,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     library.received.set(item.name, 0);
     try {
       let response;
-      try { response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'}); } catch (error) {
+      // Clip URLs are content-addressed and their bytes are checked below. Reuse a cached copy even
+      // if the browser would otherwise revalidate it when the iframe is revealed.
+      try {
+        response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error', cache: 'force-cache'});
+      } catch (error) {
         if (error && error.name === 'AbortError') throw error;
         throw failure('network', 'the network failed');
       }

@@ -81,6 +81,13 @@ class VerifyPostPackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('post pack ok', result.stdout)
 
+    def test_repeated_export_name_is_not_ambiguity(self):
+        """The same export listed twice is not refused as an ambiguous selector."""
+        self._write(['first', 'first'])
+        result = run_verifier(self.project, self.site, 'first')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('post pack ok', result.stdout)
+
     def test_export_name_exemption_covers_only_its_export(self):
         """Exempting 'first' by name leaves 'second' to fail the sound check."""
         self._write(['first', 'second'])

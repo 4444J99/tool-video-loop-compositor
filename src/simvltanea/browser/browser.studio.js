@@ -2979,7 +2979,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const still = hold || paused || calm;
     if (ui.preview.dataset.key?.startsWith('library|')) {
       for (const box of ui.preview.children) {
-        const node = live.nodes.get(box.dataset.loopId);
+        const node = live.nodes.get(box.dataset.posterId);
         const image = box.querySelector('img');
         const display = image && !image.dataset.failed && !node?.active ? '' : 'none';
         if (box.style.display !== display) box.style.display = display;

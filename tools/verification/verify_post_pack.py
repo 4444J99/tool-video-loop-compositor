@@ -257,7 +257,10 @@ def main() -> int:
                 matchable.append(Path(str(export['src'])).name)
         return matchable
 
-    exempt = resolve_silent_exemptions(list(export_names), args.allow_silent, export_matchable)
+    # The resolver hashes its inputs and the loop below reports by str(name), so hand it
+    # the same strings: a malformed entry is then listed as missing instead of raising.
+    exempt = resolve_silent_exemptions([str(name) for name in export_names],
+                                       args.allow_silent, export_matchable)
     if exempt is None:
         return 1
 

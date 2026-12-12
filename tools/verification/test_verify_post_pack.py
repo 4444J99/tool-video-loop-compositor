@@ -88,6 +88,17 @@ class VerifyPostPackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('post pack ok', result.stdout)
 
+    def test_malformed_export_entry_is_reported_not_raised(self):
+        """A non-string entry in post_pack.exports is listed as a missing export."""
+        self._write(['first'])
+        payload = json.loads(self.project.read_text(encoding='utf-8'))
+        payload['post_pack']['exports'] = ['first', {}]
+        write_json(self.project, payload)
+        result = run_verifier(self.project, self.site, 'first')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('{}: missing project export', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+
     def test_export_name_exemption_covers_only_its_export(self):
         """Exempting 'first' by name leaves 'second' to fail the sound check."""
         self._write(['first', 'second'])

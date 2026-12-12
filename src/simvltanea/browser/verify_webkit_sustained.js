@@ -1285,11 +1285,10 @@ async function observeSession(page, journal, {
   const pending = []; let overflowed = 0; let writer = null; let writerFailure = null;
   const take = async (includeTrace) => {
     const row = await observe(page, sample, includeTrace);
-    const enqueuedAt = performance.now();
     row.measurement = {
       evaluateMs: row.runner && Number.isFinite(row.runner.returnedAtMs) &&
         Number.isFinite(row.runner.sentAtMs) ? row.runner.returnedAtMs - row.runner.sentAtMs : null,
-      enqueuedMs: enqueuedAt - began,
+      enqueuedMs: performance.now() - began,
     };
     if (includeTrace) {
       const snapBegan = performance.now();
@@ -1299,7 +1298,7 @@ async function observeSession(page, journal, {
       row.measurement.coarseMs = performance.now() - snapBegan;
       nextCoarse = performance.now() - began + coarseIntervalMs;
     }
-    return {row, enqueuedAt};
+    return {row};
   };
   const deliver = async entry => {
     const writtenAt = performance.now();
@@ -1320,21 +1319,29 @@ async function observeSession(page, journal, {
     } catch (error) { writerFailure = error; pending.length = 0; }
     writer = null;
   };
-  while (performance.now() - began < durationMs) {
-    const entry = {type: 'sample', ...await take(performance.now() - began >= nextCoarse)};
-    samples.push(entry.row);
-    pending.push(entry);
-    if (pending.length > OBSERVATION_QUEUE_CAP) {
-      // The oldest undelivered observation gives way: the run records the loss
-      // instead of stalling the next poll or letting the backlog grow silently.
-      overflowed++; pending.shift();
+  try {
+    while (performance.now() - began < durationMs) {
+      const entry = {type: 'sample', ...await take(performance.now() - began >= nextCoarse)};
+      samples.push(entry.row);
+      // Queue residence starts here, after any coarse snapshot has finished.
+      entry.enqueuedAt = performance.now();
+      pending.push(entry);
+      if (pending.length > OBSERVATION_QUEUE_CAP) {
+        // The oldest undelivered observation gives way: the run records the loss
+        // instead of stalling the next poll or letting the backlog grow silently.
+        overflowed++; pending.shift();
+      }
+      if (!writer) writer = drain();
+      if (writerFailure) throw writerFailure;
+      await journalErrors();
+      await pause(sampleMs);
     }
-    if (!writer) writer = drain();
-    if (writerFailure) throw writerFailure;
-    await journalErrors();
-    await pause(sampleMs);
+  } finally {
+    // Whatever ends the session, the writer drains before the caller may close
+    // the journal; drain() records its own failure, so this never masks the
+    // original sampling error.
+    if (writer) await writer;
   }
-  if (writer) await writer;
   if (writerFailure) throw writerFailure;
   return {samples, coarse, overflowed, began, ended: performance.now()};
 }

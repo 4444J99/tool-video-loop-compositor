@@ -169,6 +169,55 @@ const journal = {append: async (type, value) => { records.push({type, json: JSON
         self.assertTrue(out['timingsValid'])
         self.assertEqual(out['walls'], out['rowWalls'])
 
+    def test_the_writer_drains_before_a_failing_session_returns(self):
+        out = node_run(r'''
+const {observeSession} = require(process.argv[1]);
+''' + self.PAGE + r'''
+let calls = 0; const inner = page.evaluate;
+page.evaluate = async () => { if (++calls > 4) throw new Error('browser gone'); return inner(); };
+const delivered = []; let closed = false, afterClose = 0;
+const journal = {append: async (type, value) => {
+  await new Promise(resolve => setTimeout(resolve, 80));
+  if (closed) afterClose++;
+  delivered.push(type);
+}};
+const samples = [], coarse = [];
+(async () => {
+  let message = null;
+  try { await observeSession(page, journal, {durationMs: 2000, sampleMs: 1, samples, coarse}); }
+  catch (error) { message = error.message; }
+  closed = true;
+  await new Promise(resolve => setTimeout(resolve, 300));
+  process.stdout.write(JSON.stringify({message, kept: samples.length, afterClose,
+    delivered: delivered.filter(type => type === 'sample').length}));
+})();
+''', str(MODULE))
+        self.assertEqual(out['message'], 'browser gone')
+        self.assertEqual(out['afterClose'], 0)
+        self.assertEqual(out['delivered'], out['kept'])
+
+    def test_queue_time_excludes_the_coarse_snapshot(self):
+        out = node_run(r'''
+const {observeSession} = require(process.argv[1]);
+''' + self.PAGE + r'''
+const inner = page.evaluate;
+global.SimvltaneaStudio = {snapshot: () => ({})};
+page.evaluate = async fn => {
+  if (typeof fn === 'function' && String(fn).includes('SimvltaneaStudio')) {
+    await new Promise(resolve => setTimeout(resolve, 150)); return {};
+  }
+  return inner();
+};
+const journal = {append: async () => {}};
+(async () => {
+  const session = await observeSession(page, journal, {durationMs: 100, sampleMs: 10});
+  const first = session.samples[0].measurement;
+  process.stdout.write(JSON.stringify({coarseMs: first.coarseMs, queuedMs: first.queuedMs}));
+})();
+''', str(MODULE))
+        self.assertGreaterEqual(out['coarseMs'], 140)
+        self.assertLess(out['queuedMs'], 50)
+
     def test_an_observer_delay_is_attributed_to_the_host_not_the_page(self):
         out = node_run(r'''
 const diagnostics = require(process.argv[1]);

@@ -131,18 +131,47 @@ def check_sound(path: Path, ffmpeg: str | None = None) -> list[str]:
     return problems(measure(path, ffmpeg))
 
 
+def resolve_silent_exemptions(inputs: list[str], selectors: list[str],
+                              matchable_of) -> dict[str, str] | None:
+    """Map each input to the selector that exempts it from the sound check.
+
+    A selector matches an input by exact path or by file name. When a basename
+    selector matches more than one input it is refused up front: the diagnostic
+    names the selector and lists the inputs it matched, and None is returned so
+    the caller fails before checking anything. Path-based exemptions and an
+    unambiguous basename convenience are kept.
+    """
+    exempted: dict[str, str] = {}
+    for selector in selectors:
+        matched = [item for item in inputs if selector in matchable_of(item)]
+        if len(matched) > 1:
+            print(f'--allow-silent {selector} matches more than one input: '
+                  + ', '.join(str(item) for item in matched), file=sys.stderr)
+            print('exempt a basename only when it names a single clip; '
+                  'name each clip by its full path instead', file=sys.stderr)
+            return None
+        for item in matched:
+            exempted[item] = selector
+    return exempted
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='python3 -m tools.publishing.check_sound',
         description='Refuse clips with no audio stream, a near-silent mix, or a silent stretch '
                     f'of {MIN_SILENCE:g} s or more.')
     parser.add_argument('--allow-silent', metavar='NAME', action='append', default=[],
-                        help='a clip (path or file name) that truly has no audio; repeatable')
+                        help='a clip (path or file name) that truly has no audio; '
+                             'a basename that names more than one clip is refused; repeatable')
     parser.add_argument('clips', nargs='+', help='clips to check')
     args = parser.parse_args(argv)
+    exempt = resolve_silent_exemptions(args.clips, args.allow_silent,
+                                       lambda clip: [clip, Path(clip).name])
+    if exempt is None:
+        return 1
     failed = 0
     for clip in args.clips:
-        if clip in args.allow_silent or Path(clip).name in args.allow_silent:
+        if clip in exempt:
             print(f'{clip}: silent allowed')
             continue
         try:

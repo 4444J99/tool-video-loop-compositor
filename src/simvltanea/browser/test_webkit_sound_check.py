@@ -1,7 +1,7 @@
-"""Four-panel sound check on bundled fixture clips, run in WebKit on the hosted macOS job (#717).
+"""Four-panel sound check on generated tone clips, run in WebKit on the hosted macOS job (#717).
 
-The Studio opens a four-panel library whose clips each carry one distinct tone (440, 520, 600 and 680 Hz, bundled
-under fixtures/webkit-sound (tones in fixtures/webkit-sound-tones), never a private clip). After the first user gesture the check demands, for every panel:
+The Studio opens a four-panel library whose clips each carry one distinct tone (440, 520, 600 and 680 Hz, generated
+by FFmpeg from synthetic sources, never a private clip). After the first user gesture the check demands, for every panel:
 
 * the video element is unmuted (``muted`` false) with ``volume`` above zero, as the Studio asked for it;
 * ``currentTime`` advances over two seconds;
@@ -21,6 +21,7 @@ host that has no WebKit). On the macOS job ``SILENT_BROWSER_REQUIRE_WEBKIT=1`` m
 from __future__ import annotations
 
 import functools
+import hashlib
 import http.server
 import json
 import os
@@ -33,11 +34,11 @@ from simvltanea.browser import stage_studio
 from simvltanea.browser import test_browser_studio as studio_proofs
 from simvltanea.browser.silent_browser import init_script as silent_init_script, silent_launch
 from simvltanea.browser.test_browser_runtime import browser_executable
+from simvltanea.browser import test_browser_studio_sound as tone_library
 from simvltanea.browser.test_browser_studio_sound import GRAPH_PROBE
 from simvltanea.paths import PROOFS_DIR, WORK_DIR
 from tools.publishing.stage_library_site import stage_library_site
 
-FIXTURES = Path(__file__).resolve().parents[3] / 'fixtures' / 'webkit-sound'
 ROOT = WORK_DIR / 'webkit-sound-check'
 LOOPS = ('loop-1', 'loop-2', 'loop-3', 'loop-4')
 ADVANCE_SECONDS = 2.0
@@ -104,8 +105,11 @@ class WebKitSoundCheck(unittest.TestCase):
     def setUpClass(cls):
         from playwright.sync_api import sync_playwright
         cls.engine = os.environ.get('SOUND_CHECK_ENGINE', 'webkit')
-        cls.manifest = json.loads((FIXTURES / 'manifest.json').read_text(encoding='utf-8'))
-        cls.tones = json.loads((FIXTURES.parent / 'webkit-sound-tones' / 'tones.json').read_text(encoding='utf-8'))['hz_by_clip']
+        # Four tone clips generated with FFmpeg under var/work (the repository keeps no media outside var/).
+        cls.manifest = tone_library.prepare_library()
+        raw = tone_library.ROOT / 'raw'
+        cls.tones = {hashlib.sha256((raw / f'tone-{hz}.mp4').read_bytes()).hexdigest()[:12]: hz
+                     for hz, _ in tone_library.TONES}
         cls.ids = [clip['id'] for clip in cls.manifest['clips']]
         cls.hz = sorted(cls.tones.values())
         cls.evidence = Path(os.environ.get('SOUND_CHECK_EVIDENCE') or PROOFS_DIR / 'webkit-sound')
@@ -115,7 +119,7 @@ class WebKitSoundCheck(unittest.TestCase):
             shutil.rmtree(sites)
         studio = sites / 'studio-out'
         stage_studio(studio)
-        stage_library_site(studio, FIXTURES, sites / 'good')
+        stage_library_site(studio, tone_library.LIBRARY, sites / 'good')
         cls.server = http.server.ThreadingHTTPServer(
             ('127.0.0.1', 0), functools.partial(studio_proofs.QuietHandler, directory=str(sites)))
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)

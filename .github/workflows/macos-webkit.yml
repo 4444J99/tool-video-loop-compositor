@@ -74,10 +74,11 @@ jobs:
           "$RUNNER_TEMP/silent-py/bin/python" -m playwright install webkit 2>&1 | tee -a var/proofs/macos-webkit/silent-install.log
           SILENT_BROWSER_REQUIRE_WEBKIT=1 PYTHONPATH=src "$RUNNER_TEMP/silent-py/bin/python" -m unittest simvltanea.browser.test_silent_browser.SilentBrowserWebKitTests -v 2>&1 | tee var/proofs/macos-webkit/silent.log
 
-      - name: Four-panel sound check on bundled fixture clips
-        timeout-minutes: 8
+      - name: Four-panel sound check on generated tone clips
+        timeout-minutes: 12
         run: |
           set -euo pipefail
+          command -v ffmpeg >/dev/null || brew install ffmpeg 2>&1 | tail -5
           mkdir -p var/proofs/macos-webkit/sound-check
           SOUND_CHECK_EVIDENCE=var/proofs/macos-webkit/sound-check SILENT_BROWSER_REQUIRE_WEBKIT=1 PYTHONPATH=src "$RUNNER_TEMP/silent-py/bin/python" -m unittest simvltanea.browser.test_webkit_sound_check -v 2>&1 | tee var/proofs/macos-webkit/sound-check/run.log
 

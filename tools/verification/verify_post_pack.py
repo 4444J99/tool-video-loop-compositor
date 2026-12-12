@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.paths import REPO_ROOT, SITE_DIR, WORK_DIR
-from tools.publishing import check_sound
+from tools.publishing.check_sound import check_sound, resolve_silent_exemptions
 
 
 SCRIPT_DIR = REPO_ROOT
@@ -148,7 +148,7 @@ def validate_export(
     site_dir: Path,
     max_export_mb: float,
     errors: list[str],
-    allow_silent: tuple[str, ...] = (),
+    exempt: set[str] = (),
 ) -> dict[str, Any] | None:
     if receipt_export.get("exists") is not True:
         errors.append(f"{name}: public receipt does not mark export as existing")
@@ -198,9 +198,9 @@ def validate_export(
     if mb(size_bytes) > max_export_mb:
         errors.append(f"{name}: size {mb(size_bytes):.1f} MB exceeds {max_export_mb:.1f} MB")
 
-    if name not in allow_silent and public_path.name not in allow_silent:
+    if name not in exempt:
         try:
-            for reason in check_sound.check_sound(public_path):
+            for reason in check_sound(public_path):
                 errors.append(f"{name}: sound check: {reason}")
         except RuntimeError as error:
             errors.append(f"{name}: sound check: {error}")
@@ -246,6 +246,21 @@ def main() -> int:
     project_exports, receipt_exports = export_maps(project, receipt)
     errors: list[str] = []
     verified: list[dict[str, Any]] = []
+
+    def export_matchable(name: str) -> list[str]:
+        """The strings a --allow-silent selector may match for one export:
+        its configured name and the file name of its project or receipt src."""
+        matchable = [name]
+        for exports in (project_exports, receipt_exports):
+            export = exports.get(name)
+            if isinstance(export, dict) and export.get('src'):
+                matchable.append(Path(str(export['src'])).name)
+        return matchable
+
+    exempt = resolve_silent_exemptions(list(export_names), args.allow_silent, export_matchable)
+    if exempt is None:
+        return 1
+
     for raw_name in export_names:
         name = str(raw_name)
         project_export = project_exports.get(name)
@@ -265,7 +280,7 @@ def main() -> int:
             site_dir=site_dir,
             max_export_mb=args.max_export_mb,
             errors=errors,
-            allow_silent=tuple(args.allow_silent),
+            exempt=exempt,
         )
         if result is not None:
             verified.append(result)

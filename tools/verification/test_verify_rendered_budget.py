@@ -70,6 +70,28 @@ class RenderedBudgetTests(unittest.TestCase):
         finally:
             shutil.rmtree(site, ignore_errors=True)
 
+    def test_a_request_still_being_measured_when_the_settle_time_ends_is_counted(self):
+        # The measure of a finished request is slowed, and there is no quiet time after the load event: the check
+        # must wait until each local request is counted instead of closing the page on a clock.
+        from playwright.sync_api import Request
+
+        original = Request.sizes
+
+        def slow(request):
+            request.frame.page.wait_for_timeout(700)
+            return original(request)
+
+        script = "setTimeout(() => { const i = new Image(); i.src = 'big.png'; document.body.append(i); }, 300);"
+        saved = rendered.SETTLE_MS
+        rendered.SETTLE_MS = 0
+        Request.sizes = slow
+        try:
+            _, findings = render({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})
+        finally:
+            Request.sizes = original
+            rendered.SETTLE_MS = saved
+        self.assertTrue(any("exceeds the front budget of 20000" in f for f in findings), findings)
+
     def test_a_foreign_host_a_script_requests_fails_and_is_not_fetched(self):
         script = "fetch('https://' + 'cdn.invalid' + '/lib.js').catch(() => {});"
         _, findings = render({"index.html": PAGE, "app.js": script})

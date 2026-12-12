@@ -227,7 +227,7 @@ def build_clip(source: Path, work: Path, audio: str) -> tuple[dict, Path, Path]:
     clip_id = sha256_file(proxy)[:demo.ID_LENGTH]
     make_thumbnail(proxy, thumb, facts["duration_seconds"], facts["width"], facts["height"])
     entry = {"id": clip_id, "file": f"clips/{clip_id}.mp4", **facts, **sound,
-             "thumbnail": f"{THUMBS}/{clip_id}.jpg", "tags": dict(EMPTY_TAGS)}
+             "thumbnail": f"{THUMBS}/{clip_id}.jpg", "thumbnail_sha256": sha256_file(thumb), "tags": dict(EMPTY_TAGS)}
     return entry, proxy, thumb
 
 

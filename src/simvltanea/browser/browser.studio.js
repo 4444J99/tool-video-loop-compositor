@@ -2885,7 +2885,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         ui.preview.replaceChildren(...cells.map((cell, index) => {
           const box = document.createElement('div'), item = items[index];
           const [x, y, w, h] = cell.rect.map(fraction);
-          box.className = 'loop'; box.dataset.loopId = `loop-${index + 1}`;
+          box.className = 'loop'; box.dataset.posterId = `loop-${index + 1}`;
           Object.assign(box.style, {left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`});
           if (item?.clip.thumbnail) {
             const image = document.createElement('img');
@@ -5192,7 +5192,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const rect = item.getBoundingClientRect();
       return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
     });
-    return box ? Number(String(box.dataset.loopId || '').replace('loop-', '')) - 1 : -1;
+    return box ? Number(String(box.dataset.loopId || box.dataset.posterId || '').replace('loop-', '')) - 1 : -1;
   }
   function onGesture(gesture) {
     const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);

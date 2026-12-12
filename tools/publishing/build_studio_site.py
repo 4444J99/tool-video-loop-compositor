@@ -240,16 +240,21 @@ def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
                 raise LibrarySiteError('downloaded clip size does not match its manifest entry')
             (library / clip['file']).write_bytes(data)
 
-        thumbnails = sorted({clip['thumbnail'] for clip in clips if 'thumbnail' in clip})
+        thumbnails = {clip['thumbnail']: clip.get('thumbnail_sha256') for clip in clips if 'thumbnail' in clip}
         if thumbnails:
             (library / 'thumbs').mkdir()
+        if any(digest is None for digest in thumbnails.values()):
+            raise LibrarySiteError('library manifest lists a thumbnail without a thumbnail_sha256 to pin it')
 
         def fetch_thumbnail(path: str) -> None:
-            (library / path).write_bytes(download(library_url + path, MAX_THUMB_BYTES))
+            data = download(library_url + path, MAX_THUMB_BYTES)
+            if hashlib.sha256(data).hexdigest() != thumbnails[path]:
+                raise LibrarySiteError('downloaded thumbnail SHA-256 does not match its manifest entry')
+            (library / path).write_bytes(data)
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
+        with ThreadPoolExecutor(max_workers=4) as executor:
             list(executor.map(fetch_clip, assets))
-            list(executor.map(fetch_thumbnail, thumbnails))
+            list(executor.map(fetch_thumbnail, sorted(thumbnails)))
         # Existing staging checks every content hash and JPEG before creating the output.
         return assemble_release(output, library, commit, flash_traces, ffmpeg)
 

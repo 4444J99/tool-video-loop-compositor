@@ -398,6 +398,7 @@ def build(args) -> int:
             os.replace(thumb, out / "thumbs" / thumb.name)
             manifest_clips[entry["id"]] = {"id": entry["id"], "file": entry["file"], **facts,
                                            "thumbnail": f"thumbs/{thumb.name}",
+                                           "thumbnail_sha256": sha256_file(out / "thumbs" / thumb.name),
                                            "tags": public_tags(entry["_analysis"])}
     except VerificationError:
         shutil.rmtree(work, ignore_errors=True)

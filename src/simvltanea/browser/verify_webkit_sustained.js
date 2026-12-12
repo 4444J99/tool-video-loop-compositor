@@ -18,6 +18,14 @@ const DURATION_MS = 180000, SAMPLE_MS = 137, MAX_HOLD_MS = 2000;
 // least MAX_HOLD_MS is an episode, up to MAX_STALL_EPISODES episodes each shorter than STALL_CAP_MS
 // are tolerated, and a decoder that stays frozen (longer than the cap) or stalls repeatedly fails.
 const STALL_CAP_MS = 4000, MAX_STALL_EPISODES = 2;
+// The 137 ms observation poll must never wait on the journal or on the
+// once-per-second application snapshot. Observations go into a bounded FIFO
+// buffer that a single writer drains in collection order, so a slow journal or
+// snapshot cannot delay the next poll. Buffer overflow is counted and reported
+// instead of being silent, and every sample carries the stage timings (evaluate,
+// queue, write, snapshot) taken with the runner's own clocks.
+const OBSERVATION_QUEUE_CAP = 200;
+const COARSE_INTERVAL_MS = 1000;
 // Stalls that open within CONCURRENT_STALL_MS of one another on different residents are one host event
 // (the whole runner paused every decoder at once), so they are one episode; a lone frozen decoder is
 // still caught by the cap and by repeated episodes at distinct times.
@@ -1260,6 +1268,87 @@ function sampleControls(page, result) {
   return async () => { running = false; await task; };
 }
 
+// One sustained observation session: a native sample every sampleMs, an
+// application snapshot every coarseIntervalMs, and per-sample stage timings
+// (evaluate, queue, write, snapshot) taken with the runner's own clocks.
+// Observations are enqueued without waiting on the journal: a single writer
+// drains the bounded FIFO buffer in collection order, so delivery order always
+// matches observation order and a slow journal or snapshot cannot delay the
+// next poll. Buffer overflow is counted on the session instead of being silent.
+async function observeSession(page, journal, {
+  durationMs = DURATION_MS, sampleMs = SAMPLE_MS,
+  coarseIntervalMs = COARSE_INTERVAL_MS, journalErrors = async () => {},
+} = {}) {
+  const samples = []; const coarse = []; let began = performance.now(), nextCoarse = 0;
+  const pending = []; let overflowed = 0; let writer = null;
+  const take = async (includeTrace) => {
+    const row = await observe(page, sample, includeTrace);
+    const enqueuedAt = performance.now();
+    row.measurement = {
+      evaluateMs: row.runner && Number.isFinite(row.runner.returnedAtMs) &&
+        Number.isFinite(row.runner.sentAtMs) ? row.runner.returnedAtMs - row.runner.sentAtMs : null,
+      enqueuedMs: enqueuedAt - began,
+    };
+    if (includeTrace) {
+      const snapBegan = performance.now();
+      const entry = {wall: row.wall, studio: await page.evaluate(() => SimvltaneaStudio.snapshot())};
+      coarse.push(entry);
+      row.coarseSnapshot = entry;
+      row.measurement.coarseMs = performance.now() - snapBegan;
+      nextCoarse = performance.now() - began + coarseIntervalMs;
+    }
+    return {row, enqueuedAt};
+  };
+  const deliver = async entry => {
+    const writtenAt = performance.now();
+    await journal.append(entry.type, entry.row);
+    entry.row.measurement = {
+      ...entry.row.measurement,
+      queuedMs: writtenAt - entry.enqueuedAt,
+      writtenMs: performance.now() - writtenAt,
+    };
+  };
+  const drain = async () => {
+    while (pending.length) await deliver(pending.shift());
+    writer = null;
+  };
+  while (performance.now() - began < durationMs) {
+    const entry = {type: 'sample', ...await take(performance.now() - began >= nextCoarse)};
+    samples.push(entry.row);
+    pending.push(entry);
+    if (pending.length > OBSERVATION_QUEUE_CAP) {
+      // The oldest undelivered observation gives way: the run records the loss
+      // instead of stalling the next poll or letting the backlog grow silently.
+      overflowed++; pending.shift();
+    }
+    if (!writer) { writer = drain().finally(() => { writer = null; }); }
+    await journalErrors();
+    await pause(sampleMs);
+  }
+  if (writer) await writer;
+  return {samples, coarse, overflowed, began, ended: performance.now()};
+}
+
+// Summarise where the observer's time goes between native observations, using
+// the runner's own clocks so a hosted receipt can show evaluation, queueing,
+// delivery and snapshot costs separately.
+function observationTiming(samples) {
+  const stats = values => {
+    const finite = values.filter(value => Number.isFinite(value)).sort((a, b) => a - b);
+    const count = finite.length;
+    return count === 0 ? {count: 0}
+      : {count, min: finite[0], max: finite[finite.length - 1],
+        mean: finite.reduce((sum, value) => sum + value, 0) / count,
+        p95: finite[Math.ceil(count * .95) - 1]};
+  };
+  return {
+    evaluateMs: stats(samples.map(sample => sample.measurement?.evaluateMs)),
+    queueMs: stats(samples.map(sample => sample.measurement?.queuedMs)),
+    writeMs: stats(samples.map(sample => sample.measurement?.writtenMs)),
+    coarseSnapshotMs: stats(samples.map(sample => sample.measurement?.coarseMs)),
+  };
+}
+
 // Append one bounded record asynchronously. Re-serializing the entire growing
 // run on the measurement thread creates observation gaps of its own. This
 // journal preserves partial evidence if the job terminates before final JSON.
@@ -1358,24 +1447,21 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     }
     result.actualUrl = page.url(); result.initialStudio = await page.evaluate(() => SimvltaneaStudio.snapshot());
     result.phase = 'sustained';
-    const began = performance.now(); let nextCoarse = 0, nextReport = 20000;
-    while (performance.now() - began < DURATION_MS) {
-      const includeTrace = performance.now() - began >= nextCoarse;
-      const row = await observe(page, sample, includeTrace); result.samples.push(row);
-      await journal.append('sample', row); await journalErrors();
-      const elapsed = performance.now() - began;
-      if (elapsed >= nextCoarse) {
-        const coarse = {wall: row.wall, studio: await page.evaluate(() => SimvltaneaStudio.snapshot())};
-        result.coarse.push(coarse); await journal.append('coarse', coarse);
-        nextCoarse = elapsed + 1000;
-      }
+    const session = await observeSession(page, journal, {journalErrors});
+    result.samples.push(...session.samples);
+    result.coarse.push(...session.coarse);
+    const began = session.began; let nextReport = 20000;
+    // Replay the original progress cadence over the samples that were taken.
+    for (const row of session.samples) {
+      const elapsed = row.wall - began;
       if (elapsed >= nextReport) {
         console.log(`${name}: ${(elapsed / 1000).toFixed(1)}s, simulation ${row.simTime.toFixed(1)}s`);
         nextReport += 20000;
       }
-      await pause(SAMPLE_MS);
     }
-    result.elapsedMs = performance.now() - began;
+    result.elapsedMs = session.ended - began;
+    result.observationTiming = observationTiming(session.samples);
+    result.observationOverflow = session.overflowed;
     const finalSample = await observe(page, sample, true); result.samples.push(finalSample);
     await journal.append('sample', finalSample);
     result.events = await page.evaluate(() => compositionRuntime.events);
@@ -1417,6 +1503,8 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
   }
   save(out, name + '.json', result);
   const reported = {...result.summary, infrastructureUnavailable: unavailableInfrastructure(result),
+    observationTiming: result.observationTiming,
+    ...(result.observationOverflow ? {observationOverflow: result.observationOverflow} : {}),
     ...(result.finalizeFailure ? {finalizeFailure: result.finalizeFailure} : {}),
     ...(result.controlledCohort ? {controlledCohort: result.controlledCohort} : {})};
   console.log(JSON.stringify({name, ...reported}));
@@ -1671,4 +1759,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click};

@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'src'))
+
+from simvltanea import subprocess_retry as retry  # noqa: E402
 
 VIDEO = ['-f', 'lavfi', '-i', 'color=c=gray:s=180x320:r=10', '-t', '2',
          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an']
@@ -21,7 +23,7 @@ VIDEO = ['-f', 'lavfi', '-i', 'color=c=gray:s=180x320:r=10', '-t', '2',
 
 def make_clip(target: Path) -> None:
     """A silent 180x320 (9:16) clip: valid media, no audio stream."""
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', *VIDEO, str(target)],
+    retry.run(['ffmpeg', '-v', 'error', '-y', *VIDEO, str(target)],
                    check=True, capture_output=True)
 
 
@@ -31,7 +33,7 @@ def write_json(path: Path, payload) -> None:
 
 
 def run_verifier(project: Path, site: Path, *allow_silent: str):
-    return subprocess.run(
+    return retry.run(
         [sys.executable, '-m', 'tools.verification.verify_post_pack',
          str(project), '--site-dir', str(site),
          *(sum((['--allow-silent', name] for name in allow_silent), []))],

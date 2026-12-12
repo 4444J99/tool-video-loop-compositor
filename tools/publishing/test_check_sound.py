@@ -127,6 +127,39 @@ class ClipTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('silent allowed', result.stdout)
 
+    def _place(self, name, subdir):
+        """Copy a generated clip into a subdirectory and return its path."""
+        target = FOLDER / subdir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.silent, target)
+        return target
+
+    def test_shared_basename_in_directories_is_refused_up_front(self):
+        """--allow-silent post.mp4 must not exempt two clips named post.mp4."""
+        first = self._place('post.mp4', 'one')
+        second = self._place('post.mp4', 'two')
+        result = self.run_cli('--allow-silent', 'post.mp4', str(first), str(second))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('post.mp4', result.stderr)
+        self.assertIn(str(first), result.stderr)
+        self.assertIn(str(second), result.stderr)
+
+    def test_exact_path_exemption_covers_only_its_clip(self):
+        """Exempting one post.mp4 by full path leaves the other to fail."""
+        first = self._place('post.mp4', 'one')
+        second = self._place('post.mp4', 'two')
+        result = self.run_cli('--allow-silent', str(first), str(first), str(second))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f'{first}: silent allowed', result.stdout)
+        self.assertIn(f'{second}: FAIL', result.stdout)
+
+    def test_unambiguous_basename_still_exempts(self):
+        """A basename naming a single clip still exempts it."""
+        first = self._place('post.mp4', 'one')
+        result = self.run_cli('--allow-silent', 'post.mp4', str(first))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'{first}: silent allowed', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

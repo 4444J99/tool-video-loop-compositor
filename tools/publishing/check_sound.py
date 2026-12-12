@@ -136,12 +136,14 @@ def resolve_silent_exemptions(inputs: list[str], selectors: list[str],
     """Map each input to the selector that exempts it from the sound check.
 
     A selector matches an input by exact path or by file name. When a basename
-    selector matches more than one input it is refused up front: the diagnostic
-    names the selector and lists the inputs it matched, and None is returned so
-    the caller fails before checking anything. Path-based exemptions and an
-    unambiguous basename convenience are kept.
+    selector matches more than one distinct input it is refused up front: the
+    diagnostic names the selector and lists the inputs it matched, and None is
+    returned so the caller fails before checking anything. Path-based exemptions
+    and an unambiguous basename convenience are kept.
     """
     exempted: dict[str, str] = {}
+    # A repeated input path counts once: the same clip listed twice is not ambiguity.
+    inputs = list(dict.fromkeys(inputs))
     for selector in selectors:
         matched = [item for item in inputs if selector in matchable_of(item)]
         if len(matched) > 1:

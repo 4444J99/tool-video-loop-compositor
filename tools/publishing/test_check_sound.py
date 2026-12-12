@@ -160,6 +160,20 @@ class ClipTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f'{first}: silent allowed', result.stdout)
 
+    def test_repeated_path_with_exact_path_exemption_passes(self):
+        """The same clip listed twice is not ambiguity for an exact-path exemption."""
+        result = self.run_cli(str(self.silent), str(self.silent), str(self.silent),
+                              str(self.tone), '--allow-silent', str(self.silent))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count(f'{self.silent}: silent allowed'), 3)
+
+    def test_repeated_path_with_basename_exemption_passes(self):
+        """A basename exemption sees one distinct file behind repeated paths."""
+        result = self.run_cli(str(self.silent), str(self.silent), str(self.tone),
+                              '--allow-silent', 'silent.mp4')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'{self.silent}: silent allowed', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

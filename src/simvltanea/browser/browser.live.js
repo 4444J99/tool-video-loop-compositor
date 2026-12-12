@@ -1165,9 +1165,11 @@ function applySlice(node) {
             // fade instead of retaining that known frozen picture for 1.2 s.
             // An owned rescue gets only 50 ms here after potentially slow
             // priming; the two fresh promoted frames remain required below.
+            // seeking is not required: a fulfilled seek that produced no
+            // decoded change is the same frozen picture.
             if (handoff && attempt && attempt.generation === this.generation &&
                 seek.url === outgoing.url && seek.epoch === outgoing.sourceEpoch &&
-                outgoing.media.currentSrc === outgoing.url && outgoing.media.seeking &&
+                outgoing.media.currentSrc === outgoing.url &&
                 !outgoing.media.paused && !outgoing.media.error && !attempt.progressed &&
                 Number.isFinite(attempt.decoded) && duration > rapidFade) {
               this.record('handoff-expedited', node.id, {reason: 'outgoing-native-seek-stalled',
@@ -1702,6 +1704,14 @@ function applySlice(node) {
         if (stillOwned()) this.record('native-loop-seek-play-fulfilled', node.id,
           {url: state.url, sourceEpoch: state.epoch, strategy, ...nativeState()});
       }, failed);
+      // Begin the successor's preparation together with the attempt rather
+      // than after its grace: the frozen picture's gap is dominated by decode
+      // and promotion proof time, so overlapping the grace window is what
+      // hands a ready source over sooner. The seek keeps the whole
+      // preparation as its budget - decoded frames still cancel the rescue
+      // through the same ownership checks, and freshness, fade and promotion
+      // proofs still gate the commit exactly as before.
+      this.rescueNativeLoop(node, deck, state, attempt);
     }
     tick(time, dt = 0) {
       this.frame = Math.floor(time * (this.plan?.fps || 24));

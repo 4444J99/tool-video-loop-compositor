@@ -165,6 +165,28 @@ assert.equal(session.proofProgressSummary(100000).nativeLoopSeek.receipts.length
 assert.equal(summary.receipts.at(-1).sourceEpoch,n.active.sourceEpoch);
 ''')
 
+    def test_successor_preparation_overlaps_the_seek_grace_but_recovery_still_cancels(self):
+        # Workforce #698: a wrap whose pause-seek-play returns no frame used to
+        # wait out the whole 200 ms grace before the successor even started
+        # loading, which is what pushed the frozen gap past the 2000 ms gate.
+        # Preparation now begins with the attempt; the seek keeps the entire
+        # preparation as its budget and cancels it on real frames.
+        self.run_js('''
+n.active.item.file={};n.item=n.active.item;n.source='source-one';session.crossfadeSec=.2;
+let replacements=0,firstSignal=null;
+session.replace=(node,item,source,signal)=>{replacements++;firstSignal??=signal;return new Promise(()=>{})};
+progress();for(let i=0;i<7;i++)seek();
+assert.equal(replacements,1,'the successor starts preparing with the attempt, not after grace');
+assert.equal(events.filter(e=>e.type==='native-loop-seek-recovery').length,1);
+assert.equal(events.filter(e=>e.type==='native-loop-rescue-queued').length,1);
+for(let i=0;i<10;i++)seek();
+assert.equal(replacements,1,'one preparation per stalled attempt');
+n.media.seeking=false;current(n,.05,.033333);current(n,.1,.066667);
+assert.equal(events.filter(e=>e.type==='native-loop-seek-recovered').length,1);
+assert.equal(events.filter(e=>e.type==='native-loop-rescue-cancelled').length,1);
+assert.equal(firstSignal.aborted,true,'recovery aborts the overlapping preparation');
+''')
+
     def test_proof_records_rejection_and_interruption_but_normal_mode_allocates_no_receipts(self):
         self.run_js('''session.proof={};n.media.play=()=>{throw Error('refused')};
 progress();for(let i=0;i<7;i++)seek();session.running=false;seek();seek();

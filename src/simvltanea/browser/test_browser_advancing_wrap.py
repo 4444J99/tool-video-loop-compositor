@@ -134,11 +134,12 @@ let replacements=0;
 session.replace=()=>{replacements++;return new Promise(()=>{})};
 progress();for(let i=0;i<6;i++)seek();
 n.media.readyState=1;current(n,1/30,0);
-assert.equal(replacements,0,'the first100ms remains inside native recovery grace');
+assert.equal(replacements,1,'successor preparation begins with the attempt itself');
 n.media.readyState=2;current(n,1/30,0);
-assert.equal(replacements,1,'buffering must not postpone the200ms rescue budget');
+assert.equal(replacements,1,'buffering must not add a second repair request');
 for(let i=0;i<20;i++)current(n,1/30,0);
 assert.equal(replacements,1);assert.equal(plays.length,1);
+assert.equal(events.filter(e=>e.type==='native-loop-seek-recovery').length,1);
 assert.equal(events.filter(e=>e.type==='native-loop-rescue-queued').length,1);
 ''')
 

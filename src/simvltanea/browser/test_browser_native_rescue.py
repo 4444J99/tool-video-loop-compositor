@@ -177,7 +177,13 @@ class NativeRescueTests(unittest.TestCase):
             self.assertTrue(all(not row['interrupted'] for row in timing['repairSeekStates']))
             page.wait_for_timeout(300)
             self.assertTrue(page.evaluate('node.active===outgoing && outgoing.url===before.url && !incoming.url'))
-            self.assertFalse(page.evaluate('live.events.some(e=>e.type==="native-loop-rescue-started")'))
+            # Preparation may overlap the seek's grace, but a recovered seek
+            # must cancel it before any commit: no committed receipt, and any
+            # started preparation carries its cancelled terminal.
+            self.assertFalse(page.evaluate('''live.events.some(e=>
+              e.type==='native-loop-rescue-committed' ||
+              (e.type==='native-loop-rescue-started' && !live.events.some(x=>
+                x.type==='native-loop-rescue-cancelled' && x.attemptedAt===e.attemptedAt)))'''))
         finally:
             diagnostic = page.evaluate('''() => ({
               repairCallWall:window.repairCallWall,repairCallSim:window.repairCallSim,

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.paths import REPO_ROOT, SITE_DIR, WORK_DIR
+from tools.publishing import check_sound
 
 
 SCRIPT_DIR = REPO_ROOT
@@ -43,6 +44,13 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=64.0,
         help="Fail if one post-pack export exceeds this size. Defaults to 64 MB.",
+    )
+    parser.add_argument(
+        "--allow-silent",
+        metavar="NAME",
+        action="append",
+        default=[],
+        help="Export name (or file name) that truly has no audio; skips the sound check. Repeatable.",
     )
     return parser.parse_args()
 
@@ -140,6 +148,7 @@ def validate_export(
     site_dir: Path,
     max_export_mb: float,
     errors: list[str],
+    allow_silent: tuple[str, ...] = (),
 ) -> dict[str, Any] | None:
     if receipt_export.get("exists") is not True:
         errors.append(f"{name}: public receipt does not mark export as existing")
@@ -188,6 +197,13 @@ def validate_export(
     size_bytes = public_path.stat().st_size
     if mb(size_bytes) > max_export_mb:
         errors.append(f"{name}: size {mb(size_bytes):.1f} MB exceeds {max_export_mb:.1f} MB")
+
+    if name not in allow_silent and public_path.name not in allow_silent:
+        try:
+            for reason in check_sound.check_sound(public_path):
+                errors.append(f"{name}: sound check: {reason}")
+        except RuntimeError as error:
+            errors.append(f"{name}: sound check: {error}")
 
     return {
         "name": name,
@@ -249,6 +265,7 @@ def main() -> int:
             site_dir=site_dir,
             max_export_mb=args.max_export_mb,
             errors=errors,
+            allow_silent=tuple(args.allow_silent),
         )
         if result is not None:
             verified.append(result)

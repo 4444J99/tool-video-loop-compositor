@@ -387,7 +387,7 @@ class StudioEndToEndTests(unittest.TestCase):
         frame.locator('#preview img').first.wait_for(state='visible', timeout=5000)
         view = next(f for f in page.frames if 'watch.html' in f.url)
         selected = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        posters = view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)')
+        posters = view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)")
         self.assertEqual(posters, selected)
         view.wait_for_function("() => [...document.querySelectorAll('#preview img')].every(img => "
                                "img.complete && img.naturalWidth > 0)", timeout=5000)
@@ -406,11 +406,32 @@ class StudioEndToEndTests(unittest.TestCase):
                                arg=selected, timeout=10000)
         view.evaluate('() => compositionIO.plan()')
         changed = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        posters = view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)')
+        posters = view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)")
         self.assertEqual(posters, changed)
         before = view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.media.currentTime)")
         view.wait_for_function("before => [...compositionRuntime.nodes.values()].every((n, i) => "
                                "n.media && Math.abs(n.media.currentTime - before[i]) > .1)", arg=before, timeout=15000)
+
+    def test_each_poster_sits_in_the_box_of_its_own_loop_whatever_the_panel_order(self):
+        for seed in (101, 102, 103, 104, 105, 106):
+            with self.subTest(seed=seed):
+                context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
+                self.addCleanup(context.close)
+                context.add_init_script('''(() => { const original = window.fetch;
+                  window.fetch = async (...args) => {
+                    if (String(args[0]).includes('/clips/')) await new Promise(resolve => setTimeout(resolve, 1500));
+                    return original(...args);
+                  }; })();''')
+                page = context.new_page()
+                page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed={seed}&loop=forward#compose')
+                page.locator('[data-view=watch]').click()
+                page.frame_locator('iframe[title="Watch composition"]').locator('#preview img').first.wait_for(
+                    state='visible', timeout=5000)
+                view = next(f for f in page.frames if 'watch.html' in f.url)
+                selected = view.evaluate('SimvltaneaStudio.snapshot().selection')
+                placed = view.evaluate("() => Object.fromEntries([...document.querySelectorAll('#preview .loop[data-poster-id]')]"
+                                       ".map(box => [box.dataset.posterId, box.querySelector('img')?.dataset.clipId || null]))")
+                self.assertEqual(placed, {f'loop-{i + 1}': clip for i, clip in enumerate(selected)})
 
     def test_pending_clip_change_cannot_restore_old_posters(self):
         context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
@@ -431,13 +452,13 @@ class StudioEndToEndTests(unittest.TestCase):
         view.wait_for_function("before => JSON.stringify(SimvltaneaStudio.snapshot().selection) !== JSON.stringify(before)",
                                arg=old, timeout=10000)
         selected = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        self.assertEqual(view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)'),
+        self.assertEqual(view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)"),
                          selected)
         # Let the superseded delayed requests finish; a provisional start may temporarily reduce the field.
         view.wait_for_timeout(3000)
         view.evaluate('() => compositionIO.plan()')
         current = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        self.assertEqual(view.locator('#preview img').evaluate_all('(images) => images.map(img => img.dataset.clipId)'),
+        self.assertEqual(view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)"),
                          current)
         self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)
 

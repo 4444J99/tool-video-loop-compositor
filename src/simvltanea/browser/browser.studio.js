@@ -2885,9 +2885,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         ui.preview.dataset.key = key;
         const currentImages = new Map();
         ui.preview.replaceChildren(...cells.map((cell, index) => {
-          const box = document.createElement('div'), item = items[index];
+          const loopNumber = Number(String(cell.loop).replace('loop-', '')) || index + 1;
+          const box = document.createElement('div'), item = items[loopNumber - 1];
           const [x, y, w, h] = cell.rect.map(fraction);
-          box.className = 'loop'; box.dataset.posterId = `loop-${index + 1}`;
+          box.className = 'loop'; box.dataset.posterId = cell.loop;
           Object.assign(box.style, {left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`});
           if (item?.clip.thumbnail) {
             const image = posterImages.get(item.clip.id) || document.createElement('img');
@@ -5666,7 +5667,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       mix = mix.loops.every(index => positions.has(index)) ? {...mix, loops: mix.loops.map(index => positions.get(index))} : null;
     }
     if (selection && mix) selection = boundedSelection({...selection, ...mix});
-    const initialMix = mix ? formatSelectionMix(selection.family, selection.loops) : null;
+    const initialMix = mix ? formatSelectionMix(selection.family, selection.loops) : null, initialSelection = selection;
     if (!preparedFrame) writeUrl(initialMix);
     renderControls();
     renderPreview();
@@ -5678,7 +5679,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       if (images.length) await paintPosters(decoded);
       await waitForWatch(preparedFrame);
       delete preparedFrame.dataset.preparePosters;
-      writeUrl(initialMix);
+      if (selection === initialSelection) writeUrl(initialMix);  // an edit during the wait already wrote its own address
     }
     if (library.active) launch();
     else { builtinRecording = recordBuiltins(); launch(); }

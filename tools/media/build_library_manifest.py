@@ -346,7 +346,7 @@ def build(source: Path, out: Path, *, cache_path: Path | None = None, recursive:
             failed_files += [relative for relative, _ in named]
         elif isinstance(known, dict) and outputs_intact(out, known):
             counts["reused"] += 1
-            entries.setdefault(known["clip"]["id"], known["clip"])
+            entries.setdefault(known["clip"]["id"], {**known["clip"], "thumbnail_sha256": known["thumbnail_sha256"]})
         else:
             todo.append((digest, named[0][1]))
     report = {"dry_run": dry_run, "audio": audio, **counts, "to_encode": len(todo)}

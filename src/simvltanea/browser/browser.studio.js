@@ -2871,6 +2871,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const PREVIEW_SIZE = 384;
   const orientationNow = () => (ui.frame.clientWidth >= ui.frame.clientHeight ? 'landscape' : 'portrait');
   const fraction = value => { const [n, d = 1] = String(value).split('/').map(Number); return n / d; };
+  let posterImages = new Map();
 
   function renderPreview() {
     // A library still sits beneath the safety guard while the first resident is admitted.
@@ -2882,24 +2883,35 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const items = selectedItems(), key = `library|${orientation}|${selection.family}|${items.map(item => item.clip.id).join('.')}`;
       if (ui.preview.dataset.key !== key) {
         ui.preview.dataset.key = key;
+        const currentImages = new Map();
         ui.preview.replaceChildren(...cells.map((cell, index) => {
           const box = document.createElement('div'), item = items[index];
           const [x, y, w, h] = cell.rect.map(fraction);
           box.className = 'loop'; box.dataset.posterId = `loop-${index + 1}`;
           Object.assign(box.style, {left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`});
           if (item?.clip.thumbnail) {
-            const image = document.createElement('img');
-            image.dataset.clipId = item.clip.id; image.alt = ''; image.style.objectFit = 'cover';
-            image.onerror = () => { image.dataset.failed = '1'; box.style.display = 'none'; };
-            image.src = `library/${item.clip.thumbnail}`; box.append(image);
+            const image = posterImages.get(item.clip.id) || document.createElement('img');
+            if (!image.src) {
+              image.dataset.clipId = item.clip.id; image.alt = ''; image.style.objectFit = 'cover';
+              image.onerror = () => {
+                image.dataset.failed = '1';
+                if (image.parentElement) image.parentElement.style.display = 'none';
+              };
+              image.src = `library/${item.clip.thumbnail}`;
+            }
+            currentImages.set(item.clip.id, image);
+            if (image.dataset.failed) box.style.display = 'none';
+            box.append(image);
           } else box.style.display = 'none';
           return box;
         }));
+        posterImages = currentImages;
       }
       ui.preview.style.transition = 'none';
       ui.preview.classList.add('on');
       return;
     }
+    posterImages.clear();
     ui.preview.style.transition = '';
     // The generated pictures stand in only for the built-ins.
     const showing = !own.length && !library.active && selection && (recordMode === 'canvas' || !itemsReady(selectedItems()) ||
@@ -5533,7 +5545,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (status === 'playing') guardAll();
   }
   new MutationObserver(sync).observe(stage, {attributes: true, attributeFilter: ['data-status']});
-  new ResizeObserver(() => { if (ui.preview.childElementCount) { ui.preview.dataset.key = ''; renderPreview(); } }).observe(ui.frame);
+  new ResizeObserver(() => {
+    if (!ui.preview.childElementCount) return;
+    if (!ui.preview.dataset.key?.startsWith('library|')) ui.preview.dataset.key = '';
+    renderPreview();
+  }).observe(ui.frame);
 
   // ---- Start ----------------------------------------------------------------------
 
@@ -5574,7 +5590,37 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       libraryNotice = libraryFailureNotice(clipFailure(error)); return null;
     });
 
-  const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
+  // The shell may mount Watch while Compose is still open. Prepare only stills
+  // there, and wait for the first visible Watch frame before admitting videos.
+  const preparedFrame = root.frameElement?.dataset.preparePosters !== undefined ? root.frameElement : null;
+  function waitForWatch(frame) {
+    if (!frame.hidden) return Promise.resolve();
+    return new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        if (!frame.hidden) { observer.disconnect(); resolve(); }
+      });
+      observer.observe(frame, {attributes: true, attributeFilter: ['hidden']});
+    });
+  }
+
+  function paintPosters(decoded) {
+    return new Promise(resolve => {
+      let frame, finished = false;
+      const finish = () => {
+        finished = true;
+        clearTimeout(timer);
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        resolve();
+      };
+      // Missing or slow posters must not hold up video admission on a cold visit.
+      const timer = setTimeout(finish, 100);
+      decoded.then(() => {
+        if (!finished) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+      });
+    });
+  }
+
+  const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(async ([, clips]) => {
     layout.loading = false;
     if (!Object.keys(layout.families).length) {
       showTrouble(layout.failure ?
@@ -5616,10 +5662,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       mix = mix.loops.every(index => positions.has(index)) ? {...mix, loops: mix.loops.map(index => positions.get(index))} : null;
     }
     if (selection && mix) selection = boundedSelection({...selection, ...mix});
-    writeUrl(mix ? formatSelectionMix(selection.family, selection.loops) : null);
+    const initialMix = mix ? formatSelectionMix(selection.family, selection.loops) : null;
+    if (!preparedFrame) writeUrl(initialMix);
     renderControls();
     renderPreview();
     sync();
+    if (preparedFrame) {
+      const images = [...posterImages.values()];
+      const decoded = Promise.allSettled(images.map(image => image.decode()));
+      await waitForWatch(preparedFrame);
+      if (images.length) await paintPosters(decoded);
+      await waitForWatch(preparedFrame);
+      delete preparedFrame.dataset.preparePosters;
+      writeUrl(initialMix);
+    }
     if (library.active) launch();
     else { builtinRecording = recordBuiltins(); launch(); }
     restoreLocal();

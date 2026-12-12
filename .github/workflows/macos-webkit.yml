@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           STUDIO_E2E_WEBKIT=1 STUDIO_POSTER_RECEIPT=var/proofs/macos-webkit/poster-timing.json PYTHONPATH=src "$RUNNER_TEMP/silent-py/bin/python" -m unittest \
-            tests.test_studio_e2e.StudioEndToEndTests.test_cached_compose_entry_shows_each_pane_within_400ms \
+            tests.test_studio_e2e.StudioEndToEndTests.test_cached_compose_entry_shows_each_pane_within_200ms \
             tests.test_studio_e2e.StudioEndToEndTests.test_posters_follow_selected_clips_until_video_is_ready \
             tests.test_studio_e2e.StudioEndToEndTests.test_pending_clip_change_cannot_restore_old_posters \
             tests.test_studio_e2e.StudioEndToEndTests.test_failed_still_yields_to_playing_video \

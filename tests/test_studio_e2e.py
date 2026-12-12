@@ -99,7 +99,7 @@ def build_site(folder: Path) -> Path:
     """The Pages build path: forward library, boomerang variants, staged Studio, assembled site."""
     make_library(folder)
     with contextlib.redirect_stdout(io.StringIO()):  # the builder's per-clip progress lines
-        build_boomerangs.build_library(folder / 'forward', folder / 'loops', jobs=4)
+        build_boomerangs.build_library(folder / 'forward', folder / 'loops', jobs=2)
     stage_studio(folder / 'studio')
     stage_library_site(folder / 'studio', folder / 'loops', folder / 'site')
     return folder / 'site'
@@ -273,12 +273,32 @@ class StudioEndToEndTests(unittest.TestCase):
         self.assertEqual(tree_digests(build_site(ROOT / 'second')), tree_digests(self.site))
         self.assertEqual(sorted(path.name for path in self.site.iterdir()), sorted([*STUDIO_FILES, 'library']))
 
-    def test_cached_compose_entry_shows_each_pane_within_400ms(self):
+    def test_cached_compose_entry_shows_each_pane_within_200ms(self):
         context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
         self.addCleanup(context.close)
+        context.add_init_script('''(() => {
+          if (location.pathname !== '/watch.html' || parent === window) return;
+          const prepared = parent.posterPreparation = {decoded: {}};
+          const clock = () => parent.performance.now();
+          const decode = HTMLImageElement.prototype.decode;
+          HTMLImageElement.prototype.decode = function() {
+            const result = decode.call(this);
+            if (this.closest('#preview') && this.dataset.clipId) {
+              if (!prepared.selection) {
+                prepared.selection = SimvltaneaStudio.snapshot().selection;
+                prepared.selectedAt = clock();
+                prepared.composeVisible = frameElement.hidden && parent.location.hash === '#compose';
+              }
+              result.then(() => { prepared.decoded[this.dataset.clipId] = clock(); }, () => {});
+            }
+            return result;
+          };
+        })();''')
         page = context.new_page()
+        initial_gets = len(QuietHandler.media_gets)
         page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
         page.frame_locator('iframe[title="Composition workspace"]').locator('#lab-stage').wait_for(state='attached')
+        preparation_requests = QuietHandler.media_gets[initial_gets:]
         paths = [f"/library/{clip[key]}" for clip in self.manifest['clips'] for key in ('file', 'thumbnail')]
         page.evaluate("paths => Promise.all(paths.map(path => fetch(path).then(r => r.arrayBuffer())))", paths)
         previous_gets = len(QuietHandler.media_gets)
@@ -288,6 +308,9 @@ class StudioEndToEndTests(unittest.TestCase):
             const frame = document.querySelector('iframe[title="Watch composition"]');
             const win = frame?.contentWindow, doc = frame?.contentDocument, studio = win?.SimvltaneaStudio;
             const selected = studio?.snapshot().selection || [], state = [];
+            if (frame && !frame.hidden && selected.length === 4) {
+              timing.watchSelection ??= {ms: performance.now() - start, selected};
+            }
             if (frame && !frame.hidden && selected.length === 4) for (let i = 0; i < 4; i++) {
               const box = doc.querySelector(`#preview .loop[data-poster-id="loop-${i + 1}"]`);
               const image = box?.querySelector('img'), node = win.compositionRuntime?.nodes.get(`loop-${i + 1}`);
@@ -303,6 +326,12 @@ class StudioEndToEndTests(unittest.TestCase):
             }
             timing.trace.push({ms:performance.now() - start, selected, state});
             if (Object.keys(seen).length === 4 || performance.now() - start > 3000) {
+              const prep = window.posterPreparation;
+              if (prep) timing.preparation = {
+                composeVisible: prep.composeVisible, selected: prep.selection,
+                selectedMs: prep.selectedAt - start,
+                decodedMs: Object.fromEntries(Object.entries(prep.decoded).map(([id, at]) => [id, at - start])),
+              };
               timing.done = true; timing.safety = doc?.querySelector('#studio')?.dataset.safety; return;
             }
             requestAnimationFrame(poll);
@@ -312,18 +341,23 @@ class StudioEndToEndTests(unittest.TestCase):
         page.locator('[data-view=watch]').click()
         page.wait_for_function('() => window.posterTiming?.done', timeout=10000)
         timing = page.evaluate('window.posterTiming')
-        timing['media_gets'] = len(QuietHandler.media_gets) - previous_gets
+        timing['preparation_media_requests'] = preparation_requests
+        timing['media_requests'] = QuietHandler.media_gets[previous_gets:]
+        timing['media_gets'] = len(timing['media_requests'])
         timing['browser'] = 'webkit' if os.environ.get('STUDIO_E2E_WEBKIT') == '1' else 'chromium'
         receipt = os.environ.get('STUDIO_POSTER_RECEIPT')
         if receipt:
             Path(receipt).write_text(json.dumps(timing, indent=2) + '\n')
         self.assertTrue(timing['trusted'])
-        self.assertEqual(timing['media_gets'], 0)
+        self.assertEqual(timing['preparation_media_requests'], [], timing)
+        self.assertEqual(timing['media_gets'], 0, timing)
         self.assertEqual(len(timing['seen']), 4, timing)
-        # The still cannot precede the Watch frame resolving its selection (~150-230 ms on a loaded runner;
-        # 218-256 ms measured on Linux Chromium), so the gate is 400 ms: well under the ~500+ ms staggered
-        # black-pane behaviour in #711 while leaving shared runners headroom. The measured value is in the receipt.
-        self.assertLessEqual(max(timing['seen'].values()), 400, timing)
+        self.assertLessEqual(max(timing['seen'].values()), 200, timing)
+        prepared = timing['preparation']
+        self.assertTrue(prepared['composeVisible'], timing)
+        self.assertEqual(prepared['selected'], timing['watchSelection']['selected'], timing)
+        self.assertEqual(set(prepared['decodedMs']), set(prepared['selected']), timing)
+        self.assertLessEqual(max(prepared['decodedMs'].values()), max(timing['seen'].values()), timing)
         self.assertIn(timing['safety'], ('clear', 'limiting', 'unmeasured'))
 
     def test_posters_follow_selected_clips_until_video_is_ready(self):

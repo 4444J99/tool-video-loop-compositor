@@ -1,0 +1,95 @@
+{
+  "trusted": true,
+  "seen": {
+    "0": 47.400000005960464,
+    "1": 47.400000005960464,
+    "2": 47.400000005960464,
+    "3": 47.400000005960464
+  },
+  "trace": [
+    {
+      "ms": 3.7000000029802322,
+      "selected": [
+        "4b3c3ed8809f",
+        "5ac51404fe9e",
+        "73e9bc25ac00",
+        "a0b10bc75c0b"
+      ],
+      "state": []
+    },
+    {
+      "ms": 47.400000005960464,
+      "selected": [
+        "4b3c3ed8809f",
+        "5ac51404fe9e",
+        "73e9bc25ac00",
+        "a0b10bc75c0b"
+      ],
+      "state": [
+        {
+          "id": "4b3c3ed8809f",
+          "selected": "4b3c3ed8809f",
+          "complete": true,
+          "width": 160,
+          "display": "block",
+          "video": false
+        },
+        {
+          "id": "5ac51404fe9e",
+          "selected": "5ac51404fe9e",
+          "complete": true,
+          "width": 120,
+          "display": "block",
+          "video": false
+        },
+        {
+          "id": "73e9bc25ac00",
+          "selected": "73e9bc25ac00",
+          "complete": true,
+          "width": 120,
+          "display": "block",
+          "video": false
+        },
+        {
+          "id": "a0b10bc75c0b",
+          "selected": "a0b10bc75c0b",
+          "complete": true,
+          "width": 120,
+          "display": "block",
+          "video": false
+        }
+      ]
+    }
+  ],
+  "watchSelection": {
+    "ms": 47.400000005960464,
+    "selected": [
+      "4b3c3ed8809f",
+      "5ac51404fe9e",
+      "73e9bc25ac00",
+      "a0b10bc75c0b"
+    ]
+  },
+  "preparation": {
+    "composeVisible": true,
+    "selected": [
+      "4b3c3ed8809f",
+      "5ac51404fe9e",
+      "73e9bc25ac00",
+      "a0b10bc75c0b"
+    ],
+    "selectedMs": -42.19999998807907,
+    "decodedMs": {
+      "4b3c3ed8809f": -37.79999999701977,
+      "5ac51404fe9e": -37.69999998807907,
+      "73e9bc25ac00": -37.69999998807907,
+      "a0b10bc75c0b": -37.69999998807907
+    }
+  },
+  "done": true,
+  "safety": "clear",
+  "preparation_media_requests": [],
+  "media_requests": [],
+  "media_gets": 0,
+  "browser": "chromium"
+}

@@ -5,6 +5,7 @@ The owner decided the library is public as the demo. This tool reads the private
 and writes a separate output directory:
 
   <out>/clips/<sha256-12 of the proxy bytes>.mp4   content-addressed; no original uuid or file name is public
+  <out>/thumbs/<sha256-12 of the proxy bytes>.jpg   metadata-free still from that proxy
   <out>/manifest.json                              schema "simvltanea.public-demo/1"
 
 A clip is selected only when its ``analysis/tags/<uuid>.json`` passes every exclusion rule below. Each rule is a
@@ -362,6 +363,7 @@ def build(args) -> int:
     clips_dir.mkdir(parents=True, exist_ok=True)
     work = pathlib.Path(tempfile.mkdtemp(dir=out, prefix=".work-"))
     entries, encoded, reused, failed = [], 0, 0, {}
+    from tools.media.build_library_manifest import ClipFailure, make_thumbnail
     try:
         for _uuid, original, record in selected:
             temporary = work / "proxy.mp4"
@@ -387,7 +389,15 @@ def build(args) -> int:
             facts = verify_output(out / entry["file"], args.audio)
             if sha256_file(out / entry["file"])[:ID_LENGTH] != entry["id"]:
                 raise VerificationError("content hash does not match id")
+            thumb = work / f"{entry['id']}.jpg"
+            try:
+                make_thumbnail(out / entry["file"], thumb, facts["duration_seconds"], facts["width"], facts["height"])
+            except ClipFailure:
+                raise VerificationError("thumbnail generation failed") from None
+            (out / "thumbs").mkdir(exist_ok=True)
+            os.replace(thumb, out / "thumbs" / thumb.name)
             manifest_clips[entry["id"]] = {"id": entry["id"], "file": entry["file"], **facts,
+                                           "thumbnail": f"thumbs/{thumb.name}",
                                            "tags": public_tags(entry["_analysis"])}
     except VerificationError:
         shutil.rmtree(work, ignore_errors=True)

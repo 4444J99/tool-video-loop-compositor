@@ -257,7 +257,10 @@ class BuildTests(unittest.TestCase):
         text = (self.out / "manifest.json").read_text()
         manifest = json.loads(text)
         (clip,) = manifest["clips"]
-        self.assertEqual(set(clip), {"id", "file", "width", "height", "orientation", "duration_seconds", "bytes", "tags"})
+        self.assertEqual(set(clip), {"id", "file", "width", "height", "orientation", "duration_seconds", "bytes", "tags", "thumbnail"})
+        self.assertEqual(clip["thumbnail"], f"thumbs/{clip['id']}.jpg")
+        from tools.publishing.stage_library_site import thumbnail_problem
+        self.assertIsNone(thumbnail_problem((self.out / clip["thumbnail"]).read_bytes()))
         self.assertEqual(set(clip["tags"]), {"keywords", "mood", "shot", "palette"})
         self.assertEqual(clip["tags"]["keywords"], ["one", "two", "three", "four", "five"])  # first five only
         self.assertEqual((clip["tags"]["mood"], clip["tags"]["shot"], clip["tags"]["palette"]),

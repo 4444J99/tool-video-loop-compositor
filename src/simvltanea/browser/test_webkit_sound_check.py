@@ -42,7 +42,8 @@ from tools.publishing.stage_library_site import stage_library_site
 ROOT = WORK_DIR / 'webkit-sound-check'
 LOOPS = ('loop-1', 'loop-2', 'loop-3', 'loop-4')
 ADVANCE_SECONDS = 2.0
-MIN_ADVANCES = 8          # of about twenty 100 ms reads; a loop wrap costs one
+MIN_ADVANCES = 8          # of about twenty 100 ms reads; a boomerang clip runs backwards on its return pass,
+                          # so any change counts as moving and a frozen panel counts none
 MIN_TONE_AMPLITUDE = 0.0003
 MIN_TONE_RATIO = 4.0      # own tone against the loudest of the other three
 
@@ -88,7 +89,7 @@ def judge(observed: dict, tones: dict[str, int]) -> list[str]:
         if not panel['volume'] > 0:
             problems.append(f"{loop} volume is {panel['volume']}")
         if panel['advances'] < MIN_ADVANCES:
-            problems.append(f"{loop} currentTime advanced {panel['advances']} times, below {MIN_ADVANCES}")
+            problems.append(f"{loop} currentTime moved {panel['advances']} times, below {MIN_ADVANCES}")
         energy = panel['energy']
         others = max(value for index, value in enumerate(energy) if index != own)
         if not energy[own] > MIN_TONE_AMPLITUDE:
@@ -197,7 +198,7 @@ class WebKitSoundCheck(unittest.TestCase):
         for loop in LOOPS:
             rows = [next(video for video in read['videos'] if video['id'] == loop) for read in reads]
             panels[loop] = {'clip': rows[-1]['clip'], 'muted': rows[-1]['muted'], 'volume': rows[-1]['volume'],
-                            'advances': sum(1 for a, b in zip(rows, rows[1:]) if b['time'] > a['time']),
+                            'advances': sum(1 for a, b in zip(rows, rows[1:]) if b['time'] != a['time']),
                             'energy': energy.get(loop, [0.0] * len(self.hz))}
         return {'context': reads[-1]['context'], 'hz': self.hz, 'panels': panels}
 
@@ -217,7 +218,7 @@ class WebKitSoundCheck(unittest.TestCase):
             for loop, clip in zip(LOOPS, self.ids)}}
         self.assertEqual(judge(good, self.tones), [])
         for field, value, text in (('muted', True, 'is muted'), ('volume', 0, 'volume is 0'),
-                                   ('advances', 2, 'advanced 2 times'), ('energy', [0.0] * 4, 'no energy')):
+                                   ('advances', 2, 'moved 2 times'), ('energy', [0.0] * 4, 'no energy')):
             bad = json.loads(json.dumps(good))
             bad['panels']['loop-2'][field] = value
             problems = judge(bad, self.tones)

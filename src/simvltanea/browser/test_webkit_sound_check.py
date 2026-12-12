@@ -67,7 +67,9 @@ TAP = r'''(() => {
   window.panelState = () => ({
     context: compositionRuntime.audio.context ? compositionRuntime.audio.context.state : null,
     videos: [...compositionRuntime.nodes.values()].map(n => ({id: n.id, clip: n.item.asset.id,
-      muted: n.media.muted, volume: n.media.volume, time: n.media.currentTime})),
+      muted: n.media.muted, volume: n.media.volume, time: n.media.currentTime, paused: n.media.paused,
+      ready: n.media.readyState, seeking: n.media.seeking, ended: n.media.ended, rate: n.media.playbackRate,
+      phase: n.phase, callbacks: n.callbacks})),
   });
 })();'''
 
@@ -202,6 +204,8 @@ class WebKitSoundCheck(unittest.TestCase):
             rows = [next(video for video in read['videos'] if video['id'] == loop) for read in reads]
             panels[loop] = {'clip': rows[-1]['clip'], 'muted': rows[-1]['muted'], 'volume': rows[-1]['volume'],
                             'advances': sum(1 for a, b in zip(rows, rows[1:]) if b['time'] != a['time']),
+                            'trace': [{k: row[k] for k in ('time', 'paused', 'ready', 'seeking', 'ended', 'rate', 'phase', 'callbacks')}
+                                      for row in rows],
                             'late': sum(1 for a, b in zip(rows[-11:], rows[-10:]) if b['time'] != a['time']),
                             'energy': energy.get(loop, [0.0] * len(self.hz))}
         return {'context': reads[-1]['context'], 'hz': self.hz, 'panels': panels}

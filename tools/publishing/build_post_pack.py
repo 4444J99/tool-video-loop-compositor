@@ -78,6 +78,13 @@ def parse_args() -> argparse.Namespace:
         help="For Photos editions, ask Photos.app to export selected missing originals.",
     )
     parser.add_argument("--no-sync", action="store_true", help="Render only; skip flash-copy sync.")
+    parser.add_argument(
+        "--allow-silent",
+        metavar="NAME",
+        action="append",
+        default=[],
+        help="Export name that truly has no audio; exempts it from the sound check only. Repeatable.",
+    )
     parser.add_argument("--no-verify", action="store_true", help="Skip verify_public_site.py after sync.")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without writing or rendering.")
     return parser.parse_args()
@@ -241,8 +248,11 @@ def site_index_command(dry_run: bool) -> list[str]:
     return command
 
 
-def post_verify_command(project_path: Path) -> list[str]:
-    return [sys.executable, "-m", "tools.verification.verify_post_pack", str(project_path)]
+def post_verify_command(project_path: Path, allow_silent: list[str] | tuple[str, ...] = ()) -> list[str]:
+    command = [sys.executable, "-m", "tools.verification.verify_post_pack", str(project_path)]
+    for name in allow_silent:
+        command += ["--allow-silent", name]
+    return command
 
 
 def site_verify_command() -> list[str]:
@@ -267,7 +277,7 @@ def main() -> int:
         run(sync_command(project_path, edition_slug, args.dry_run), args.dry_run)
         run(site_index_command(args.dry_run), args.dry_run)
     if not args.no_verify and not args.no_sync:
-        run(post_verify_command(project_path), args.dry_run)
+        run(post_verify_command(project_path, args.allow_silent), args.dry_run)
         run(site_verify_command(), args.dry_run)
     return 0
 

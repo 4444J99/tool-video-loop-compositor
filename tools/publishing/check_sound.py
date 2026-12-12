@@ -145,7 +145,12 @@ def main(argv: list[str] | None = None) -> int:
         if clip in args.allow_silent or Path(clip).name in args.allow_silent:
             print(f'{clip}: silent allowed')
             continue
-        result = measure(Path(clip))
+        try:
+            result = measure(Path(clip))
+        except RuntimeError as error:
+            failed += 1
+            print(f'{clip}: FAIL {error}'.splitlines()[0])
+            continue
         found = problems(result)
         if found:
             failed += 1

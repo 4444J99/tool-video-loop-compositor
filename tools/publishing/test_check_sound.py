@@ -4,15 +4,16 @@ Requires FFmpeg; a missing tool fails, nothing skips. Clips are generated with l
 """
 from __future__ import annotations
 
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 from simvltanea import subprocess_retry as retry
-from tools.paths import WORK_DIR
 from tools.publishing import check_sound as cs
 
-FOLDER = WORK_DIR / 'check-sound-test'
+FOLDER = Path(tempfile.gettempdir())  # replaced per test class in setUpClass
 ROOT = Path(__file__).resolve().parents[2]
 VIDEO = ['-f', 'lavfi', '-i', 'color=c=gray:s=64x64:r=10']
 
@@ -60,7 +61,9 @@ class ParseTests(unittest.TestCase):
 class ClipTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        FOLDER.mkdir(parents=True, exist_ok=True)
+        global FOLDER
+        FOLDER = Path(tempfile.mkdtemp(prefix='check-sound-'))
+        cls.addClassCleanup(shutil.rmtree, FOLDER, ignore_errors=True)
         cls.tone = make('tone.mp4', 'sine=frequency=440:duration=3')
         cls.silent = make('silent.mp4', 'anullsrc=r=44100:cl=mono')
         cls.none = make('none.mp4')
@@ -101,6 +104,18 @@ class ClipTests(unittest.TestCase):
         self.assertIn('silent for 3.0', result.stdout)
         self.assertNotIn(f'{self.tone}: FAIL', result.stdout)
         self.assertIn('FAIL', result.stderr)
+
+    def test_command_reports_an_unreadable_clip_and_goes_on(self):
+        result = self.run_cli(str(FOLDER / 'missing.mp4'), str(self.silent))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('missing.mp4: FAIL', result.stdout)
+        self.assertIn(f'{self.silent}: FAIL', result.stdout)
+
+    def test_builder_forwards_allow_silent_to_the_verifier(self):
+        from tools.publishing import build_post_pack as bpp
+        command = bpp.post_verify_command(Path('p.json'), ['a.mp4', 'b.mp4'])
+        self.assertEqual(command[-4:], ['--allow-silent', 'a.mp4', '--allow-silent', 'b.mp4'])
+        self.assertNotIn('--allow-silent', bpp.post_verify_command(Path('p.json')))
 
     def test_command_exits_zero_on_normal_clips(self):
         result = self.run_cli(str(self.tone))

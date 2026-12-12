@@ -43,7 +43,8 @@ ROOT = WORK_DIR / 'webkit-sound-check'
 LOOPS = ('loop-1', 'loop-2', 'loop-3', 'loop-4')
 ADVANCE_SECONDS = 2.0
 MIN_ADVANCES = 8          # of about twenty 100 ms reads; a boomerang clip runs backwards on its return pass,
-                          # so any change counts as moving and a frozen panel counts none
+                          # and WebKit can hold currentTime still while frames decode, so a change in either the clock or the frame counter
+                          # counts as moving and a frozen panel counts none
 MIN_LATE_ADVANCES = 3     # of the last ten reads: a panel that freezes before the window ends fails
 MIN_TONE_AMPLITUDE = 0.0003
 MIN_TONE_RATIO = 4.0      # own tone against the loudest of the other three
@@ -74,6 +75,15 @@ TAP = r'''(() => {
 })();'''
 
 
+def moved(before: dict, after: dict) -> bool:
+    """A panel moved between two reads when its media clock changed or the player decoded another frame.
+
+    WebKit can hold ``currentTime`` still for a second while frames keep decoding (hosted macOS run, loop-3: time fixed
+    at 1.34 while the frame counter went 29 to 68), so the clock alone would fail a playing panel. A frozen panel
+    changes neither."""
+    return before['time'] != after['time'] or before['callbacks'] != after['callbacks']
+
+
 def judge(observed: dict, tones: dict[str, int]) -> list[str]:
     """Every reason the four panels do not sound, as sentences naming the panel; empty means all four play.
 
@@ -92,9 +102,9 @@ def judge(observed: dict, tones: dict[str, int]) -> list[str]:
         if not panel['volume'] > 0:
             problems.append(f"{loop} volume is {panel['volume']}")
         if panel['late'] < MIN_LATE_ADVANCES:
-            problems.append(f"{loop} currentTime moved {panel['late']} times in the last second, below {MIN_LATE_ADVANCES}")
+            problems.append(f"{loop} playback moved {panel['late']} times in the last second, below {MIN_LATE_ADVANCES}")
         if panel['advances'] < MIN_ADVANCES:
-            problems.append(f"{loop} currentTime moved {panel['advances']} times, below {MIN_ADVANCES}")
+            problems.append(f"{loop} playback moved {panel['advances']} times, below {MIN_ADVANCES}")
         energy = panel['energy']
         others = max(value for index, value in enumerate(energy) if index != own)
         if not energy[own] > MIN_TONE_AMPLITUDE:
@@ -203,10 +213,10 @@ class WebKitSoundCheck(unittest.TestCase):
         for loop in LOOPS:
             rows = [next(video for video in read['videos'] if video['id'] == loop) for read in reads]
             panels[loop] = {'clip': rows[-1]['clip'], 'muted': rows[-1]['muted'], 'volume': rows[-1]['volume'],
-                            'advances': sum(1 for a, b in zip(rows, rows[1:]) if b['time'] != a['time']),
+                            'advances': sum(1 for a, b in zip(rows, rows[1:]) if moved(a, b)),
                             'trace': [{k: row[k] for k in ('time', 'paused', 'ready', 'seeking', 'ended', 'rate', 'phase', 'callbacks')}
                                       for row in rows],
-                            'late': sum(1 for a, b in zip(rows[-11:], rows[-10:]) if b['time'] != a['time']),
+                            'late': sum(1 for a, b in zip(rows[-11:], rows[-10:]) if moved(a, b)),
                             'energy': energy.get(loop, [0.0] * len(self.hz))}
         return {'context': reads[-1]['context'], 'hz': self.hz, 'panels': panels}
 
@@ -218,6 +228,12 @@ class WebKitSoundCheck(unittest.TestCase):
         if name == 'all-four-unmuted':
             (self.evidence / 'sound-check.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
         return result
+
+    def test_moved_counts_a_stale_clock_with_decoding_frames_but_not_a_frozen_panel(self):
+        row = {'time': 1.34, 'callbacks': 29}
+        self.assertTrue(moved(row, {'time': 1.34, 'callbacks': 36}))   # WebKit: clock held, frames decoding
+        self.assertTrue(moved(row, {'time': 1.2, 'callbacks': 29}))    # clock changed (boomerang return pass)
+        self.assertFalse(moved(row, dict(row)))                        # frozen: neither changes
 
     def test_judge_names_every_failure(self):
         good = {'context': 'running', 'hz': [440, 520, 600, 680], 'panels': {

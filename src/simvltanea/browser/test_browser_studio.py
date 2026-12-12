@@ -2691,5 +2691,15 @@ class RuntimeHookTests(unittest.TestCase):
                                   'Error: Invalid compiled plan: media metadata', None])
 
 
+class PosterBindingTests(unittest.TestCase):
+    def test_library_poster_boxes_use_the_layout_binding_compile_uses(self):
+        source = (Path(__file__).resolve().parent / 'browser.studio.js').read_text(encoding='utf-8')
+        start = source.index('function renderPreview()')
+        body = source[start:source.index('dataset.posterId = cell.loop', start)]
+        self.assertIn('bindLayouts(entry.layouts, previewIds)', body)
+        self.assertNotIn('const orientation = orientationNow(), cells = entry.layouts', body)
+        self.assertIn('previewIds = items.map((_, index) => `loop-${index + 1}`)', body)
+
+
 if __name__ == '__main__':
     unittest.main()

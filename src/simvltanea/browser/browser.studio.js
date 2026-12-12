@@ -2879,8 +2879,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (usingLibrary() && !library.local && selection) {
       let entry;
       try { entry = arrangement(selection); } catch (_) { return; }
-      const orientation = orientationNow(), cells = entry.layouts[orientation].cells;
-      const items = selectedItems(), key = `library|${orientation}|${selection.family}|${items.map(item => item.clip.id).join('.')}`;
+      const orientation = orientationNow(), items = selectedItems();
+      // Same binding as compile(): custom cell names map onto the runtime loop-N ids the frame loop looks up.
+      const previewIds = items.map((_, index) => `loop-${index + 1}`);
+      const previewNamed = new Set(entry.layouts.portrait.cells.map(cell => cell.loop));
+      let previewLayouts = entry.layouts;
+      if (!(previewNamed.size === previewIds.length && previewIds.every(id => previewNamed.has(id)))) {
+        try { previewLayouts = compiler().bindLayouts(entry.layouts, previewIds); } catch (_) { return; }
+      }
+      const cells = previewLayouts[orientation].cells;
+      const key = `library|${orientation}|${selection.family}|${items.map(item => item.clip.id).join('.')}`;
       if (ui.preview.dataset.key !== key) {
         ui.preview.dataset.key = key;
         const currentImages = new Map();

@@ -299,15 +299,27 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     for clip in clips:
         thumbnail = clip.get('thumbnail')
         if thumbnail:
-            assets.append({'id': clip.get('thumbnail_sha256') or clip['id'],
-                           'file': thumbnail, 'still': True})
+            entry: dict[str, Any] = {'file': thumbnail, 'still': True}
+            digest = clip.get('thumbnail_sha256')
+            if digest:
+                entry['digest'] = digest
+            assets.append(entry)
     if any('thumbnail' in clip for clip in clips):
         (library / 'thumbs').mkdir(parents=True, exist_ok=True)
 
     def download(asset: dict) -> str | None:
         destination = library / asset['file']
-        if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest()[:len(asset['id'])] == asset['id']:
-            return None
+        if destination.is_file():
+            cached = destination.read_bytes()
+            pinned = asset.get('digest')
+            if pinned is not None:
+                if cached and hashlib.sha256(cached).hexdigest() == pinned:
+                    return None
+            elif asset.get('still'):
+                if cached:
+                    return None
+            elif cached and hashlib.sha256(cached).hexdigest()[:len(asset['id'])] == asset['id']:
+                return None
         data = get(urljoin(root, 'library/' + asset['file']))
         if data is None:
             return f"{asset['file']}: listed in the manifest but not served"

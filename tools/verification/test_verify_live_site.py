@@ -321,6 +321,36 @@ class LiveSiteTests(unittest.TestCase):
         self.assertEqual(result['library']['problems'], [], result['library']['problems'])
         self.assertTrue(result['clean'], result['problems'])
 
+    def test_a_listed_thumbnail_without_sha256_passes_cleanly(self):
+        thumbnail, _digest = self.thumbnail()
+        self.clips[0]['thumbnail'] = thumbnail
+        self.publish_manifest()
+        result = self.verify()
+        self.assertEqual(result['library']['problems'], [], result['library']['problems'])
+        self.assertTrue(result['clean'], result['problems'])
+
+    def test_a_wrong_thumbnail_sha256_is_refused(self):
+        thumbnail, _digest = self.thumbnail()
+        self.clips[0]['thumbnail'] = thumbnail
+        self.clips[0]['thumbnail_sha256'] = '0' * 64
+        self.publish_manifest()
+        result = self.verify()
+        joined = '\n'.join(result['library']['problems'])
+        self.assertIn('SHA-256 does not match its manifest entry', joined)
+        self.assertFalse(result['clean'])
+
+    def test_a_mirrored_thumbnail_without_sha256_is_not_downloaded_again(self):
+        thumbnail, _digest = self.thumbnail()
+        self.clips[0]['thumbnail'] = thumbnail
+        self.publish_manifest()
+        first = self.verify()
+        self.assertEqual(first['library']['problems'], [])
+        url = ROOT + 'library/' + thumbnail
+        self.assertEqual(self.site.requests.count(url), 1)
+        second = self.verify()
+        self.assertEqual(second['library']['problems'], [])
+        self.assertEqual(self.site.requests.count(url), 1, 'the mirrored thumbnail was fetched again')
+
     def test_a_mirrored_thumbnail_is_not_downloaded_again_and_skips_the_video_probe(self):
         thumbnail, digest = self.thumbnail()
         self.clips[0]['thumbnail'] = thumbnail

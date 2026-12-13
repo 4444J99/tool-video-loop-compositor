@@ -110,7 +110,7 @@ def _panel_step(a: np.ndarray, b: np.ndarray, index: int, panels: tuple[int, int
 
 
 def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
-    """Stretches ``(start, length)`` in seconds that sit ``DROPOUT_DB`` under the median level, and that median (dBFS)."""
+    """Stretches ``(start, length)`` in seconds (a stretch across the wrap starts near the end) that sit ``DROPOUT_DB`` under the median level, and that median (dBFS)."""
     stereo = np.stack([np.frombuffer(left, dtype=np.float32), np.frombuffer(right, dtype=np.float32)])
     size = round(DROPOUT_WINDOW_SECONDS * ssc.SAMPLE_RATE)
     count = stereo.shape[1] // size
@@ -122,15 +122,19 @@ def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
     low = levels < median - DROPOUT_DB
     # A dropout of DROPOUT_SECONDS that starts between window edges still fills this many whole windows.
     needed = math.ceil(DROPOUT_SECONDS / DROPOUT_WINDOW_SECONDS - 1e-9) - 1
-    runs: list[tuple[float, float]] = []
+    spans: list[list[int]] = []  # [first window, one past the last window]
     start = None
-    for i, flag in enumerate(list(low) + [False]):
+    for i, flag in enumerate([*low, False]):
         if flag and start is None:
             start = i
         elif not flag and start is not None:
-            if i - start >= needed:
-                runs.append((start * DROPOUT_WINDOW_SECONDS, (i - start) * DROPOUT_WINDOW_SECONDS))
+            spans.append([start, i])
             start = None
+    # The post loops: quiet at the end and quiet at the start is one stretch on every repeat.
+    if len(spans) > 1 and spans[0][0] == 0 and spans[-1][1] == count:
+        head = spans.pop(0)
+        spans[-1][1] = count + head[1]
+    runs = [(a * DROPOUT_WINDOW_SECONDS, (b - a) * DROPOUT_WINDOW_SECONDS) for a, b in spans if b - a >= needed]
     return runs, median
 
 

@@ -38,15 +38,17 @@ def panning(n, total=SIZE):
     return np.roll(texture, round(n * total / FRAMES), axis=1)
 
 
-def tone(hz=400.0, amplitude=0.5, silence=None):
+def tone(hz=400.0, amplitude=0.5, silence=None, also=None):
     values = amplitude * np.sin(2 * math.pi * hz * np.arange(RATE * SECONDS) / RATE)
     if silence:
         values[int(silence[0] * RATE):int(silence[1] * RATE)] = 0.0
+    if also:
+        values[int(also[0] * RATE):int(also[1] * RATE)] = 0.0
     return array('f', values.astype(np.float32).tolist())
 
 
-def make(name, frames, hz=400.0, silence=None, amplitude=0.5, fps=FPS):
-    left = tone(hz, amplitude, silence)
+def make(name, frames, hz=400.0, silence=None, amplitude=0.5, fps=FPS, also=None):
+    left = tone(hz, amplitude, silence, also)
     pcm = np.repeat(np.frombuffer(left, dtype=np.float32), 2).tobytes()
     raw = ROOT / (name + '.f32')
     raw.write_bytes(pcm)
@@ -83,6 +85,7 @@ class SeasonGateTests(unittest.TestCase):
             'dropout': make('bad-dropout.mp4', [breathing(n) for n in range(FRAMES)], silence=(0.8, 1.4)),
             'late': make('bad-late.mp4', [breathing(n, count=30) + (40 if n == 15 else 0) for n in range(30)], fps=15),
             'offbeat': make('bad-offbeat.mp4', [breathing(n) for n in range(FRAMES)], silence=(0.85, 1.16)),
+            'straddle': make('bad-straddle.mp4', [breathing(n) for n in range(FRAMES)], silence=(0, 0.2), also=(1.8, 2.0)),
             'quiet': make('bad-quiet.mp4', [breathing(n) for n in range(FRAMES)], amplitude=0.02),
             'panel': make('bad-panel.mp4', [np.concatenate(
                 [breathing(n)[:, :SIZE // 2] * 0 + 90 + n, breathing(n)[:, SIZE // 2:]], axis=1) for n in range(FRAMES)]),
@@ -127,6 +130,10 @@ class SeasonGateTests(unittest.TestCase):
     def test_a_dropout_between_window_edges_is_still_found(self):
         lines = self.failing('offbeat')
         self.assertTrue(any('sound drops out at 0.86 s' in line for line in lines), lines)
+
+    def test_a_dropout_across_the_loop_boundary_is_one_stretch(self):
+        lines = self.failing('straddle')
+        self.assertTrue(any('sound drops out at 1.80 s for 0.40 s' in line for line in lines), lines)
 
     def test_restart_snap(self):
         lines = self.failing('restart')

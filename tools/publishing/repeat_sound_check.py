@@ -143,7 +143,11 @@ def analyze(diff: array) -> list[dict]:
     levels = window_levels(diff)
     peak_db = accent_peak_db(diff, levels)
     accent = peak_db >= PEAK_LIMIT_DB
-    peak_at = levels.index(max(levels)) * WINDOW_HOP + WINDOW_SAMPLES // 2 if levels else 0
+    peak_at = 0
+    if levels:
+        # The loudest sample, not the window's centre: an accent at a clip edge must stay inside the clip.
+        start = levels.index(max(levels)) * WINDOW_HOP
+        peak_at = max(range(start, start + WINDOW_SAMPLES), key=lambda i: abs(diff[i]))
     results = []
     for lag_seconds in LAGS_SECONDS:
         lag = round(lag_seconds * SAMPLE_RATE)

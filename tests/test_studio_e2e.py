@@ -462,7 +462,8 @@ class StudioEndToEndTests(unittest.TestCase):
             """expected => {
               const runtime = compositionRuntime;
               if (!runtime) return false;
-              const names = [...runtime.nodes.values()].map(n => n.item.name);
+              // A slot joins runtime.nodes before its item commits: keep waiting, do not throw.
+              const names = [...runtime.nodes.values()].map(n => n.item?.name ?? null);
               return names.length === expected.length
                 && JSON.stringify(names) === JSON.stringify(expected);
             }""",

@@ -300,7 +300,7 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
         thumbnail = clip.get('thumbnail')
         if thumbnail:
             assets.append({'id': clip.get('thumbnail_sha256') or clip['id'],
-                           'file': thumbnail, 'thumbnail': True})
+                           'file': thumbnail, 'still': True})
     if any('thumbnail' in clip for clip in clips):
         (library / 'thumbs').mkdir(parents=True, exist_ok=True)
 
@@ -325,7 +325,7 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     except LibrarySiteError as error:
         report['problems'].append(f'stage_library_site gate: {error}')
     for asset in assets:
-        if asset.get('thumbnail'):
+        if asset.get('still'):
             continue  # JPEG stills: check_library already checks their digest and EXIF
         path = library / asset['file']
         problems, tags = video_metadata(path, path.read_bytes())

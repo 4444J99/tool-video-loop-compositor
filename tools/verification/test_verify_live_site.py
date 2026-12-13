@@ -336,6 +336,7 @@ class LiveSiteTests(unittest.TestCase):
         self.assertEqual(self.site.requests.count(url), 1, 'the mirrored thumbnail was fetched again')
         probed = [call.args[0].name for call in probe.call_args_list]
         self.assertNotIn(Path(thumbnail).name, probed)
+        self.assertIn(Path(self.clips[0]['file']).name, probed, 'the clip itself must still be probed')
 
     def test_a_listed_thumbnail_that_is_not_served_is_a_problem(self):
         thumbnail, digest = self.thumbnail(served=False)

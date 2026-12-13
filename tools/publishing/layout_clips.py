@@ -149,17 +149,23 @@ def frame_count(path: Path) -> int:
         raise LayoutClipError(f'ffprobe could not count the frames of {path.name}') from None
 
 
+MAX_RATE = 8  # the state's own limit on a loop's rate
+
+
 def close_on_itself(source: Path) -> Fraction:
     """Rewrite ``source`` in place as forward then back, so its last frame leads into its first; return its period.
 
     The turning frames are not shown twice, so a clip of n frames becomes 2n-2 frames at ``FPS``. Sound, if any,
-    is played forward then reversed to stay with the picture."""
+    is first fitted to the picture (padded or cut to its n frames, less the first frame), then played forward
+    and reversed, so its turnaround falls where the picture's does."""
     boomerang = source.with_name(source.stem + '-closed.mp4')
     graph = (f'[0:v]fps={FPS},setsar=1,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[f];'
              '[b]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[r];[f][r]concat=n=2:v=1:a=0[v]')
     maps = ['-map', '[v]']
     if clip_sound.has_audio(source):
-        graph += ';[0:a]asplit[x][y];[y]areverse[ry];[x][ry]concat=n=2:v=0:a=1[a]'
+        length = frame_count(source) / FPS
+        graph += (f';[0:a]apad=whole_dur={length:.6f},atrim=start={1 / FPS:.6f}:end={length:.6f},asetpts=PTS-STARTPTS,'
+                  'asplit[x][y];[y]areverse[ry];[x][ry]concat=n=2:v=0:a=1[a]')
         maps += ['-map', '[a]', '-c:a', 'aac', '-b:a', '128k']
     run([tool('ffmpeg'), '-v', 'error', '-y', '-i', str(source), '-filter_complex', graph, *maps,
          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-threads', '1', '-pix_fmt', 'yuv420p',
@@ -181,10 +187,17 @@ def close_sources(sources: list[dict], folder: Path) -> list[dict]:
 
 def seamless_state(state: dict) -> dict:
     """``state`` with every loop turning a whole number of times in the clip (rate = turns * period / SECONDS)
-    and the slice off. ``turns`` is 1, 2 or 3 by loop, so the panels still move on different clocks."""
+    and the slice off. ``turns`` is 1, 2 or 3 by loop (fewer for a long source, so the rate stays within
+    ``MAX_RATE``), so the panels still move on different clocks."""
     periods = {item['id']: Fraction(item['duration']) for item in state['sources']}
     for index, loop in enumerate(state['loops']):
-        turns = 1 + index % 3
+        period = periods[loop['bank'][0]]
+        room = int(MAX_RATE * SECONDS / period)
+        if room < 1:
+            raise LayoutClipError(f"--seamless: {loop['id']} closes on itself over {float(period):.1f} s, too long to "
+                                  f'turn once in {SECONDS} s within the rate limit of {MAX_RATE}; use clips of '
+                                  f'{MAX_RATE * SECONDS / 2:.0f} s or less')
+        turns = min(1 + index % 3, room)
         loop['rate'] = str(turns * periods[loop['bank'][0]] / SECONDS)
         loop['period'] = str(periods[loop['bank'][0]])
     state['slice'] = {'enabled': False}

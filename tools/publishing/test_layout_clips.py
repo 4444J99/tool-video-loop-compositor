@@ -302,6 +302,32 @@ class SeamlessLayoutTests(unittest.TestCase):
             found = found or steps[-1] > largest * TOLERANCE
         self.assertTrue(found)
 
+    def test_a_long_source_gets_fewer_turns_to_stay_within_the_rate_limit(self):
+        state = lc.build_strips(3, 'strips', sources=[dict(id=f'loop-source-{n}', path=f'media/{n}.mp4', sha256=str(n) * 64,
+                                                           kind='video', duration=str(Fraction(2 * 12 * lc.FPS - 2, lc.FPS)))
+                                                      for n in range(1, 4)], frames=lc.FPS * lc.SECONDS, fps=lc.FPS)
+        rates = [Fraction(loop['rate']) for loop in lc.seamless_state(state)['loops']]
+        self.assertEqual([round(float(rate), 3) for rate in rates], [2.99, 5.979, 5.979])
+        self.assertTrue(all(0 < rate <= lc.MAX_RATE for rate in rates))
+
+    def test_a_source_too_long_to_turn_once_is_refused(self):
+        state = lc.build_strips(3, 'strips', sources=[dict(id=f'loop-source-{n}', path=f'media/{n}.mp4', sha256=str(n) * 64,
+                                                           kind='video', duration='70') for n in range(1, 4)],
+                                frames=lc.FPS * lc.SECONDS, fps=lc.FPS)
+        with self.assertRaises(lc.LayoutClipError):
+            lc.seamless_state(state)
+
+    def test_closed_sound_turns_with_the_picture_even_when_audio_is_shorter(self):
+        source = self.root / 'short-audio.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=64x64:duration=3:rate=24', '-f', 'lavfi',
+                   '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac',
+                   '-pix_fmt', 'yuv420p', str(source)], check=True, capture_output=True)
+        period = lc.close_on_itself(source)
+        self.assertEqual(period, Fraction(2 * 72 - 2, lc.FPS))
+        streams, duration = audio_info(source)
+        self.assertEqual([s['codec_name'] for s in streams], ['aac'])
+        self.assertAlmostEqual(duration, float(period), delta=0.15)
+
     def test_option_is_off_by_default(self):
         with mock.patch.object(lc, 'make_clips') as make:
             self.assertEqual(lc.main(['--output', str(self.root / 'o')]), 0)

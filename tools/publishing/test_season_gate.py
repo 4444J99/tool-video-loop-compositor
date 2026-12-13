@@ -27,9 +27,9 @@ RATE = 48000
 SECONDS = FRAMES // FPS
 
 
-def breathing(n, amount=20.0):
+def breathing(n, amount=20.0, count=FRAMES):
     """A gradient whose brightness rises and falls once per loop: smooth, and joined at the wrap."""
-    return np.tile(np.linspace(60, 120, SIZE), (SIZE, 1)) + amount * math.sin(2 * math.pi * n / FRAMES)
+    return np.tile(np.linspace(60, 120, SIZE), (SIZE, 1)) + amount * math.sin(2 * math.pi * n / count)
 
 
 def panning(n, total=SIZE):
@@ -45,7 +45,7 @@ def tone(hz=400.0, amplitude=0.5, silence=None):
     return array('f', values.astype(np.float32).tolist())
 
 
-def make(name, frames, hz=400.0, silence=None, amplitude=0.5):
+def make(name, frames, hz=400.0, silence=None, amplitude=0.5, fps=FPS):
     left = tone(hz, amplitude, silence)
     pcm = np.repeat(np.frombuffer(left, dtype=np.float32), 2).tobytes()
     raw = ROOT / (name + '.f32')
@@ -54,7 +54,7 @@ def make(name, frames, hz=400.0, silence=None, amplitude=0.5):
     target.parent.mkdir(parents=True, exist_ok=True)
     video = b''.join(np.clip(f, 0, 255).astype(np.uint8).tobytes() for f in frames)
     retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{SIZE}x{SIZE}',
-               '-r', str(FPS), '-i', '-', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', str(raw),
+               '-r', str(fps), '-i', '-', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', str(raw),
                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '8', '-pix_fmt', 'yuv420p', '-c:a', 'alac',
                '-shortest', str(target)], check=True, capture_output=True, input=video)
     return target
@@ -81,6 +81,8 @@ class SeasonGateTests(unittest.TestCase):
             'restart': make('bad-restart.mp4', [panning(n, total=SIZE // 2 - 8) for n in range(FRAMES)]),
             'jump': make('bad-jump.mp4', [breathing(n) for n in range(FRAMES)], hz=400.125),
             'dropout': make('bad-dropout.mp4', [breathing(n) for n in range(FRAMES)], silence=(0.8, 1.4)),
+            'late': make('bad-late.mp4', [breathing(n, count=30) + (40 if n == 15 else 0) for n in range(30)], fps=15),
+            'offbeat': make('bad-offbeat.mp4', [breathing(n) for n in range(FRAMES)], silence=(0.85, 1.16)),
             'quiet': make('bad-quiet.mp4', [breathing(n) for n in range(FRAMES)], amplitude=0.02),
             'panel': make('bad-panel.mp4', [np.concatenate(
                 [breathing(n)[:, :SIZE // 2] * 0 + 90 + n, breathing(n)[:, SIZE // 2:]], axis=1) for n in range(FRAMES)]),
@@ -117,6 +119,14 @@ class SeasonGateTests(unittest.TestCase):
     def test_interior_step_names_file_and_time(self):
         lines = self.failing('step')
         self.assertTrue(any('picture jumps at frame 25' in line and '1.04 s' in line for line in lines), lines)
+
+    def test_picture_findings_are_timed_by_the_clips_own_frame_rate(self):
+        lines = self.failing('late')
+        self.assertTrue(any('picture jumps at frame 16' in line and '(~1.07 s)' in line for line in lines), lines)
+
+    def test_a_dropout_between_window_edges_is_still_found(self):
+        lines = self.failing('offbeat')
+        self.assertTrue(any('sound drops out at 0.86 s' in line for line in lines), lines)
 
     def test_restart_snap(self):
         lines = self.failing('restart')

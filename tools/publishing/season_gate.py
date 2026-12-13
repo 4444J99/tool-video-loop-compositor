@@ -17,6 +17,9 @@ Requires FFmpeg and numpy.
 from __future__ import annotations
 
 import argparse
+import math
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,7 +30,7 @@ from tools.publishing import interior_step_check as isc
 from tools.publishing import seam_sound_check as ssc
 
 EXTENSIONS = {'.mp4', '.mov', '.m4v', '.webm', '.mkv'}
-DROPOUT_WINDOW_SECONDS = 0.1
+DROPOUT_WINDOW_SECONDS = 0.02
 DROPOUT_SECONDS = 0.3
 DROPOUT_DB = 30.0       # below the post's median window level
 SILENT_DB = -70.0       # a post whose median window level is under this has no sound at all
@@ -41,6 +44,23 @@ def posts(folder: Path) -> list[Path]:
     if not found:
         raise RuntimeError(f'no rendered posts (video files) in {folder}')
     return found
+
+
+def frame_rate(path: Path) -> float:
+    """The first video stream's average frame rate, to turn a frame number into playback seconds."""
+    probe = shutil.which('ffprobe')
+    if not probe:
+        raise RuntimeError('ffprobe must be on PATH to time picture findings')
+    done = subprocess.run([probe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate',
+                           '-of', 'csv=p=0', str(path)], capture_output=True, text=True, check=False)
+    try:
+        top, _, bottom = done.stdout.strip().partition('/')
+        rate = float(top) / float(bottom or 1)
+    except (ValueError, ZeroDivisionError):
+        rate = 0.0
+    if not math.isfinite(rate) or rate <= 0:
+        raise RuntimeError(f'{path.name}: could not read the frame rate')
+    return rate
 
 
 def parse_panels(text: str) -> tuple[int, int]:
@@ -100,15 +120,16 @@ def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
     levels = 20.0 * np.log10(np.maximum(np.sqrt((windows ** 2).mean(axis=(0, 2))), ssc.RMS_FLOOR))
     median = float(np.median(levels))
     low = levels < median - DROPOUT_DB
+    # A dropout of DROPOUT_SECONDS that starts between window edges still fills this many whole windows.
+    needed = math.ceil(DROPOUT_SECONDS / DROPOUT_WINDOW_SECONDS - 1e-9) - 1
     runs: list[tuple[float, float]] = []
     start = None
     for i, flag in enumerate(list(low) + [False]):
         if flag and start is None:
             start = i
         elif not flag and start is not None:
-            length = (i - start) * DROPOUT_WINDOW_SECONDS
-            if length >= DROPOUT_SECONDS - 1e-9:
-                runs.append((start * DROPOUT_WINDOW_SECONDS, length))
+            if i - start >= needed:
+                runs.append((start * DROPOUT_WINDOW_SECONDS, (i - start) * DROPOUT_WINDOW_SECONDS))
             start = None
     return runs, median
 
@@ -124,8 +145,8 @@ def check_post(path: Path, panels: tuple[int, int] = (1, 1)) -> list[str]:
                             f"(> {restart_shift.LIMIT_PX:g} px and > largest consecutive {shift['largest']:.2f} px)")
         step = isc.analyse(isc.steps(path))
         if step['over']:
-            seconds = step['frame'] / 24.0
-            findings.append(f"{name}: picture jumps at frame {step['frame']} (~{seconds:.2f} s at 24 fps): "
+            seconds = step['frame'] / frame_rate(path)
+            findings.append(f"{name}: picture jumps at frame {step['frame']} (~{seconds:.2f} s): "
                             f"{step['largest']:.2f} > {step['limit']:.2f}")
         for wrap in picture_wrap(path, panels):
             if wrap['over']:

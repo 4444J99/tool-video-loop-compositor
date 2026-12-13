@@ -458,8 +458,17 @@ class StudioEndToEndTests(unittest.TestCase):
         view.wait_for_timeout(3000)
         view.evaluate('() => compositionIO.plan()')
         current = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        self.assertEqual(view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)"),
-                         current)
+        posters = ("[...document.querySelectorAll('#preview .loop[data-poster-id]')]"
+                   ".sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId))"
+                   ".map(box => box.querySelector('img')?.dataset.clipId)")
+        # plan() rebuilds the runtime field while the delayed clip fetches
+        # resolve, so the settled state is awaited, not timed.
+        view.wait_for_function(
+            f"current => JSON.stringify({posters}) === JSON.stringify(current) && "
+            "JSON.stringify([...compositionRuntime.nodes.values()].map(n => n.item ? n.item.name : null))"
+            " === JSON.stringify(current)",
+            arg=current, timeout=20000)
+        self.assertEqual(view.evaluate(f"() => {posters}"), current)
         self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)
 
     def test_failed_still_yields_to_playing_video(self):

@@ -188,10 +188,12 @@ function rescueAudit(result, targets) {
       fail('rescue lifecycle incomplete or duplicated'); continue;
     }
     const target = targets.find(target => target.id === first.item && target.slot === first.id && target.sha256 === first.sha256);
+    // The guard may share the queue's millisecond: overlapped preparation
+    // starts the rescue with the seek attempt itself (issue 698).
     const guard = [...guards.values()].find(event => event.type === 'native-loop-seek-recovery' &&
       event.id === first.id && event.url === first.url && event.sourceEpoch === first.sourceEpoch &&
       timestamp(event.time) && timestamp(first.attemptedAt) && event.time === first.attemptedAt &&
-      event.strategy === strategy && event.wall >= assignedAt && event.wall < first.wall);
+      event.strategy === strategy && event.wall >= assignedAt && event.wall <= first.wall);
     const owner = rows.filter(row => row.wall <= first.wall).at(-1)?.nodes?.find(node => ownedNode(first, node));
     if (!target || !guard || !owner || group.some(event => event.strategy !== strategy ||
         !['id', 'url', 'sourceEpoch', 'deck', 'attemptedAt', 'item', 'sha256', 'birth']

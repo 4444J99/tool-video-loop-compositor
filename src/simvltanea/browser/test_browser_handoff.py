@@ -63,7 +63,8 @@ const beginReplacement=async({isRescue=true,frozen=true,duration=.2}={})=>{
     gate:{async acquire(){assert.equal(leases++,0);return()=>{leases--}}},
     applyLayout(){},applyDeckEffects(){},notifyDeckAudio(){},notifyAudio(){},updateAudio(){},updateNodeAudio(){}});
   const rescue=isRescue?{outgoing,detail:{url:outgoing.url,sourceEpoch:1},
-    assert(){assert.equal(node.active,outgoing);assert.equal(session.generation,1)}}:null;
+    assert(){assert.equal(node.active,outgoing);assert.equal(session.generation,1)},
+    awaitGrace(){return Promise.resolve()}}:null;
   node.nativeRescue=rescue;
   let outcome;
   const pending=session.replacePrepared(node,item,source,controller.signal,duration,false,rescue,{urgent:isRescue})

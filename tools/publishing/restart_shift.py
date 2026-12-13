@@ -23,6 +23,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -50,20 +51,24 @@ def gray_frames(path: Path):
         raise RuntimeError('ffmpeg must be on PATH to measure the restart shift')
     width, height = dimensions(path)
     size = width * height
-    process = subprocess.Popen([ffmpeg, '-v', 'error', '-i', str(path), '-vf', 'format=gray',
-                                '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        while True:
-            data = process.stdout.read(size)
-            if len(data) < size:
-                break
-            yield np.frombuffer(data, dtype=np.uint8).reshape(height, width).astype(np.float32)
-    finally:
-        process.stdout.close()
-        error = process.stderr.read().decode(errors='replace')
-        process.stderr.close()
-        if process.wait() != 0:
+    # -noautorotate keeps the decoded frames at the coded size that ffprobe reports, whatever the display rotation.
+    # Diagnostics go to a file, so a damaged clip cannot fill a pipe and stall the frame loop.
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen([ffmpeg, '-v', 'error', '-noautorotate', '-i', str(path), '-vf', 'format=gray',
+                                    '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
+                                   stdout=subprocess.PIPE, stderr=log)
+        try:
+            while True:
+                data = process.stdout.read(size)
+                if len(data) < size:
+                    break
+                yield np.frombuffer(data, dtype=np.uint8).reshape(height, width).astype(np.float32)
+        finally:
+            process.stdout.close()
+            status = process.wait()
+            log.seek(0)
+            error = log.read().decode(errors='replace')
+        if status != 0:
             raise RuntimeError(f'ffmpeg could not decode {path.name}: {error.strip()[-300:]}')
 
 

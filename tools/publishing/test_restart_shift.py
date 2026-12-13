@@ -81,6 +81,18 @@ class RestartShiftTests(unittest.TestCase):
         self.assertIn('restart shift', out.getvalue())
         self.assertIn('largest consecutive shift', out.getvalue())
 
+    def test_rotated_non_square_clip_is_measured_at_its_coded_size(self):
+        wide = texture(5, SIZE * 3)[:SIZE // 2]
+        raw = b''.join(wide[:, n * 2:n * 2 + SIZE].astype(np.uint8).tobytes() for n in range(24))
+        target = FOLDER / 'rotated.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-display_rotation', '90', '-f', 'rawvideo', '-pix_fmt', 'gray',
+                   '-s', f'{SIZE}x{SIZE // 2}', '-r', '24', '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast',
+                   '-crf', '12', '-pix_fmt', 'yuv420p', str(target)], check=True, capture_output=True, input=raw)
+        result = rs.measure(target)
+        self.assertEqual(result['frames'], 24)
+        self.assertAlmostEqual(result['largest'], 2, delta=1)
+        self.assertTrue(rs.snaps(result))
+
     def test_unreadable_clip_exits_2(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(rs.main([str(FOLDER / 'missing.mp4')]), 2)

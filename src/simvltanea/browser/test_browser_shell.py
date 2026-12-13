@@ -207,10 +207,14 @@ assert.equal(s.nodes.iterations.hidden,false);
 assert.equal(s.links[2]['aria-current'],'page');
 assert.equal(s.document.title,'SIMVLTANEA · Iterations');
 s.go('#compose');
-assert.equal(s.value('frames.size'),1);
+// Compose also mounts Watch, hidden and marked to prepare its posters only.
+assert.equal(s.value('frames.size'),2);
 const compose=s.value("frames.get('compose')");
+const prepared=s.value("frames.get('watch')");
+assert.equal(prepared.hidden,true);
+assert.equal(prepared.dataset.preparePosters,'');
 s.go('#iterations');assert.deepEqual(s.messages,[compose]);
-assert.equal(s.value('frames.size'),1);
+assert.equal(s.value('frames.size'),2);
 """)
 
     def test_catalog_filter_matches_text_kind_and_date_and_keeps_fragment_visible(self):

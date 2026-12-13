@@ -5,7 +5,7 @@ lands four or more times in a clip. Looped steady rain or running water
 correlates with itself just as strongly, so correlation alone cannot convict:
 the clip fails only when the first-differenced 48 kHz mono audio also has an
 accent that stands out (the loudest 20 ms RMS window at least 10 dB above the
-median window).
+median window) and lands at least four times in the clip at that lag.
 
 For each lag in ``LAGS_SECONDS`` (1 s, 4/3 s, 2 s) the Pearson correlation of
 the differenced signal with itself shifted by that lag is measured over the
@@ -37,6 +37,7 @@ WINDOW_HOP = WINDOW_SAMPLES // 2
 PEAK_LIMIT_DB = 10.0
 MIN_OVERLAP_SECONDS = 1.0
 MIN_WINDOWS = 8
+MIN_ACCENTS = 4
 RMS_FLOOR = 1e-12
 
 
@@ -98,16 +99,15 @@ def pearson_overlap(diff: array, lag: int) -> float | None:
     return cov / math.sqrt(var_a * var_b)
 
 
-def accent_peak_db(diff: array) -> float:
-    """How far the loudest 20 ms RMS window stands above the median window, in dB.
+def window_levels(diff: array) -> list[float]:
+    """RMS of each 20 ms window, floored at ``RMS_FLOOR``; empty when too short to judge.
 
     Windows advance by half their length so an accent on a window edge still
-    lands whole inside one. Returns 0.0 when there is too little signal to judge
-    or the signal is silent (no accent can be heard in silence).
+    lands whole inside one.
     """
     n = len(diff)
     if n < MIN_WINDOWS * WINDOW_HOP + WINDOW_SAMPLES:
-        return 0.0
+        return []
     prefix = [0.0] * (n + 1)
     total = 0.0
     for i, value in enumerate(diff):
@@ -117,28 +117,47 @@ def accent_peak_db(diff: array) -> float:
     for start in range(0, n - WINDOW_SAMPLES + 1, WINDOW_HOP):
         energy = prefix[start + WINDOW_SAMPLES] - prefix[start]
         levels.append(math.sqrt(max(energy / WINDOW_SAMPLES, RMS_FLOOR ** 2)))
-    median = statistics.median(levels)
-    if median <= RMS_FLOOR:
+    return levels
+
+
+def accent_peak_db(diff: array, levels: list[float] | None = None) -> float:
+    """How far the loudest 20 ms RMS window stands above the median window, in dB.
+
+    Returns 0.0 when there is too little signal to judge. A silent clip also
+    reads 0.0 because every window sits on the floor, while clicks separated by
+    digital silence stand far above it.
+    """
+    levels = window_levels(diff) if levels is None else levels
+    if not levels:
         return 0.0
-    return 20.0 * math.log10(max(levels) / median)
+    return 20.0 * math.log10(max(levels) / statistics.median(levels))
 
 
-def analyze(diff: array, peak_db: float | None = None) -> list[dict]:
-    """One result per lag: correlation, accent peak and whether the pair convicts."""
-    if peak_db is None:
-        peak_db = accent_peak_db(diff)
+def accent_count(peak_at: int, lag: int, length: int) -> int:
+    """How many times an accent at sample ``peak_at`` lands in the clip when it repeats every ``lag``."""
+    return peak_at // lag + (length - 1 - peak_at) // lag + 1
+
+
+def analyze(diff: array) -> list[dict]:
+    """One result per lag: correlation, accent peak, accent count and whether they convict."""
+    levels = window_levels(diff)
+    peak_db = accent_peak_db(diff, levels)
     accent = peak_db >= PEAK_LIMIT_DB
+    peak_at = levels.index(max(levels)) * WINDOW_HOP + WINDOW_SAMPLES // 2 if levels else 0
     results = []
     for lag_seconds in LAGS_SECONDS:
         lag = round(lag_seconds * SAMPLE_RATE)
         correlation = pearson_overlap(diff, lag)
+        count = accent_count(peak_at, lag, len(diff)) if accent else 0
         results.append({
             'lag': lag_seconds,
             'lag_samples': lag,
             'correlation': correlation,
             'peak_db': peak_db,
             'accent': accent,
-            'failed': accent and correlation is not None and correlation >= CORRELATION_LIMIT,
+            'count': count,
+            'failed': (count >= MIN_ACCENTS and correlation is not None
+                       and correlation >= CORRELATION_LIMIT),
         })
     return results
 
@@ -148,7 +167,7 @@ def format_line(result: dict) -> str:
     corr = 'n/a' if result['correlation'] is None else f"{result['correlation']:.4f}"
     status = 'FAIL' if result['failed'] else 'OK'
     return (f"lag {result['lag']:.3f} s: correlation {corr}, "
-            f"accent peak +{result['peak_db']:.1f} dB  {status}")
+            f"accent peak +{result['peak_db']:.1f} dB, {result['count']} accents  {status}")
 
 
 def check(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
@@ -165,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         prog='python3 -m tools.publishing.repeat_sound_check',
         description='Flag clips whose sound accent repeats on a fixed beat '
                     f'(correlation >= {CORRELATION_LIMIT:g} at a fixed lag with an accent '
-                    f'>= {PEAK_LIMIT_DB:g} dB over the median window).',
+                    f'>= {PEAK_LIMIT_DB:g} dB over the median window that lands {MIN_ACCENTS} or more times).',
     )
     parser.add_argument('clip', type=Path, help='video or audio clip to check')
     args = parser.parse_args(argv)

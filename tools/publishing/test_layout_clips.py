@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from fractions import Fraction
 from simvltanea import subprocess_retry as retry
 import unittest
 from unittest import mock
@@ -214,6 +215,99 @@ class LayoutClipLibraryTests(unittest.TestCase):
         lc.add_sound(loops[0], loops, target)
         self.assertEqual(audio_info(target)[0], [])
         self.assertEqual(clip_sound.with_audio(loops), [])
+
+
+PANELS = 3
+BAND = lc.HEIGHT // PANELS
+TOLERANCE = 1.1  # codec noise: the closing step is an ordinary step, so it may exceed the largest by a hair
+
+
+def panel_steps(path, count=PANELS):
+    """Per panel, the mean absolute change from each frame to the next, and from the last frame to the first.
+
+    The central part of each portrait strip is cropped, so rounded corners and seams do not count."""
+    steps = []
+    for band in range(count):
+        top = band * (lc.HEIGHT // count) + lc.HEIGHT // count // 4
+        done = retry.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf',
+                          f'crop=540:{lc.HEIGHT // count // 2}:270:{top},scale=54:24', '-vsync', '0',
+                          '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], check=True, capture_output=True)
+        size = 54 * 24
+        frames = [done.stdout[i:i + size] for i in range(0, len(done.stdout), size)]
+        self_steps = [sum(abs(a - b) for a, b in zip(frames[n], frames[(n + 1) % len(frames)])) / size
+                      for n in range(len(frames))]
+        steps.append(self_steps)  # the last entry is the step from the last frame to frame 0
+    return steps
+
+
+def restart_frames(state, index):
+    """The frames at which loop ``index`` restarts its source, from its offset, rate and period."""
+    loop = state['loops'][index]
+    offset, rate, period = (Fraction(loop[key]) for key in ('offset', 'rate', 'period'))
+    position = [offset + rate * Fraction(n, lc.FPS) for n in range(lc.FPS * lc.SECONDS)]
+    return [n for n in range(1, len(position)) if position[n] // period > position[n - 1] // period]
+
+
+class SeamlessLayoutTests(unittest.TestCase):
+    """``--seamless``: loops close on themselves and turn whole times, so nothing jumps inside or across repeats."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = WORK_DIR / 'layout-clips-seamless-test'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        cls.root.mkdir(parents=True)
+        cls.results = {}
+        for name in ('plain', 'seamless'):
+            folder = cls.root / name
+            sources = lc.make_sources(folder)
+            if name == 'seamless':
+                sources = lc.close_sources(sources, folder)
+            target = folder / 'layout.mp4'
+            lc.render_layout(sources, folder, PANELS, 'portrait', target, seamless=name == 'seamless')
+            cls.results[name] = (target, json.loads((folder / f'state-{PANELS}.json').read_text()))
+
+    def test_state_turns_each_loop_a_whole_number_of_times_with_the_slice_off(self):
+        state = self.results['seamless'][1]
+        self.assertEqual(state['slice'], {'enabled': False})
+        for loop in state['loops']:
+            with self.subTest(loop['id']):
+                turns = Fraction(loop['rate']) * lc.SECONDS / Fraction(loop['period'])
+                self.assertEqual(turns.denominator, 1)
+                self.assertGreaterEqual(turns, 1)
+
+    def test_default_state_is_unchanged(self):
+        state = self.results['plain'][1]
+        self.assertTrue(state['slice']['enabled'])
+        self.assertEqual([loop['rate'] for loop in state['loops']], ['1', '107/100', '57/50'])
+
+    def test_no_panel_jumps_at_a_restart_or_from_the_last_frame_to_the_first(self):
+        path, state = self.results['seamless']
+        for panel, steps in enumerate(panel_steps(path)):
+            with self.subTest(panel=panel):
+                restarts = restart_frames(state, panel)
+                special = {len(steps) - 1, *(n - 1 for n in restarts)}
+                largest = max(step for n, step in enumerate(steps) if n not in special)
+                self.assertGreater(largest, 0)
+                self.assertLessEqual(steps[-1], largest * TOLERANCE)
+                for n in restarts:
+                    self.assertLessEqual(steps[n - 1], largest * TOLERANCE, f'restart at frame {n}')
+
+    def test_without_seamless_the_same_check_sees_a_jump(self):
+        path, state = self.results['plain']
+        found = False
+        for panel, steps in enumerate(panel_steps(path)):
+            special = {len(steps) - 1, *(n - 1 for n in restart_frames(state, panel))}
+            largest = max(step for n, step in enumerate(steps) if n not in special)
+            found = found or steps[-1] > largest * TOLERANCE
+        self.assertTrue(found)
+
+    def test_option_is_off_by_default(self):
+        with mock.patch.object(lc, 'make_clips') as make:
+            self.assertEqual(lc.main(['--output', str(self.root / 'o')]), 0)
+            self.assertFalse(make.call_args.kwargs['seamless'])
+            lc.main(['--output', str(self.root / 'o'), '--seamless'])
+            self.assertTrue(make.call_args.kwargs['seamless'])
 
 
 if __name__ == '__main__':

@@ -19,6 +19,10 @@ Every file is H.264 yuv420p, 1080x1350, 24 fps, 8 s, without sound unless ``--li
 landscape layout is rendered on a true landscape canvas (1350x1080) and fitted to the width of the 1080x1350
 frame with black bars above and below, so it shows the layout as a landscape window shows it.
 Output goes to the ignored ``var/work/layout-clips`` by default.
+
+With ``--seamless`` every loop is made to close on itself (played forward, then back) and each loop's rate is set so
+it turns a whole number of times in the 8 s file, with the slice off. No panel then jumps mid-clip, and a player
+that repeats the file does not jump from its last frame to its first. The default output is unchanged.
 """
 
 from __future__ import annotations
@@ -135,6 +139,58 @@ def library_sources(library: Path, folder: Path,
     return sources, originals
 
 
+def frame_count(path: Path) -> int:
+    done = subprocess.run([tool('ffprobe'), '-v', 'error', '-count_frames', '-select_streams', 'v:0',
+                           '-show_entries', 'stream=nb_read_frames', '-of', 'default=nw=1:nk=1', str(path)],
+                          capture_output=True, text=True)
+    try:
+        return int(done.stdout.strip().splitlines()[0])
+    except (IndexError, ValueError):
+        raise LayoutClipError(f'ffprobe could not count the frames of {path.name}') from None
+
+
+def close_on_itself(source: Path) -> Fraction:
+    """Rewrite ``source`` in place as forward then back, so its last frame leads into its first; return its period.
+
+    The turning frames are not shown twice, so a clip of n frames becomes 2n-2 frames at ``FPS``. Sound, if any,
+    is played forward then reversed to stay with the picture."""
+    boomerang = source.with_name(source.stem + '-closed.mp4')
+    graph = (f'[0:v]fps={FPS},setsar=1,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[f];'
+             '[b]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[r];[f][r]concat=n=2:v=1:a=0[v]')
+    maps = ['-map', '[v]']
+    if clip_sound.has_audio(source):
+        graph += ';[0:a]asplit[x][y];[y]areverse[ry];[x][ry]concat=n=2:v=0:a=1[a]'
+        maps += ['-map', '[a]', '-c:a', 'aac', '-b:a', '128k']
+    run([tool('ffmpeg'), '-v', 'error', '-y', '-i', str(source), '-filter_complex', graph, *maps,
+         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-threads', '1', '-pix_fmt', 'yuv420p',
+         '-map_metadata', '-1', '-movflags', '+faststart', str(boomerang)])
+    frames = frame_count(boomerang)
+    boomerang.replace(source)
+    return Fraction(frames, FPS)
+
+
+def close_sources(sources: list[dict], folder: Path) -> list[dict]:
+    """``sources`` with each file under ``folder`` closed on itself, and its hash and period updated."""
+    closed = []
+    for item in sources:
+        path = folder / item['path']
+        period = close_on_itself(path)
+        closed.append(dict(item, sha256=sha256_file(path), duration=str(period)))
+    return closed
+
+
+def seamless_state(state: dict) -> dict:
+    """``state`` with every loop turning a whole number of times in the clip (rate = turns * period / SECONDS)
+    and the slice off. ``turns`` is 1, 2 or 3 by loop, so the panels still move on different clocks."""
+    periods = {item['id']: Fraction(item['duration']) for item in state['sources']}
+    for index, loop in enumerate(state['loops']):
+        turns = 1 + index % 3
+        loop['rate'] = str(turns * periods[loop['bank'][0]] / SECONDS)
+        loop['period'] = str(periods[loop['bank'][0]])
+    state['slice'] = {'enabled': False}
+    return state
+
+
 def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[float, float]] | None = None,
               periods: list[float] | None = None) -> None:
     """Copy ``silent``'s picture to ``target`` with the mixed sound of ``loops`` (none with sound: no track).
@@ -157,9 +213,13 @@ def add_sound(silent: Path, loops: list[Path], target: Path, clocks: list[tuple[
 
 
 def render_layout(sources: list[dict], folder: Path, count: int, orientation: str, target: Path,
-                  loops: list[Path] | None = None) -> None:
-    """Render ``count`` loops in ``orientation`` to ``target`` at 1080x1350 (with their mixed sound if ``loops``)."""
+                  loops: list[Path] | None = None, seamless: bool = False) -> None:
+    """Render ``count`` loops in ``orientation`` to ``target`` at 1080x1350 (with their mixed sound if ``loops``).
+
+    With ``seamless`` the ``sources`` must already close on themselves (``close_sources``)."""
     state = build_strips(count, 'strips', sources=sources[:count], frames=FPS * SECONDS, fps=FPS)
+    if seamless:
+        state = seamless_state(state)
     state_path = folder / f'state-{count}.json'
     save_state(state, state_path)
     width, height = NATIVE[orientation]
@@ -181,9 +241,10 @@ def render_layout(sources: list[dict], folder: Path, count: int, orientation: st
 
 
 def make_clips(output: Path, work: Path | None = None, library: Path | None = None,
-               allowlist: dict[str, str] | None = None) -> list[Path]:
+               allowlist: dict[str, str] | None = None, seamless: bool = False) -> list[Path]:
     """Render all eight layouts into ``output``; build files go in ``work``. With ``library`` the loops and their
-    sound come from that folder. With ``allowlist`` only allowlisted clip ids are eligible."""
+    sound come from that folder. With ``allowlist`` only allowlisted clip ids are eligible. With ``seamless`` the
+    loops close on themselves and turn a whole number of times, so no panel jumps and the file repeats cleanly."""
     work = work or output / '.work'
     if work.exists():
         shutil.rmtree(work)
@@ -193,11 +254,13 @@ def make_clips(output: Path, work: Path | None = None, library: Path | None = No
         sources, originals = make_sources(work), None
     else:
         sources, originals = library_sources(library, work, allowlist)
+    if seamless:
+        sources = close_sources(sources, work)
     written = []
     for count in COUNTS:
         for orientation in ORIENTATIONS:
             target = output / layout_name(count, orientation)
-            render_layout(sources, work, count, orientation, target, originals)
+            render_layout(sources, work, count, orientation, target, originals, seamless)
             written.append(target)
             print(f'wrote {target}', flush=True)
     shutil.rmtree(work)
@@ -212,13 +275,15 @@ def main(argv: list[str] | None = None) -> int:
                         help='manifest.json + clips/ folder to take the loops and their sound from.')
     parser.add_argument('--allowlist', type=Path, default=None,
                         help='checked-in id-to-description allowlist (default: config/post-kit-allowlist.json).')
+    parser.add_argument('--seamless', action='store_true',
+                        help='close each loop on itself (forward and back) and turn it a whole number of times in the 8 s, slice off.')
     args = parser.parse_args(argv)
     try:
         allowlist = None
         if args.library is not None:
             allowlist_path = args.allowlist or Path(__file__).resolve().parents[2] / 'config' / 'post-kit-allowlist.json'
             allowlist = load_allowlist(allowlist_path)
-        make_clips(args.output, library=args.library, allowlist=allowlist)
+        make_clips(args.output, library=args.library, allowlist=allowlist, seamless=args.seamless)
     except (LayoutClipError, StateError, clip_sound.SoundError, AllowlistError) as error:
         print(f'layout_clips: error: {error}', file=sys.stderr)
         return 1

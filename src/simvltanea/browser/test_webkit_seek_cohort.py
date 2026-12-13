@@ -847,6 +847,21 @@ console.log(JSON.stringify(api.rescueAudit(replay, targets).pass));
 ''')
         self.assertFalse(result)
 
+    def test_rescue_queued_in_the_guard_millisecond_still_has_predecessor_ownership(self):
+        # Issue 698: overlapped preparation queues the rescue with the seek
+        # attempt, so queued.wall can equal the guard's wall.
+        result = execute(COHORT + RESCUE + r'''
+queued.wall = 2700; queued.time = 2.7; started.wall = 2701; started.time = 2.701;
+for (const row of [...replay.prelude.samples, ...replay.samples]) {
+  const receipts = rescueReceipts.filter(event => event.wall <= row.wall);
+  row.progressSummary.nativeLoopRescue = {queued: Number(row.wall >= 2700),
+    started: Number(row.wall >= 2701), committed: Number(row.wall >= 3000),
+    cancelled: 0, deferred: 0, dropped: 0, receipts};
+}
+console.log(JSON.stringify(api.rescueAudit(replay, targets).pass));
+''')
+        self.assertTrue(result)
+
     def test_partial_new_protocol_cannot_downgrade_to_legacy_strategy_checks(self):
         result = execute(COHORT + r'''
 const mutations = [

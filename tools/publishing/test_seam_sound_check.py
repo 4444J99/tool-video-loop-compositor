@@ -10,7 +10,6 @@ import io
 import math
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -290,7 +289,7 @@ class SeamSoundClipTests(unittest.TestCase):
 
     def test_module_cli_invocation_prints_one_line_per_time(self):
         repo_root = Path(__file__).resolve().parents[2]
-        done = subprocess.run(
+        done = retry.run(
             [
                 sys.executable, '-m', 'tools.publishing.seam_sound_check',
                 str(self.steady), '--at', '0.500', '--at', '1.000',

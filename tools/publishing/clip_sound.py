@@ -64,6 +64,16 @@ def with_audio(paths: list[Path]) -> list[Path]:
     return [path for path in paths if has_audio(path)]
 
 
+def tempo_chain(rate: float) -> str:
+    """``atempo`` filter text for ``rate``: one ``atempo`` in FFmpeg's [0.5, 100] range, else halving steps first."""
+    steps = []
+    while rate < 0.5:
+        steps.append('atempo=0.500000')
+        rate *= 2
+    steps.append(f'atempo={rate:.6f}')
+    return ','.join(steps)
+
+
 def mix_filter(first_input: int, count: int, seconds: int,
                clocks: list[tuple[float, float]] | None = None, periods: list[float] | None = None) -> str:
     """Filter graph text producing ``[a]``: inputs ``first_input`` .. ``first_input + count - 1`` each looped
@@ -76,6 +86,6 @@ def mix_filter(first_input: int, count: int, seconds: int,
            for n in range(count)]
     legs = ''.join(f'[{first_input + n}:a]aresample=48000,aformat=channel_layouts=stereo,{fit[n]}'
                    f'aloop=loop=-1:size=2147483647,atrim=start={clocks[n][0]:.6f},asetpts=PTS-STARTPTS,'
-                   f'atempo={clocks[n][1]:.6f},atrim=0:{seconds},asetpts=N/SR/TB[t{n}];' for n in range(count))
+                   f'{tempo_chain(clocks[n][1])},atrim=0:{seconds},asetpts=N/SR/TB[t{n}];' for n in range(count))
     joined = ''.join(f'[t{n}]' for n in range(count))
     return f'{legs}{joined}amix=inputs={count}:normalize=0:duration=longest,atrim=0:{seconds},asetpts=N/SR/TB[a]'

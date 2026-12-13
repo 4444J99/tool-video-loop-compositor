@@ -211,12 +211,17 @@ class WebKitSoundCheck(unittest.TestCase):
         """One window of reads, taken again once if a panel ended it stuck in its loop-restart seek.
 
         The second window is judged in full, so a panel that does not recover, or recovers silent, still fails."""
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
         first = self.read_window(page)
         stalled = stalled_in_wrap_seek(first['panels'])
         if not stalled:
             return first
-        page.wait_for_function('ids => ids.every(id => !compositionRuntime.nodes.get(id).media.seeking)',
-                               arg=stalled, timeout=SEEK_RECOVERY_MS)
+        try:
+            page.wait_for_function('ids => ids.every(id => !compositionRuntime.nodes.get(id).media.seeking)',
+                                   arg=stalled, timeout=SEEK_RECOVERY_MS)
+        except PlaywrightTimeoutError:
+            # Persistent stall: keep the window's traces so judge and record still produce the failure evidence.
+            return dict(first, seek_recovery_timed_out={'panels': stalled, 'timeout_ms': SEEK_RECOVERY_MS})
         return dict(self.read_window(page), retried_after_wrap_seek={'panels': stalled, 'first_window': first})
 
     def read_window(self, page) -> dict:
@@ -253,6 +258,20 @@ class WebKitSoundCheck(unittest.TestCase):
         self.assertTrue(moved(row, {'time': 1.34, 'callbacks': 36}))   # WebKit: clock held, frames decoding
         self.assertTrue(moved(row, {'time': 1.2, 'callbacks': 29}))    # clock changed (boomerang return pass)
         self.assertFalse(moved(row, dict(row)))                        # frozen: neither changes
+
+    def test_a_panel_that_never_leaves_its_seek_keeps_the_first_window_as_evidence(self):
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+        first = {'panels': {'loop-1': {'late': 0, 'trace': [{'seeking': True}]}}}
+
+        class Page:
+            def wait_for_function(self, *args, **kwargs):
+                raise PlaywrightTimeoutError('stuck seeking')
+
+        case = self.__class__.__new__(self.__class__)
+        case.read_window = lambda page: first
+        observed = case.observe(Page())
+        self.assertEqual(observed['panels'], first['panels'])
+        self.assertEqual(observed['seek_recovery_timed_out']['panels'], ['loop-1'])
 
     def test_only_a_panel_stopped_inside_a_seek_earns_a_second_window(self):
         panel = lambda late, seeking: {'late': late, 'trace': [{'seeking': seeking}]}

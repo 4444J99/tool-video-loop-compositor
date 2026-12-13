@@ -78,7 +78,7 @@ def screen(path: Path) -> dict:
 
 def screen_folder(folder: Path) -> list[dict]:
     """Rows for every video file directly in ``folder``, usable clips first."""
-    clips = sorted(path for path in Path(folder).iterdir()
+    clips = sorted(path for path in Path(folder).resolve().iterdir()
                    if path.is_file() and path.suffix.lower() in VIDEO_SUFFIXES)
     rows = [screen(path) for path in clips]
     rows.sort(key=lambda row: (ORDER.index(row['verdict']), row['path']))

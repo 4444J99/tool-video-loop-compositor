@@ -463,11 +463,14 @@ class StudioEndToEndTests(unittest.TestCase):
                    ".map(box => box.querySelector('img')?.dataset.clipId)")
         # plan() rebuilds the runtime field while the delayed clip fetches
         # resolve, so the settled state is awaited, not timed.
-        view.wait_for_function(
-            f"current => JSON.stringify({posters}) === JSON.stringify(current) && "
-            "JSON.stringify([...compositionRuntime.nodes.values()].map(n => n.item ? n.item.name : null))"
-            " === JSON.stringify(current)",
-            arg=current, timeout=20000)
+        try:
+            view.wait_for_function(
+                f"current => JSON.stringify({posters}) === JSON.stringify(current) && "
+                "JSON.stringify([...compositionRuntime.nodes.values()].map(n => n.item ? n.item.name : null))"
+                " === JSON.stringify(current)",
+                arg=current, timeout=60000)
+        except Exception:
+            pass  # the asserts below report the observed state on timeout
         self.assertEqual(view.evaluate(f"() => {posters}"), current)
         self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)
 

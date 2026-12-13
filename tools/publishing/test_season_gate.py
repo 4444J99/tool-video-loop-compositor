@@ -38,17 +38,17 @@ def panning(n, total=SIZE):
     return np.roll(texture, round(n * total / FRAMES), axis=1)
 
 
-def tone(hz=400.0, amplitude=0.5, silence=None, also=None):
-    values = amplitude * np.sin(2 * math.pi * hz * np.arange(RATE * SECONDS) / RATE)
+def tone(hz=400.0, amplitude=0.5, silence=None, also=None, seconds=SECONDS):
+    values = amplitude * np.sin(2 * math.pi * hz * np.arange(round(RATE * seconds)) / RATE)
     if silence:
-        values[int(silence[0] * RATE):int(silence[1] * RATE)] = 0.0
+        values[round(silence[0] * RATE):round(silence[1] * RATE)] = 0.0
     if also:
-        values[int(also[0] * RATE):int(also[1] * RATE)] = 0.0
+        values[round(also[0] * RATE):round(also[1] * RATE)] = 0.0
     return array('f', values.astype(np.float32).tolist())
 
 
-def make(name, frames, hz=400.0, silence=None, amplitude=0.5, fps=FPS, also=None):
-    left = tone(hz, amplitude, silence, also)
+def make(name, frames, hz=400.0, silence=None, amplitude=0.5, fps=FPS, also=None, seconds=SECONDS):
+    left = tone(hz, amplitude, silence, also, seconds)
     pcm = np.repeat(np.frombuffer(left, dtype=np.float32), 2).tobytes()
     raw = ROOT / (name + '.f32')
     raw.write_bytes(pcm)
@@ -139,6 +139,16 @@ class SeasonGateTests(unittest.TestCase):
     def test_a_pause_shorter_than_the_limit_is_fine(self):
         code, out, err = run(self.folder('pause', *self.good, self.bad['pause']))
         self.assertEqual((code, err), (0, ''), out)
+
+    def test_a_wrapping_dropout_is_found_when_the_length_is_not_a_whole_number_of_windows(self):
+        left = tone(seconds=2.018, silence=(0, 0.153), also=(1.861, 2.018))
+        runs, _ = season_gate.dropouts(left, left)
+        self.assertEqual(len(runs), 1)
+        self.assertAlmostEqual(runs[0][0], 1.861, delta=0.003)
+        self.assertAlmostEqual(runs[0][1], 0.310, delta=0.004)
+        # the same two ends with a gap of a few milliseconds' loss still count as one stretch only when joined
+        shorter = tone(seconds=2.018, silence=(0, 0.1), also=(1.9, 2.018))
+        self.assertEqual(season_gate.dropouts(shorter, shorter)[0], [])
 
     def test_restart_snap(self):
         lines = self.failing('restart')

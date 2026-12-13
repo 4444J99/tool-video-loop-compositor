@@ -111,43 +111,46 @@ def _panel_step(a: np.ndarray, b: np.ndarray, index: int, panels: tuple[int, int
 
 
 def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
-    """Stretches ``(start, length)`` in seconds (a stretch across the wrap starts near the end) that sit ``DROPOUT_DB`` under the median level, and that median (dBFS)."""
+    """Quiet stretches as ``(start, length)`` seconds, and the median window level (dBFS).
+
+    A stretch is quiet when ``DROPOUT_DB`` under the median level and at least ``DROPOUT_SECONDS`` long. The
+    post loops, so quiet at the end and quiet at the start is one stretch (it starts near the end).
+    Candidates come from 20 ms windows (the last may be partial); their edges are then pinned on 2 ms peak
+    blocks, so the length compared with the limit is the stretch's own and not the windows'.
+    """
     stereo = np.stack([np.frombuffer(left, dtype=np.float32), np.frombuffer(right, dtype=np.float32)])
-    size = round(DROPOUT_WINDOW_SECONDS * ssc.SAMPLE_RATE)
-    count = stereo.shape[1] // size
-    if count < 1:
+    edge = round(DROPOUT_EDGE_SECONDS * ssc.SAMPLE_RATE)
+    per_window = round(DROPOUT_WINDOW_SECONDS / DROPOUT_EDGE_SECONDS)
+    blocks = stereo.shape[1] // edge
+    if blocks < per_window:
         raise RuntimeError('too little sound to measure dropouts')
-    windows = stereo[:, :count * size].astype(np.float64).reshape(2, count, size)
-    levels = 20.0 * np.log10(np.maximum(np.sqrt((windows ** 2).mean(axis=(0, 2))), ssc.RMS_FLOOR))
+    shaped = stereo[:, :blocks * edge].astype(np.float64).reshape(2, blocks, edge)
+    energy = (shaped ** 2).mean(axis=(0, 2))           # mean square per block
+    peaks = np.abs(shaped).max(axis=(0, 2))
+    firsts = np.arange(0, blocks, per_window)           # first block of each window
+    levels = 20.0 * np.log10(np.maximum(np.sqrt(np.add.reduceat(energy, firsts) / np.diff([*firsts, blocks])),
+                                        ssc.RMS_FLOOR))
     median = float(np.median(levels))
     low = levels < median - DROPOUT_DB
-    # A stretch of DROPOUT_SECONDS that starts between window edges still fills this many whole windows;
-    # its true length is measured below, so a shorter stretch that happens to fill them is not reported.
-    needed = math.ceil(DROPOUT_SECONDS / DROPOUT_WINDOW_SECONDS - 1e-9) - 1
-    spans: list[list[int]] = []  # [first window, one past the last window]
+    quiet = peaks < 10.0 ** ((median - DROPOUT_DB) / 20.0)  # a quiet block's peak is under the quiet level
+    edges = [*firsts, blocks]
+    spans: list[list[int]] = []                         # [first block, one past the last block]
     start = None
     for i, flag in enumerate([*low, False]):
         if flag and start is None:
             start = i
         elif not flag and start is not None:
-            spans.append([start, i])
+            spans.append([edges[start], edges[i]])
             start = None
-    # The post loops: quiet at the end and quiet at the start is one stretch on every repeat.
-    if len(spans) > 1 and spans[0][0] == 0 and spans[-1][1] == count:
+    if len(spans) > 1 and spans[0][0] == 0 and spans[-1][1] == blocks:
         head = spans.pop(0)
-        spans[-1][1] = count + head[1]
-    # Refine each candidate's edges on short peak blocks: a block is quiet when even its peak is under the
-    # level that makes a window quiet, so a quiet block can only lie inside a quiet stretch.
-    edge = round(DROPOUT_EDGE_SECONDS * ssc.SAMPLE_RATE)
-    blocks = stereo.shape[1] // edge
-    peaks = np.abs(stereo[:, :blocks * edge]).reshape(2, blocks, edge).max(axis=(0, 2))
-    quiet = peaks < 10.0 ** ((median - DROPOUT_DB) / 20.0)
-    per_window = size // edge
+        spans[-1][1] = blocks + head[1]
+    # A stretch of DROPOUT_SECONDS between window edges fills its windows less up to two partial ones.
+    needed = (DROPOUT_SECONDS - 2 * DROPOUT_WINDOW_SECONDS) / DROPOUT_EDGE_SECONDS - 1e-9
     runs = []
-    for first, end in spans:
-        if end - first < needed:
+    for lo, hi in spans:
+        if hi - lo < needed:
             continue
-        lo, hi = first * per_window, end * per_window
         while hi - lo < blocks and quiet[(lo - 1) % blocks]:
             lo -= 1
         while hi - lo < blocks and quiet[hi % blocks]:

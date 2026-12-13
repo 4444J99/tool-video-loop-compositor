@@ -181,6 +181,12 @@ class LayoutClipLibraryTests(unittest.TestCase):
                    '-pix_fmt', 'yuv420p', str(long_audio)], check=True, capture_output=True)
         self.assertAlmostEqual(clip_sound.picture_period(long_audio), 2.0, delta=0.1)
 
+    def test_mix_filter_chains_tempo_below_the_atempo_minimum(self):
+        text = clip_sound.mix_filter(1, 1, 8, [(0.0, 23 / 96)])
+        self.assertIn('atempo=0.500000,atempo=0.500000,atempo=0.958333', text)
+        self.assertNotIn('atempo=0.239583', text)
+        self.assertEqual(clip_sound.tempo_chain(1.07), 'atempo=1.070000')
+
     def test_mix_filter_applies_start_and_rate(self):
         text = clip_sound.mix_filter(1, 2, 8, [(0.0, 1.0), (0.31, 1.07)])
         self.assertIn('atrim=start=0.310000', text)
@@ -327,6 +333,30 @@ class SeamlessLayoutTests(unittest.TestCase):
         streams, duration = audio_info(source)
         self.assertEqual([s['codec_name'] for s in streams], ['aac'])
         self.assertAlmostEqual(duration, float(period), delta=0.15)
+
+    def test_closed_sound_of_a_30_fps_source_turns_with_the_24_fps_picture(self):
+        source = self.root / 'thirty.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=64x64:duration=3:rate=30', '-f', 'lavfi',
+                   '-i', 'sine=frequency=440:sample_rate=48000:duration=3', '-c:v', 'libx264', '-c:a', 'aac',
+                   '-pix_fmt', 'yuv420p', str(source)], check=True, capture_output=True)
+        period = lc.close_on_itself(source)
+        self.assertEqual(period, Fraction(2 * 72 - 2, lc.FPS))
+        self.assertAlmostEqual(audio_info(source)[1], float(period), delta=0.15)
+
+    def test_a_short_library_clip_with_sound_renders_seamless(self):
+        short = self.root / 'short-clip.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=64x64:duration=1:rate=24', '-f', 'lavfi',
+                   '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac',
+                   '-pix_fmt', 'yuv420p', str(short)], check=True, capture_output=True)
+        folder = self.root / 'short-work'
+        folder.mkdir()
+        sources = lc.make_sources(folder)
+        shutil.copyfile(short, folder / sources[0]['path'])
+        sources = lc.close_sources(sources, folder)
+        target = folder / 'out.mp4'
+        lc.render_layout(sources, folder, PANELS, 'portrait', target,
+                         [folder / item['path'] for item in sources[:PANELS]], seamless=True)
+        self.assertEqual([s['codec_name'] for s in audio_info(target)[0]], ['aac'])
 
     def test_option_is_off_by_default(self):
         with mock.patch.object(lc, 'make_clips') as make:

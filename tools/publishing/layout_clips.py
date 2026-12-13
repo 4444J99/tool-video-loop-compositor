@@ -163,7 +163,7 @@ def close_on_itself(source: Path) -> Fraction:
              '[b]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[r];[f][r]concat=n=2:v=1:a=0[v]')
     maps = ['-map', '[v]']
     if clip_sound.has_audio(source):
-        length = frame_count(source) / FPS
+        length = round(clip_sound.picture_period(source) * FPS) / FPS  # the picture after it is set to FPS
         graph += (f';[0:a]apad=whole_dur={length:.6f},atrim=start={1 / FPS:.6f}:end={length:.6f},asetpts=PTS-STARTPTS,'
                   'asplit[x][y];[y]areverse[ry];[x][ry]concat=n=2:v=0:a=1[a]')
         maps += ['-map', '[a]', '-c:a', 'aac', '-b:a', '128k']

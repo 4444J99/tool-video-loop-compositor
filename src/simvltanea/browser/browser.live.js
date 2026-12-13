@@ -1141,6 +1141,7 @@ function applySlice(node) {
             handoff = this.watchHandoff(node, incoming, outgoing, signal);
             await handoff.ready; handoff.assert();
             rescue?.assert();
+            if (rescue) { await rescue.awaitGrace(signal); handoff.assert(); rescue.assert(); }
             preparation.reveal?.();
             handoff.visible = true; handoff.phase = 'fade';
           }
@@ -1534,7 +1535,18 @@ function applySlice(node) {
         detail: {url, sourceEpoch: epoch, deck: node.decks.indexOf(deck), attemptedAt: attempt.time,
           strategy: attempt.strategy, item: item.clip?.id || item.name || item.sha256,
           sha256: item.sha256, birth: node.birthTime},
-        assert: () => { if (!owned()) throw cancelled(); }};
+        assert: () => { if (!owned()) throw cancelled(); },
+        // Preparation overlaps the native seek, but the visible handoff waits
+        // for the seek's own grace (or for its recovery, which cancels this
+        // rescue) so a seek that would recover in time keeps its decoder.
+        graceOpen: () => attempt.waited + 1e-9 >= policy.graceSimSec,
+        releaseGrace: null,
+        awaitGrace: signal => new Promise((resolve, reject) => {
+          if (rescue.graceOpen()) { resolve(); return; }
+          const abort = () => { rescue.releaseGrace = null; reject(cancelled()); };
+          signal.addEventListener('abort', abort, {once: true});
+          rescue.releaseGrace = () => { signal.removeEventListener('abort', abort); rescue.releaseGrace = null; resolve(); };
+        })};
       this.recordNativeRescue('queued', node.id, rescue.detail);
       this.replace(node, item, source, controller.signal, policy.fadeSec, false, rescue)
         .catch(error => {
@@ -1631,8 +1643,10 @@ function applySlice(node) {
         // proof threshold or a guarantee while another preparation owns the
         // permit. A fulfilled play() alone never extends the allowance.
         state.attempt.waited = (state.attempt.waited || 0) + Math.max(0, Math.min(.1, Number(dt) || 0));
-        if (state.attempt.waited + 1e-9 >= this.nativeLoopRescuePolicy().graceSimSec)
+        if (state.attempt.waited + 1e-9 >= this.nativeLoopRescuePolicy().graceSimSec) {
           this.rescueNativeLoop(node, deck, state, state.attempt);
+          node.nativeRescue?.releaseGrace?.();
+        }
       }
       // The host tick can skip a slow clock's whole end window. Frame-callback evidence of the
       // source's own end frame then proves the seam, but only once the clock has demonstrably left

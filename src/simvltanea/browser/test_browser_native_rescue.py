@@ -140,6 +140,21 @@ class NativeRescueTests(unittest.TestCase):
                     json.dumps(result, indent=2) + '\n')
                 page.close()
 
+    def test_rescue_is_not_revealed_before_the_native_seek_grace_expires(self):
+        page = self.open()
+        page.evaluate("""() => {
+          window.graceAtFade=null;
+          live.clock.subscribe(()=>{
+            if(live.fade?.node===node && graceAtFade===null)
+              graceAtFade=outgoing.loopSeek?.attempt?.waited ?? null;
+          });
+        }""")
+        self.freeze(page)
+        page.wait_for_function('graceAtFade!==null', timeout=5000)
+        waited = page.evaluate('graceAtFade')
+        self.assertGreaterEqual(waited + 1e-9, .2,
+                                'the replacement faded in before the native seek grace expired')
+
     def queue_behind_permit(self, page):
         page.evaluate('''() => {
           window.lease=live.withPreparation(()=>new Promise(resolve=>{window.releaseLease=resolve}));

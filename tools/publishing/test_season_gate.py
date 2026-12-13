@@ -1,0 +1,155 @@
+"""The season gate: one passing folder, and one failing post for each measure.
+
+Clips are generated here with FFmpeg (no network, no real media). Requires FFmpeg and numpy; a missing tool
+fails, nothing skips.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import math
+import shutil
+import unittest
+from array import array
+
+import numpy as np
+
+import tools.paths  # noqa: F401 - puts src/ on sys.path for a checkout without an install
+from simvltanea import subprocess_retry as retry
+from tools.paths import WORK_DIR
+from tools.publishing import season_gate
+
+ROOT = WORK_DIR / 'season-gate-test'
+SIZE = 64
+FRAMES = 48
+FPS = 24
+RATE = 48000
+SECONDS = FRAMES // FPS
+
+
+def breathing(n, amount=20.0):
+    """A gradient whose brightness rises and falls once per loop: smooth, and joined at the wrap."""
+    return np.tile(np.linspace(60, 120, SIZE), (SIZE, 1)) + amount * math.sin(2 * math.pi * n / FRAMES)
+
+
+def panning(n, total=SIZE):
+    """A noise texture panning ``total`` pixels over the loop (a whole width is a perfect join)."""
+    texture = np.random.default_rng(7).integers(30, 220, (SIZE, SIZE)).astype(np.float64)
+    return np.roll(texture, round(n * total / FRAMES), axis=1)
+
+
+def tone(hz=400.0, amplitude=0.5, silence=None):
+    values = amplitude * np.sin(2 * math.pi * hz * np.arange(RATE * SECONDS) / RATE)
+    if silence:
+        values[int(silence[0] * RATE):int(silence[1] * RATE)] = 0.0
+    return array('f', values.astype(np.float32).tolist())
+
+
+def make(name, frames, hz=400.0, silence=None, amplitude=0.5):
+    left = tone(hz, amplitude, silence)
+    pcm = np.repeat(np.frombuffer(left, dtype=np.float32), 2).tobytes()
+    raw = ROOT / (name + '.f32')
+    raw.write_bytes(pcm)
+    target = ROOT / 'build' / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    video = b''.join(np.clip(f, 0, 255).astype(np.uint8).tobytes() for f in frames)
+    retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{SIZE}x{SIZE}',
+               '-r', str(FPS), '-i', '-', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', str(raw),
+               '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '8', '-pix_fmt', 'yuv420p', '-c:a', 'alac',
+               '-shortest', str(target)], check=True, capture_output=True, input=video)
+    return target
+
+
+def run(folder, *args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = season_gate.main([str(folder), *args])
+    return code, out.getvalue(), err.getvalue()
+
+
+class SeasonGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        shutil.rmtree(ROOT, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, ROOT, True)
+        ROOT.mkdir(parents=True)
+        cls.good = [make('good-breathing.mp4', [breathing(n) for n in range(FRAMES)]),
+                    make('good-panning.mp4', [panning(n) for n in range(FRAMES)])]
+        cls.bad = {
+            'wrap': make('bad-wrap.mp4', [breathing(n) * 0 + 90 + n for n in range(FRAMES)]),
+            'step': make('bad-step.mp4', [breathing(n) + (40 if n == 24 else 0) for n in range(FRAMES)]),
+            'restart': make('bad-restart.mp4', [panning(n, total=SIZE // 2 - 8) for n in range(FRAMES)]),
+            'jump': make('bad-jump.mp4', [breathing(n) for n in range(FRAMES)], hz=400.125),
+            'dropout': make('bad-dropout.mp4', [breathing(n) for n in range(FRAMES)], silence=(0.8, 1.4)),
+            'quiet': make('bad-quiet.mp4', [breathing(n) for n in range(FRAMES)], amplitude=0.02),
+            'panel': make('bad-panel.mp4', [np.concatenate(
+                [breathing(n)[:, :SIZE // 2] * 0 + 90 + n, breathing(n)[:, SIZE // 2:]], axis=1) for n in range(FRAMES)]),
+        }
+
+    def folder(self, name, *posts):
+        target = ROOT / name
+        shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(parents=True)
+        for post in posts:
+            shutil.copy(post, target / post.name)
+        return target
+
+    def failing(self, key, *args):
+        folder = self.folder(f'fail-{key}', *self.good, self.bad[key])
+        code, out, err = run(folder, *args)
+        lines = [line for line in out.splitlines() if line.startswith('FAIL')]
+        self.assertEqual(code, 1, out + err)
+        self.assertTrue(lines, out)
+        for line in lines:  # only the bad post is blamed, never a good one
+            self.assertIn(self.bad[key].name, line + ' folder:')
+            self.assertNotIn('good-', line.replace('lowest good-', '').replace('highest good-', ''))
+        return lines
+
+    def test_a_clean_folder_passes(self):
+        code, out, err = run(self.folder('clean', *self.good))
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('All clear: 2 post(s)', out)
+
+    def test_picture_wrap_names_file(self):
+        lines = self.failing('wrap')
+        self.assertTrue(any('picture wrap' in line for line in lines), lines)
+
+    def test_interior_step_names_file_and_time(self):
+        lines = self.failing('step')
+        self.assertTrue(any('picture jumps at frame 25' in line and '1.04 s' in line for line in lines), lines)
+
+    def test_restart_snap(self):
+        lines = self.failing('restart')
+        self.assertTrue(any('snaps' in line and 'at the restart' in line for line in lines), lines)
+
+    def test_sample_jump_at_the_wrap(self):
+        lines = self.failing('jump')
+        self.assertTrue(any('sound at the wrap (0.000 s)' in line for line in lines), lines)
+
+    def test_sound_dropout_anywhere(self):
+        lines = self.failing('dropout')
+        self.assertTrue(any('sound drops out at 0.80 s for 0.60 s' in line for line in lines), lines)
+
+    def test_loudness_spread_is_a_folder_finding(self):
+        folder = self.folder('spread', *self.good, self.bad['quiet'])
+        code, out, _ = run(folder)
+        self.assertEqual(code, 1, out)
+        self.assertIn('FAIL folder: loudness spread', out)
+
+    def test_panel_wrap_is_checked_per_panel(self):
+        folder = self.folder('panels', *self.good, self.bad['panel'])
+        code, out, _ = run(folder, '--panels', '2x1')
+        self.assertEqual(code, 1, out)
+        self.assertIn('bad-panel.mp4: picture wrap panel 1', out)
+        self.assertNotIn('panel 2', out)
+
+    def test_an_empty_or_missing_folder_is_an_error_not_a_pass(self):
+        self.assertEqual(run(ROOT / 'nowhere')[0], 2)
+        empty = ROOT / 'empty'
+        empty.mkdir()
+        self.assertEqual(run(empty)[0], 2)
+        self.assertEqual(run(self.folder('badpanels', *self.good), '--panels', '0x1')[0], 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,202 @@
+"""The season gate: one command that decides whether a folder of rendered posts is clean.
+
+Per post it runs the repository's own checks, reusing their modules rather than their maths:
+
+* ``restart_shift``: the picture must not snap at the loop restart;
+* ``interior_step_check``: no frame-to-frame step in the middle of the loop stands out;
+* the whole-post picture wrap: the step from the last frame to the first, per panel
+  (``--panels COLSxROWS``, default 1x1), must stay under ``max(3, 4 x median step)`` of that panel;
+* ``seam_sound_check``: no click or dip in the sound where the post wraps (sample jump at the wrap);
+* sound dropout: no stretch of ``DROPOUT_SECONDS`` or more more than ``DROPOUT_DB`` below the post's
+  median level, anywhere in the post;
+* ``check_loudness``: true peak per post and the loudness spread across the folder.
+
+One line per finding with the file and the time; exit 1 on any finding, 2 when the folder cannot be read.
+Requires FFmpeg and numpy.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from tools.publishing import check_loudness, restart_shift
+from tools.publishing import interior_step_check as isc
+from tools.publishing import seam_sound_check as ssc
+
+EXTENSIONS = {'.mp4', '.mov', '.m4v', '.webm', '.mkv'}
+DROPOUT_WINDOW_SECONDS = 0.1
+DROPOUT_SECONDS = 0.3
+DROPOUT_DB = 30.0       # below the post's median window level
+SILENT_DB = -70.0       # a post whose median window level is under this has no sound at all
+
+
+def posts(folder: Path) -> list[Path]:
+    """The video files directly in ``folder``, sorted by name."""
+    if not folder.is_dir():
+        raise RuntimeError(f'not a folder: {folder}')
+    found = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTENSIONS)
+    if not found:
+        raise RuntimeError(f'no rendered posts (video files) in {folder}')
+    return found
+
+
+def parse_panels(text: str) -> tuple[int, int]:
+    try:
+        cols, rows = (int(part) for part in text.lower().split('x'))
+    except ValueError:
+        raise ValueError(f'--panels must be COLSxROWS, got {text!r}') from None
+    if cols < 1 or rows < 1:
+        raise ValueError(f'--panels needs at least 1x1, got {text!r}')
+    return cols, rows
+
+
+def picture_wrap(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict]:
+    """Per panel: the last-to-first step against ``max(FLOOR, FACTOR x median ordinary step)``."""
+    cols, rows = panels
+    steps: list[list[float]] | None = None
+    previous = first = None
+    for frame in isc.gray_frames(path):
+        height, width = frame.shape
+        if steps is None:
+            if cols > width or rows > height:
+                raise ValueError(f'{path.name}: {cols}x{rows} panels do not fit a {width}x{height} picture')
+            steps = [[] for _ in range(cols * rows)]
+            first = frame
+        else:
+            for index, values in enumerate(steps):
+                values.append(_panel_step(previous, frame, index, panels))
+        previous = frame
+    if steps is None or not steps[0]:
+        raise RuntimeError(f'{path.name} has fewer than two frames')
+    results = []
+    for index, values in enumerate(steps):
+        ordinary = isc.analyse(values)
+        wrap = _panel_step(previous, first, index, panels)
+        results.append({'panel': index + 1, 'wrap': wrap, 'limit': ordinary['limit'], 'median': ordinary['median'],
+                        'over': wrap > ordinary['limit'], 'frames': len(values) + 1})
+    return results
+
+
+def _panel_step(a: np.ndarray, b: np.ndarray, index: int, panels: tuple[int, int]) -> float:
+    cols, rows = panels
+    height, width = a.shape
+    col, row = index % cols, index // cols
+    ys = slice(row * height // rows, (row + 1) * height // rows)
+    xs = slice(col * width // cols, (col + 1) * width // cols)
+    return float(np.abs(b[ys, xs] - a[ys, xs]).mean())
+
+
+def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
+    """Stretches ``(start, length)`` in seconds that sit ``DROPOUT_DB`` under the median level, and that median (dBFS)."""
+    stereo = np.stack([np.frombuffer(left, dtype=np.float32), np.frombuffer(right, dtype=np.float32)])
+    size = round(DROPOUT_WINDOW_SECONDS * ssc.SAMPLE_RATE)
+    count = stereo.shape[1] // size
+    if count < 1:
+        raise RuntimeError('too little sound to measure dropouts')
+    windows = stereo[:, :count * size].astype(np.float64).reshape(2, count, size)
+    levels = 20.0 * np.log10(np.maximum(np.sqrt((windows ** 2).mean(axis=(0, 2))), ssc.RMS_FLOOR))
+    median = float(np.median(levels))
+    low = levels < median - DROPOUT_DB
+    runs: list[tuple[float, float]] = []
+    start = None
+    for i, flag in enumerate(list(low) + [False]):
+        if flag and start is None:
+            start = i
+        elif not flag and start is not None:
+            length = (i - start) * DROPOUT_WINDOW_SECONDS
+            if length >= DROPOUT_SECONDS - 1e-9:
+                runs.append((start * DROPOUT_WINDOW_SECONDS, length))
+            start = None
+    return runs, median
+
+
+def check_post(path: Path, panels: tuple[int, int] = (1, 1)) -> list[str]:
+    """Every finding for one post, each already prefixed with the file name."""
+    name = path.name
+    findings: list[str] = []
+    try:
+        shift = restart_shift.measure(path)
+        if restart_shift.snaps(shift):
+            findings.append(f"{name}: picture snaps {shift['restart']:.2f} px at the restart "
+                            f"(> {restart_shift.LIMIT_PX:g} px and > largest consecutive {shift['largest']:.2f} px)")
+        step = isc.analyse(isc.steps(path))
+        if step['over']:
+            seconds = step['frame'] / 24.0
+            findings.append(f"{name}: picture jumps at frame {step['frame']} (~{seconds:.2f} s at 24 fps): "
+                            f"{step['largest']:.2f} > {step['limit']:.2f}")
+        for wrap in picture_wrap(path, panels):
+            if wrap['over']:
+                label = f" panel {wrap['panel']}" if panels != (1, 1) else ''
+                findings.append(f"{name}: picture wrap{label} steps {wrap['wrap']:.2f} at the restart "
+                                f"(limit {wrap['limit']:.2f}, median {wrap['median']:.2f})")
+    except (RuntimeError, ValueError) as error:
+        findings.append(f'{name}: picture check failed: {str(error).splitlines()[0]}')
+    try:
+        left, right = ssc.decode_stereo_float(path)
+        for result in ssc.analyze_samples(left, right):
+            if result['failed']:
+                findings.append(f'{name}: sound at the wrap (0.000 s): ' + ssc.format_line(result).split(': ', 1)[1])
+        runs, median = dropouts(left, right)
+        if median < SILENT_DB:
+            findings.append(f'{name}: sound is silent (median level {median:.1f} dBFS)')
+        else:
+            for start, length in runs:
+                findings.append(f'{name}: sound drops out at {start:.2f} s for {length:.2f} s '
+                                f'(> {DROPOUT_DB:g} dB under the median {median:.1f} dBFS)')
+    except (RuntimeError, ValueError) as error:
+        findings.append(f'{name}: sound check failed: {str(error).splitlines()[0]}')
+    return findings
+
+
+def check_folder(folder: Path, panels: tuple[int, int] = (1, 1)) -> list[str]:
+    """Every finding for every post in ``folder``, plus the folder-wide loudness findings."""
+    findings: list[str] = []
+    levels: dict[str, float] = {}
+    for path in posts(folder):
+        findings.extend(check_post(path, panels))
+        try:
+            loud = check_loudness.measure(path)
+        except RuntimeError as error:
+            if 'silent' not in str(error):
+                findings.append(f'{path.name}: loudness check failed: {str(error).splitlines()[0]}')
+            continue
+        levels[path.name] = loud['integrated']
+        if loud['peak'] > check_loudness.MAX_TRUE_PEAK:
+            findings.append(f"{path.name}: true peak {loud['peak']:.1f} dBTP is above {check_loudness.MAX_TRUE_PEAK:g}")
+    summary = check_loudness.summarize(levels)
+    if summary['spread'] > check_loudness.MAX_SPREAD:
+        findings.append(f"folder: loudness spread {summary['spread']:.1f} LU is more than {check_loudness.MAX_SPREAD:g} "
+                        f"(lowest {summary['lowest'][0]}, highest {summary['highest'][0]})")
+    return findings
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog='python3 -m tools.publishing.season_gate',
+        description='Check a folder of rendered posts: picture restart and interior steps, picture wrap per panel, '
+                    'sound at the wrap, sound dropouts and loudness. One line per finding; exit 1 on any.')
+    parser.add_argument('folder', type=Path, help='folder of rendered posts')
+    parser.add_argument('--panels', default='1x1', metavar='COLSxROWS',
+                        help='split the picture into this grid and check each panel\'s wrap (default 1x1)')
+    args = parser.parse_args(argv)
+    try:
+        panels = parse_panels(args.panels)
+        count = len(posts(args.folder))
+        findings = check_folder(args.folder, panels)
+    except (RuntimeError, ValueError) as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 2
+    for line in findings:
+        print(f'FAIL {line}')
+    if findings:
+        print(f'FAIL: {len(findings)} finding(s) across {count} post(s)', file=sys.stderr)
+        return 1
+    print(f'All clear: {count} post(s) pass the season gate')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -54,7 +54,7 @@ def gray_frames(path: Path):
     # -noautorotate keeps the decoded frames at the coded size that ffprobe reports, whatever the display rotation.
     # Diagnostics go to a file, so a damaged clip cannot fill a pipe and stall the frame loop.
     with tempfile.TemporaryFile() as log:
-        process = subprocess.Popen([ffmpeg, '-v', 'error', '-noautorotate', '-i', str(path), '-vf', 'format=gray',
+        process = subprocess.Popen([ffmpeg, '-v', 'error', '-noautorotate', '-i', str(path), '-map', '0:v:0', '-vf', 'format=gray',
                                     '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
                                    stdout=subprocess.PIPE, stderr=log)
         try:

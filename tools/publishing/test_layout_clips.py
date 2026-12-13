@@ -36,7 +36,7 @@ def frame_digests(path):
     step = lc.FPS * lc.SECONDS // SAMPLES
     done = retry.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf',
                            f'select=not(mod(n\\,{step})),scale=108:135',
-                           '-vsync', '0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                           '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                           check=True, capture_output=True)
     size = 108 * 135 * 3
     frames = [done.stdout[i:i + size] for i in range(0, len(done.stdout), size)]
@@ -236,7 +236,7 @@ def panel_steps(path, count=PANELS):
     for band in range(count):
         top = band * (lc.HEIGHT // count) + lc.HEIGHT // count // 4
         done = retry.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf',
-                          f'crop=540:{lc.HEIGHT // count // 2}:270:{top},scale=54:24', '-vsync', '0',
+                          f'crop=540:{lc.HEIGHT // count // 2}:270:{top},scale=54:24', '-fps_mode', 'passthrough',
                           '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], check=True, capture_output=True)
         size = 54 * 24
         frames = [done.stdout[i:i + size] for i in range(0, len(done.stdout), size)]
@@ -364,6 +364,123 @@ class SeamlessLayoutTests(unittest.TestCase):
             self.assertFalse(make.call_args.kwargs['seamless'])
             lc.main(['--output', str(self.root / 'o'), '--seamless'])
             self.assertTrue(make.call_args.kwargs['seamless'])
+
+
+def synthetic_source(path, frames=lc.FPS * lc.SECONDS, period=48, seed=7, drift=0):
+    """Encode ``frames`` 64x64 gray frames at 24 fps.
+
+    With ``period`` the frame depends only on ``n % period`` and the last phase repeats the first, so a
+    ``period``-frame span closes almost exactly. With ``drift`` each frame is a fixed-range pattern shifted by
+    ``drift`` gray levels per frame, so no span closes within the motion limit."""
+    import random
+    size = 64 * 64
+    phases = [random.Random(seed + phase).randbytes(size) for phase in range(period)]
+    phases[-1] = phases[0]
+    base = bytes(range(256)) * (size // 256)
+    raw = bytearray()
+    for n in range(frames):
+        if drift:
+            shift = (n * drift) % 256
+            raw += base[shift:] + base[:shift]
+        else:
+            raw += phases[n % period]
+    retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', '64x64',
+               '-r', str(lc.FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
+               '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True, input=bytes(raw))
+    return path
+
+
+def source_entry(path, folder, index=1):
+    return dict(id=f'loop-source-{index}', path=str(path.relative_to(folder)),
+                sha256=lc.sha256_file(path), kind='video', duration='8')
+
+
+class MatchedSpanTests(unittest.TestCase):
+    """``--matched-span``: each source is cut to its best-matching span and played forward at rate 1."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = WORK_DIR / 'layout-clips-matched-test'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        cls.root.mkdir(parents=True)
+        media = cls.root / 'media'
+        media.mkdir()
+        cls.passing = synthetic_source(media / 'loop-ok.mp4', period=48, seed=11)
+        cls.refused = synthetic_source(media / 'loop-drift.mp4', period=48, seed=5, drift=7)
+
+    def test_a_source_with_a_matching_span_passes_and_is_cut_to_it(self):
+        item = source_entry(self.passing, self.root)
+        matched = lc.match_source(item, self.root)
+        self.assertEqual(matched['duration'], str(Fraction(48, lc.FPS)))
+        self.assertTrue(matched['path'].endswith('-span.mp4'))
+        self.assertEqual(lc.sha256_file(self.root / matched['path']), matched['sha256'])
+        self.assertEqual(lc.frame_count(self.root / matched['path']), 48)
+
+    def test_a_source_with_no_matching_span_is_refused_and_named(self):
+        item = source_entry(self.refused, self.root, index=9)
+        with self.assertRaises(lc.LayoutClipError) as caught:
+            lc.match_source(item, self.root)
+        self.assertIn('loop-source-9', str(caught.exception))
+        self.assertIn('loop-drift.mp4', str(caught.exception))
+
+    def test_best_span_picks_the_closest_ending_window(self):
+        blank, marked = bytes(16), bytes([200]) * 16
+        frames = [marked] * 60
+        frames[0], frames[47] = blank, blank  # only a 48-frame window starting at 0 ends on its own first frame
+        start, length, step = lc.best_span(frames)
+        self.assertEqual((start, length, step), (0, 48, 0.0))
+
+    def test_modes_cannot_be_combined(self):
+        with self.assertRaises(lc.LayoutClipError):
+            lc.make_clips(self.root / 'both', seamless=True, matched_span=True)
+
+
+class MatchedLayoutTests(unittest.TestCase):
+    """A rendered ``--matched-span`` layout restarts each panel within the motion limit, forward only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = WORK_DIR / 'layout-clips-matched-render-test'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        cls.root.mkdir(parents=True)
+        media = cls.root / 'media'
+        media.mkdir()
+        sources = []
+        for index in range(PANELS):
+            path = synthetic_source(media / f'loop-{index + 1}.mp4', period=48, seed=30 + index)
+            sources.append(source_entry(path, cls.root, index + 1))
+        cls.sources = lc.match_sources(sources, cls.root)
+        cls.target = cls.root / 'layout.mp4'
+        lc.render_layout(cls.sources, cls.root, PANELS, 'portrait', cls.target, matched=True)
+        cls.state = json.loads((cls.root / f'state-{PANELS}.json').read_text())
+
+    def test_state_plays_each_span_forward_at_rate_1_with_the_slice_off(self):
+        self.assertEqual(self.state['slice'], {'enabled': False})
+        for loop in self.state['loops']:
+            with self.subTest(loop['id']):
+                self.assertEqual(loop['rate'], '1')
+                self.assertEqual(loop['offset'], '0')
+                self.assertEqual(Fraction(loop['period']), Fraction(48, lc.FPS))
+
+    def test_no_panel_jumps_at_a_restart_or_from_the_last_frame_to_the_first(self):
+        for panel, steps in enumerate(panel_steps(self.target)):
+            with self.subTest(panel=panel):
+                restarts = restart_frames(self.state, panel)
+                special = {len(steps) - 1, *(n - 1 for n in restarts)}
+                largest = max(step for n, step in enumerate(steps) if n not in special)
+                self.assertGreater(largest, 0)
+                self.assertLessEqual(steps[-1], largest * TOLERANCE)
+                for n in restarts:
+                    self.assertLessEqual(steps[n - 1], largest * TOLERANCE, f'restart at frame {n}')
+
+    def test_matched_span_option_is_off_by_default(self):
+        with mock.patch.object(lc, 'make_clips') as make:
+            self.assertEqual(lc.main(['--output', str(self.root / 'o')]), 0)
+            self.assertFalse(make.call_args.kwargs['matched_span'])
+            lc.main(['--output', str(self.root / 'o'), '--matched-span'])
+            self.assertTrue(make.call_args.kwargs['matched_span'])
 
 
 if __name__ == '__main__':

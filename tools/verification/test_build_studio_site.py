@@ -362,6 +362,43 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.write_manifest()
         return variant, data
 
+    def test_remote_library_copies_validated_manifest_thumbnails(self):
+        from tools.verification.test_stage_library_site import tiny_jpeg
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        still = tiny_jpeg()
+        self.clip['thumbnail_sha256'] = hashlib.sha256(still).hexdigest()
+        (self.library / self.clip['thumbnail']).write_bytes(still)
+        self.write_manifest()
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.output / 'library' / self.clip['thumbnail']).read_bytes(), still)
+
+    def test_remote_library_rejects_a_damaged_thumbnail(self):
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        self.clip['thumbnail_sha256'] = hashlib.sha256(b'not a jpeg').hexdigest()
+        (self.library / self.clip['thumbnail']).write_bytes(b'not a jpeg')
+        self.write_manifest()
+        self.assert_refused(self.run_build(), 'thumbnail')
+
+    def test_remote_library_rejects_a_valid_thumbnail_that_is_not_the_pinned_one(self):
+        from tools.verification.test_stage_library_site import tiny_jpeg, segment
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        self.clip['thumbnail_sha256'] = hashlib.sha256(tiny_jpeg()).hexdigest()
+        (self.library / self.clip['thumbnail']).write_bytes(tiny_jpeg(extra=segment(0xFE, b'swapped still')))
+        self.write_manifest()
+        self.assert_refused(self.run_build(), 'thumbnail SHA-256')
+
+    def test_remote_library_refuses_a_thumbnail_the_manifest_does_not_pin(self):
+        from tools.verification.test_stage_library_site import tiny_jpeg
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        (self.library / self.clip['thumbnail']).write_bytes(tiny_jpeg())
+        self.write_manifest()
+        self.assert_refused(self.run_build(), 'thumbnail_sha256')
+
     def test_downloads_manifest_listed_variants_and_checks_their_hashes(self):
         variant, data = self.add_boomerang()
         result = self.run_build()

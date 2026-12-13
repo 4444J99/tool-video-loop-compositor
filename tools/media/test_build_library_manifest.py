@@ -320,6 +320,20 @@ class BuildLibraryManifestTests(unittest.TestCase):
         self.assertEqual(thumb.read_bytes(), good)
         self.assertEqual(self.build()['reused'], 1)  # once rewritten, the recorded digest matches again
 
+    def test_a_reused_clip_keeps_its_thumbnail_digest_in_the_manifest(self):
+        self.add('sound.mp4')
+        self.build()
+        [first] = self.manifest()['clips']
+        cache_path = self.temp / 'library.cache.json'
+        cache = json.loads(cache_path.read_text(encoding='utf-8'))
+        for record in cache['sources'].values():
+            del record['clip']['thumbnail_sha256']  # a cache written before the manifest carried the digest
+        cache_path.write_text(json.dumps(cache), encoding='utf-8')
+        report = self.build()
+        self.assertEqual((report['encoded'], report['reused']), (0, 1))
+        [clip] = self.manifest()['clips']
+        self.assertEqual(clip['thumbnail_sha256'], first['thumbnail_sha256'])
+
     def test_a_cache_record_without_a_thumbnail_digest_is_redone(self):
         self.add('sound.mp4')
         self.build()

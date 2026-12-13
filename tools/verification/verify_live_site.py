@@ -289,9 +289,20 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     # and string values are scanned too.
     private = list(dict.fromkeys([*text_problems(manifest_text), *text_problems('\n'.join(decoded_strings(document)))]))
     try:
-        assets = manifest_assets(validate_manifest(document))
+        clips = validate_manifest(document)
     except LibrarySiteError as error:
         return {'present': True, 'problems': [f'manifest: {error}', *private]}
+    # Every served library asset: clips, variants, and the listed thumbnails.
+    # Thumbnails are mirrored too, so the library gate finds them instead of
+    # reporting missing thumbs/ for a library the manifest lists them for.
+    assets = list(manifest_assets(clips))
+    for clip in clips:
+        thumbnail = clip.get('thumbnail')
+        if thumbnail:
+            assets.append({'id': clip.get('thumbnail_sha256') or clip['id'],
+                           'file': thumbnail})
+    if any('thumbnail' in clip for clip in clips):
+        (library / 'thumbs').mkdir(parents=True, exist_ok=True)
 
     def download(asset: dict) -> str | None:
         destination = library / asset['file']

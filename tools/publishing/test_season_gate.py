@@ -86,6 +86,7 @@ class SeasonGateTests(unittest.TestCase):
             'late': make('bad-late.mp4', [breathing(n, count=30) + (40 if n == 15 else 0) for n in range(30)], fps=15),
             'offbeat': make('bad-offbeat.mp4', [breathing(n) for n in range(FRAMES)], silence=(0.85, 1.16)),
             'straddle': make('bad-straddle.mp4', [breathing(n) for n in range(FRAMES)], silence=(0, 0.2), also=(1.8, 2.0)),
+            'pause': make('bad-pause.mp4', [breathing(n) for n in range(FRAMES)], silence=(0.8, 1.08)),
             'quiet': make('bad-quiet.mp4', [breathing(n) for n in range(FRAMES)], amplitude=0.02),
             'panel': make('bad-panel.mp4', [np.concatenate(
                 [breathing(n)[:, :SIZE // 2] * 0 + 90 + n, breathing(n)[:, SIZE // 2:]], axis=1) for n in range(FRAMES)]),
@@ -129,11 +130,15 @@ class SeasonGateTests(unittest.TestCase):
 
     def test_a_dropout_between_window_edges_is_still_found(self):
         lines = self.failing('offbeat')
-        self.assertTrue(any('sound drops out at 0.86 s' in line for line in lines), lines)
+        self.assertTrue(any('sound drops out at 0.85 s for 0.31 s' in line for line in lines), lines)
 
     def test_a_dropout_across_the_loop_boundary_is_one_stretch(self):
         lines = self.failing('straddle')
         self.assertTrue(any('sound drops out at 1.80 s for 0.40 s' in line for line in lines), lines)
+
+    def test_a_pause_shorter_than_the_limit_is_fine(self):
+        code, out, err = run(self.folder('pause', *self.good, self.bad['pause']))
+        self.assertEqual((code, err), (0, ''), out)
 
     def test_restart_snap(self):
         lines = self.failing('restart')

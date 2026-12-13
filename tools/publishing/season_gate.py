@@ -30,7 +30,8 @@ from tools.publishing import interior_step_check as isc
 from tools.publishing import seam_sound_check as ssc
 
 EXTENSIONS = {'.mp4', '.mov', '.m4v', '.webm', '.mkv'}
-DROPOUT_WINDOW_SECONDS = 0.02
+DROPOUT_WINDOW_SECONDS = 0.02   # coarse windows that find candidate stretches
+DROPOUT_EDGE_SECONDS = 0.002    # peak blocks that then pin each stretch's edges
 DROPOUT_SECONDS = 0.3
 DROPOUT_DB = 30.0       # below the post's median window level
 SILENT_DB = -70.0       # a post whose median window level is under this has no sound at all
@@ -120,7 +121,8 @@ def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
     levels = 20.0 * np.log10(np.maximum(np.sqrt((windows ** 2).mean(axis=(0, 2))), ssc.RMS_FLOOR))
     median = float(np.median(levels))
     low = levels < median - DROPOUT_DB
-    # A dropout of DROPOUT_SECONDS that starts between window edges still fills this many whole windows.
+    # A stretch of DROPOUT_SECONDS that starts between window edges still fills this many whole windows;
+    # its true length is measured below, so a shorter stretch that happens to fill them is not reported.
     needed = math.ceil(DROPOUT_SECONDS / DROPOUT_WINDOW_SECONDS - 1e-9) - 1
     spans: list[list[int]] = []  # [first window, one past the last window]
     start = None
@@ -134,7 +136,25 @@ def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
     if len(spans) > 1 and spans[0][0] == 0 and spans[-1][1] == count:
         head = spans.pop(0)
         spans[-1][1] = count + head[1]
-    runs = [(a * DROPOUT_WINDOW_SECONDS, (b - a) * DROPOUT_WINDOW_SECONDS) for a, b in spans if b - a >= needed]
+    # Refine each candidate's edges on short peak blocks: a block is quiet when even its peak is under the
+    # level that makes a window quiet, so a quiet block can only lie inside a quiet stretch.
+    edge = round(DROPOUT_EDGE_SECONDS * ssc.SAMPLE_RATE)
+    blocks = stereo.shape[1] // edge
+    peaks = np.abs(stereo[:, :blocks * edge]).reshape(2, blocks, edge).max(axis=(0, 2))
+    quiet = peaks < 10.0 ** ((median - DROPOUT_DB) / 20.0)
+    per_window = size // edge
+    runs = []
+    for first, end in spans:
+        if end - first < needed:
+            continue
+        lo, hi = first * per_window, end * per_window
+        while hi - lo < blocks and quiet[(lo - 1) % blocks]:
+            lo -= 1
+        while hi - lo < blocks and quiet[hi % blocks]:
+            hi += 1
+        length = (hi - lo) * DROPOUT_EDGE_SECONDS
+        if length >= DROPOUT_SECONDS - 1e-9:
+            runs.append((lo % blocks * DROPOUT_EDGE_SECONDS, length))
     return runs, median
 
 

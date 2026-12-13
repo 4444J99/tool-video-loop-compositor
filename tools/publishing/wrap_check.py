@@ -2,7 +2,7 @@
 
 Decodes an MP4 to small gray frames with FFmpeg and compares the step from the
 last frame back to the first (the loop point) with the steps between
-consecutive frames. The loop point fails when its step is over ``MAX_WRAP``
+consecutive frames. A step is the mean absolute per-pixel gray difference. The loop point fails when its step is over ``MAX_WRAP``
 gray levels, over ``WRAP_VS_P95`` times the 95th percentile step and over
 ``WRAP_VS_MAX`` times the largest step: it jumps more than the clip's own
 motion. Prints the numbers and exits 1 on a jump.
@@ -30,8 +30,8 @@ def percentile(sorted_values: list[float], fraction: float) -> float:
     return sorted_values[max(0, min(count - 1, rank - 1))]
 
 
-def gray_frame_means(path: Path, ffmpeg: str | None = None) -> list[float]:
-    """Decode ``path`` with FFmpeg and return the mean gray level of each frame.
+def gray_frames(path: Path, ffmpeg: str | None = None) -> list[bytes]:
+    """Decode ``path`` with FFmpeg and return each frame's gray pixels.
 
     Frames are scaled to ``FRAME_SIZE`` and converted to gray, so every frame is
     ``FRAME_SIZE[0] * FRAME_SIZE[1]`` bytes in the range 0-255.
@@ -50,8 +50,17 @@ def gray_frame_means(path: Path, ffmpeg: str | None = None) -> list[float]:
         raise RuntimeError(f'ffmpeg failed to decode {path.name} with exit status {done.returncode}:\n{tail}')
     chunk = width * height
     raw = done.stdout
-    return [sum(raw[offset:offset + chunk]) / chunk
+    return [raw[offset:offset + chunk]
             for offset in range(0, len(raw) - chunk + 1, chunk)]
+
+
+def frame_step(first: bytes, second: bytes) -> float:
+    """Mean absolute per-pixel gray difference between two frames.
+
+    Compared pixel by pixel, so motion or a picture swap that leaves the frame's
+    mean brightness unchanged still counts as a step.
+    """
+    return sum(abs(a - b) for a, b in zip(first, second)) / len(first)
 
 
 def assess(wrap_step: float, steps: list[float]) -> bool:
@@ -76,18 +85,18 @@ def check(path: Path, ffmpeg: str | None = None) -> bool:
 
     Prints the wrap step, the 95th percentile step and the largest step.
     """
-    means = gray_frame_means(path, ffmpeg)
-    if len(means) < 2:
-        print(f'wrap_check: {path.name} has {len(means)} decodable frame; need at least two to check the loop point')
+    frames = gray_frames(path, ffmpeg)
+    if len(frames) < 2:
+        print(f'wrap_check: {path.name} has {len(frames)} decodable frame; need at least two to check the loop point')
         return True
     width, height = FRAME_SIZE
-    steps = [abs(means[i] - means[i - 1]) for i in range(1, len(means))]
-    wrap_step = abs(means[0] - means[-1])
+    steps = [frame_step(frames[i - 1], frames[i]) for i in range(1, len(frames))]
+    wrap_step = frame_step(frames[-1], frames[0])
     ordered = sorted(steps)
     p95 = percentile(ordered, 0.95)
     largest = ordered[-1]
     jumped = assess(wrap_step, steps)
-    print(f'wrap_check: {path.name} ({len(means)} frames, {width}x{height} gray)')
+    print(f'wrap_check: {path.name} ({len(frames)} frames, {width}x{height} gray)')
     print(f'  last-to-first step: {wrap_step:.2f} gray levels')
     print(f'  95th percentile step: {p95:.2f}; largest step: {largest:.2f}')
     print(f'  limits: >{MAX_WRAP:g} gray levels, >{WRAP_VS_P95:g}x p95, >{WRAP_VS_MAX:g}x max')

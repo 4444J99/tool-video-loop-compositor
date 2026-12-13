@@ -23,10 +23,21 @@ CHUNK = WIDTH * HEIGHT
 
 def make(name, levels, rate=25):
     """Encode one gray frame per level (0-255) as an MP4."""
+    return make_frames(name, [bytes([int(level)]) * CHUNK for level in levels], rate)
+
+
+def bar_frame(left, width=8):
+    """A white bar ``width`` pixels wide starting at column ``left`` on black."""
+    row = bytes(255 if left <= x < left + width else 0 for x in range(WIDTH))
+    return row * HEIGHT
+
+
+def make_frames(name, pictures, rate=25):
+    """Encode explicit gray frames (CHUNK bytes each) as an MP4."""
     target = FOLDER / name
     frames = bytearray()
-    for level in levels:
-        frames.extend(bytes([int(level)]) * CHUNK)
+    for picture in pictures:
+        frames.extend(picture)
     retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray',
                '-s', f'{WIDTH}x{HEIGHT}', '-r', str(rate), '-i', '-',
                '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '1', str(target)],
@@ -68,6 +79,21 @@ class WrapCheckTests(unittest.TestCase):
         # A single mid-clip cut whose size equals the wrap step: not a loop
         # point jump, so it must not fail this check (freeze_check owns cuts).
         cls.cut = make('cut.mp4', [40] * 12 + [200] * 14)
+        # White left half cross-fades into white right half over 25 frames: the
+        # mean gray level stays constant, but the wrap swaps the whole picture.
+        half = WIDTH // 2
+        left = bytes([255] * half + [0] * half) * HEIGHT
+        right = bytes([0] * half + [255] * half) * HEIGHT
+        cls.mirrored = make_frames('mirrored.mp4', [
+            bytes(round(a + (b - a) * i / 24) for a, b in zip(left, right))
+            for i in range(25)])
+        # A bar sliding one pixel per frame across the frame and back to the
+        # start: constant mean brightness, motion continuous, wrap included.
+        cls.bar_loops = make_frames(
+            'bar-loops.mp4', [bar_frame(i % (WIDTH - 8 + 1)) for i in range(48)])
+        # The same bar sliding one way only: last frame is far from the first.
+        cls.bar_jumps = make_frames(
+            'bar-jumps.mp4', [bar_frame(i) for i in range(WIDTH - 8 + 1)])
 
     def test_a_wrapping_clip_is_refused(self):
         self.assertTrue(wrap_check.check(self.wraps))
@@ -77,6 +103,16 @@ class WrapCheckTests(unittest.TestCase):
 
     def test_a_mid_clip_cut_does_not_trip_the_loop_point_check(self):
         self.assertFalse(wrap_check.check(self.cut))
+
+    def test_swapped_picture_with_equal_mean_brightness_is_refused(self):
+        self.assertTrue(wrap_check.check(self.mirrored))
+
+    def test_a_sliding_bar_that_jumps_back_is_refused(self):
+        self.assertTrue(wrap_check.check(self.bar_jumps))
+
+    def test_frame_step_sees_motion_that_keeps_the_mean(self):
+        self.assertEqual(wrap_check.frame_step(bar_frame(0), bar_frame(0)), 0)
+        self.assertGreater(wrap_check.frame_step(bar_frame(0), bar_frame(24)), 100)
 
     def test_cli_exits_one_on_a_jump_and_zero_without(self):
         for target, expected in ((self.wraps, 1), (self.smooth, 0), (self.cut, 0)):

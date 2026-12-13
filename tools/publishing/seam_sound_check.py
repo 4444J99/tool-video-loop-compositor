@@ -1,6 +1,7 @@
 """Check rendered clips for sound spikes (clicks) and dips at loop restarts.
 
-Decodes the clip's audio to 48 kHz stereo float with FFmpeg and measures every
+Decodes the clip's audio to 48 kHz stereo float with FFmpeg, pads or trims it to the
+picture's playback length, and measures every
 requested ``--at`` time as well as the last-to-first wrap (``0.000 s``):
 
 - **Spike**: largest adjacent-sample difference within +/-2 ms, divided by the
@@ -27,6 +28,8 @@ import shutil
 import statistics
 import subprocess
 import sys
+
+from tools.publishing.check_sound import video_length
 
 SAMPLE_RATE = 48000
 CHANNELS = 2
@@ -64,7 +67,24 @@ def decode_stereo_float(path: Path, ffmpeg: str | None = None) -> tuple[array, a
     samples.frombytes(memoryview(raw)[:usable])
     if sys.byteorder != 'little':
         samples.byteswap()
-    return samples[0::2], samples[1::2]
+    return fit_to_playback(samples[0::2], samples[1::2], video_length(path))
+
+
+def fit_to_playback(left: array, right: array, length: float | None) -> tuple[array, array]:
+    """Pad with silence or trim both channels to ``length`` seconds, the picture's playback span.
+
+    The loop restarts when the picture does, so audio that stops early leaves a silent tail
+    and audio that runs long is cut off at the restart. ``None`` (unknown length) keeps the audio as is.
+    """
+    if not length or length <= 0:
+        return left, right
+    want = round(length * SAMPLE_RATE)
+    if want < 2:
+        return left, right
+    if len(left) >= want:
+        return left[:want], right[:want]
+    pad = array('f', bytes(4 * (want - len(left))))
+    return left + pad, right + pad
 
 
 def quantile(values: list[float], fraction: float) -> float:

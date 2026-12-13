@@ -179,6 +179,32 @@ class SeamSoundClipTests(unittest.TestCase):
             self.assertIn('dip', line)
             self.assertIn('OK', line)
 
+    def test_audio_ending_before_picture_fails_wrap_dip(self):
+        left, right = make_sine(frames=FRAMES - SAMPLE_RATE // 50)  # 1.98 s of tone
+        path = FOLDER / 'short-audio.mp4'
+        retry.run(
+            ['ffmpeg', '-v', 'error', '-y', '-threads', '2',
+             '-f', 'lavfi', '-t', '2', '-i', 'color=c=gray:s=64x64:r=10',
+             '-f', 'f32le', '-ar', str(SAMPLE_RATE), '-ac', '2', '-i', 'pipe:0',
+             '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+             '-c:a', 'alac', str(path)],
+            input=b''.join(array('f', [a, b]).tobytes() for a, b in zip(left, right)),
+            check=True, capture_output=True,
+        )
+        code, out, err = run_cli(path, '--at', '1.990')
+        self.assertEqual(code, 1, out + err)
+        self.assertIn('1.990 s', out)
+        self.assertIn('dip <=', out)
+
+    def test_fit_to_playback_pads_and_trims(self):
+        left, right = make_sine(frames=100)
+        padded_l, padded_r = ssc.fit_to_playback(left, right, 150 / SAMPLE_RATE)
+        self.assertEqual((len(padded_l), len(padded_r)), (150, 150))
+        self.assertEqual(list(padded_l[100:]), [0.0] * 50)
+        trimmed_l, _ = ssc.fit_to_playback(left, right, 60 / SAMPLE_RATE)
+        self.assertEqual(len(trimmed_l), 60)
+        self.assertEqual(len(ssc.fit_to_playback(left, right, None)[0]), 100)
+
     def test_notch_at_given_time_fails_on_dip(self):
         out = io.StringIO()
         with redirect_stdout(out):

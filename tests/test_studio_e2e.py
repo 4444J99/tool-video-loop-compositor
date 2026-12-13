@@ -458,6 +458,17 @@ class StudioEndToEndTests(unittest.TestCase):
         view.wait_for_timeout(3000)
         view.evaluate('() => compositionIO.plan()')
         current = view.evaluate('SimvltaneaStudio.snapshot().selection')
+        view.wait_for_function(
+            """expected => {
+              const runtime = compositionRuntime;
+              if (!runtime) return false;
+              const names = [...runtime.nodes.values()].map(n => n.item.name);
+              return names.length === expected.length
+                && JSON.stringify(names) === JSON.stringify(expected);
+            }""",
+            arg=current,
+            timeout=60000,
+        )
         self.assertEqual(view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)"),
                          current)
         self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)

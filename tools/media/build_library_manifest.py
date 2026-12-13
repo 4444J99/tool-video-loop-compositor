@@ -227,7 +227,7 @@ def build_clip(source: Path, work: Path, audio: str) -> tuple[dict, Path, Path]:
     clip_id = sha256_file(proxy)[:demo.ID_LENGTH]
     make_thumbnail(proxy, thumb, facts["duration_seconds"], facts["width"], facts["height"])
     entry = {"id": clip_id, "file": f"clips/{clip_id}.mp4", **facts, **sound,
-             "thumbnail": f"{THUMBS}/{clip_id}.jpg", "tags": dict(EMPTY_TAGS)}
+             "thumbnail": f"{THUMBS}/{clip_id}.jpg", "thumbnail_sha256": sha256_file(thumb), "tags": dict(EMPTY_TAGS)}
     return entry, proxy, thumb
 
 
@@ -346,7 +346,7 @@ def build(source: Path, out: Path, *, cache_path: Path | None = None, recursive:
             failed_files += [relative for relative, _ in named]
         elif isinstance(known, dict) and outputs_intact(out, known):
             counts["reused"] += 1
-            entries.setdefault(known["clip"]["id"], known["clip"])
+            entries.setdefault(known["clip"]["id"], {**known["clip"], "thumbnail_sha256": known["thumbnail_sha256"]})
         else:
             todo.append((digest, named[0][1]))
     report = {"dry_run": dry_run, "audio": audio, **counts, "to_encode": len(todo)}

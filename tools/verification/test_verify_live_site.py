@@ -18,6 +18,7 @@ from unittest import mock
 from simvltanea import subprocess_retry as retry
 from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS
 from tools.verification import verify_live_site as live
+from tools.verification.test_stage_library_site import tiny_jpeg
 
 try:
     from simvltanea.browser import browser_executable
@@ -300,6 +301,34 @@ class LiveSiteTests(unittest.TestCase):
         del self.site.files[ROOT + 'library/' + self.clips[0]['file']]
         result = self.verify()
         self.assertEqual(result['library']['problems'], [f"{self.clips[0]['file']}: listed in the manifest but not served"])
+        self.assertFalse(result['clean'])
+
+    def thumbnail(self, served: bool = True) -> tuple[str, str]:
+        """Serve (or omit) a thumbnail for clip 0; return (manifest path, digest)."""
+        still = tiny_jpeg()
+        clip_id = self.clips[0]['id']
+        path = f'library/thumbs/{clip_id}.jpg'
+        if served:
+            self.site.files[ROOT + path] = still
+        return f'thumbs/{clip_id}.jpg', hashlib.sha256(still).hexdigest()
+
+    def test_a_listed_thumbnail_that_is_served_passes_cleanly(self):
+        thumbnail, digest = self.thumbnail()
+        self.clips[0]['thumbnail'] = thumbnail
+        self.clips[0]['thumbnail_sha256'] = digest
+        self.publish_manifest()
+        result = self.verify()
+        self.assertEqual(result['library']['problems'], [], result['library']['problems'])
+        self.assertTrue(result['clean'], result['problems'])
+
+    def test_a_listed_thumbnail_that_is_not_served_is_a_problem(self):
+        thumbnail, digest = self.thumbnail(served=False)
+        self.clips[0]['thumbnail'] = thumbnail
+        self.clips[0]['thumbnail_sha256'] = digest
+        self.publish_manifest()
+        result = self.verify()
+        self.assertIn(f'{thumbnail}: listed in the manifest but not served',
+                      result['library']['problems'])
         self.assertFalse(result['clean'])
 
     def test_files_past_the_cap_are_reported_not_silently_dropped(self):

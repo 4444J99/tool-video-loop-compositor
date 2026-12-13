@@ -484,16 +484,17 @@ const frames=new Map(); let active=null;
 function pause(name){
  frames.get(name)?.contentWindow.postMessage({type:'simvltanea:pause'},location.origin);
 }
-function mount(name){
+function mount(name,prepare=false){
  if(frames.has(name))return;
  const frame=document.createElement('iframe');frame.title=name==='watch'?'Watch composition':'Composition workspace';frame.hidden=true;frame.allow='autoplay; fullscreen';
+ if(prepare)frame.dataset.preparePosters='';
  frame.addEventListener('load',()=>{
   const doc=frame.contentDocument;if(!doc)return;
   // Watch's own policy admits only its hashed stylesheet, so its Compose link is hidden by attribute (its CSS
   // keeps [hidden] at display:none); the workspace's policy allows inline style.
   if(name==='watch')doc.querySelectorAll('.lab-link').forEach(link=>{link.hidden=true;});
   else{const style=doc.createElement('style');style.textContent='.system-nav{display:none!important}';doc.head.append(style);}
-  if(active!==name)pause(name);
+  if(active!==name && frame.dataset.preparePosters===undefined)pause(name);
  });
  frame.src=(name==='watch'?'watch.html'+location.search:'workspace.html');frames.set(name,frame);document.getElementById('views').append(frame);
 }
@@ -505,6 +506,7 @@ function navigate(){
  if(active && active!==name)pause(active);
  active=name;
  if(name==='watch'||name==='compose')mount(name);
+ if(name==='compose')mount('watch',true);
  if(name==='iterations')observeCatalogMedia();
  frames.forEach((frame,key)=>{frame.hidden=key!==name;});
  document.getElementById('iterations').hidden=name!=='iterations';document.getElementById('process').hidden=name!=='process';
@@ -632,6 +634,7 @@ document.addEventListener('click',async event=>{
 });
 addEventListener('message', event => {
  if(event.origin!==location.origin || event.source!==frames.get('watch')?.contentWindow || event.data?.type!=='simvltanea:watch-url' || typeof event.data.search!=='string')return;
+ if(active!=='watch' && frames.get('watch').dataset.preparePosters!==undefined)return;
  const url=new URL(location.href);url.search=event.data.search;history.replaceState(null,'',url);
 });
 addEventListener('hashchange',()=>{navigate();applyCatalogFilters(false,true);revealPermalink();});

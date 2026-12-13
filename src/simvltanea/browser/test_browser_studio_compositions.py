@@ -518,7 +518,8 @@ class CompositionBrowserTests(unittest.TestCase):
         fresh = self.open('?' + urlsplit(link).query)
         waiting = self.snapshot(fresh)
         self.assertEqual(waiting['ownComposition'], {'pending': True, 'clips': 4})
-        self.assertTrue(fresh.is_visible('#own-wait'))
+        # The snapshot reports the pending composition before the panel is drawn: wait for the panel itself.
+        fresh.wait_for_selector('#own-wait', state='visible', timeout=10000)
         self.assertIn('4 videos of your own', fresh.text_content('#own-wait-text'))
         self.assertEqual(fresh.text_content('#own-wait-pick'), 'Choose the videos')
         # The same videos, under other names and in another order, open the same clips in the same panels.

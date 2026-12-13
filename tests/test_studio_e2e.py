@@ -436,9 +436,17 @@ class StudioEndToEndTests(unittest.TestCase):
     def test_pending_clip_change_cannot_restore_old_posters(self):
         context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
         self.addCleanup(context.close)
-        context.add_init_script('''(() => { const original = window.fetch;
+        context.add_init_script('''(() => { const original = window.fetch, seen = new Map();
           window.fetch = async (...args) => {
-            if (String(args[0]).includes('/clips/')) await new Promise(resolve => setTimeout(resolve, 2000));
+            const url = String(args[0]);
+            if (url.includes('/clips/')) {
+              const count = seen.get(url) || 0; seen.set(url, count + 1);
+              // A clip's first read holds the pending-change window open;
+              // repeated reads (wrap-seek successor preparation refetches the
+              // same resident) stay cheap so urgent repairs cannot starve the
+              // admission they race on a slow runner.
+              await new Promise(resolve => setTimeout(resolve, count ? 250 : 2000));
+            }
             return original(...args);
           }; })();''')
         page = context.new_page()

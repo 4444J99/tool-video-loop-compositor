@@ -458,18 +458,26 @@ class StudioEndToEndTests(unittest.TestCase):
         view.wait_for_timeout(3000)
         view.evaluate('() => compositionIO.plan()')
         current = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        view.wait_for_function(
-            """expected => {
-              const runtime = compositionRuntime;
-              if (!runtime) return false;
-              // A slot joins runtime.nodes before its item commits: keep waiting, do not throw.
-              const names = [...runtime.nodes.values()].map(n => n.item?.name ?? null);
-              return names.length === expected.length
-                && JSON.stringify(names) === JSON.stringify(expected);
-            }""",
-            arg=current,
-            timeout=60000,
-        )
+        try:
+            view.wait_for_function(
+                """expected => {
+                  const runtime = compositionRuntime;
+                  if (!runtime) return false;
+                  // A slot joins runtime.nodes before its item commits: keep waiting, do not throw.
+                  const names = [...runtime.nodes.values()].map(n => n.item?.name ?? null);
+                  return names.length === expected.length
+                    && JSON.stringify(names) === JSON.stringify(expected);
+                }""",
+                arg=current,
+                timeout=60000,
+            )
+        except Exception as error:
+            state = view.evaluate("""() => ({error: String(compositionRuntime?.error ?? ''),
+              selection: SimvltaneaStudio.snapshot().selection,
+              nodes: [...(compositionRuntime?.nodes.values() ?? [])].map(n => ({id: n.id,
+                name: n.item?.name ?? null, phase: n.phase, ready: n.media?.readyState, paused: n.media?.paused,
+                seeking: n.media?.seeking}))})""")
+            raise AssertionError(f'runtime never reached {current}; state at timeout: {state}') from error
         self.assertEqual(view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)"),
                          current)
         self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)

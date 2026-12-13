@@ -436,17 +436,9 @@ class StudioEndToEndTests(unittest.TestCase):
     def test_pending_clip_change_cannot_restore_old_posters(self):
         context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
         self.addCleanup(context.close)
-        context.add_init_script('''(() => { const original = window.fetch, seen = new Map();
+        context.add_init_script('''(() => { const original = window.fetch;
           window.fetch = async (...args) => {
-            const url = String(args[0]);
-            if (url.includes('/clips/')) {
-              const count = seen.get(url) || 0; seen.set(url, count + 1);
-              // A clip's first read holds the pending-change window open;
-              // repeated reads (wrap-seek successor preparation refetches the
-              // same resident) stay cheap so urgent repairs cannot starve the
-              // admission they race on a slow runner.
-              await new Promise(resolve => setTimeout(resolve, count ? 250 : 2000));
-            }
+            if (String(args[0]).includes('/clips/')) await new Promise(resolve => setTimeout(resolve, 2000));
             return original(...args);
           }; })();''')
         page = context.new_page()
@@ -466,20 +458,8 @@ class StudioEndToEndTests(unittest.TestCase):
         view.wait_for_timeout(3000)
         view.evaluate('() => compositionIO.plan()')
         current = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        posters = ("[...document.querySelectorAll('#preview .loop[data-poster-id]')]"
-                   ".sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId))"
-                   ".map(box => box.querySelector('img')?.dataset.clipId)")
-        # plan() rebuilds the runtime field while the delayed clip fetches
-        # resolve, so the settled state is awaited, not timed.
-        try:
-            view.wait_for_function(
-                f"current => JSON.stringify({posters}) === JSON.stringify(current) && "
-                "JSON.stringify([...compositionRuntime.nodes.values()].map(n => n.item ? n.item.name : null))"
-                " === JSON.stringify(current)",
-                arg=current, timeout=60000)
-        except Exception:
-            pass  # the asserts below report the observed state on timeout
-        self.assertEqual(view.evaluate(f"() => {posters}"), current)
+        self.assertEqual(view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)"),
+                         current)
         self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)
 
     def test_failed_still_yields_to_playing_video(self):

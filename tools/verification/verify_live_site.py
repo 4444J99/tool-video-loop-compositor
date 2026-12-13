@@ -300,13 +300,13 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
         thumbnail = clip.get('thumbnail')
         if thumbnail:
             assets.append({'id': clip.get('thumbnail_sha256') or clip['id'],
-                           'file': thumbnail})
+                           'file': thumbnail, 'thumbnail': True})
     if any('thumbnail' in clip for clip in clips):
         (library / 'thumbs').mkdir(parents=True, exist_ok=True)
 
     def download(asset: dict) -> str | None:
         destination = library / asset['file']
-        if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest()[:12] == asset['id']:
+        if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest()[:len(asset['id'])] == asset['id']:
             return None
         data = get(urljoin(root, 'library/' + asset['file']))
         if data is None:
@@ -325,6 +325,8 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     except LibrarySiteError as error:
         report['problems'].append(f'stage_library_site gate: {error}')
     for asset in assets:
+        if asset.get('thumbnail'):
+            continue  # JPEG stills: check_library already checks their digest and EXIF
         path = library / asset['file']
         problems, tags = video_metadata(path, path.read_bytes())
         report['problems'] += [f"{asset['file']}: {problem}" for problem in problems]

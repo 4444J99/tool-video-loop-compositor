@@ -97,6 +97,19 @@ class ScreenClipsTests(unittest.TestCase):
         data = json.loads((FOLDER / 'report.json').read_text())
         self.assertEqual([row['verdict'] for row in data], ['usable', 'silent', 'cut', 'snaps', 'error'])
 
+    def test_filename_starting_with_a_dash_is_measured(self):
+        import os
+        folder = FOLDER / 'dash'
+        folder.mkdir()
+        shutil.copy(FOLDER / 'd-still-sound.mp4', folder / '-still.mp4')
+        here = os.getcwd()
+        os.chdir(folder)
+        try:
+            rows = sc.screen_folder(Path('.'))
+        finally:
+            os.chdir(here)
+        self.assertEqual([row['verdict'] for row in rows], ['usable'])
+
     def test_missing_folder_exits_2(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(sc.main([str(FOLDER / 'nope')]), 2)

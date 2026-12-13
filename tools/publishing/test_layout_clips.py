@@ -469,11 +469,12 @@ class MatchedLayoutTests(unittest.TestCase):
             with self.subTest(panel=panel):
                 restarts = restart_frames(self.state, panel)
                 special = {len(steps) - 1, *(n - 1 for n in restarts)}
-                largest = max(step for n, step in enumerate(steps) if n not in special)
-                self.assertGreater(largest, 0)
-                self.assertLessEqual(steps[-1], largest * TOLERANCE)
+                ordinary = sorted(step for n, step in enumerate(steps) if n not in special)
+                self.assertGreater(ordinary[-1], 0)
+                limit = max(3, 4 * ordinary[len(ordinary) // 2]) * TOLERANCE
+                self.assertLessEqual(steps[-1], limit)
                 for n in restarts:
-                    self.assertLessEqual(steps[n - 1], largest * TOLERANCE, f'restart at frame {n}')
+                    self.assertLessEqual(steps[n - 1], limit, f'restart at frame {n}')
 
     def test_matched_span_option_is_off_by_default(self):
         with mock.patch.object(lc, 'make_clips') as make:

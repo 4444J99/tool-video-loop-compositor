@@ -794,7 +794,8 @@ function classifySelfSeekCancellation(result, error, index, expectedRetirements)
     deck.src === url && deck.currentSrc === url && deck.active === true && deck.seeking === true);
   if (!activeSeekDeck || !Number.isFinite(activeSeekDeck.deck)) return null;
   const id = activeSeekDeck.id, deck = activeSeekDeck.deck, epoch = activeSeekDeck.progress?.epoch;
-  const receipts = (result.samples || []).flatMap(row => row.progressSummary?.nativeLoopSeek?.receipts || [])
+  // Sampled summaries hold only the 16 newest receipts; the page's own event list is read as well.
+  const receipts = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-')
     .filter(receipt => receipt?.url === url && receipt.id === id && receipt.sourceEpoch === epoch);
   // An attempt is active at the cancel when it started no more than LOOP_SEEK_RECOVERY_MS before it and
   // no recovery of that attempt had completed by then.

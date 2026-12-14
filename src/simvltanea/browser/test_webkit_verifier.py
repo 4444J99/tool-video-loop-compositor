@@ -972,6 +972,14 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(errors['unexpected'], [], errors)
         self.assertEqual(len(errors['expectedSelfSeekCancels']), 1, errors)
 
+    def test_self_seek_cancel_is_cleared_by_a_recovery_receipt_recorded_only_in_the_page_events(self):
+        move = ('result.events = result.events || [];'
+                ' for (const row of result.samples) { const s = row.progressSummary?.nativeLoopSeek;'
+                ' if (s?.receipts?.length) { result.events.push(...s.receipts); s.receipts = []; } }')
+        errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['expectedSelfSeekCancels']), 1, errors)
+
     def test_loop_seek_recovery_survives_a_loop_wrap_between_the_first_two_frames(self):
         wrap = ('result.samples[96].decks[0].decoded = 0.9; result.samples[97].decks[0].decoded = 0.1;'
                 ' result.samples[96].decks[0].progress.mediaTime = 0.9; result.samples[97].decks[0].progress.mediaTime = 0.1;')

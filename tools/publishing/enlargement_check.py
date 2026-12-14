@@ -224,7 +224,7 @@ def jitter_overscan(layout: dict, canvas: tuple[int, int], index: int) -> tuple[
     presentation = layout.get('presentation')
     if not isinstance(presentation, dict) or number(presentation.get('lateral_jitter', 0)) <= 0:
         return 0, 0
-    from simvltanea.authoring.composition import pixel_placements
+    from simvltanea.authoring import pixel_placements
     filled = copy.deepcopy(layout)
     for cell in filled['cells']:
         cell.setdefault('fit', 'cover')

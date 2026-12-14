@@ -183,6 +183,74 @@ class ReviewFixTests(unittest.TestCase):
         self.assertTrue(failed)
         self.assertTrue(lines[1].endswith('FAIL'))
 
+    def test_move_at_frame_zero_replaces_the_initial_rect(self):
+        # 200x1000 in a 4/5-wide column would be 4.32x, but is moved to 1/5 at frame 0.
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '4/5', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-tall']}],
+                   sources=[{'id': 'clip-tall', 'path': 'media/tall.mp4', 'kind': 'video'}])
+        st['events'] = [{'frame': 0, 'op': 'move', 'orientation': 'portrait',
+                         'loop': 'loop-1', 'rect': ['0', '0', '1/5', '1']}]
+        SIZES['tall.mp4'] = (200, 1000)
+        lines, failed = self.run_check(st, limit=4.0)
+        self.assertEqual(len(lines), 1)
+        self.assertFalse(failed)
+        self.assertIn('1.35x', lines[0])
+
+    def test_moves_in_one_frame_report_only_the_final_rect(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1/4', '1/4'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-small']}])
+        st['events'] = [
+            {'frame': 9, 'op': 'move', 'orientation': 'portrait', 'loop': 'loop-1', 'rect': ['0', '0', '1', '1']},
+            {'frame': 9, 'op': 'move', 'orientation': 'portrait', 'loop': 'loop-1', 'rect': ['0', '0', '1/2', '1/2']},
+        ]
+        lines, _ = self.run_check(st)
+        self.assertEqual(len(lines), 2)
+        self.assertIn('@frame 9', lines[1])
+        self.assertIn('pane 540x675', lines[1])
+
+    def test_swap_checks_sources_pinned_into_the_other_pane(self):
+        SIZES['wide.mp4'] = (1920, 1080)
+        SIZES['narrow.mp4'] = (200, 400)
+        st = state(
+            cells=[{'loop': 'loop-1', 'rect': ['0', '0', '9/10', '1'], 'fit': 'cover'},
+                   {'loop': 'loop-2', 'rect': ['9/10', '0', '1/10', '1'], 'fit': 'cover'}],
+            sources=[{'id': 'wide', 'path': 'media/wide.mp4', 'kind': 'video'},
+                     {'id': 'narrow', 'path': 'media/narrow.mp4', 'kind': 'video'}],
+            loops=[{'id': 'loop-1', 'bank': ['wide']}, {'id': 'loop-2', 'bank': ['narrow']}])
+        lines, failed = self.run_check(st)
+        self.assertEqual(len(lines), 2)
+        self.assertFalse(failed)
+        st['events'] = [{'frame': 12, 'op': 'swap', 'a': 'loop-1', 'b': 'loop-2'}]
+        lines, failed = self.run_check(st)
+        self.assertEqual(len(lines), 4)
+        self.assertTrue(failed)
+        self.assertTrue(any('loop-1 narrow' in line and line.endswith('FAIL') for line in lines))
+
+    def test_cue_checks_the_cued_source(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-big']}])
+        st['events'] = [{'frame': 3, 'op': 'cue', 'loop': 'loop-1', 'source': 'clip-small'}]
+        lines, failed = self.run_check(st, limit=3.0)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(failed)
+
+    def test_lateral_jitter_overscan_enlarges_the_picture(self):
+        SIZES['jit.mp4'] = (270, 480)
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover',
+                           'focal': ['1/2', '1/2']}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-jit']}],
+                   sources=[{'id': 'clip-jit', 'path': 'media/jit.mp4', 'kind': 'video'}])
+        st['layouts']['portrait']['presentation'] = {
+            'overlap_px': 0, 'corner_radius': '0', 'lateral_jitter': '1/20'}
+        lines, failed = self.run_check(st, limit=4.0)
+        self.assertIn('pane 1188x1350', lines[0])
+        self.assertIn('4.40x', lines[0])
+        self.assertTrue(failed)
+        st['layouts']['portrait']['presentation']['lateral_jitter'] = '0'
+        lines, failed = self.run_check(st, limit=4.0)
+        self.assertIn('4.00x', lines[0])
+        self.assertFalse(failed)
+
     def test_missing_or_empty_bank_is_unusable(self):
         for loops in ([{'id': 'loop-1'}], [{'id': 'loop-1', 'bank': []}]):
             st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1']}], loops=loops)

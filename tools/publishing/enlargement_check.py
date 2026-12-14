@@ -11,10 +11,14 @@ with FFprobe, and prints one line per pane per clip in the pane's loop bank:
 The enlargement factor is output pane pixels over the cropped source pixels,
 i.e. the scale the source is drawn at: ``max(pane_w / src_w, pane_h / src_h)``
 for ``fit: cover`` and ``min(...)`` for ``fit: contain``. ``focal`` moves the
-crop but not the scale, and ``presentation.overlap_px`` bleed is ignored. When the
+crop but not the scale, and ``presentation.overlap_px`` bleed is ignored, but ``presentation.lateral_jitter``
+overscan is added to the pane since the renderer fits the picture to it. When the
 state enables ``slice`` the source is measured after the slice crop (its
 ``width``/``height`` fractions, default 1/2 each), and every ``move`` event is
-checked too: a pane is reported again at the frame where its rect changes.
+checked too: a pane is reported again at the frame where its rect changes (a move at
+frame 0 replaces the initial rect; moves in the same frame count once). Clips that
+``swap`` and ``cue`` events pin onto a loop are checked in that loop's pane as well
+as its own bank.
 
 Output size is not in the state file, so it is given per orientation:
 ``--size portrait=1080x1350 --size landscape=1080x864``.
@@ -29,6 +33,7 @@ Exit 0 when every pane is within ``--limit`` (default 4.0), 1 on any finding,
 from __future__ import annotations
 
 import argparse
+import copy
 from fractions import Fraction
 import json
 from pathlib import Path
@@ -133,24 +138,112 @@ def slice_fractions(state: dict) -> tuple[float, float] | None:
     return width, height
 
 
-def rect_timeline(state: dict, orientation: str, cell: dict) -> list[tuple[int | None, list]]:
-    """``(frame, rect)`` for a cell: its initial rect, then each ``move`` event's rect."""
-    timeline = [(None, cell.get('rect'))]
+def _moves(state: dict, orientation: str, loop_id) -> list[dict]:
+    """The ``move`` events for one loop in one orientation, in the order they replay."""
     events = [e for e in state.get('events', [])
               if isinstance(e, dict) and e.get('op') == 'move'
-              and e.get('orientation') == orientation and e.get('loop') == cell.get('loop')]
-    for event in sorted(events, key=lambda e: e.get('frame', 0)):
-        timeline.append((event.get('frame'), event.get('rect')))
-    return timeline
+              and e.get('orientation') == orientation and e.get('loop') == loop_id]
+    return sorted(events, key=lambda e: e.get('frame', 0))
+
+
+def layout_states(state: dict, orientation: str) -> list[tuple[int | None, dict]]:
+    """``(frame, layout)`` for the initial layout, then the layout after each frame with a ``move``.
+
+    The layout of a frame has every move up to and including that frame applied,
+    as ``resolve_at`` replays them, so a rect that is replaced within the same
+    frame (or at frame 0) is never reported as if it were drawn.
+    """
+    layout = copy.deepcopy(state['layouts'][orientation])
+    cells = layout['cells']
+    moves = sorted((e for e in state.get('events', [])
+                    if isinstance(e, dict) and e.get('op') == 'move'
+                    and e.get('orientation') == orientation),
+                   key=lambda e: e.get('frame', 0))
+    states, current = [], None
+
+    def apply(event):
+        for cell in cells:
+            if cell.get('loop') == event.get('loop'):
+                cell['rect'] = list(event.get('rect'))
+
+    for event in moves:
+        frame = event.get('frame', 0)
+        if frame <= 0:
+            apply(event)
+            continue
+        if current is not None and frame != current:
+            states.append((current, copy.deepcopy(layout)))
+        if current is None:
+            states.append((None, copy.deepcopy(layout)))
+        current = frame
+        apply(event)
+    if current is not None:
+        states.append((current, copy.deepcopy(layout)))
+    if not states:
+        states.append((None, layout))
+    return states
+
+
+def candidate_sources(state: dict, loop_id: str, loops: dict) -> list[str]:
+    """Every source a loop can draw: its bank, plus what ``swap`` and ``cue`` events pin onto it."""
+    linked, queue = {loop_id}, [loop_id]
+    events = [e for e in state.get('events', []) if isinstance(e, dict)]
+    while queue:
+        current = queue.pop()
+        for event in events:
+            if event.get('op') != 'swap':
+                continue
+            pair_ = (event.get('a'), event.get('b'))
+            if current in pair_:
+                for other in pair_:
+                    if other not in linked:
+                        linked.add(other)
+                        queue.append(other)
+    ordered = []
+    for member in sorted(linked, key=lambda m: (m != loop_id, str(m))):
+        loop = loops.get(member)
+        if loop is None:
+            raise ValueError(f'swap event names unknown loop {member!r}')
+        bank = loop.get('bank')
+        if not isinstance(bank, list) or not bank:
+            raise ValueError(f'loop {member} has no bank; every loop needs a nonempty bank')
+        ordered.extend(bank)
+    for event in events:
+        if event.get('op') == 'cue' and event.get('loop') == loop_id:
+            ordered.append(event.get('source'))
+    return list(dict.fromkeys(ordered))
+
+
+def jitter_overscan(layout: dict, canvas: tuple[int, int], index: int) -> tuple[int, int]:
+    """Pixels the picture of cell ``index`` is overscanned by along each axis (``lateral_jitter``).
+
+    The renderer fits the source to the pane grown by this margin on both ends
+    of the strip's long axis, so it is part of the scale. Layouts without a
+    ``presentation`` jitter have none.
+    """
+    presentation = layout.get('presentation')
+    if not isinstance(presentation, dict) or number(presentation.get('lateral_jitter', 0)) <= 0:
+        return 0, 0
+    from simvltanea.authoring.composition import pixel_placements
+    filled = copy.deepcopy(layout)
+    for cell in filled['cells']:
+        cell.setdefault('fit', 'cover')
+        cell.setdefault('focal', ['1/2', '1/2'])
+    presentation = filled['presentation']
+    presentation.setdefault('overlap_px', 0)
+    presentation.setdefault('corner_radius', 0)
+    placements = pixel_placements(filled, *canvas)
+    return placements[index].raster.overscan
 
 
 def panes(state: dict, orientation: str, canvas: tuple[int, int],
           media_root: Path, probe=probe_size) -> list[dict]:
-    """One result per cell per bank clip for ``orientation``.
+    """One result per cell per candidate clip for ``orientation``.
 
     ``media_root`` resolves the source ``path`` values, which are relative to
     the composition file's folder by convention; callers pass the composition's
-    own directory when the paths are already relative to it.
+    own directory when the paths are already relative to it. A cell is reported
+    for its initial layout and again wherever a ``move`` changes its rect.
     """
     layout = state['layouts'].get(orientation)
     if not isinstance(layout, dict) or not isinstance(layout.get('cells'), list):
@@ -158,29 +251,36 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
     sources = {item.get('id'): item for item in state['sources']}
     loops = {item.get('id'): item for item in state['loops']}
     cw, ch = canvas
-    results = []
+    crop = slice_fractions(state)
     for index, cell in enumerate(layout['cells'], start=1):
-        loop = loops.get(cell.get('loop'))
-        if loop is None:
+        if loops.get(cell.get('loop')) is None:
             raise ValueError(f'{orientation} cell {index} names unknown loop {cell.get("loop")!r}')
-        bank = loop.get('bank')
-        if not isinstance(bank, list) or not bank:
-            raise ValueError(f'loop {loop.get("id")} has no bank; every loop needs a nonempty bank')
-        fit = cell.get('fit', 'cover')
-        crop = slice_fractions(state)
-        for frame, rect in rect_timeline(state, orientation, cell):
+    sizes: dict[str, tuple[int, int]] = {}
+    results = []
+    previous: dict[int, list] = {}
+    for frame, moment in layout_states(state, orientation):
+        for index, cell in enumerate(moment['cells'], start=1):
+            rect = cell.get('rect')
             if not isinstance(rect, list) or len(rect) != 4:
                 raise ValueError(f'{orientation} cell {index} has no rect of four numbers')
+            if index in previous and previous[index] == rect:
+                continue
+            previous[index] = rect
+            loop = loops[cell.get('loop')]
+            fit = cell.get('fit', 'cover')
             x, y, w, h = (number(v) for v in rect)
-            pane = (cw * w, ch * h)
-            for clip_id in bank:
+            margin_x, margin_y = jitter_overscan(moment, canvas, index - 1)
+            pane = (cw * w + 2 * margin_x, ch * h + 2 * margin_y)
+            for clip_id in candidate_sources(state, loop.get('id'), loops):
                 source = sources.get(clip_id)
                 if source is None:
                     raise ValueError(f'loop {loop.get("id")} banks unknown source {clip_id!r}')
                 media = Path(source['path'])
                 if not media.is_absolute():
                     media = media_root / media
-                size = probe(media)
+                if clip_id not in sizes:
+                    sizes[clip_id] = probe(media)
+                size = sizes[clip_id]
                 shown = size if crop is None else (size[0] * crop[0], size[1] * crop[1])
                 factor = enlargement(pane, shown, fit)
                 results.append({

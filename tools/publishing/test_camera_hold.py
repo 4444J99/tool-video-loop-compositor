@@ -87,5 +87,56 @@ class DriftOnlyHoldTests(unittest.TestCase):
             self.assertLess(math.hypot(dx, dy), 0.6)
 
 
+
+class SamplingAndGeometryTests(unittest.TestCase):
+    def test_identity_hold_leaves_a_checkerboard_unchanged(self):
+        size = 32
+        board = np.where((np.indices((size, size)).sum(axis=0) % 2) == 0, 20.0, 220.0)
+        frame = pack_yuv(board)
+        out, w, h, record = ch.hold(frame[None], size, size)
+        margin = record['margin']
+        self.assertEqual((w, h), (size - 2 * margin, size - 2 * margin))
+        self.assertTrue(np.array_equal(luma(out[0], w, h), board[margin:size - margin, margin:size - margin].astype(np.float32)))
+
+    def test_chroma_uses_the_same_pixel_convention(self):
+        size = 32
+        frame = pack_yuv(np.full((size, size), 100.0))
+        chroma = np.indices((size // 2, size // 2)).sum(axis=0) % 2 * 100 + 50
+        frame[size * size:size * size * 5 // 4] = chroma.ravel()
+        out, w, h, record = ch.hold(frame[None], size, size)
+        margin = record['margin'] // 2
+        got = out[0][w * h:w * h * 5 // 4].reshape(h // 2, w // 2)
+        self.assertTrue(np.array_equal(got, chroma[margin:size // 2 - margin, margin:size // 2 - margin]))
+
+    def test_no_common_area_is_an_error_not_an_empty_frame(self):
+        frame = pack_yuv(np.full((4, 128), 100.0))
+        with self.assertRaises(ValueError):
+            ch.hold(frame[None], 128, 4)
+
+    def test_margin_is_bounded_per_axis(self):
+        width, height = 256, 32
+        frames = np.stack([pack_yuv(texture(3, 256)[:height]) for _ in range(20)])
+        end = np.array([0, 0, 60 / (width / 2), 0, 0, 0, 0, 0], float)
+        original = ch.fit
+        ch.fit = lambda *args: (end, 1.0, 0.0)
+        self.addCleanup(setattr, ch, 'fit', original)
+        out, w, h, record = ch.hold(frames, width, height, after=frames[0])
+        self.assertGreater(record['margin_x'], 20)
+        self.assertEqual(record['margin_y'], 2)
+        self.assertEqual((w, h), (width - 2 * record['margin_x'], height - 4))
+
+    def test_zoom_drift_is_centred_by_composing_transforms(self):
+        width = height = 64
+        frames = np.stack([pack_yuv(texture(4, 64)) for _ in range(20)])
+        end = np.array([0.2, 0, 0, 0, 0.2, 0, 0, 0], float)
+        original = ch.fit
+        ch.fit = lambda *args: (end, 1.0, 0.0)
+        self.addCleanup(setattr, ch, 'fit', original)
+        _, _, _, record = ch.hold(frames, width, height, after=frames[0])
+        for k, p in enumerate(record['warp']):
+            self.assertAlmostEqual(1 + p[0], (1 + 0.2 * k / 20) / 1.1, places=5)
+        self.assertAlmostEqual(record['warp'][10][0], 0.0, places=5)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -74,35 +74,60 @@ def fit(first: np.ndarray, frame: np.ndarray, width: int, height: int) -> tuple[
     return p, gain, bias
 
 
+def matrix(p: np.ndarray) -> np.ndarray:
+    """The 3x3 homography of warp parameters ``p`` in normalised coordinates."""
+    return np.array([[1 + p[0], p[1], p[2]], [p[3], 1 + p[4], p[5]], [p[6], p[7], 1.0]])
+
+
+def parameters(m: np.ndarray) -> np.ndarray:
+    """Warp parameters of homography ``m`` (inverse of ``matrix``)."""
+    m = m / m[2, 2]
+    return np.array([m[0, 0] - 1, m[0, 1], m[0, 2], m[1, 0], m[1, 1] - 1, m[1, 2], m[2, 0], m[2, 1]])
+
+
 def hold(frames: np.ndarray, width: int, height: int, after: np.ndarray | None = None):
     """Register each frame; with ``after``, remove only drift toward that following frame."""
-    luma = [f[:width * height].reshape(height, width).astype(np.float64) for f in frames]
+    def plane(f: np.ndarray) -> np.ndarray:
+        return f[:width * height].reshape(height, width).astype(np.float64)
+
     if after is None:
-        fits = [(np.zeros(8), 1.0, 0.0)] + [fit(luma[0], layer, width, height) for layer in luma[1:]]
+        first = plane(frames[0])
+        fits = [(np.zeros(8), 1.0, 0.0)] + [fit(first, plane(f), width, height) for f in frames[1:]]
     else:
-        after_luma = after[:width * height].reshape(height, width).astype(np.float64)
-        end, gain_end, bias_end = fit(luma[0], after_luma, width, height)
+        end, gain_end, bias_end = fit(plane(frames[0]), plane(after), width, height)
         n = len(frames)
-        fits = [((k / n - 0.5) * end, 1 + k / n * (gain_end - 1), k / n * bias_end) for k in range(n)]
+        # Homographies compose multiplicatively: centre the interpolated drift on its midpoint
+        # transform instead of subtracting parameters, which only works for pure translation.
+        middle = np.linalg.inv(matrix(0.5 * end))
+        fits = [(parameters(matrix(k / n * end) @ middle), 1 + k / n * (gain_end - 1), k / n * bias_end)
+                for k in range(n)]
     ys, xs = np.mgrid[0:height, 0:width].astype(float)
-    largest = 0.0
+    largest_x = largest_y = 0.0
     for p, _, _ in fits:
         a, b = warp(p, xs, ys, width, height)
-        largest = max(largest, float(np.abs(a - xs).max()), float(np.abs(b - ys).max()))
-    margin = 2 * math.ceil((largest + 2) / 2)
-    w2, h2 = width - 2 * margin, height - 2 * margin
-    ly, lx = np.mgrid[margin:height - margin, margin:width - margin].astype(float)
-    cy, cx = np.mgrid[margin // 2:height // 2 - margin // 2, margin // 2:width // 2 - margin // 2].astype(float)
+        largest_x = max(largest_x, float(np.abs(a - xs).max()))
+        largest_y = max(largest_y, float(np.abs(b - ys).max()))
+    largest = max(largest_x, largest_y)
+    margin_x = 2 * math.ceil((largest_x + 2) / 2)
+    margin_y = 2 * math.ceil((largest_y + 2) / 2)
+    w2, h2 = width - 2 * margin_x, height - 2 * margin_y
+    if w2 <= 0 or h2 <= 0:
+        raise ValueError(f'camera movement of {largest:.1f} px leaves no common area in a {width}x{height} frame')
+    # Pixel centres are integer indices, the convention ``fit`` uses; chroma index c sits at luma 2c.
+    ly, lx = np.mgrid[margin_y:height - margin_y, margin_x:width - margin_x].astype(float)
+    cy, cx = np.mgrid[margin_y // 2:height // 2 - margin_y // 2,
+                      margin_x // 2:width // 2 - margin_x // 2].astype(float)
     out = []
     for f, (p, gain, bias) in zip(frames, fits):
-        y = f[:width * height].reshape(height, width).astype(np.float64)
+        y = plane(f)
         u = f[width * height:width * height * 5 // 4].reshape(height // 2, width // 2).astype(np.float64)
         v = f[width * height * 5 // 4:].reshape(height // 2, width // 2).astype(np.float64)
-        y = gain * sample(y, *warp(p, lx + 0.5, ly + 0.5, width, height)) + bias
-        a, b = warp(p, cx * 2 + 0.5, cy * 2 + 0.5, width, height)
+        y = gain * sample(y, *warp(p, lx, ly, width, height)) + bias
+        a, b = warp(p, cx * 2, cy * 2, width, height)
         u, v = sample(u, a / 2, b / 2), sample(v, a / 2, b / 2)
         out.append(np.concatenate([np.clip(np.round(q), 0, 255).astype(np.uint8).ravel() for q in (y, u, v)]))
-    record = dict(method=METHOD, margin=margin, largest_shift=round(largest, 2), detrend=after is not None,
+    record = dict(method=METHOD, margin=max(margin_x, margin_y), margin_x=margin_x, margin_y=margin_y,
+                  largest_shift=round(largest, 2), detrend=after is not None,
                   gain=[round(float(g), 4) for _, g, _ in fits],
                   offset=[round(float(o), 2) for _, _, o in fits],
                   warp=[[round(float(q), 6) for q in p] for p, _, _ in fits])

@@ -99,7 +99,7 @@ class RestartStepScalesTests(unittest.TestCase):
         frames = [ramp(60 + n) for n in range(FRAMES)]
         frames[7] = frames[7] + 25
         report = rss.restart_report(iter(frames))
-        self.assertIn(report['largest_frame'], (7, 8))
+        self.assertEqual(report['largest_frame'], 7)
         self.assertEqual(report['frames'], FRAMES)
 
     def test_odd_pane_coordinates_measure_exactly_the_requested_rectangle(self):
@@ -129,7 +129,14 @@ class RestartStepScalesTests(unittest.TestCase):
     def test_pane_outside_the_picture_and_missing_clip_exit_two(self):
         self.assertEqual(run(self.two, '--pane', '100,0,64,64')[0], 2)
         self.assertEqual(run(FOLDER / 'missing.mp4')[0], 2)
-        self.assertEqual(run(self.two, '--pane', 'bad')[0], 2)
+        code, _, err = run(self.two, '--pane', 'bad')
+        self.assertEqual(code, 2)
+        self.assertIn('--pane', err)
+        self.assertNotIn('--box', err)
+        code, _, err = run(self.two, '--pane', '0,0,0,5')
+        self.assertEqual(code, 2)
+        self.assertIn('--pane', err)
+        self.assertNotIn('--box', err)
 
 
 if __name__ == '__main__':

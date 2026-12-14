@@ -127,7 +127,12 @@ def main(argv: list[str] | None = None) -> int:
                         help='a pane in source pixels (repeatable); default: the whole picture')
     args = parser.parse_args(argv)
     try:
-        panes = [parse_box(text) for text in args.pane]
+        panes = []
+        for text in args.pane:
+            try:
+                panes.append(parse_box(text))
+            except ValueError as error:
+                raise ValueError(str(error).replace('--box', '--pane')) from None
         rows = measure(Path(args.clip), panes)
     except (RuntimeError, ValueError) as error:
         print(f'error: {error}', file=sys.stderr)

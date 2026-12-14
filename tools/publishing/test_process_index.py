@@ -147,5 +147,34 @@ class MainTests(Fixture):
         self.assertIn('1 entries, 1 skipped', out.getvalue())
 
 
+class ReviewFixTests(Fixture):
+    def test_html_entities_in_title_decode_once(self):
+        self.entry('2026-12-14-amp', sheet='<html><head><title>Before &amp; after &#8212; r9</title></head></html>')
+        entries, _ = pi.scan(self.folder)
+        self.assertEqual(entries[0]['title'], 'Before & after \u2014 r9')
+        page = pi.render(entries, [], 'pool')
+        self.assertIn('Before &amp; after \u2014 r9', page)
+        self.assertNotIn('&amp;amp;', page)
+
+    def test_href_percent_encodes_reserved_characters(self):
+        self.entry('2026-12-14-notes#1.md', note=NOTE)
+        entries, _ = pi.scan(self.folder)
+        page = pi.render(entries, [], 'pool')
+        self.assertIn('href="2026-12-14-notes%231.md"', page)
+
+    def test_href_encoding_survives_out_prefix(self):
+        self.entry('2026-12-14-a b', sheet=SHEET)
+        out = self.folder.parent / 'out dir' / 'index.html'
+        out.parent.mkdir()
+        entries, _ = pi.build(self.folder, out)
+        self.assertIn('../pool/2026-12-14-a%20b/sheet.html', out.read_text(encoding='utf-8'))
+
+    def test_fenced_code_comment_is_not_a_title(self):
+        note = '```sh\n# Build the sheet\n```\n\n# Real title\n'
+        self.assertEqual(pi.note_title(note), 'Real title')
+        self.assertIsNone(pi.note_title('~~~\n# only an example\n~~~\n'))
+        self.assertIsNone(pi.note_title('```\n# unclosed example\n'))
+
+
 if __name__ == '__main__':
     unittest.main()

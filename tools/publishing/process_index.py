@@ -21,17 +21,19 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
-from html import escape
+from html import escape, unescape
 import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 DATE_PREFIX = re.compile(r'^(?P<date>\d{4}-\d{2}-\d{2})(?:-|$)')
 TITLE_TAG = re.compile(r'<title[^>]*>(?P<title>.*?)</title>', re.IGNORECASE | re.DOTALL)
 HEADING = re.compile(r'<h1[^>]*>(?P<title>.*?)</h1>', re.IGNORECASE | re.DOTALL)
 TAG = re.compile(r'<[^>]+>')
-NOTE_HEADING = re.compile(r'^#\s+(?P<title>.+?)\s*$', re.MULTILINE)
+NOTE_HEADING = re.compile(r'^#\s+(?P<title>.+?)\s*$')
+FENCE = re.compile(r'^ {0,3}(?P<fence>`{3,}|~{3,})(?P<rest>.*)$')
 
 
 def entry_date(name: str) -> date | None:
@@ -47,7 +49,7 @@ def entry_date(name: str) -> date | None:
 
 def _clean(fragment: str) -> str:
     """Strip tags and collapse whitespace from an HTML title fragment."""
-    return ' '.join(TAG.sub(' ', fragment).split())
+    return ' '.join(unescape(TAG.sub(' ', fragment)).split())
 
 
 def page_title(text: str) -> str | None:
@@ -63,11 +65,23 @@ def page_title(text: str) -> str | None:
 
 def note_title(text: str) -> str | None:
     """A note's title: its first ``#`` heading; None when it has none."""
-    match = NOTE_HEADING.search(text)
-    if not match:
-        return None
-    title = ' '.join(match.group('title').split())
-    return title or None
+    fence = None
+    for line in text.splitlines():
+        marker = FENCE.match(line)
+        if marker:
+            token = marker.group('fence')
+            if fence is None:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence) and not marker.group('rest').strip():
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        match = NOTE_HEADING.match(line)
+        if match:
+            title = ' '.join(match.group('title').split())
+            return title or None
+    return None
 
 
 def _read(path: Path) -> str:
@@ -136,7 +150,7 @@ def render(entries: list[dict], skipped: list[str], folder_name: str) -> str:
     for entry in entries:
         lines.append(
             f'<li><time datetime="{entry["date"].isoformat()}">{entry["date"].isoformat()}</time>'
-            f'<a href="{escape(entry["href"], quote=True)}">{escape(entry["title"])}</a>'
+            f'<a href="{escape(quote(entry["href"], safe="/."), quote=True)}">{escape(entry["title"])}</a>'
             f'<span class="kind">{entry["kind"]}</span></li>')
     lines.append('</ul>')
     for name in skipped:

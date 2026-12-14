@@ -89,7 +89,7 @@ def steps(path: Path, box: tuple[int, int, int, int] | None = None) -> list[floa
     return result
 
 
-def periodic_steps(values: list[float], min_turns: int = 3) -> list[dict]:
+def periodic_steps(values: list[float], min_turns: int = 3, excluded=()) -> list[dict]:
     """Steps that recur at a fixed period: the same frame offset in at least
     ``min_turns`` loop turns, every one of them standing out from the clip's own
     ordinary motion.
@@ -104,8 +104,10 @@ def periodic_steps(values: list[float], min_turns: int = 3) -> list[dict]:
     Returns one entry per explaining period: the period in frames, the step
     indices, the frame numbers (the later frame of each pair) and the step
     values. A step index is claimed by the first period that explains it, so
-    overlapping periods are reported once.
+    overlapping periods are reported once. Step indices in ``excluded`` (declared
+    restarts, the wrap step) are neither counted nor reported.
     """
+    skip = set(excluded)
     total = len(values)
     if total < 2 * min_turns:
         return []
@@ -119,12 +121,15 @@ def periodic_steps(values: list[float], min_turns: int = 3) -> list[dict]:
     claimed = [False] * total
     for period in range(2, (total - 1) // 2 + 1):
         for offset in range(period):
-            indices = list(range(offset, total, period))
-            if len(indices) < min_turns:
+            members = [index for index in range(offset, total, period) if index not in skip]
+            if len(members) < min_turns:
                 continue
-            if not all(large[index] for index in indices):
+            if not all(large[index] for index in members):
                 continue
-            if any(claimed[index] for index in indices):
+            # Steps already explained by an earlier period stay with it; the rest
+            # of an overlapping class are still excluded from the baseline.
+            indices = [index for index in members if not claimed[index]]
+            if not indices:
                 continue
             for index in indices:
                 claimed[index] = True
@@ -148,7 +153,7 @@ def analyse(values: list[float], restarts: list[int] = ()) -> dict:
     for restart in restarts:
         for frame in range(restart - GUARD, restart + GUARD):
             skipped.update((frame - 1, frame))
-    periodic = periodic_steps(values)
+    periodic = periodic_steps(values, excluded=skipped)
     skipped.update(index for entry in periodic for index in entry['indices'])
     ordinary = [(value, i + 1) for i, value in enumerate(values) if i not in skipped]
     if not ordinary:

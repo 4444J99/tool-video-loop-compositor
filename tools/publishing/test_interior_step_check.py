@@ -8,6 +8,7 @@ import contextlib
 import io
 import shutil
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -179,6 +180,35 @@ class PeriodicStepsTests(unittest.TestCase):
         self.assertEqual(len(found), 2)
         frames = {frame for entry in found for frame in entry['frames']}
         self.assertEqual(frames, {2, 4, 7, 9, 12, 14, 17, 19, 22, 24})
+
+    def test_declared_restarts_are_not_periodic_findings(self):
+        values = [1.0] * 61
+        for index in (9, 29, 49):
+            values[index] = 45.0
+        result = isc.analyse(values, restarts=[10, 30, 50])
+        self.assertEqual(result['periodic'], [])
+        self.assertFalse(result['over'])
+        self.assertEqual(len(isc.analyse(values)['periodic']), 1)
+
+    def test_overlapping_periods_leave_no_large_step_in_the_baseline(self):
+        values = [45.0 if index % 6 == 0 or index % 9 == 0 else 1.0 for index in range(40)]
+        found = isc.periodic_steps(values)
+        claimed = {index for entry in found for index in entry['indices']}
+        self.assertTrue({9, 27} <= claimed, claimed)
+
+
+class ScreenPeriodicTests(unittest.TestCase):
+    def test_periodic_only_clip_is_not_usable(self):
+        from unittest import mock
+        from tools.publishing import screen_clips as sc
+        step = dict(largest=1.0, over=False, periodic=[{'period': 3}])
+        with mock.patch.object(sc, 'duration', return_value=1.0), \
+                mock.patch.object(sc, 'has_audio', return_value=True), \
+                mock.patch.object(sc.restart_shift, 'measure', return_value={'restart': 0.0}), \
+                mock.patch.object(sc.restart_shift, 'snaps', return_value=False), \
+                mock.patch.object(sc.interior_step_check, 'steps', return_value=[1.0]), \
+                mock.patch.object(sc.interior_step_check, 'analyse', return_value=step):
+            self.assertEqual(sc.screen(Path('x.mp4'))['verdict'], 'cut')
 
 
 if __name__ == '__main__':

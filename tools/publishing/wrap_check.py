@@ -97,8 +97,8 @@ def check(path: Path, ffmpeg: str | None = None) -> bool:
     # Steps that recur at a fixed period (one repeating defect each turn) are a
     # finding of their own, not the ceiling that a restart pop is measured
     # against: leave them out of the percentile and the maximum.
-    ordinary = [value for index, value in enumerate(steps)
-                if index not in {index for entry in periodic_steps(steps) for index in entry['indices']}]
+    recurring = {index for entry in periodic_steps(steps) for index in entry['indices']}
+    ordinary = [value for index, value in enumerate(steps) if index not in recurring]
     ordered = sorted(ordinary)
     p95 = percentile(ordered, 0.95) if ordered else 0.0
     largest = ordered[-1] if ordered else 0.0

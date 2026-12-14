@@ -114,6 +114,17 @@ class WrapCheckTests(unittest.TestCase):
         self.assertEqual(wrap_check.frame_step(bar_frame(0), bar_frame(0)), 0)
         self.assertGreater(wrap_check.frame_step(bar_frame(0), bar_frame(24)), 100)
 
+    def test_periodic_interior_jump_does_not_raise_the_wrap_ceiling(self):
+        # Four turns of 16 frames: a one-frame +45 jump recurs at the same offset
+        # of every turn, and the last frame is 38 levels above the first (the
+        # restart pop). The repeating jump must not become the ceiling that hides it.
+        levels = [100 + i for i in range(64)]
+        for index in (8, 24, 40, 56):
+            levels[index] += 45
+        levels[63] = 138  # first frame is 100, so the wrap step is 38
+        clip = make_frames('wrap-pop.mp4', [bytes([level]) * CHUNK for level in levels])
+        self.assertTrue(wrap_check.check(clip))
+
     def test_cli_exits_one_on_a_jump_and_zero_without(self):
         for target, expected in ((self.wraps, 1), (self.smooth, 0), (self.cut, 0)):
             with self.subTest(target=target.name):

@@ -2,7 +2,7 @@
  "format": "simvltanea.public-library-pin/1",
  "library": "simvltanea.public-demo/1",
  "source": "https://loop-compositor-studio.pages.dev/library/manifest.json",
- "manifest_sha256": "030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401",
+ "manifest_sha256": "1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89",
  "clips": 580,
  "ids": [
   "0118a81615f1",

@@ -1,0 +1,96 @@
+"""The sheet link check: missing local targets, absolute paths, ignored web links, and the exit codes."""
+from __future__ import annotations
+
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.publishing import sheet_links
+
+
+def run(*paths):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = sheet_links.main([str(p) for p in paths])
+    return code, out.getvalue(), err.getvalue()
+
+
+class SheetLinkTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+
+    def sheet(self, body, name='sheet.html'):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'<html><body>\n{body}\n</body></html>', encoding='utf-8')
+        return path
+
+    def test_clean_sheet_exits_zero(self):
+        (self.root / 'a.mp4').write_bytes(b'x')
+        (self.root / 'a.jpg').write_bytes(b'x')
+        sheet = self.sheet('<video src="a.mp4" poster="a.jpg"></video><a href="a.mp4#t=3">a</a>'
+                           '<a href="https://example.com/x">w</a><a href="#top">t</a>'
+                           '<a href="mailto:a@b.c">m</a><img src="data:image/gif;base64,AAAA">')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 0, out)
+
+    def test_missing_href_src_and_poster_are_reported_with_lines(self):
+        sheet = self.sheet('<a href="gone.html">a</a>\n<video src="gone.mp4" poster="gone.jpg"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('href="gone.html" does not exist', out)
+        self.assertIn('src="gone.mp4" does not exist', out)
+        self.assertIn('poster="gone.jpg" does not exist', out)
+        self.assertIn('sheet.html:2:', out)
+        self.assertIn('sheet.html:3:', out)
+
+    def test_absolute_and_file_paths_are_findings_even_when_they_exist(self):
+        real = self.root / 'real.mp4'
+        real.write_bytes(b'x')
+        sheet = self.sheet(f'<video src="{real}"></video><a href="file:///tmp/x">f</a>'
+                           '<img src="/Volumes/Archive/a.png"><img src="C:\\clips\\a.png">')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count('is an absolute path'), 4)
+
+    def test_query_fragment_and_percent_encoding_resolve(self):
+        (self.root / 'my clip.mp4').write_bytes(b'x')
+        sheet = self.sheet('<video src="my%20clip.mp4?v=2#t=1"></video>')
+        self.assertEqual(run(sheet)[0], 0)
+
+    def test_paths_resolve_from_the_sheets_own_folder(self):
+        (self.root / 'post' / 'a.mp4').parent.mkdir()
+        (self.root / 'post' / 'a.mp4').write_bytes(b'x')
+        sheet = self.sheet('<video src="a.mp4"></video><a href="../top.html">u</a>', 'post/sheet.html')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('../top.html', out)
+        self.assertNotIn('a.mp4', out)
+
+    def test_several_sheets_are_all_checked(self):
+        good = self.sheet('<p>ok</p>', 'one/sheet.html')
+        bad = self.sheet('<img src="nope.png">', 'two/sheet.html')
+        code, out, _ = run(good, bad)
+        self.assertEqual(code, 1)
+        self.assertIn('two', out)
+
+    def test_missing_or_unreadable_sheet_exits_two(self):
+        code, _, err = run(self.root / 'absent.html')
+        self.assertEqual(code, 2)
+        self.assertIn('unusable', err)
+        binary = self.root / 'bin.html'
+        binary.write_bytes(b'\xff\xfe\x00\xff')
+        self.assertEqual(run(binary)[0], 2)
+        self.assertEqual(run(self.root)[0], 2)
+
+    def test_unusable_input_wins_over_findings(self):
+        bad = self.sheet('<img src="nope.png">')
+        self.assertEqual(run(bad, self.root / 'absent.html')[0], 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

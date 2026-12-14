@@ -17,6 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tools.publishing.interior_step_check import periodic_steps
+
 FRAME_SIZE = (32, 32)
 MAX_WRAP = 12.0       # gray levels: an outright jump at the loop point
 WRAP_VS_P95 = 1.35    # versus the 95th percentile step
@@ -92,10 +94,15 @@ def check(path: Path, ffmpeg: str | None = None) -> bool:
     width, height = FRAME_SIZE
     steps = [frame_step(frames[i - 1], frames[i]) for i in range(1, len(frames))]
     wrap_step = frame_step(frames[-1], frames[0])
-    ordered = sorted(steps)
-    p95 = percentile(ordered, 0.95)
-    largest = ordered[-1]
-    jumped = assess(wrap_step, steps)
+    # Steps that recur at a fixed period (one repeating defect each turn) are a
+    # finding of their own, not the ceiling that a restart pop is measured
+    # against: leave them out of the percentile and the maximum.
+    ordinary = [value for index, value in enumerate(steps)
+                if index not in {index for entry in periodic_steps(steps) for index in entry['indices']}]
+    ordered = sorted(ordinary)
+    p95 = percentile(ordered, 0.95) if ordered else 0.0
+    largest = ordered[-1] if ordered else 0.0
+    jumped = assess(wrap_step, ordinary)
     print(f'wrap_check: {path.name} ({len(frames)} frames, {width}x{height} gray)')
     print(f'  last-to-first step: {wrap_step:.2f} gray levels')
     print(f'  95th percentile step: {p95:.2f}; largest step: {largest:.2f}')

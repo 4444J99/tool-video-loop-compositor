@@ -175,6 +175,11 @@ def check_post(path: Path, panels: tuple[int, int] = (1, 1)) -> list[str]:
             seconds = step['frame'] / frame_rate(path)
             findings.append(f"{name}: picture jumps at frame {step['frame']} (~{seconds:.2f} s): "
                             f"{step['largest']:.2f} > {step['limit']:.2f}")
+        for entry in step.get('periodic', []):
+            frames = ', '.join(str(frame) for frame in entry['frames'])
+            typical = max(entry['values'])
+            findings.append(f"{name}: picture step repeats inside the loop at frames {frames} "
+                            f"every {entry['period']} frames (up to {typical:.2f} gray levels)")
         for wrap in picture_wrap(path, panels):
             if wrap['over']:
                 label = f" panel {wrap['panel']}" if panels != (1, 1) else ''

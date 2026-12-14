@@ -19,8 +19,8 @@ const ORIGIN = Object.freeze({run: '42431559354', artifact: '13597902240',
   artifactSha256: 'da5959ad179bf7bb4a942605edac0f859df70cf6fd0dfd76097d8d572a88d193',
   head: '5dc225a87684012a529bad97770e10a8883d3585', sample: 'seeded.json',
   holdStartWall: 131094, holdEndWall: 133742, observations: 17, maxSampleGapMs: 294,
-  sourceManifestSha256: '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401',
-  libraryUrl: 'https://75cafe28.loop-compositor-studio.pages.dev/library/'});
+  sourceManifestSha256: '1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89',
+  libraryUrl: 'https://158c6ce9.loop-compositor-studio.pages.dev/library/'});
 // A native decoder stall of about two seconds is real but transient: the running
 // maximum (maxGapMs) then stays latched at that value for the rest of the source's
 // life. Validity is therefore judged on the *recent* signal: a sample is a stall

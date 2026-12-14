@@ -40,8 +40,8 @@ from tools.publishing.stage_library_site import (MAX_THUMB_BYTES, LibrarySiteErr
                                                  stage_library_site, validate_manifest)
 
 
-LIBRARY_URL = 'https://75cafe28.loop-compositor-studio.pages.dev/library/'
-MANIFEST_SHA256 = '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401'
+LIBRARY_URL = 'https://158c6ce9.loop-compositor-studio.pages.dev/library/'
+MANIFEST_SHA256 = '1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89'
 PAGES_MAX_BYTES = 25 * 1024 * 1024
 BUILD_RECORD = 'build.json'
 MANIFEST_FILE = 'manifest.json'

@@ -6,6 +6,8 @@ final class Obs: NSObject, SNResultsObserving {
     var windows = 0, speechTop = 0
     var maxSpeech = 0.0
     var tops: [String: Int] = [:]
+    var failure: Error?
+    func request(_ request: SNRequest, didFailWithError error: Error) { failure = error }
     func request(_ request: SNRequest, didProduce result: SNResult) {
         guard let r = result as? SNClassificationResult, let top = r.classifications.first else { return }
         windows += 1
@@ -23,7 +25,8 @@ for path in CommandLine.arguments.dropFirst() {
         let o = Obs()
         try analyzer.add(req, withObserver: o)
         analyzer.analyze()
-        let tops = o.tops.sorted { $0.value > $1.value }.prefix(4).map { "\($0.key):\($0.value)" }.joined(separator: " ")
-        print("\((path as NSString).lastPathComponent) windows=\(o.windows) speechTop=\(o.speechTop) maxSpeech=\(String(format: "%.3f", o.maxSpeech)) | \(tops)")
+        if let failure = o.failure { throw failure }
+        let tops = o.tops.sorted { $0.value > $1.value }.map { "\($0.key):\($0.value)" }.joined(separator: " ")
+        print("\((path as NSString).lastPathComponent) windows=\(o.windows) speechTop=\(o.speechTop) maxSpeech=\(String(format: "%.6f", o.maxSpeech)) | \(tops)")
     } catch { print("\(path) ERROR \(error)") }
 }

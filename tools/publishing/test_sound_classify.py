@@ -133,6 +133,52 @@ class SkipTests(unittest.TestCase):
                 sc.run([Path(temp) / 'a.wav'], workdir=Path(temp) / 'w')
 
 
+class ReviewFixTests(unittest.TestCase):
+    def test_undefined_symbol_is_not_a_skip(self):
+        done = subprocess.CompletedProcess(args=[], returncode=1, stdout='',
+                                           stderr="classify.swift:9:7: error: cannot find 'x' in scope")
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.object(sc.subprocess, 'run', return_value=done):
+            with self.assertRaises(RuntimeError):
+                sc.compile_classifier(Path(temp), swiftc='/usr/bin/swiftc')
+
+    def test_ffmpeg_selects_first_audio_stream(self):
+        done = subprocess.CompletedProcess(args=[], returncode=0, stdout=b'', stderr=b'')
+        with mock.patch.object(sc.subprocess, 'run', return_value=done) as run:
+            sc.extract_wav(Path('a.mp4'), Path('o.wav'), ffmpeg='ffmpeg')
+        cmd = run.call_args[0][0]
+        self.assertEqual(cmd[cmd.index('-map') + 1], '0:a:0')
+
+    def test_full_histogram_gates_music_beyond_four_labels(self):
+        line = 'a.wav windows=9 speechTop=0 maxSpeech=0.100000 | water:2 rain:2 waterfall:2 wind:2 music:1'
+        entry = sc.parse_line(line)
+        self.assertEqual(entry['tops']['music'], 1)
+        self.assertTrue(sc.judge(entry, 0.27, 0, 0.1, 1))
+
+    def test_precision_kept_for_speech_limit(self):
+        entry = sc.parse_line('a.wav windows=3 speechTop=0 maxSpeech=0.270400 | water:3')
+        self.assertTrue(sc.judge(entry, 0.27, 0, 0.5, 1))
+
+    def test_error_line_names_original_clip_and_long_names_are_safe(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp) / 'w'
+            clip = Path(temp) / ('x' * 248 + '.mp4')
+            clip.write_bytes(b'')
+            done = subprocess.CompletedProcess(args=[], returncode=0, stdout='', stderr='')
+
+            def fake_run(cmd, **kw):
+                if str(cmd[0]) == 'ffmpeg':
+                    Path(cmd[-1]).write_bytes(b'')
+                    self.assertLessEqual(len(Path(cmd[-1]).name), 255)
+                    return subprocess.CompletedProcess(cmd, 0, b'', b'')
+                return subprocess.CompletedProcess(cmd, 0, f'{cmd[1]} ERROR boom\n', '')
+            with mock.patch.object(sc, 'compile_classifier', return_value=work / 'classify'), \
+                    mock.patch.object(sc.subprocess, 'run', side_effect=fake_run):
+                lines, failed = sc.run([clip], workdir=work, ffmpeg='ffmpeg')
+        self.assertTrue(failed)
+        self.assertIn(clip.name + ' ERROR boom', lines[0])
+
+
 class MainTests(unittest.TestCase):
     def test_missing_file_is_usage_error(self):
         self.assertEqual(sc.main(['does-not-exist.mp4']), 2)

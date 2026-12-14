@@ -93,7 +93,7 @@ def judge(entry: dict, max_speech_confidence: float, max_speech_top: int,
 def format_line(entry: dict, reasons: list[str]) -> str:
     """One human-readable report line per classified file."""
     tops = ' '.join(f'{label}:{count}' for label, count in
-                    sorted(entry['tops'].items(), key=lambda kv: -kv[1]))
+                    sorted(entry['tops'].items(), key=lambda kv: -kv[1])[:4])
     status = f'FAIL ({"; ".join(reasons)})' if reasons else 'OK'
     return (f"{entry['name']}: windows={entry['windows']} "
             f"speechTop={entry['speech_top']} maxSpeech={entry['max_speech']:.3f} "
@@ -120,7 +120,7 @@ def compile_classifier(workdir: Path, swiftc: str | None = None) -> Path | None:
     if done.returncode == 0:
         return machine
     tail = '\n'.join(done.stderr.strip().splitlines()[-8:])
-    if re.search(r'SoundAnalysis|AVFoundation|no such module|cannot find', tail):
+    if re.search(r"no such module '(?:SoundAnalysis|AVFoundation)'|(?:SoundAnalysis|AVFoundation)[^\n]*(?:not available|unavailable)", tail):
         print(f'sound_classify: skipped — {tail.splitlines()[-1] if tail else "Swift found but SoundAnalysis is unavailable"}',
               file=sys.stderr)
         return None
@@ -134,7 +134,7 @@ def extract_wav(path: Path, out: Path, ffmpeg: str | None = None) -> Path:
         raise RuntimeError('ffmpeg must be on PATH to label clip sound')
     done = subprocess.run(
         [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2',
-         '-y', '-i', str(path), '-vn', '-ac', '1', '-ar', str(SAMPLE_RATE), str(out)],
+         '-y', '-i', str(path), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', str(SAMPLE_RATE), str(out)],
         capture_output=True, timeout=300)
     if done.returncode != 0:
         tail = '\n'.join(done.stderr.decode('utf-8', 'replace').strip().splitlines()[-8:])
@@ -166,8 +166,7 @@ def run(paths: list[Path], workdir: Path | None = None,
         wavs = []
         names = {}
         for index, path in enumerate(paths):
-            slug = re.sub(r'[^A-Za-z0-9_.-]+', '_', path.stem) or 'clip'
-            wav = workdir / f'{index:03d}-{slug}.wav'
+            wav = workdir / f'{index:03d}.wav'
             extract_wav(path, wav, ffmpeg)
             wavs.append(wav)
             names[wav.name] = path.name
@@ -181,7 +180,10 @@ def run(paths: list[Path], workdir: Path | None = None,
         for raw, entry in zip(done.stdout.splitlines(), entries):
             if entry is None:
                 if raw.strip():
-                    lines.append(f'{raw.strip()}  FAIL (unparsed classifier output)')
+                    shown = raw.strip()
+                    for wav_name, clip_name in names.items():
+                        shown = shown.replace(str(workdir / wav_name), clip_name)
+                    lines.append(f'{shown}  FAIL (unparsed classifier output)')
                     failed = True
                 continue
             entry['name'] = names.get(entry['name'], entry['name'])

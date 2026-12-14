@@ -38,6 +38,19 @@ def panning(n, total=SIZE):
     return np.roll(texture, round(n * total / FRAMES), axis=1)
 
 
+_SHAKE_GRAD = np.tile(np.linspace(0, 255, SIZE), (SIZE, 1))
+# Jitter spikes widen p95 over the median; the last roll is offset so the wrap snap is caught at 1.5 x p95.
+_SHAKE_ROLLS = [0]
+for _shake_index in range(1, FRAMES):
+    _SHAKE_ROLLS.append(_SHAKE_ROLLS[-1] + (8 if _shake_index % 6 == 0 else 1))
+_SHAKE_ROLLS[-1] = _SHAKE_ROLLS[0] + 8
+
+
+def shaky_pan_wrap_snap(n):
+    """Handheld pan on a gradient, with a deliberate snap at the loop restart."""
+    return np.roll(_SHAKE_GRAD, _SHAKE_ROLLS[n] % SIZE, axis=1)
+
+
 def tone(hz=400.0, amplitude=0.5, silence=None, also=None, seconds=SECONDS):
     values = amplitude * np.sin(2 * math.pi * hz * np.arange(round(RATE * seconds)) / RATE)
     if silence:
@@ -90,6 +103,7 @@ class SeasonGateTests(unittest.TestCase):
             'quiet': make('bad-quiet.mp4', [breathing(n) for n in range(FRAMES)], amplitude=0.02),
             'panel': make('bad-panel.mp4', [np.concatenate(
                 [breathing(n)[:, :SIZE // 2] * 0 + 90 + n, breathing(n)[:, SIZE // 2:]], axis=1) for n in range(FRAMES)]),
+            'shaky-wrap': make('bad-shaky-wrap.mp4', [shaky_pan_wrap_snap(n) for n in range(FRAMES)]),
         }
 
     def folder(self, name, *posts):
@@ -119,6 +133,15 @@ class SeasonGateTests(unittest.TestCase):
     def test_picture_wrap_names_file(self):
         lines = self.failing('wrap')
         self.assertTrue(any('picture wrap' in line for line in lines), lines)
+
+    def test_shaky_pan_with_wrap_snap_fails_and_names_shake(self):
+        lines = self.failing('shaky-wrap')
+        self.assertTrue(any('framing lurches' in line for line in lines), lines)
+        self.assertTrue(any('picture wrap' in line for line in lines), lines)
+
+    def test_steady_pan_with_matching_wrap_still_passes(self):
+        code, out, err = run(self.folder('steady-pan', self.good[1]))
+        self.assertEqual((code, err), (0, ''), out)
 
     def test_interior_step_names_file_and_time(self):
         lines = self.failing('step')

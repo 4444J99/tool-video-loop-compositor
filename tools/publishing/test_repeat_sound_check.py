@@ -179,7 +179,8 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(len(block), BLOCK_FRAMES)
         clip = make_clip([block] * 4)
         low_peak = rsc.low_band_peak_db(clip)
-        results = rsc.analyze(rsc.first_difference(clip), low_peak_db=low_peak)
+        results = rsc.analyze(rsc.first_difference(clip), low_peak_db=low_peak,
+                              low=rsc.lowpass(clip))
         diff_only = {r['lag']: r for r in rsc.analyze(rsc.first_difference(clip))}
         by_lag = {r['lag']: r for r in results}
         # The differenced measure alone misses the slow swell: no failure at 2 s.
@@ -188,6 +189,24 @@ class UnitTests(unittest.TestCase):
         self.assertTrue(by_lag[2.0]['failed'])
         self.assertFalse(by_lag[1.0]['failed'])
         self.assertFalse(by_lag[4.0 / 3.0]['failed'])
+
+    def test_single_low_swell_over_looped_noise_does_not_convict(self):
+        # Looped noise correlates strongly in the differenced signal, and one
+        # nonrepeating 60 Hz swell gives a large low-band accent. The low band
+        # itself does not repeat at the lag, so the clip must pass.
+        block = noise(BLOCK_FRAMES, 77)
+        clip = make_clip([block] * 4)
+        start = SAMPLE_RATE * 3
+        for i in range(SAMPLE_RATE // 2):
+            envelope = math.sin(math.pi * i / (SAMPLE_RATE // 2))
+            clip[start + i] += 0.5 * envelope * math.sin(2.0 * math.pi * 60.0 * i / SAMPLE_RATE)
+        low = rsc.lowpass(clip)
+        results = rsc.analyze(rsc.first_difference(clip), low_peak_db=rsc.accent_peak_db(low),
+                              low=low)
+        by_lag = {r['lag']: r for r in results}
+        self.assertGreaterEqual(by_lag[2.0]['low_peak_db'], rsc.PEAK_LIMIT_DB)
+        self.assertGreaterEqual(by_lag[2.0]['correlation'], rsc.CORRELATION_LIMIT)
+        self.assertFalse(by_lag[2.0]['failed'])
 
 
 class RepeatSoundClipTests(unittest.TestCase):

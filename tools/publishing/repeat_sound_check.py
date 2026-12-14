@@ -153,22 +153,28 @@ def low_band_peak_db(samples: array, low_hz: float = LOW_BAND_HZ) -> float:
 
 
 def analyze(diff: array, peak_db: float | None = None,
-            low_peak_db: float | None = None) -> list[dict]:
+            low_peak_db: float | None = None,
+            low: array | None = None) -> list[dict]:
     """One result per lag: correlation, both accent peaks and whether the pair convicts.
 
     A lag fails when its correlation is at least ``CORRELATION_LIMIT`` and
     either the differenced accent or the undifferenced low-band accent reaches
-    ``PEAK_LIMIT_DB``.
+    ``PEAK_LIMIT_DB``. The low-band accent only counts when the low band itself
+    repeats at that lag (``low``, the lowpassed signal, correlates at least
+    ``CORRELATION_LIMIT``), so a single bass swell cannot be convicted on the
+    correlation of unrelated looped noise.
     """
     if peak_db is None:
         peak_db = accent_peak_db(diff)
     accent = peak_db >= PEAK_LIMIT_DB
     low_accent = low_peak_db is not None and low_peak_db >= PEAK_LIMIT_DB
-    convicts = accent or low_accent
     results = []
     for lag_seconds in LAGS_SECONDS:
         lag = round(lag_seconds * SAMPLE_RATE)
         correlation = pearson_overlap(diff, lag)
+        low_correlation = pearson_overlap(low, lag) if low is not None else None
+        low_repeats = low_accent and (low is None or (
+            low_correlation is not None and low_correlation >= CORRELATION_LIMIT))
         results.append({
             'lag': lag_seconds,
             'lag_samples': lag,
@@ -177,7 +183,9 @@ def analyze(diff: array, peak_db: float | None = None,
             'low_peak_db': low_peak_db,
             'accent': accent,
             'low_accent': low_accent,
-            'failed': convicts and correlation is not None and correlation >= CORRELATION_LIMIT,
+            'low_correlation': low_correlation,
+            'failed': correlation is not None and correlation >= CORRELATION_LIMIT
+                      and (accent or low_repeats),
         })
     return results
 
@@ -195,7 +203,8 @@ def check(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
     """Decode ``path``, check every lag, print one line per lag, return ``(results, failed)``."""
     samples = decode_mono_float(path, ffmpeg)
     diff = first_difference(samples)
-    results = analyze(diff, accent_peak_db(diff), low_band_peak_db(samples))
+    low = lowpass(samples)
+    results = analyze(diff, accent_peak_db(diff), accent_peak_db(low), low)
     for result in results:
         print(format_line(result))
     return results, any(result['failed'] for result in results)

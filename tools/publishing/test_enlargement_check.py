@@ -1,0 +1,156 @@
+"""Tests for the per-pane enlargement check on composition states.
+
+Source sizes come from an injected probe, so no FFprobe or media files are
+needed; the state JSON shape mirrors the v1.1 cells schema the season
+builders write.
+"""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import tools.paths  # noqa: F401 - puts src/ on sys.path for a checkout without an install
+from tools.publishing import enlargement_check as ec
+
+
+def state(cells=None, sources=None, loops=None):
+    """A minimal v1.1 composition: two portrait strips over two clips."""
+    return {
+        'schema_version': '1.1',
+        'engine_version': '1.1.0',
+        'sources': sources if sources is not None else [
+            {'id': 'clip-big', 'path': 'media/big.mp4', 'kind': 'video'},
+            {'id': 'clip-small', 'path': 'media/small.mp4', 'kind': 'video'},
+        ],
+        'loops': loops if loops is not None else [
+            {'id': 'loop-1', 'bank': ['clip-big']},
+            {'id': 'loop-2', 'bank': ['clip-small', 'clip-big']},
+        ],
+        'layouts': {
+            'portrait': {'name': 'strips-2-portrait', 'cells': cells if cells is not None else [
+                {'loop': 'loop-1', 'rect': ['0', '0', '1', '1/2'], 'fit': 'cover', 'focal': ['1/2', '1/2']},
+                {'loop': 'loop-2', 'rect': ['0', '1/2', '1', '1/2'], 'fit': 'cover', 'focal': ['1/2', '1/2']},
+            ]},
+            'landscape': {'name': 'strips-2-landscape', 'cells': [
+                {'loop': 'loop-1', 'rect': ['0', '0', '1/2', '1'], 'fit': 'cover', 'focal': ['1/2', '1/2']},
+                {'loop': 'loop-2', 'rect': ['1/2', '0', '1/2', '1'], 'fit': 'cover', 'focal': ['1/2', '1/2']},
+            ]},
+        },
+    }
+
+
+SIZES = {'big.mp4': (1920, 1080), 'small.mp4': (270, 480)}
+
+
+def probe(path):
+    return SIZES[path.name]
+
+
+class NumberTests(unittest.TestCase):
+    def test_fraction_strings_and_numbers(self):
+        self.assertEqual(ec.number('1/3'), 1 / 3)
+        self.assertEqual(ec.number('0.5'), 0.5)
+        self.assertEqual(ec.number(2), 2.0)
+        with self.assertRaises(ValueError):
+            ec.number(True)
+        with self.assertRaises(ValueError):
+            ec.number('x')
+
+    def test_size_arg(self):
+        self.assertEqual(ec.size_arg('portrait=1080x1350'), ('portrait', (1080, 1350)))
+        for bad in ('1080x1350', 'side=10x10', 'portrait=10', 'portrait=x10'):
+            with self.assertRaises(Exception):
+                ec.size_arg(bad)
+
+
+class EnlargementTests(unittest.TestCase):
+    def test_cover_takes_the_larger_scale(self):
+        # Pane 400x300 over a 200x100 source: width wants 2x, height wants 3x -> cover is 3x.
+        self.assertAlmostEqual(ec.enlargement((400, 300), (200, 100), 'cover'), 3.0)
+
+    def test_contain_takes_the_smaller_scale(self):
+        self.assertAlmostEqual(ec.enlargement((400, 300), (200, 100), 'contain'), 2.0)
+
+    def test_unknown_fit_and_bad_sizes_raise(self):
+        with self.assertRaises(ValueError):
+            ec.enlargement((1, 1), (1, 1), 'stretch')
+        with self.assertRaises(ValueError):
+            ec.enlargement((0, 1), (1, 1), 'cover')
+
+
+class CheckTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.file = self.root / 'state.json'
+        self.file.write_text(json.dumps(state()))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def sizes(self):
+        return {'portrait': (1080, 1350), 'landscape': (1080, 864)}
+
+    def test_portrait_panes_and_bank_clips(self):
+        lines, failed = ec.check(self.file, ['portrait'], self.sizes(), 4.0, probe=probe)
+        self.assertFalse(failed)
+        self.assertEqual(len(lines), 3)  # cell1 x1 clip + cell2 x2 bank clips
+        # Cell 2 pane is 1080x675; small source 270x480 -> cover max(4.0, 1.406) = 4.0x.
+        small = [l for l in lines if 'clip-small' in l][0]
+        self.assertIn('4.00x', small)
+        self.assertIn('1080x675', small)
+
+    def test_limit_failure(self):
+        lines, failed = ec.check(self.file, ['portrait'], self.sizes(), 3.9, probe=probe)
+        self.assertTrue(failed)
+        self.assertTrue(any('FAIL' in line for line in lines))
+
+    def test_both_orientations(self):
+        lines, failed = ec.check(self.file, ['portrait', 'landscape'], self.sizes(), 4.0, probe=probe)
+        self.assertEqual(len(lines), 6)
+        landscape = [l for l in lines if l.startswith('landscape')]
+        self.assertEqual(len(landscape), 3)
+
+    def test_missing_size_is_unusable(self):
+        with self.assertRaises(ValueError):
+            ec.check(self.file, ['portrait', 'landscape'], {'portrait': (1080, 1350)}, 4.0, probe=probe)
+
+    def test_bad_state_is_unusable(self):
+        self.file.write_text('{"loops": []}')
+        with self.assertRaises(ValueError):
+            ec.check(self.file, ['portrait'], self.sizes(), 4.0, probe=probe)
+        self.file.write_text('not json')
+        with self.assertRaises(ValueError):
+            ec.check(self.file, ['portrait'], self.sizes(), 4.0, probe=probe)
+
+    def test_unknown_loop_or_source_is_unusable(self):
+        doc = state(loops=[{'id': 'loop-1', 'bank': ['clip-missing']}])
+        self.file.write_text(json.dumps(doc))
+        with self.assertRaises(ValueError):
+            ec.check(self.file, ['portrait'], self.sizes(), 4.0, probe=probe)
+
+    def test_media_root_resolves_relative_paths(self):
+        seen = []
+        def recording_probe(path):
+            seen.append(path)
+            return SIZES[path.name]
+        ec.check(self.file, ['portrait'], self.sizes(), 4.0,
+                 media_root=Path('/media'), probe=recording_probe)
+        self.assertTrue(all(str(p).startswith('/media/') for p in seen))
+
+
+class MainTests(unittest.TestCase):
+    def test_missing_file_is_usage_error(self):
+        self.assertEqual(ec.main(['does-not-exist.json', '--size', 'portrait=10x10']), 2)
+
+    def test_bad_limit_is_usage_error(self):
+        with tempfile.NamedTemporaryFile(suffix='.json') as tmp:
+            tmp.write(b'{}')
+            tmp.flush()
+            self.assertEqual(ec.main([tmp.name, '--size', 'portrait=10x10', '--limit', '0']), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

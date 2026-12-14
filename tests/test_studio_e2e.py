@@ -378,6 +378,9 @@ class StudioEndToEndTests(unittest.TestCase):
             view.wait_for_function(expression, arg=arg, timeout=timeout)
         except Exception as error:
             state = view.evaluate("""() => ({error: String(compositionRuntime?.error ?? ''),
+              deferral: compositionRuntime?.lastDeferral ?? null,
+              pending: SimvltaneaStudio.snapshot().pendingSelection,
+              events: (compositionRuntime?.events ?? []).slice(-8),
               selection: SimvltaneaStudio.snapshot().selection,
               nodes: [...(compositionRuntime?.nodes.values() ?? [])].map(n => ({id: n.id,
                 name: n.item?.name ?? null, phase: n.phase, ready: n.media?.readyState, paused: n.media?.paused,
@@ -455,7 +458,7 @@ class StudioEndToEndTests(unittest.TestCase):
             return original(...args);
           }; })();''')
         page = context.new_page()
-        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
+        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward&evolve=0#compose')
         page.locator('[data-view=watch]').click()
         frame = page.frame_locator('iframe[title="Watch composition"]')
         frame.locator('#preview img').first.wait_for(state='visible', timeout=5000)

@@ -102,6 +102,22 @@ class RestartStepScalesTests(unittest.TestCase):
         self.assertIn(report['largest_frame'], (7, 8))
         self.assertEqual(report['frames'], FRAMES)
 
+    def test_odd_pane_coordinates_measure_exactly_the_requested_rectangle(self):
+        # Column 33 is the only bright column; a pane starting at x=33 (odd, on a subsampled video)
+        # must contain it, and a pane ending at x=33 must not.
+        frames = []
+        for n in range(FRAMES):
+            frame = ramp(60)
+            frame[:, 33] = 60 + n * 4
+            frames.append(frame)
+        clip = encode('odd.mp4', frames)
+        inside = rss.measure(clip, [(33, 0, 31, 64)])
+        outside = rss.measure(clip, [(0, 0, 33, 64)])
+        for row in inside:
+            self.assertGreater(row['largest'], 0.05)
+        for row in outside:
+            self.assertLess(row['largest'], 0.05)
+
     def test_command_prints_every_pane_and_scale_and_exits_zero(self):
         code, out, err = run(self.two, '--pane', '0,0,64,64', '--pane', '64,0,64,64')
         self.assertEqual(code, 0, err)

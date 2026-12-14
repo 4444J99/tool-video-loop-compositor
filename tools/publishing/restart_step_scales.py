@@ -50,7 +50,7 @@ def pane_frames(path: Path, pane: tuple[int, int, int, int], scale: str):
     x, y, w, h = pane
     out_w, out_h = scaled_size(scale, w, h)
     size = out_w * out_h
-    chain = f'crop={w}:{h}:{x}:{y},scale={out_w}:{out_h}:flags=area,format=gray'
+    chain = f'crop={w}:{h}:{x}:{y}:exact=1,scale={out_w}:{out_h}:flags=area,format=gray'
     with tempfile.TemporaryFile() as log:
         process = subprocess.Popen([ffmpeg, '-v', 'error', '-noautorotate', '-i', str(path), '-map', '0:v:0',
                                     '-vf', chain, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],

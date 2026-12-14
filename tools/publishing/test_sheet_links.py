@@ -71,6 +71,29 @@ class SheetLinkTests(unittest.TestCase):
         self.assertIn('../top.html', out)
         self.assertNotIn('a.mp4', out)
 
+    def test_a_relative_base_href_moves_where_references_resolve(self):
+        (self.root / 'clip.mp4').write_bytes(b'x')
+        (self.root / 'media').mkdir()
+        sheet = self.sheet('<base href="media/"><video src="clip.mp4"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('src="clip.mp4" does not exist', out)
+        (self.root / 'media' / 'clip.mp4').write_bytes(b'x')
+        self.assertEqual(run(sheet)[0], 0)
+
+    def test_only_the_first_base_href_counts(self):
+        (self.root / 'media').mkdir()
+        (self.root / 'media' / 'a.mp4').write_bytes(b'x')
+        sheet = self.sheet('<base href="media/"><base href="other/"><video src="a.mp4"></video>')
+        self.assertEqual(run(sheet)[0], 0)
+
+    def test_an_absolute_base_href_is_a_finding_and_relative_links_are_not_guessed(self):
+        sheet = self.sheet('<base href="https://example.com/x/"><video src="gone.mp4"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('<base href="https://example.com/x/"> is not a relative path', out)
+        self.assertNotIn('gone.mp4', out)
+
     def test_several_sheets_are_all_checked(self):
         good = self.sheet('<p>ok</p>', 'one/sheet.html')
         bad = self.sheet('<img src="nope.png">', 'two/sheet.html')

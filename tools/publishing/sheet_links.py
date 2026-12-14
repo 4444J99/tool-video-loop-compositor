@@ -24,8 +24,14 @@ class _Collector(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.found: list[tuple[int, str, str]] = []
+        self.base: tuple[int, str] | None = None
 
     def handle_starttag(self, tag, attrs):
+        if tag == 'base':
+            href = dict(attrs).get('href')
+            if self.base is None and href is not None and href.strip():
+                self.base = (self.getpos()[0], href.strip())
+            return
         for name, value in attrs:
             if name in ATTRIBUTES and value is not None and value.strip():
                 self.found.append((self.getpos()[0], name, value.strip()))
@@ -33,12 +39,18 @@ class _Collector(HTMLParser):
     handle_startendtag = handle_starttag
 
 
-def references(html: str) -> list[tuple[int, str, str]]:
-    """The ``(line, attribute, value)`` of every href, src and poster in the page."""
+def parse(html: str) -> tuple[list[tuple[int, str, str]], tuple[int, str] | None]:
+    """The ``(line, attribute, value)`` of every href, src and poster, and the first ``<base href>`` as
+    ``(line, value)`` (``None`` without one). A browser resolves relative references against that base."""
     collector = _Collector()
     collector.feed(html)
     collector.close()
-    return collector.found
+    return collector.found, collector.base
+
+
+def references(html: str) -> list[tuple[int, str, str]]:
+    """The ``(line, attribute, value)`` of every href, src and poster in the page."""
+    return parse(html)[0]
 
 
 def classify(value: str) -> str:
@@ -57,7 +69,18 @@ def check_sheet(sheet: Path) -> list[str]:
     when the sheet cannot be read."""
     html = sheet.read_text(encoding='utf-8')
     findings = []
-    for line, attribute, value in references(html):
+    found, base = parse(html)
+    folder = sheet.parent
+    if base is not None:
+        line, value = base
+        kind = classify(value)
+        if kind != 'relative':
+            findings.append(f'{sheet}:{line}: <base href="{value}"> is not a relative path; '
+                            'relative links cannot be checked against it')
+            found = [item for item in found if classify(item[2]) != 'relative']
+        else:
+            folder = folder / unquote(urlsplit(value).path)
+    for line, attribute, value in found:
         kind = classify(value)
         if kind == 'skip':
             continue
@@ -67,7 +90,7 @@ def check_sheet(sheet: Path) -> list[str]:
         target = unquote(urlsplit(value).path)
         if not target:
             continue
-        if not (sheet.parent / target).exists():
+        if not (folder / target).exists():
             findings.append(f'{sheet}:{line}: {attribute}="{value}" does not exist')
     return findings
 

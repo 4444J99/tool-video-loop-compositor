@@ -145,6 +145,15 @@ class UnitTests(unittest.TestCase):
         self.assertFalse(result['failed'])
         self.assertEqual(result['tones'], [])
 
+    def test_report_threshold_above_limit_cannot_pass_a_failing_tone(self):
+        samples = add_sine(make_noise(), 1000.0)
+        plain = stc.analyze(samples)
+        prominence = plain['strongest']['prominence_db']
+        self.assertGreater(prominence, stc.LIMIT_DB)
+        raised = stc.analyze(samples, report_db=prominence + 10.0)
+        self.assertTrue(raised['failed'])
+        self.assertTrue(any(tone['failed'] for tone in raised['tones']))
+
     def test_validation_errors(self):
         with self.assertRaises(ValueError):
             stc.analyze(np.zeros(stc.MIN_SAMPLES - 1, dtype=np.float32))

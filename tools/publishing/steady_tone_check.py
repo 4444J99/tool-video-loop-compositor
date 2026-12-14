@@ -112,9 +112,11 @@ def analyze(
         raise ValueError(
             f'frequency range must satisfy 0 < min < max < Nyquist, got {min_freq_hz}..{max_freq_hz}'
         )
-    report_threshold = min(REPORT_DB, limit_db) if report_db is None else report_db
-    if not math.isfinite(report_threshold) or report_threshold < 0.0:
-        raise ValueError(f'report_db must be finite and non-negative, got {report_threshold}')
+    requested = REPORT_DB if report_db is None else report_db
+    if not math.isfinite(requested) or requested < 0.0:
+        raise ValueError(f'report_db must be finite and non-negative, got {requested}')
+    # A peak that reaches the limit is always reported, so a high report_db cannot pass a failing clip.
+    report_threshold = min(requested, limit_db)
 
     arr = np.asarray(samples, dtype=np.float64)
     if arr.ndim != 1 or arr.size < MIN_SAMPLES:

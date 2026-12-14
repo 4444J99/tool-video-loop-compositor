@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -87,37 +88,63 @@ def video_size(path: Path, ffprobe: str | None = None) -> tuple[int, int]:
     return int(streams[0]['width']), int(streams[0]['height'])
 
 
-def decode_frames(path: Path, crop: tuple[int, int, int, int] | None,
-                  ffmpeg: str | None = None) -> list[Image.Image]:
-    """Decode ``path`` to RGB frames, applying ``crop`` (x,y,w,h) when given."""
+def decode_frames(path: Path, crop: tuple[int, int, int, int] | None, restarts: list[int],
+                  ffmpeg: str | None = None) -> tuple[int, dict[int, Image.Image]]:
+    """Stream-decode ``path`` and keep only the frames the sheet needs.
+
+    Returns the total frame count and a map of frame index to RGB image holding
+    just the frames around each of ``restarts``. The crop ``(x, y, w, h)`` is
+    applied after conversion to RGB so odd sizes and offsets are exact.
+    """
     ffmpeg = ffmpeg or shutil.which('ffmpeg')
     if not ffmpeg:
         raise RuntimeError('ffmpeg must be on PATH to build a frame sheet')
     width, height = video_size(path)
-    x, y = 0, 0
     crop_w, crop_h = width, height
     vf = None
     if crop is not None:
         x, y, crop_w, crop_h = crop
         if x + crop_w > width or y + crop_h > height:
             raise RuntimeError(f'{path.name}: crop {crop} exceeds frame {width}x{height}')
-        vf = f'crop={crop_w}:{crop_h}:{x}:{y}'
+        vf = f'format=rgb24,crop={crop_w}:{crop_h}:{x}:{y}:exact=1'
     command = [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2', '-i', str(path)]
     if vf is not None:
         command += ['-vf', vf]
     command += ['-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
-    done = subprocess.run(command, capture_output=True, timeout=FFMPEG_TIMEOUT)
-    if done.returncode != 0:
-        tail = '\n'.join(done.stderr.decode('utf-8', 'replace').strip().splitlines()[-12:])
-        raise RuntimeError(f'ffmpeg failed to decode {path.name} (exit {done.returncode}):\n{tail}')
+    wanted: set[int] = set()
+    for restart in restarts:
+        wanted.update(frames_around(restart, restart + FRAMES_EACH_SIDE + 1))
     stride = crop_w * crop_h * 3
-    raw = done.stdout
-    frames: list[Image.Image] = []
-    for offset in range(0, len(raw) - stride + 1, stride):
-        frames.append(Image.frombytes('RGB', (crop_w, crop_h), raw[offset:offset + stride]))
-    if not frames:
+    kept: dict[int, Image.Image] = {}
+    total = 0
+    deadline = time.monotonic() + FFMPEG_TIMEOUT
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors)
+        try:
+            assert process.stdout is not None
+            while True:
+                chunk = process.stdout.read(stride)
+                if len(chunk) < stride:
+                    break
+                if total in wanted:
+                    kept[total] = Image.frombytes('RGB', (crop_w, crop_h), chunk)
+                total += 1
+                if time.monotonic() > deadline:
+                    process.kill()
+                    raise RuntimeError(f'ffmpeg timed out decoding {path.name}')
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.poll() is None and total == 0:
+                process.kill()
+            code = process.wait()
+        if code != 0:
+            errors.seek(0)
+            tail = '\n'.join(errors.read().decode('utf-8', 'replace').strip().splitlines()[-12:])
+            raise RuntimeError(f'ffmpeg failed to decode {path.name} (exit {code}):\n{tail}')
+    if not total:
         raise RuntimeError(f'ffmpeg found no video frames in {path.name}')
-    return frames
+    return total, kept
 
 
 def frames_around(restart: int, total: int) -> list[int]:
@@ -142,7 +169,7 @@ def _draw_text(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], text: 
     draw.text((x, y), text, font=font, fill=INK)
 
 
-def compose(video_frames: list[tuple[str, list[Image.Image]]],
+def compose(video_frames: list[tuple[str, int, dict[int, Image.Image]]],
             restarts: list[int], banners: list[str | None]) -> Image.Image:
     """Stack the per-restart rows of every video into one sheet image.
 
@@ -150,17 +177,17 @@ def compose(video_frames: list[tuple[str, list[Image.Image]]],
     video), otherwise the banner text (for example ``'old'`` and ``'new'``).
     """
     font = ImageFont.load_default()
-    cell_w, cell_h = video_frames[0][1][0].size
+    cell_w, cell_h = next(iter(video_frames[0][2].values())).size
     cell_total = cell_h + LABEL_HEIGHT
-    rows_per_video: list[tuple[str | None, list[tuple[int, list[Image.Image]]]]] = []
+    rows_per_video: list[tuple[str | None, list[tuple[int, list[tuple[int, Image.Image]]]]]] = []
     sheet_width = 0
     sheet_height = 0
-    for (label, frames), banner in zip(video_frames, banners):
-        rows: list[tuple[int, list[Image.Image]]] = []
+    for (label, total, frames), banner in zip(video_frames, banners):
+        rows: list[tuple[int, list[tuple[int, Image.Image]]]] = []
         for restart in restarts:
-            if restart < 0 or restart >= len(frames):
-                raise RuntimeError(f'restart frame {restart} is outside 0..{len(frames) - 1} for the video')
-            rows.append((restart, [frames[i] for i in frames_around(restart, len(frames))]))
+            if restart < 0 or restart >= total:
+                raise RuntimeError(f'restart frame {restart} is outside 0..{total - 1} for the video')
+            rows.append((restart, [(i, frames[i]) for i in frames_around(restart, total)]))
         rows_per_video.append((banner, rows))
         sheet_height += BANNER_HEIGHT if banner else 0
         for _, row_images in rows:
@@ -180,7 +207,7 @@ def compose(video_frames: list[tuple[str, list[Image.Image]]],
             x = PAD
             _draw_text(draw, (x, y, x + ROW_HEADER_WIDTH, y + cell_total), f'restart {restart}', font)
             x += ROW_HEADER_WIDTH + PAD
-            for frame in row_images:
+            for index, frame in row_images:
                 # The border sits in the padding gap so the cell pixels stay pristine:
                 # PIL draws a 1 px outline inset from the box edges, so the box must
                 # start one pixel outside the gap.
@@ -188,7 +215,7 @@ def compose(video_frames: list[tuple[str, list[Image.Image]]],
                 sheet.paste(frame, (x, y))
                 label_box = (x, y + cell_h, x + cell_w, y + cell_total)
                 draw.rectangle(label_box, fill=BACKGROUND, outline=BORDER)
-                _draw_text(draw, label_box, f'frame {frame}', font)
+                _draw_text(draw, label_box, f'frame {index}', font)
                 x += cell_w + PAD
             y += cell_total + ROW_GAP
     return sheet
@@ -206,10 +233,10 @@ def write_png(sheet: Image.Image, output: Path) -> None:
 def build(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int] | None,
           ffmpeg: str | None = None) -> Image.Image:
     """Decode every video and compose its restart frame sheet."""
-    video_frames: list[tuple[str, list[Image.Image]]] = []
+    video_frames: list[tuple[str, int, dict[int, Image.Image]]] = []
     for path in videos:
-        frames = decode_frames(path, crop, ffmpeg)
-        video_frames.append((path.stem, frames))
+        total, frames = decode_frames(path, crop, restarts, ffmpeg)
+        video_frames.append((path.stem, total, frames))
     banners: list[str | None] = [None] if len(videos) == 1 else ['old', 'new']
     return compose(video_frames, restarts, banners)
 

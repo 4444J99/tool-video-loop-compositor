@@ -247,6 +247,31 @@ class NumberedFrameClipTests(unittest.TestCase):
                                         '--output', FOLDER / 'out.png')
         self.assertEqual(code, 2, err)
 
+    def test_decoder_keeps_only_the_frames_around_the_restarts(self):
+        total, kept = fs.decode_frames(self.clip, None, [30, 60])
+        self.assertEqual(total, TOTAL_FRAMES)
+        self.assertEqual(sorted(kept), [27, 28, 29, 31, 32, 33, 57, 58, 59, 61, 62, 63])
+
+    def test_odd_crop_keeps_the_requested_geometry(self):
+        total, kept = fs.decode_frames(self.clip, (1, 1, 31, 31), [30])
+        self.assertEqual(total, TOTAL_FRAMES)
+        self.assertEqual(kept[29].size, (31, 31))
+        self.assertEqual(kept[29].tobytes(), numbered_frame(29).crop((1, 1, 32, 32)).tobytes())
+
+    def test_labels_show_frame_numbers_not_object_reprs(self):
+        output = FOLDER / 'labels.png'
+        code, _, err = self.run_command(self.clip, '--restarts', '30', '--crop',
+                                        f'0,0,{WIDTH},{HEIGHT}', '--output', output)
+        self.assertEqual(code, 0, err)
+        sheet = Image.open(output)
+        label = sheet.crop((fs.PAD + fs.ROW_HEADER_WIDTH + fs.PAD, HEIGHT,
+                            fs.PAD + fs.ROW_HEADER_WIDTH + fs.PAD + WIDTH, HEIGHT + fs.LABEL_HEIGHT))
+        expected = Image.new('RGB', (WIDTH, fs.LABEL_HEIGHT), fs.BACKGROUND)
+        draw = ImageDraw.Draw(expected)
+        fs._draw_text(draw, (0, 0, WIDTH, fs.LABEL_HEIGHT), 'frame 27', FONT)
+        inner = (3, 3, WIDTH - 3, fs.LABEL_HEIGHT - 3)
+        self.assertEqual(label.crop(inner).tobytes(), expected.crop(inner).tobytes())
+
     def test_module_cli_invocation_writes_a_sheet(self):
         output = FOLDER / 'module.png'
         repo_root = Path(__file__).resolve().parents[2]

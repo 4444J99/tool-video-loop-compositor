@@ -217,6 +217,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - The changelog is checked against squash and merge commits in first-parent history; each pull request records itself ([#430](https://github.com/4444J99/tool-video-loop-compositor/pull/430), [#439](https://github.com/4444J99/tool-video-loop-compositor/pull/439))
 - Test and offline-worker child processes consistently use the retry helper, including launch-checklist and Node children ([#302](https://github.com/4444J99/tool-video-loop-compositor/pull/302), [#363](https://github.com/4444J99/tool-video-loop-compositor/pull/363))
 - Archive integrity verification checks the recorded archive bytes and identifiers ([#386](https://github.com/4444J99/tool-video-loop-compositor/pull/386))
+- The post kit reports each pane's loop-restart step and largest ordinary step in absolute luma levels, with their ratio, at half scale and at 432 px wide (`python3 -m tools.publishing.restart_step_scales`) ([#787](https://github.com/4444J99/tool-video-loop-compositor/pull/787))
 
 ## 0.1.0
 

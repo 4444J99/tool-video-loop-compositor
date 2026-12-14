@@ -67,7 +67,7 @@ def screen(path: Path) -> dict:
         return row
     if restart_shift.snaps(shift):
         row['verdict'] = 'snaps'
-    elif step['over']:
+    elif step['over'] or step['periodic']:
         row['verdict'] = 'cut'
     elif not row['has_sound']:
         row['verdict'] = 'silent'

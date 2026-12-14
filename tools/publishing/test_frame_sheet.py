@@ -1,0 +1,264 @@
+"""Tests for the frame sheet command on generated, numbered clips.
+
+Requires FFmpeg; a missing tool fails, nothing skips. Clips are encoded
+losslessly so every frame decodes exactly as generated, which lets the tests
+check that the command chooses exactly the frames around each restart.
+"""
+from __future__ import annotations
+
+import io
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+import tools.paths  # noqa: F401 - puts src/ on sys.path for a checkout without an install
+from PIL import Image, ImageDraw, ImageFont
+from simvltanea import subprocess_retry as retry
+from tools.publishing import frame_sheet as fs
+
+WIDTH, HEIGHT = 64, 64
+FPS = 10
+TOTAL_FRAMES = 96
+FONT = ImageFont.load_default()
+FOLDER = Path(tempfile.gettempdir())
+
+
+def numbered_frame(index: int) -> Image.Image:
+    """One 64x64 frame showing its own number in the centre."""
+    img = Image.new('RGB', (WIDTH, HEIGHT), 'white')
+    draw = ImageDraw.Draw(img)
+    text = str(index)
+    width = draw.textlength(text, font=FONT)
+    ascent, descent = FONT.getmetrics()
+    draw.text(((WIDTH - width) / 2, (HEIGHT - ascent - descent) / 2), text, font=FONT, fill='black')
+    return img
+
+
+def all_frames() -> list[Image.Image]:
+    return [numbered_frame(i) for i in range(TOTAL_FRAMES)]
+
+
+def encode_clip(name: str, frames: list[Image.Image]) -> Path:
+    """Mux RGB frames into a lossless FFV1 MKV so they decode exactly."""
+    target = FOLDER / name
+    raw = b''.join(frame.tobytes() for frame in frames)
+    retry.run(
+        ['ffmpeg', '-v', 'error', '-y', '-threads', '2',
+         '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{WIDTH}x{HEIGHT}', '-r', str(FPS),
+         '-i', 'pipe:0',
+         '-c:v', 'ffv1', '-level', '3',
+         str(target)],
+        input=raw, check=True, capture_output=True,
+    )
+    return target
+
+
+def decode_mp4(path: Path) -> list[Image.Image]:
+    done = retry.run(
+        ['ffmpeg', '-v', 'error', '-nostdin', '-i', str(path), '-fps_mode', 'passthrough',
+         '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+        check=True, capture_output=True,
+    )
+    stride = WIDTH * HEIGHT * 3
+    return [Image.frombytes('RGB', (WIDTH, HEIGHT), done.stdout[offset:offset + stride])
+            for offset in range(0, len(done.stdout) - stride + 1, stride)]
+
+
+def run_cli(*args: object) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = fs.main([str(a) for a in args])
+    return code, out.getvalue(), err.getvalue()
+
+
+class UnitTests(unittest.TestCase):
+    def test_frames_around_picks_three_on_each_side(self):
+        self.assertEqual(fs.frames_around(30, TOTAL_FRAMES), [27, 28, 29, 31, 32, 33])
+
+    def test_frames_around_drops_missing_frames_at_the_edges(self):
+        self.assertEqual(fs.frames_around(0, TOTAL_FRAMES), [1, 2, 3])
+        self.assertEqual(fs.frames_around(1, TOTAL_FRAMES), [0, 2, 3, 4])
+        self.assertEqual(fs.frames_around(TOTAL_FRAMES - 1, TOTAL_FRAMES),
+                         [TOTAL_FRAMES - 4, TOTAL_FRAMES - 3, TOTAL_FRAMES - 2])
+        self.assertEqual(fs.frames_around(TOTAL_FRAMES - 2, TOTAL_FRAMES),
+                         [TOTAL_FRAMES - 5, TOTAL_FRAMES - 4, TOTAL_FRAMES - 3, TOTAL_FRAMES - 1])
+
+    def test_parse_restarts(self):
+        self.assertEqual(fs.parse_restarts('30,60'), [30, 60])
+        self.assertEqual(fs.parse_restarts('30 60'), [30, 60])
+        self.assertEqual(fs.parse_restarts(' 30 , 60 '), [30, 60])
+        with self.assertRaises(ValueError):
+            fs.parse_restarts('30,abc')
+
+    def test_parse_crop(self):
+        self.assertEqual(fs.parse_crop('0,0,64,64'), (0, 0, 64, 64))
+        self.assertEqual(fs.parse_crop(' 2 , 4 , 10 , 20 '), (2, 4, 10, 20))
+        for bad in ('0,0,64', '0,0,0,64', '0,0,64,-1', '-1,0,64,64', 'a,b,c,d'):
+            with self.assertRaises(ValueError):
+                fs.parse_crop(bad)
+
+
+class NumberedFrameClipTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        global FOLDER
+        FOLDER = Path(tempfile.mkdtemp(prefix='frame-sheet-'))
+        cls.addClassCleanup(shutil.rmtree, FOLDER, ignore_errors=True)
+        frames = all_frames()
+        cls.clip = encode_clip('numbered.mkv', frames)
+        decoded = decode_mp4(cls.clip)
+        assert len(decoded) == TOTAL_FRAMES, (len(decoded), TOTAL_FRAMES)
+        for index, frame in enumerate(decoded):
+            assert frame.tobytes() == numbered_frame(index).tobytes(), index
+
+    def run_command(self, *args: object) -> tuple[int, str, str]:
+        return run_cli(*args)
+
+    def expected_sheet(self, restarts: list[int], videos: int = 1) -> tuple[int, int]:
+        """The exact sheet size the command must produce for this layout."""
+        rows = len(restarts)
+        row_total = HEIGHT + fs.LABEL_HEIGHT + fs.ROW_GAP
+        height = videos * rows * row_total
+        if videos == 2:
+            height += 2 * fs.BANNER_HEIGHT
+        widest = max(len(fs.frames_around(r, TOTAL_FRAMES)) for r in restarts)
+        width = (fs.PAD + fs.ROW_HEADER_WIDTH + fs.PAD
+                 + widest * WIDTH + max(widest - 1, 0) * fs.PAD)
+        return width, height
+
+    def block_offset(self, block: int, n_rows: int, videos: int) -> int:
+        """Vertical offset of video block ``block`` (0-based) within the sheet."""
+        if videos == 1:
+            return 0
+        row_total = HEIGHT + fs.LABEL_HEIGHT + fs.ROW_GAP
+        return block * (fs.BANNER_HEIGHT + n_rows * row_total) + fs.BANNER_HEIGHT
+
+    def cell_rect(self, row: int, cell: int, y_offset: int = 0) -> tuple[int, int, int, int]:
+        """The thumbnail rectangle of one cell (row, cell index within the row)."""
+        row_total = HEIGHT + fs.LABEL_HEIGHT + fs.ROW_GAP
+        x = fs.PAD + fs.ROW_HEADER_WIDTH + fs.PAD + cell * (WIDTH + fs.PAD)
+        y = y_offset + row * row_total
+        return x, y, x + WIDTH, y + HEIGHT
+
+    def test_one_video_writes_the_frames_around_each_restart(self):
+        output = FOLDER / 'sheet.png'
+        code, out, err = self.run_command(self.clip, '--restarts', '30,60',
+                                          '--crop', f'0,0,{WIDTH},{HEIGHT}', '--output', output)
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(output.is_file())
+        self.assertEqual(Image.open(output).size, self.expected_sheet([30, 60]))
+        sheet = Image.open(output)
+        # Row 0 is restart 30: frames 27, 28, 29, 31, 32, 33.
+        for cell, index in enumerate([27, 28, 29, 31, 32, 33]):
+            self.assertEqual(sheet.crop(self.cell_rect(0, cell)).tobytes(),
+                             numbered_frame(index).tobytes())
+        # Row 1 is restart 60: frames 57, 58, 59, 61, 62, 63.
+        for cell, index in enumerate([57, 58, 59, 61, 62, 63]):
+            self.assertEqual(sheet.crop(self.cell_rect(1, cell)).tobytes(),
+                             numbered_frame(index).tobytes())
+
+    def test_edge_restart_shows_only_the_frames_that_exist(self):
+        output = FOLDER / 'edge.png'
+        code, _, err = self.run_command(self.clip, '--restarts', '0', '--crop',
+                                        f'0,0,{WIDTH},{HEIGHT}', '--output', output)
+        self.assertEqual(code, 0, err)
+        sheet = Image.open(output)
+        self.assertEqual(sheet.size, self.expected_sheet([0]))
+        for cell, index in enumerate([1, 2, 3]):
+            self.assertEqual(sheet.crop(self.cell_rect(0, cell)).tobytes(),
+                             numbered_frame(index).tobytes())
+
+    def test_two_videos_stack_old_above_new(self):
+        output = FOLDER / 'two.png'
+        code, _, err = self.run_command(self.clip, self.clip, '--restarts', '30',
+                                        '--crop', f'0,0,{WIDTH},{HEIGHT}', '--output', output)
+        self.assertEqual(code, 0, err)
+        sheet = Image.open(output)
+        self.assertEqual(sheet.size, self.expected_sheet([30], videos=2))
+        n_rows = 1
+        row_total = HEIGHT + fs.LABEL_HEIGHT + fs.ROW_GAP
+        top_offset = self.block_offset(0, n_rows, videos=2)
+        bottom_offset = self.block_offset(1, n_rows, videos=2)
+        for cell, index in enumerate([27, 28, 29, 31, 32, 33]):
+            top = sheet.crop(self.cell_rect(0, cell, top_offset)).tobytes()
+            below = sheet.crop(self.cell_rect(0, cell, bottom_offset)).tobytes()
+            self.assertEqual(top, numbered_frame(index).tobytes())
+            self.assertEqual(below, numbered_frame(index).tobytes())
+
+    def test_rerun_reproduces_the_same_cells(self):
+        first = FOLDER / 'first.png'
+        second = FOLDER / 'second.png'
+        for path in (first, second):
+            code, _, err = self.run_command(self.clip, '--restarts', '30,60,90',
+                                            '--crop', f'0,0,{WIDTH},{HEIGHT}', '--output', path)
+            self.assertEqual(code, 0, err)
+        sheet_a, sheet_b = Image.open(first), Image.open(second)
+        self.assertEqual(sheet_a.size, sheet_b.size)
+        restarts = [30, 60, 90]
+        for row, restart in enumerate(restarts):
+            for cell, index in enumerate(fs.frames_around(restart, TOTAL_FRAMES)):
+                self.assertEqual(
+                    sheet_a.crop(self.cell_rect(row, cell)).tobytes(),
+                    sheet_b.crop(self.cell_rect(row, cell)).tobytes(),
+                    f'restart {restart} cell {cell}',
+                )
+
+    def test_crop_takes_the_given_region(self):
+        output = FOLDER / 'cropped.png'
+        code, _, err = self.run_command(self.clip, '--restarts', '5', '--crop', '8,8,16,16',
+                                        '--output', output)
+        self.assertEqual(code, 0, err)
+        sheet = Image.open(output)
+        # Restart 5 shows six frames: 2, 3, 4, 6, 7, 8, each cropped to 16x16.
+        self.assertEqual(sheet.size,
+                         (fs.PAD + fs.ROW_HEADER_WIDTH + fs.PAD + 6 * 16 + 5 * fs.PAD,
+                          16 + fs.LABEL_HEIGHT + fs.ROW_GAP))
+        base = self.cell_rect(0, 0)
+        self.assertEqual(sheet.crop((base[0], base[1], base[0] + 16, base[1] + 16)).size, (16, 16))
+        uncropped = FOLDER / 'uncropped.png'
+        code, _, err = self.run_command(self.clip, '--restarts', '5', '--crop',
+                                        f'0,0,{WIDTH},{HEIGHT}', '--output', uncropped)
+        self.assertEqual(code, 0, err)
+        self.assertGreater(Image.open(uncropped).size[0], sheet.size[0])
+
+    def test_missing_file(self):
+        code, _, err = self.run_command(FOLDER / 'missing.mp4', '--restarts', '5', '--crop', '0,0,1,1',
+                                        '--output', FOLDER / 'out.png')
+        self.assertEqual(code, 2)
+        self.assertIn('file not found', err)
+
+    def test_restart_outside_the_clip_fails(self):
+        code, _, err = self.run_command(self.clip, '--restarts', str(TOTAL_FRAMES), '--crop',
+                                        f'0,0,{WIDTH},{HEIGHT}', '--output', FOLDER / 'out.png')
+        self.assertEqual(code, 1)
+        self.assertIn('outside', err)
+
+    def test_bad_arguments_fail(self):
+        code, _, err = self.run_command(self.clip, '--restarts', 'abc', '--crop', '0,0,1,1',
+                                        '--output', FOLDER / 'out.png')
+        self.assertEqual(code, 2, err)
+        code, _, err = self.run_command(self.clip, self.clip, self.clip, '--restarts', '5', '--crop',
+                                        f'0,0,{WIDTH},{HEIGHT}', '--output', FOLDER / 'out.png')
+        self.assertEqual(code, 2)
+        code, _, err = self.run_command(self.clip, '--restarts', '5', '--crop', 'not-a-crop',
+                                        '--output', FOLDER / 'out.png')
+        self.assertEqual(code, 2, err)
+
+    def test_module_cli_invocation_writes_a_sheet(self):
+        output = FOLDER / 'module.png'
+        repo_root = Path(__file__).resolve().parents[2]
+        done = retry.run(
+            [sys.executable, '-m', 'tools.publishing.frame_sheet', str(self.clip), '--restarts', '10',
+             '--crop', f'0,0,{WIDTH},{HEIGHT}', '--output', str(output)],
+            cwd=repo_root, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(output.is_file())
+        self.assertIn('sha256', done.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

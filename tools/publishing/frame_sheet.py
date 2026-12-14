@@ -1,0 +1,261 @@
+"""Make a frame sheet for the loop restarts of one video (or two).
+
+Given a video and the frame numbers where it restarts, the command writes one
+PNG holding the three frames before and three frames after every restart, one
+restart row per restart, each thumbnail labelled by its frame number. With two
+videos (old, new) the old sheet is stacked above the new so a changed post can
+be compared at a glance.
+
+A crop ``x,y,width,height`` is applied to every frame before it is placed, so
+the sheet can study just the region around the action.
+
+    python3 -m tools.publishing.frame_sheet OLD.mp4 [NEW.mp4] \
+        --restarts 120,240 --crop 0,0,480,270 --output sheet.png
+
+Requires FFmpeg on PATH.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+FFMPEG_TIMEOUT = 300
+# Three frames on each side of a restart: the turn is visible from both sides,
+# but the restart frame itself sits between the old loop and the new one.
+FRAMES_EACH_SIDE = 3
+PAD = 8
+ROW_HEADER_WIDTH = 140
+ROW_GAP = 12
+BANNER_HEIGHT = 30
+LABEL_HEIGHT = 22
+BACKGROUND = 'white'
+INK = 'black'
+BANNER_FILL = (230, 230, 230)
+BORDER = (200, 200, 200)
+
+
+def parse_restarts(text: str) -> list[int]:
+    """Parse ``120,240`` or ``120 240`` into frame numbers."""
+    numbers: list[int] = []
+    for chunk in text.replace(',', ' ').split():
+        try:
+            numbers.append(int(chunk))
+        except ValueError:
+            raise ValueError(f'bad restart frame number: {chunk!r}')
+    if not numbers:
+        raise ValueError('at least one --restarts frame number is required')
+    return numbers
+
+
+def parse_crop(text: str) -> tuple[int, int, int, int]:
+    """Parse ``x,y,width,height``."""
+    parts = [part.strip() for part in text.split(',')]
+    if len(parts) != 4:
+        raise ValueError(f'--crop must be x,y,width,height, got {text!r}')
+    try:
+        x, y, width, height = (int(part) for part in parts)
+    except ValueError:
+        raise ValueError(f'--crop values must be integers, got {text!r}')
+    if x < 0 or y < 0:
+        raise ValueError(f'--crop offset must not be negative, got {text!r}')
+    if width <= 0 or height <= 0:
+        raise ValueError(f'--crop width and height must be positive, got {text!r}')
+    return x, y, width, height
+
+
+def video_size(path: Path, ffprobe: str | None = None) -> tuple[int, int]:
+    """Width and height of the first video stream."""
+    ffprobe = ffprobe or shutil.which('ffprobe')
+    if not ffprobe:
+        raise RuntimeError('ffprobe must be on PATH to build a frame sheet')
+    done = subprocess.run([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                           'stream=width,height', '-of', 'json', str(path)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f'ffprobe could not read the video of {path.name}')
+    streams = json.loads(done.stdout or '{}').get('streams') or []
+    if not streams:
+        raise RuntimeError(f'ffprobe found no video stream in {path.name}')
+    return int(streams[0]['width']), int(streams[0]['height'])
+
+
+def decode_frames(path: Path, crop: tuple[int, int, int, int] | None,
+                  ffmpeg: str | None = None) -> list[Image.Image]:
+    """Decode ``path`` to RGB frames, applying ``crop`` (x,y,w,h) when given."""
+    ffmpeg = ffmpeg or shutil.which('ffmpeg')
+    if not ffmpeg:
+        raise RuntimeError('ffmpeg must be on PATH to build a frame sheet')
+    width, height = video_size(path)
+    x, y = 0, 0
+    crop_w, crop_h = width, height
+    vf = None
+    if crop is not None:
+        x, y, crop_w, crop_h = crop
+        if x + crop_w > width or y + crop_h > height:
+            raise RuntimeError(f'{path.name}: crop {crop} exceeds frame {width}x{height}')
+        vf = f'crop={crop_w}:{crop_h}:{x}:{y}'
+    command = [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2', '-i', str(path)]
+    if vf is not None:
+        command += ['-vf', vf]
+    command += ['-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
+    done = subprocess.run(command, capture_output=True, timeout=FFMPEG_TIMEOUT)
+    if done.returncode != 0:
+        tail = '\n'.join(done.stderr.decode('utf-8', 'replace').strip().splitlines()[-12:])
+        raise RuntimeError(f'ffmpeg failed to decode {path.name} (exit {done.returncode}):\n{tail}')
+    stride = crop_w * crop_h * 3
+    raw = done.stdout
+    frames: list[Image.Image] = []
+    for offset in range(0, len(raw) - stride + 1, stride):
+        frames.append(Image.frombytes('RGB', (crop_w, crop_h), raw[offset:offset + stride]))
+    if not frames:
+        raise RuntimeError(f'ffmpeg found no video frames in {path.name}')
+    return frames
+
+
+def frames_around(restart: int, total: int) -> list[int]:
+    """Frame indexes shown for one restart: three before, three after, in show order.
+
+    Frames that fall outside the clip are simply absent; the restart frame
+    itself sits between the old loop and the new one and is not shown.
+    """
+    before = [i for i in range(max(0, restart - FRAMES_EACH_SIDE), restart)]
+    after = [i for i in range(restart + 1, min(total, restart + FRAMES_EACH_SIDE + 1))]
+    return before + after
+
+
+def _draw_text(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], text: str,
+               font: ImageFont.ImageFont) -> None:
+    left, top, right, bottom = box
+    width = draw.textlength(text, font=font)
+    ascent, descent = font.getmetrics()
+    text_height = ascent + descent
+    x = left + (right - left - width) / 2
+    y = top + (bottom - top - text_height) / 2
+    draw.text((x, y), text, font=font, fill=INK)
+
+
+def compose(video_frames: list[tuple[str, list[Image.Image]]],
+            restarts: list[int], banners: list[str | None]) -> Image.Image:
+    """Stack the per-restart rows of every video into one sheet image.
+
+    ``banners`` holds one entry per video: ``None`` shows no banner (a single
+    video), otherwise the banner text (for example ``'old'`` and ``'new'``).
+    """
+    font = ImageFont.load_default()
+    cell_w, cell_h = video_frames[0][1][0].size
+    cell_total = cell_h + LABEL_HEIGHT
+    rows_per_video: list[tuple[str | None, list[tuple[int, list[Image.Image]]]]] = []
+    sheet_width = 0
+    sheet_height = 0
+    for (label, frames), banner in zip(video_frames, banners):
+        rows: list[tuple[int, list[Image.Image]]] = []
+        for restart in restarts:
+            if restart < 0 or restart >= len(frames):
+                raise RuntimeError(f'restart frame {restart} is outside 0..{len(frames) - 1} for the video')
+            rows.append((restart, [frames[i] for i in frames_around(restart, len(frames))]))
+        rows_per_video.append((banner, rows))
+        sheet_height += BANNER_HEIGHT if banner else 0
+        for _, row_images in rows:
+            row_width = PAD + ROW_HEADER_WIDTH + PAD + len(row_images) * cell_w + max(len(row_images) - 1, 0) * PAD
+            sheet_width = max(sheet_width, row_width)
+            sheet_height += cell_total + ROW_GAP
+
+    sheet = Image.new('RGB', (sheet_width, sheet_height), BACKGROUND)
+    draw = ImageDraw.Draw(sheet)
+    y = 0
+    for banner, rows in rows_per_video:
+        if banner:
+            draw.rectangle((0, y, sheet_width, y + BANNER_HEIGHT), fill=BANNER_FILL)
+            _draw_text(draw, (PAD, y, sheet_width - PAD, y + BANNER_HEIGHT), banner, font)
+            y += BANNER_HEIGHT
+        for restart, row_images in rows:
+            x = PAD
+            _draw_text(draw, (x, y, x + ROW_HEADER_WIDTH, y + cell_total), f'restart {restart}', font)
+            x += ROW_HEADER_WIDTH + PAD
+            for frame in row_images:
+                # The border sits in the padding gap so the cell pixels stay pristine:
+                # PIL draws a 1 px outline inset from the box edges, so the box must
+                # start one pixel outside the gap.
+                draw.rectangle((x - 2, y - 2, x + cell_w + 2, y + cell_h + 2), outline=BORDER)
+                sheet.paste(frame, (x, y))
+                label_box = (x, y + cell_h, x + cell_w, y + cell_total)
+                draw.rectangle(label_box, fill=BACKGROUND, outline=BORDER)
+                _draw_text(draw, label_box, f'frame {frame}', font)
+                x += cell_w + PAD
+            y += cell_total + ROW_GAP
+    return sheet
+
+
+def write_png(sheet: Image.Image, output: Path) -> None:
+    """Write ``sheet`` to ``output`` atomically."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.png', delete=False) as handle:
+        sheet.save(handle, 'PNG')
+        temporary = Path(handle.name)
+    os.replace(temporary, output)
+
+
+def build(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int] | None,
+          ffmpeg: str | None = None) -> Image.Image:
+    """Decode every video and compose its restart frame sheet."""
+    video_frames: list[tuple[str, list[Image.Image]]] = []
+    for path in videos:
+        frames = decode_frames(path, crop, ffmpeg)
+        video_frames.append((path.stem, frames))
+    banners: list[str | None] = [None] if len(videos) == 1 else ['old', 'new']
+    return compose(video_frames, restarts, banners)
+
+
+def run(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int] | None,
+        output: Path) -> int:
+    """Build the sheet and write it to ``output``; return a process exit code."""
+    for path in videos:
+        if not path.is_file():
+            print(f'frame_sheet: file not found: {path}', file=sys.stderr)
+            return 2
+    try:
+        sheet = build(videos, restarts, crop)
+    except RuntimeError as error:
+        print(f'frame_sheet: {error}', file=sys.stderr)
+        return 1
+    write_png(sheet, output)
+    digest = hashlib.sha256(output.read_bytes()).hexdigest()[:16]
+    print(f'{output}  {output.stat().st_size} bytes  sha256 {digest}')
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog='python3 -m tools.publishing.frame_sheet',
+        description=__doc__.splitlines()[0],
+    )
+    parser.add_argument('videos', type=Path, nargs='+',
+                        help='one video, or the old video then the new video')
+    parser.add_argument('--restarts', required=True, metavar='N[,N...]',
+                        help='restart frame numbers, comma or space separated')
+    parser.add_argument('--crop', required=True, metavar='X,Y,W,H',
+                        help='crop applied to every frame before it is placed')
+    parser.add_argument('--output', type=Path, required=True, help='sheet PNG to write')
+    args = parser.parse_args(argv)
+    if len(args.videos) > 2:
+        print('frame_sheet: give one video, or an old video then a new video', file=sys.stderr)
+        return 2
+    try:
+        restarts = parse_restarts(args.restarts)
+        crop = parse_crop(args.crop)
+    except ValueError as error:
+        print(f'frame_sheet: {error}', file=sys.stderr)
+        return 2
+    return run(args.videos, restarts, crop, args.output)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

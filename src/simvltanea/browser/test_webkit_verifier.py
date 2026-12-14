@@ -155,7 +155,8 @@ result.requestFailures = [Object.freeze({wall: 164218, phase: 'sustained', url: 
   method: 'GET', resourceType: 'other', failure: {errorText: 'cancelled'}})];
 // The live deck stays active and seeking on its own url through the cancel.
 for (let index = 115; index <= 120; index++) {
-  const wall = index * 140;
+  result.samples[index].wall = 163000 + (index - 115) * 400;
+  const wall = result.samples[index].wall;
   result.samples[index].decks = [{id: 'loop-1', deck: 0, active: true, populated: true, src: seekUrl,
     currentSrc: seekUrl, ready: 4, weight: 1, seeking: true, decoded: 0, nativeError: null, callbacks: index,
     progress: {schema: 1, supported: true, live: true, url: seekUrl, epoch: 7, changes: index,
@@ -951,6 +952,13 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
              ' wall: 164000});'),
             ('a different deck seeking on the url', 'for (let i = 115; i <= 120; i++) result.samples[i].decks[0].id = "loop-2";'),
             ('another source', 'result.requestFailures[0] = {...result.requestFailures[0], url: "blob:other"};'),
+            ('seeking observed long before the cancel',
+             'for (let i = 115; i <= 120; i++) result.samples[i].wall -= 100000;'),
+            ('cancel after the recovery window', 'result.requestFailures[0] = {...result.requestFailures[0], wall: 166500};'),
+            ('recovery completed before the cancel after an earlier completion window',
+             'result.samples[117].progressSummary.nativeLoopSeek.receipts.push(' +
+             '{type: "native-loop-seek-recovered", id: "loop-1", url: seekUrl, sourceEpoch: 7, attemptedAt: 9.7,' +
+             ' wall: 167000}); result.requestFailures[0] = {...result.requestFailures[0], wall: 180000};'),
         ):
             with self.subTest(label=label):
                 errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + mutation)['resourceErrors']

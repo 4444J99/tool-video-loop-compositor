@@ -89,17 +89,72 @@ def steps(path: Path, box: tuple[int, int, int, int] | None = None) -> list[floa
     return result
 
 
+def periodic_steps(values: list[float], min_turns: int = 3, excluded=()) -> list[dict]:
+    """Steps that recur at a fixed period: the same frame offset in at least
+    ``min_turns`` loop turns, every one of them standing out from the clip's own
+    ordinary motion.
+
+    A clip whose loop turns are ``P`` frames long has a step at index ``i`` (from
+    frame ``i`` to frame ``i + 1``) once per turn at ``i, i + P, i + 2 * P, ...``.
+    When all of those steps are large, they are one repeating defect, not the
+    clip's ordinary motion: they are left out of the ordinary-step baseline so a
+    repeated interior jump cannot raise the ceiling that should catch the restart
+    pop, and vice versa.
+
+    Returns one entry per explaining period: the period in frames, the step
+    indices, the frame numbers (the later frame of each pair) and the step
+    values. A step index is claimed by the first period that explains it, so
+    overlapping periods are reported once. Step indices in ``excluded`` (declared
+    restarts, the wrap step) are neither counted nor reported.
+    """
+    skip = set(excluded)
+    total = len(values)
+    if total < 2 * min_turns:
+        return []
+    # Reference level of the clip's ordinary motion. The plain median rises with
+    # a repeating defect, but defects are a minority of steps in practice, so it
+    # still separates a repeating defect from ordinary motion.
+    reference = float(np.median(values)) if values else 0.0
+    threshold = max(FLOOR, 2.0 * reference)
+    large = [value > threshold for value in values]
+    found: list[dict] = []
+    claimed = [False] * total
+    for period in range(2, (total - 1) // 2 + 1):
+        for offset in range(period):
+            members = [index for index in range(offset, total, period) if index not in skip]
+            if len(members) < min_turns:
+                continue
+            if not all(large[index] for index in members):
+                continue
+            # Steps already explained by an earlier period stay with it; the rest
+            # of an overlapping class are still excluded from the baseline.
+            indices = [index for index in members if not claimed[index]]
+            if not indices:
+                continue
+            for index in indices:
+                claimed[index] = True
+            found.append({'period': period, 'offset': offset, 'indices': indices,
+                          'frames': [index + 1 for index in indices],
+                          'values': [values[index] for index in indices]})
+    return found
+
+
 def analyse(values: list[float], restarts: list[int] = ()) -> dict:
-    """Largest ordinary step, its frame (the later frame of the pair) and the limit.
+    """Largest ordinary step, its frame (the later frame of the pair), the limit
+    and the periodically recurring steps.
 
     ``values[i]`` is the step from frame ``i`` to ``i + 1``. A step is left out when either of its frames is
-    the last frame or lies within ``GUARD`` frames of a restart (frames ``f - GUARD`` to ``f + GUARD - 1``).
+    the last frame or lies within ``GUARD`` frames of a restart (frames ``f - GUARD`` to ``f + GUARD - 1``),
+    or when it recurs at a fixed period in three or more loop turns
+    (see :func:`periodic_steps`).
     """
     count = len(values) + 1
     skipped = {count - 2}
     for restart in restarts:
         for frame in range(restart - GUARD, restart + GUARD):
             skipped.update((frame - 1, frame))
+    periodic = periodic_steps(values, excluded=skipped)
+    skipped.update(index for entry in periodic for index in entry['indices'])
     ordinary = [(value, i + 1) for i, value in enumerate(values) if i not in skipped]
     if not ordinary:
         raise RuntimeError('no ordinary steps remain after excluding the restarts and the last frame')
@@ -107,7 +162,7 @@ def analyse(values: list[float], restarts: list[int] = ()) -> dict:
     largest, frame = max(ordinary)
     limit = max(FLOOR, FACTOR * median)
     return dict(frames=count, ordinary=len(ordinary), largest=largest, frame=frame, median=median,
-                limit=limit, over=largest > limit)
+                limit=limit, over=largest > limit, periodic=periodic)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,9 +185,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(f"{args.clip}: largest ordinary step {result['largest']:.2f} at frame {result['frame']}; "
           f"limit {result['limit']:.2f} (median {result['median']:.2f}) over {result['ordinary']} steps")
+    for entry in result['periodic']:
+        frames = ', '.join(str(frame) for frame in entry['frames'])
+        typical = float(np.median(entry['values']))
+        print(f"{args.clip}: step repeats inside the loop at frames {frames} "
+              f"every {entry['period']} frames (about {typical:.2f} gray levels)")
     if result['over']:
         print(f"FAIL: the picture jumps at frame {result['frame']} ({result['largest']:.2f} > {result['limit']:.2f})",
               file=sys.stderr)
+    if result['periodic']:
+        print("FAIL: a step repeats inside the loop at the reported frames", file=sys.stderr)
+    if result['over'] or result['periodic']:
         return 1
     print('All clear: no step in the middle of the loop stands out')
     return 0

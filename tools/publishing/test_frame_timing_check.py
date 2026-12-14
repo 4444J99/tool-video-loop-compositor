@@ -34,7 +34,7 @@ def encode_gap(name, frames):
     target = FOLDER / name
     retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi',
                '-i', f'testsrc2=size=160x120:rate={FPS}', '-frames:v', str(frames),
-               '-vf', shift, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(target)],
+               '-vf', shift, '-fps_mode', 'passthrough', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(target)],
               check=True, capture_output=True)
     return target
 
@@ -81,7 +81,14 @@ class FrameTimingTests(unittest.TestCase):
         self.assertFalse(ftc.analyse(even)['failed'])
         hitch = [0.0, 0.04, 0.08, 0.20, 0.24, 0.28]
         self.assertTrue(ftc.analyse(hitch)['failed'])
-        self.assertFalse(ftc.analyse(hitch, seconds=0.10)['failed'])
+        self.assertFalse(ftc.analyse(hitch, seconds=0.07)['failed'])
+
+    def test_gap_starting_inside_span_but_ending_outside_is_reported(self):
+        hitch = [0.0, 0.04, 0.08, 0.20, 0.24, 0.28]
+        for seconds in (0.10, 0.18):
+            result = ftc.analyse(hitch, seconds=seconds)
+            self.assertTrue(result['failed'], seconds)
+            self.assertAlmostEqual(result['violations'][0][0], 0.08)
 
     def test_unreadable_exits_2(self):
         self.assertEqual(run(FOLDER / 'missing.mp4')[0], 2)

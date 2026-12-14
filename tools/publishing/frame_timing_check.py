@@ -63,14 +63,15 @@ def analyse(times: list[float], *, start: float = 0.0, seconds: float | None = N
         span_times = [t for t in times if t >= start]
     if len(span_times) < 2:
         return dict(frames=len(span_times), median=0.0, violations=[], failed=False)
-    gaps: list[tuple[float, float]] = []
-    for i in range(1, len(span_times)):
-        gap = span_times[i] - span_times[i - 1]
-        gaps.append((span_times[i - 1], gap))
+    gaps = [(span_times[i - 1], span_times[i] - span_times[i - 1]) for i in range(1, len(span_times))]
     median = float(np.median([gap for _, gap in gaps]))
     if median <= 0.0:
         return dict(frames=len(span_times), median=median, violations=[], failed=False)
-    violations = [(at, gap) for at, gap in gaps if gap > factor * median]
+    # The frame after the last in-span one may lie past the span end; keep it so a gap
+    # that starts inside the span but ends outside it is still measured.
+    following = [t for t in times if seconds is not None and t >= start + seconds]
+    edge = [(span_times[-1], following[0] - span_times[-1])] if following else []
+    violations = [(at, gap) for at, gap in gaps + edge if gap > factor * median]
     return dict(frames=len(span_times), median=median, violations=violations, failed=bool(violations))
 
 

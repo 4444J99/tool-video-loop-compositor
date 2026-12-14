@@ -97,10 +97,10 @@ class CheckTests(unittest.TestCase):
         lines, failed = ec.check(self.file, ['portrait'], self.sizes(), 4.0, probe=probe)
         self.assertFalse(failed)
         self.assertEqual(len(lines), 3)  # cell1 x1 clip + cell2 x2 bank clips
-        # Cell 2 pane is 1080x675; small source 270x480 -> cover max(4.0, 1.406) = 4.0x.
+        # Cell 2 pane is 1080x674 (even-snapped edges); small source 270x480 -> cover max(4.0, 1.406) = 4.0x.
         small = [l for l in lines if 'clip-small' in l][0]
         self.assertIn('4.00x', small)
-        self.assertIn('1080x675', small)
+        self.assertIn('1080x674', small)
 
     def test_limit_failure(self):
         lines, failed = ec.check(self.file, ['portrait'], self.sizes(), 3.9, probe=probe)
@@ -206,7 +206,7 @@ class ReviewFixTests(unittest.TestCase):
         lines, _ = self.run_check(st)
         self.assertEqual(len(lines), 2)
         self.assertIn('@frame 9', lines[1])
-        self.assertIn('pane 540x675', lines[1])
+        self.assertIn('pane 540x676', lines[1])
 
     def test_swap_checks_sources_pinned_into_the_other_pane(self):
         SIZES['wide.mp4'] = (1920, 1080)
@@ -250,6 +250,74 @@ class ReviewFixTests(unittest.TestCase):
         lines, failed = self.run_check(st, limit=4.0)
         self.assertIn('4.00x', lines[0])
         self.assertFalse(failed)
+
+    def test_cue_travels_with_a_swap_to_the_receiving_pane(self):
+        SIZES['wide.mp4'] = (1920, 1080)
+        SIZES['tiny.mp4'] = (200, 1000)
+        st = state(
+            cells=[{'loop': 'loop-1', 'rect': ['0', '0', '4/5', '1'], 'fit': 'cover'},
+                   {'loop': 'loop-2', 'rect': ['4/5', '0', '1/5', '1'], 'fit': 'cover'}],
+            sources=[{'id': 'wide', 'path': 'media/wide.mp4', 'kind': 'video'},
+                     {'id': 'tiny', 'path': 'media/tiny.mp4', 'kind': 'video'}],
+            loops=[{'id': 'loop-1', 'bank': ['wide']}, {'id': 'loop-2', 'bank': ['wide']}])
+        st['events'] = [{'frame': 5, 'op': 'cue', 'loop': 'loop-2', 'source': 'tiny'},
+                        {'frame': 9, 'op': 'swap', 'a': 'loop-1', 'b': 'loop-2'}]
+        lines, failed = self.run_check(st)
+        self.assertTrue(failed)
+        self.assertTrue(any('loop-1 tiny' in line and line.endswith('FAIL') for line in lines))
+
+    def test_swaps_only_reach_panes_in_event_order(self):
+        SIZES['wide.mp4'] = (1920, 1080)
+        SIZES['tiny.mp4'] = (200, 1000)
+        st = state(
+            cells=[{'loop': 'loop-1', 'rect': ['0', '0', '4/5', '1'], 'fit': 'cover'},
+                   {'loop': 'loop-2', 'rect': ['4/5', '0', '1/10', '1'], 'fit': 'cover'},
+                   {'loop': 'loop-3', 'rect': ['9/10', '0', '1/10', '1'], 'fit': 'cover'}],
+            sources=[{'id': 'wide', 'path': 'media/wide.mp4', 'kind': 'video'},
+                     {'id': 'tiny', 'path': 'media/tiny.mp4', 'kind': 'video'}],
+            loops=[{'id': 'loop-1', 'bank': ['wide']}, {'id': 'loop-2', 'bank': ['wide']},
+                   {'id': 'loop-3', 'bank': ['tiny']}])
+        st['events'] = [{'frame': 10, 'op': 'swap', 'a': 'loop-1', 'b': 'loop-2'},
+                        {'frame': 20, 'op': 'swap', 'a': 'loop-2', 'b': 'loop-3'}]
+        lines, failed = self.run_check(st)
+        self.assertFalse(any('loop-1 tiny' in line for line in lines))
+        self.assertFalse(failed)
+
+    def test_pane_size_uses_even_snapped_edges(self):
+        SIZES['tiny.mp4'] = (200, 1000)
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '799/1080', '1'], 'fit': 'cover'}],
+                   sources=[{'id': 'tiny', 'path': 'media/tiny.mp4', 'kind': 'video'}],
+                   loops=[{'id': 'loop-1', 'bank': ['tiny']}])
+        lines, failed = self.run_check(st, limit=3.997)
+        self.assertTrue(failed)
+        self.assertIn('4.00x', lines[0])
+
+    def test_non_finite_and_malformed_input_is_unusable(self):
+        with self.assertRaises(ValueError):
+            ec.number('1/0')
+        with self.assertRaises(ValueError):
+            ec.number(float('nan'))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.json'
+            for text in ('null', '{"sources": [], "loops": [], "layouts": []}',
+                         '{"sources": [{"id": "a"}], "loops": [], "layouts": {}}'):
+                path.write_text(text)
+                self.assertEqual(ec.main([str(path), '--size', 'portrait=10x10']), 2)
+            path.write_text('{}')
+            for bad in ('nan', 'inf'):
+                self.assertEqual(ec.main([str(path), '--size', 'portrait=10x10', '--limit', bad]), 2)
+
+    def test_probe_size_swaps_axes_for_rotated_clips(self):
+        import subprocess
+        from unittest import mock
+        out = json.dumps({'streams': [{'width': 480, 'height': 270,
+                                       'side_data_list': [{'rotation': -90}]}]})
+        done = subprocess.CompletedProcess([], 0, stdout=out, stderr='')
+        with mock.patch.object(subprocess, 'run', return_value=done):
+            self.assertEqual(ec.probe_size(Path('x.mp4'), ffprobe='ffprobe'), (270, 480))
+        with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired('ffprobe', 60)):
+            with self.assertRaises(RuntimeError):
+                ec.probe_size(Path('x.mp4'), ffprobe='ffprobe')
 
     def test_missing_or_empty_bank_is_unusable(self):
         for loops in ([{'id': 'loop-1'}], [{'id': 'loop-1', 'bank': []}]):

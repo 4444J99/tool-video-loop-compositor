@@ -36,6 +36,7 @@ import argparse
 import copy
 from fractions import Fraction
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -51,11 +52,18 @@ def number(value) -> float:
     """A schema number: a JSON number or a ``"a/b"`` fraction string."""
     if isinstance(value, bool):
         raise ValueError(f"not a number: {value!r}")
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        return float(Fraction(value))
-    raise ValueError(f"not a number: {value!r}")
+    try:
+        if isinstance(value, (int, float)):
+            result = float(value)
+        elif isinstance(value, str):
+            result = float(Fraction(value))
+        else:
+            raise ValueError(f"not a number: {value!r}")
+    except (ZeroDivisionError, OverflowError) as error:
+        raise ValueError(f"not a number: {value!r}") from error
+    if not math.isfinite(result):
+        raise ValueError(f"not a finite number: {value!r}")
+    return result
 
 
 def pair(text: str) -> tuple[int, int]:
@@ -82,21 +90,33 @@ def size_arg(text: str) -> tuple[str, tuple[int, int]]:
 
 
 def probe_size(path: Path, ffprobe: str | None = None) -> tuple[int, int]:
-    """The first video stream's ``(width, height)`` of ``path``."""
+    """The first video stream's displayed ``(width, height)`` of ``path``.
+
+    A clip stored landscape with a 90/270 degree display rotation is measured
+    as the renderer fits it: with the axes swapped.
+    """
+    from tools.media.video_geometry import geometry_from_stream, first_stream
     ffprobe = ffprobe or shutil.which('ffprobe')
     if not ffprobe:
         raise RuntimeError('ffprobe must be on PATH to measure source clips')
-    done = subprocess.run(
-        [ffprobe, '-v', 'error', '-select_streams', 'v:0',
-         '-show_entries', 'stream=width,height', '-of', 'csv=p=0', str(path)],
-        capture_output=True, text=True, timeout=60)
+    try:
+        done = subprocess.run(
+            [ffprobe, '-v', 'error', '-select_streams', 'v:0',
+             '-show_streams', '-of', 'json', str(path)],
+            capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f'ffprobe timed out on {path.name}') from error
     if done.returncode != 0:
         tail = '\n'.join(done.stderr.strip().splitlines()[-4:])
         raise RuntimeError(f'ffprobe failed on {path.name} (exit {done.returncode}):\n{tail}')
-    match = re.match(r'\s*(\d+),(\d+)', done.stdout)
-    if not match:
+    try:
+        data = json.loads(done.stdout or '{}')
+    except ValueError:
+        data = None
+    geometry = geometry_from_stream(first_stream(data if isinstance(data, dict) else None))
+    if not geometry:
         raise RuntimeError(f'ffprobe reported no video size for {path.name}')
-    return int(match.group(1)), int(match.group(2))
+    return int(geometry['display_width']), int(geometry['display_height'])
 
 
 def load_state(path: Path) -> dict:
@@ -105,9 +125,20 @@ def load_state(path: Path) -> dict:
         state = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f'cannot read composition {path}: {error}') from error
-    for key in ('sources', 'loops', 'layouts'):
-        if key not in state:
-            raise ValueError(f'composition has no {key!r}; expected the v1.1 cells schema')
+    if not isinstance(state, dict):
+        raise ValueError('composition must be a JSON object')
+    for key, kind in (('sources', list), ('loops', list), ('layouts', dict)):
+        if not isinstance(state.get(key), kind):
+            raise ValueError(f'composition has no {key!r} {kind.__name__}; expected the v1.1 cells schema')
+    for key in ('sources', 'loops'):
+        if not all(isinstance(item, dict) for item in state[key]):
+            raise ValueError(f'every {key!r} entry must be an object')
+    for item in state['sources']:
+        if not isinstance(item.get('path'), str):
+            raise ValueError(f'source {item.get("id")!r} has no path')
+    events = state.get('events', [])
+    if not isinstance(events, list):
+        raise ValueError("'events' must be a list")
     return state
 
 
@@ -185,33 +216,33 @@ def layout_states(state: dict, orientation: str) -> list[tuple[int | None, dict]
 
 
 def candidate_sources(state: dict, loop_id: str, loops: dict) -> list[str]:
-    """Every source a loop can draw: its bank, plus what ``swap`` and ``cue`` events pin onto it."""
-    linked, queue = {loop_id}, [loop_id]
-    events = [e for e in state.get('events', []) if isinstance(e, dict)]
-    while queue:
-        current = queue.pop()
-        for event in events:
-            if event.get('op') != 'swap':
-                continue
-            pair_ = (event.get('a'), event.get('b'))
-            if current in pair_:
-                for other in pair_:
-                    if other not in linked:
-                        linked.add(other)
-                        queue.append(other)
-    ordered = []
-    for member in sorted(linked, key=lambda m: (m != loop_id, str(m))):
-        loop = loops.get(member)
-        if loop is None:
-            raise ValueError(f'swap event names unknown loop {member!r}')
+    """Every source a loop can draw: its bank, plus what ``swap`` and ``cue`` events pin onto it.
+
+    Events are replayed in frame order (ties keep file order): a ``cue`` adds its
+    source to that loop, and a ``swap`` hands each loop everything the other can
+    show at that moment, so a source only reaches panes it can actually travel to.
+    """
+    reach: dict = {}
+    for member, loop in loops.items():
         bank = loop.get('bank')
         if not isinstance(bank, list) or not bank:
             raise ValueError(f'loop {member} has no bank; every loop needs a nonempty bank')
-        ordered.extend(bank)
-    for event in events:
-        if event.get('op') == 'cue' and event.get('loop') == loop_id:
-            ordered.append(event.get('source'))
-    return list(dict.fromkeys(ordered))
+        reach[member] = list(bank)
+    events = [e for e in state.get('events', []) if isinstance(e, dict)]
+    for event in sorted(events, key=lambda e: e.get('frame', 0)
+                        if isinstance(e.get('frame', 0), (int, float)) else 0):
+        op = event.get('op')
+        if op == 'cue' and event.get('loop') in reach:
+            reach[event['loop']].append(event.get('source'))
+        elif op == 'swap':
+            a, b = event.get('a'), event.get('b')
+            for member in (a, b):
+                if member not in reach:
+                    raise ValueError(f'swap event names unknown loop {member!r}')
+            before_a, before_b = list(reach[a]), list(reach[b])
+            reach[a].extend(before_b)
+            reach[b].extend(before_a)
+    return list(dict.fromkeys(reach[loop_id]))
 
 
 def jitter_overscan(layout: dict, canvas: tuple[int, int], index: int) -> tuple[int, int]:
@@ -234,6 +265,13 @@ def jitter_overscan(layout: dict, canvas: tuple[int, int], index: int) -> tuple[
     presentation.setdefault('corner_radius', 0)
     placements = pixel_placements(filled, *canvas)
     return placements[index].raster.overscan
+
+
+def snapped(start: float, length: float, dimension: int) -> int:
+    """Pixels between the two shared edges, each rounded to an even pixel as the compositor does."""
+    def edge(value: float) -> int:
+        return 2 * round(Fraction(value).limit_denominator(10**6) * dimension / 2)
+    return edge(start + length) - edge(start)
 
 
 def panes(state: dict, orientation: str, canvas: tuple[int, int],
@@ -270,7 +308,7 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
             fit = cell.get('fit', 'cover')
             x, y, w, h = (number(v) for v in rect)
             margin_x, margin_y = jitter_overscan(moment, canvas, index - 1)
-            pane = (cw * w + 2 * margin_x, ch * h + 2 * margin_y)
+            pane = (snapped(x, w, cw) + 2 * margin_x, snapped(y, h, ch) + 2 * margin_y)
             for clip_id in candidate_sources(state, loop.get('id'), loops):
                 source = sources.get(clip_id)
                 if source is None:
@@ -338,14 +376,15 @@ def main(argv: list[str] | None = None) -> int:
     if not args.state.is_file():
         print(f'enlargement_check: file not found: {args.state}', file=sys.stderr)
         return 2
-    if args.limit <= 0:
+    if not math.isfinite(args.limit) or args.limit <= 0:
         print('enlargement_check: --limit must be positive', file=sys.stderr)
         return 2
     sizes = dict(args.size)
     orientations = list(ORIENTATIONS) if args.orientation == 'both' else [args.orientation]
     try:
         lines, failed = check(args.state, orientations, sizes, args.limit, args.media_root)
-    except (ValueError, RuntimeError, OSError) as error:
+    except (ValueError, RuntimeError, OSError, ArithmeticError,
+            TypeError, KeyError, AttributeError, subprocess.SubprocessError) as error:
         print(f'enlargement_check: {error}', file=sys.stderr)
         return 2
     for line in lines:

@@ -218,6 +218,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - Test and offline-worker child processes consistently use the retry helper, including launch-checklist and Node children ([#302](https://github.com/4444J99/tool-video-loop-compositor/pull/302), [#363](https://github.com/4444J99/tool-video-loop-compositor/pull/363))
 - Archive integrity verification checks the recorded archive bytes and identifiers ([#386](https://github.com/4444J99/tool-video-loop-compositor/pull/386))
 - The post kit reports each pane's loop-restart step and largest ordinary step in absolute luma levels, with their ratio, at half scale and at 432 px wide (`python3 -m tools.publishing.restart_step_scales`) ([#787](https://github.com/4444J99/tool-video-loop-compositor/pull/787))
+- The post kit labels clip sound with Apple's SoundAnalysis classifier and fails on speech or music above stated limits, skipping cleanly off macOS (`python3 -m tools.publishing.sound_classify`) ([#801](https://github.com/4444J99/tool-video-loop-compositor/pull/801))
 
 ## 0.1.0
 

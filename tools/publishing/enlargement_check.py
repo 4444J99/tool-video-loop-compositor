@@ -11,7 +11,10 @@ with FFprobe, and prints one line per pane per clip in the pane's loop bank:
 The enlargement factor is output pane pixels over the cropped source pixels,
 i.e. the scale the source is drawn at: ``max(pane_w / src_w, pane_h / src_h)``
 for ``fit: cover`` and ``min(...)`` for ``fit: contain``. ``focal`` moves the
-crop but not the scale, and ``presentation.overlap_px`` bleed is ignored.
+crop but not the scale, and ``presentation.overlap_px`` bleed is ignored. When the
+state enables ``slice`` the source is measured after the slice crop (its
+``width``/``height`` fractions, default 1/2 each), and every ``move`` event is
+checked too: a pane is reported again at the frame where its rect changes.
 
 Output size is not in the state file, so it is given per orientation:
 ``--size portrait=1080x1350 --size landscape=1080x864``.
@@ -115,6 +118,32 @@ def enlargement(pane: tuple[float, float], source: tuple[int, int], fit: str) ->
     return scale(pw / sw, ph / sh)
 
 
+DEFAULT_SLICE_FRACTION = '1/2'
+
+
+def slice_fractions(state: dict) -> tuple[float, float] | None:
+    """The ``(width, height)`` fractions of the source kept by an enabled slice, else None."""
+    cfg = state.get('slice')
+    if not isinstance(cfg, dict) or not cfg.get('enabled'):
+        return None
+    width = number(cfg.get('width', DEFAULT_SLICE_FRACTION))
+    height = number(cfg.get('height', DEFAULT_SLICE_FRACTION))
+    if not (0 < width <= 1 and 0 < height <= 1):
+        raise ValueError('slice width and height must be within (0, 1]')
+    return width, height
+
+
+def rect_timeline(state: dict, orientation: str, cell: dict) -> list[tuple[int | None, list]]:
+    """``(frame, rect)`` for a cell: its initial rect, then each ``move`` event's rect."""
+    timeline = [(None, cell.get('rect'))]
+    events = [e for e in state.get('events', [])
+              if isinstance(e, dict) and e.get('op') == 'move'
+              and e.get('orientation') == orientation and e.get('loop') == cell.get('loop')]
+    for event in sorted(events, key=lambda e: e.get('frame', 0)):
+        timeline.append((event.get('frame'), event.get('rect')))
+    return timeline
+
+
 def panes(state: dict, orientation: str, canvas: tuple[int, int],
           media_root: Path, probe=probe_size) -> list[dict]:
     """One result per cell per bank clip for ``orientation``.
@@ -134,26 +163,31 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
         loop = loops.get(cell.get('loop'))
         if loop is None:
             raise ValueError(f'{orientation} cell {index} names unknown loop {cell.get("loop")!r}')
-        rect = cell.get('rect')
-        if not isinstance(rect, list) or len(rect) != 4:
-            raise ValueError(f'{orientation} cell {index} has no rect of four numbers')
-        x, y, w, h = (number(v) for v in rect)
-        pane = (cw * w, ch * h)
+        bank = loop.get('bank')
+        if not isinstance(bank, list) or not bank:
+            raise ValueError(f'loop {loop.get("id")} has no bank; every loop needs a nonempty bank')
         fit = cell.get('fit', 'cover')
-        for clip_id in loop.get('bank', []):
-            source = sources.get(clip_id)
-            if source is None:
-                raise ValueError(f'loop {loop.get("id")} banks unknown source {clip_id!r}')
-            media = Path(source['path'])
-            if not media.is_absolute():
-                media = media_root / media
-            size = probe(media)
-            factor = enlargement(pane, size, fit)
-            results.append({
-                'orientation': orientation, 'cell': index, 'loop': loop.get('id'),
-                'clip': clip_id, 'source': media.name, 'source_size': size,
-                'pane': pane, 'fit': fit, 'factor': factor,
-            })
+        crop = slice_fractions(state)
+        for frame, rect in rect_timeline(state, orientation, cell):
+            if not isinstance(rect, list) or len(rect) != 4:
+                raise ValueError(f'{orientation} cell {index} has no rect of four numbers')
+            x, y, w, h = (number(v) for v in rect)
+            pane = (cw * w, ch * h)
+            for clip_id in bank:
+                source = sources.get(clip_id)
+                if source is None:
+                    raise ValueError(f'loop {loop.get("id")} banks unknown source {clip_id!r}')
+                media = Path(source['path'])
+                if not media.is_absolute():
+                    media = media_root / media
+                size = probe(media)
+                shown = size if crop is None else (size[0] * crop[0], size[1] * crop[1])
+                factor = enlargement(pane, shown, fit)
+                results.append({
+                    'orientation': orientation, 'cell': index, 'loop': loop.get('id'),
+                    'clip': clip_id, 'source': media.name, 'source_size': size,
+                    'pane': pane, 'fit': fit, 'factor': factor, 'frame': frame,
+                })
     return results
 
 
@@ -161,9 +195,10 @@ def format_line(result: dict, limit: float) -> str:
     """One report line; FAIL suffix when the factor is above ``limit``."""
     sw, sh = result['source_size']
     pw, ph = result['pane']
+    when = '' if result.get('frame') is None else f" @frame {result['frame']}"
     status = 'FAIL' if result['factor'] > limit else 'OK'
     return (f"{result['orientation']} cell {result['cell']} {result['loop']} "
-            f"{result['clip']} ({result['source']} {sw}x{sh}): "
+            f"{result['clip']}{when} ({result['source']} {sw}x{sh}): "
             f"pane {pw:.0f}x{ph:.0f} px -> {result['factor']:.2f}x  {status}")
 
 

@@ -141,6 +141,55 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(all(str(p).startswith('/media/') for p in seen))
 
 
+class ReviewFixTests(unittest.TestCase):
+    def run_check(self, st, limit=4.0):
+        with tempfile.TemporaryDirectory() as temp:
+            f = Path(temp) / 'state.json'
+            f.write_text(json.dumps(st))
+            return ec.check(f, ['portrait'], {'portrait': (1080, 1350)}, limit, probe=probe)
+
+    def test_enabled_slice_uses_cropped_source(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-small']}])
+        st['slice'] = {'enabled': True, 'width': '1/4', 'height': '1/4'}
+        lines, failed = self.run_check(st)
+        # 270x480 source, quarter slice = 67.5x120, pane 1080x1350 -> max(16, 11.25)
+        self.assertTrue(failed)
+        self.assertIn('16.00x', lines[0])
+
+    def test_slice_defaults_to_half(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-small']}])
+        st['slice'] = {'enabled': True}
+        lines, _ = self.run_check(st)
+        self.assertIn('8.00x', lines[0])
+
+    def test_disabled_slice_is_ignored(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-small']}])
+        st['slice'] = {'enabled': False, 'width': '1/4', 'height': '1/4'}
+        lines, _ = self.run_check(st)
+        self.assertIn('4.00x', lines[0])
+
+    def test_move_event_enlargement_is_checked(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1/4', '1/4'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-small']}])
+        st['events'] = [{'frame': 90, 'op': 'move', 'orientation': 'portrait',
+                         'loop': 'loop-1', 'rect': ['0', '0', '1', '1']}]
+        lines, failed = self.run_check(st, limit=3.0)
+        self.assertEqual(len(lines), 2)
+        self.assertNotIn('@frame', lines[0])
+        self.assertIn('@frame 90', lines[1])
+        self.assertTrue(failed)
+        self.assertTrue(lines[1].endswith('FAIL'))
+
+    def test_missing_or_empty_bank_is_unusable(self):
+        for loops in ([{'id': 'loop-1'}], [{'id': 'loop-1', 'bank': []}]):
+            st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1']}], loops=loops)
+            with self.assertRaises(ValueError):
+                self.run_check(st)
+
+
 class MainTests(unittest.TestCase):
     def test_missing_file_is_usage_error(self):
         self.assertEqual(ec.main(['does-not-exist.json', '--size', 'portrait=10x10']), 2)

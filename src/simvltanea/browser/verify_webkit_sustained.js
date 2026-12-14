@@ -773,13 +773,47 @@ function rescueOwnedCancellation(result, error, expectedRetirements) {
   return null;
 }
 
+// A live deck re-seeking at its own loop seam cancels its own in-flight blob read: WebKit cancels reads on the
+// media element whose currentTime the player sets. The deck keeps the same source (no deck swap), so there is no
+// resource-retired event for the url. Positive evidence that the cancel is the player's own doing: the deck is still
+// active and seeking on this exact url, and the player's own receipts show an active, incomplete wrap-seek recovery
+// for it - a native-loop-seek-recovery started before the cancel with no matching native-loop-seek-recovered
+// completing within LOOP_SEEK_RECOVERY_MS. A deck that never recovers still fails the stall checks independently,
+// so this only attributes the cancel; it never excuses a freeze. Run 48521816188 attempt 2 (seeded): blob
+// 9a32bc57-a0ea-4501-8b9d-787be8564601 on live deck loop-1 (sourceEpoch 7), cancelled at wall 164218 mid-recovery
+// started at 162929, never retired.
+function classifySelfSeekCancellation(result, error, index, expectedRetirements) {
+  const {url, wall} = error;
+  if (!url || !Number.isFinite(wall) || !url.startsWith('blob:') || error.method !== 'GET' ||
+      error.resourceType !== 'other') return null;
+  if (!cleanMediaRequest(result, error, expectedRetirements)) return null;
+  const activeSeekDeck = (result.samples || []).flatMap(row => row.decks || []).find(deck =>
+    deck.src === url && deck.currentSrc === url && deck.active === true && deck.seeking === true);
+  if (!activeSeekDeck || !Number.isFinite(activeSeekDeck.deck)) return null;
+  const id = activeSeekDeck.id, deck = activeSeekDeck.deck, epoch = activeSeekDeck.progress?.epoch;
+  const receipts = (result.samples || []).flatMap(row => row.progressSummary?.nativeLoopSeek?.receipts || [])
+    .filter(receipt => receipt?.url === url && receipt.id === id && receipt.sourceEpoch === epoch);
+  let activeIncomplete = false;
+  for (const started of receipts) {
+    if (started.type !== 'native-loop-seek-recovery' || !Number.isFinite(started.wall) ||
+        started.wall > wall) continue;
+    const recovered = receipts.find(receipt => receipt.type === 'native-loop-seek-recovered' &&
+      receipt.id === id && receipt.sourceEpoch === epoch && receipt.attemptedAt === started.time &&
+      Number.isFinite(receipt.wall) && receipt.wall >= started.wall &&
+      receipt.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    if (!recovered) { activeIncomplete = true; break; }
+  }
+  if (!activeIncomplete) return null;
+  return {id, deck, epoch};
+}
+
 function classifyResourceErrors(result) {
   // Prelude reads belong to the same document and native source lifetimes.
   // Include them only in resource evidence, never in sustained timing/progress.
   const observations = [...(result.prelude?.samples || []), ...(result.samples || [])];
   const evidence = {...result, samples: observations};
   const classified = {expectedRetirements: [], expectedAborts: [], expectedTeardown: [], recoveredReads: [],
-    admittedPreparations: [], unexpected: []};
+    admittedPreparations: [], expectedSelfSeekCancels: [], unexpected: []};
   const nativeBlobError = /^The operation couldn[’']t be completed\. \(WebKitBlobResource error 1\.\)$/;
   for (const kind of ['consoleErrors', 'requestFailures']) {
     for (const [index, error] of (result[kind] || []).entries()) {
@@ -907,6 +941,17 @@ function classifyResourceErrors(result) {
           if (later && later[1].decoded > later[0].decoded && later[1].epoch === seek.started.sourceEpoch &&
               !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
                 (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
+        }
+        // A live deck re-seeking at its own loop seam cancels its own in-flight blob read without retiring the
+        // source: it is not swapping decks, so there is no resource-retired event for the url. When the player's
+        // own receipts show an active, incomplete wrap-seek recovery for this exact url (started before the cancel,
+        // not completed within LOOP_SEEK_RECOVERY_MS) and the deck is still active and seeking on it, the cancel is
+        // the player's own doing, not an unattributed failure. Run 48521816188 attempt 2 (seeded): blob 9a32bc57...
+        // on live deck loop-1, cancelled at wall 164218 mid-recovery started at 162929, never retired.
+        const selfSeek = classifySelfSeekCancellation(result, error, index, classified.expectedRetirements);
+        if (selfSeek) {
+          classified.expectedSelfSeekCancels.push({...reference, ...selfSeek});
+          continue;
         }
         // A hidden standby whose read had already completed (ready 4, no native error) is not decoding, so a read
         // cancelled after load cannot show frames inside the sampling window. It is cleared only by the SAME deck,

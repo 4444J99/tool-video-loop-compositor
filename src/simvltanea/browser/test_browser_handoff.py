@@ -229,10 +229,12 @@ state.visible=true;state.phase='promotion';media.play=()=>Promise.reject(new DOM
 const result=await session.playPromoted(incoming,controller.signal,state).catch(error=>error);
 assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,0);''')
 
-    def test_initial_promotion_timeout_without_outgoing_is_a_hard_error(self):
+    def test_initial_promotion_timeout_without_outgoing_defers_for_retry(self):
+        # No resident is displaced, so the stall is transient: it defers like a
+        # handoff timeout and the studio may re-attempt the admission (#769).
         self.run_js('''state.stop();media.play=()=>new Promise(()=>{});
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);advance(1200);
-assert.equal((await result).name,'Error');assert.equal(jobs.size,0);''')
+assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
 
     def test_promotion_requires_two_consecutive_valid_playing_frames_and_allows_wrap(self):
         for invalid in ('seeking', 'paused', 'nonfinite'):

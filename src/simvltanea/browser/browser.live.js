@@ -779,7 +779,7 @@ function applySlice(node) {
         }
       } finally { this.draining = false; }
     }
-    async prime(deck, node, signal) {
+    async prime(deck, node, signal, deferTimeout = false) {
       const media = deck.media;
       await new Promise((resolve, reject) => {
         let done = false, frame = null;
@@ -793,7 +793,12 @@ function applySlice(node) {
         const abort = () => finish(cancelled());
         const failure = () => finish(new Error('Incoming clip could not be decoded'));
         const fallback = () => { if (media.readyState >= 2 && media.videoWidth > 0) finish(); };
-        const timer = setTimeout(() => finish(new Error('Incoming clip did not present a frame in time')), this.primeTimeoutMs);
+        // With no outgoing resident a timeout leaves the panel empty, so it is a
+        // retryable deferral like a stalled handoff; a decode error stays fatal.
+        const timer = setTimeout(() => finish(deferTimeout && !media.error ?
+          new DeferredHandoffError('Incoming clip did not present a frame in time',
+            {url: deck.url, sourceEpoch: deck.sourceEpoch, phase: 'prime'}) :
+          new Error('Incoming clip did not present a frame in time')), this.primeTimeoutMs);
         signal.addEventListener('abort', abort, {once: true});
         media.addEventListener('error', failure, {once: true});
         if (media.requestVideoFrameCallback) frame = media.requestVideoFrameCallback(() => finish());
@@ -1015,9 +1020,13 @@ function applySlice(node) {
           if (!done) frame = media.requestVideoFrameCallback(decoded);
         };
         const fallback = () => { if (media.readyState >= 2) progress(media.currentTime); };
+        // Without a handoff there is no outgoing resident to protect, so a
+        // promotion stall is a retryable deferral; a decode error stays fatal.
         const timer = setTimeout(() => finish(handoff
           ? handoff.timeout('Promoted clip did not present new frames in time')
-          : new Error('Promoted clip did not present new frames in time')),
+          : media.error ? new Error('Promoted clip could not be decoded')
+          : new DeferredHandoffError('Promoted clip did not present new frames in time',
+              {url, sourceEpoch: epoch, phase: 'promotion', visible: true})),
           Math.min(this.primeTimeoutMs, this.progressTimeoutMs));
         const promotion = this.promotion = {deck, finish, handoff};
         signal.addEventListener('abort', abort, {once: true});
@@ -1121,7 +1130,7 @@ function applySlice(node) {
         node.box.style.display = '';
         this.applyLayout();
         try {
-          await this.prime(incoming, node, signal);
+          await this.prime(incoming, node, signal, !outgoing);
           if (signal.aborted) throw cancelled();
           rescue?.assert();
           node.phase = 'READY';

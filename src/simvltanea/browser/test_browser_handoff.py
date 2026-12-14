@@ -236,6 +236,13 @@ assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);advance(1200);
 assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
 
+    def test_initial_promotion_not_allowed_defers_after_muted_retry(self):
+        self.run_js('''state.stop();incoming.media.muted=false;let calls=0;
+media.play=()=>Promise.reject(new DOMException('Refused','NotAllowedError'));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal((await result).name,'DeferredHandoffError');
+assert.equal((await result).detail.notAllowed,true);assert.equal(jobs.size,0);''')
+
     def test_promotion_requires_two_consecutive_valid_playing_frames_and_allows_wrap(self):
         for invalid in ('seeking', 'paused', 'nonfinite'):
             with self.subTest(invalid=invalid):

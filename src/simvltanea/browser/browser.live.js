@@ -806,7 +806,14 @@ function applySlice(node) {
         if (signal.aborted) { abort(); return; }
         node.phase = 'PRIMING';
         // Request playback first. Passive canplay waits deadlock on mobile preload policies.
-        try { media.play().catch(error => finish(error)); } catch (error) { finish(error); }
+        const primePlayFailure = error => {
+          if (deferTimeout && error?.name === 'NotAllowedError' && !media.error)
+            return new DeferredHandoffError('Native playback refused',
+              {url: deck.url, sourceEpoch: deck.sourceEpoch, phase: 'prime', notAllowed: true});
+          return error;
+        };
+        try { media.play().catch(error => finish(primePlayFailure(error))); }
+        catch (error) { finish(primePlayFailure(error)); }
       });
     }
     waitForSeam(node, signal) {
@@ -1034,8 +1041,29 @@ function applySlice(node) {
         if (media.requestVideoFrameCallback) frame = media.requestVideoFrameCallback(decoded);
         else { previous = media.currentTime; media.addEventListener('timeupdate', fallback); }
         unwatch = this.watchStarvedProgress(media, (wall, current) => progress(current, wall));
-        const rejected = error => finish(signal.aborted || this.disposed || this.generation !== generation ||
-          deck.url !== url || deck.sourceEpoch !== epoch ? cancelled() : nativePlayFailure(error));
+        let playNotAllowedRetries = 0;
+        const playFailure = error => {
+          if (signal.aborted || this.disposed || this.generation !== generation ||
+              deck.url !== url || deck.sourceEpoch !== epoch) return cancelled();
+          if (!handoff && error?.name === 'NotAllowedError' && !media.error) {
+            // Hosted WebKit can refuse a late unmuted promotion on an empty panel
+            // even after sound unlock; once muted is also refused, defer for repair.
+            if (!media.muted && playNotAllowedRetries === 0) {
+              playNotAllowedRetries += 1;
+              media.muted = true;
+              try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
+              catch (retryError) { return playFailure(retryError); }
+              return;
+            }
+            return new DeferredHandoffError('Native playback refused',
+              {url, sourceEpoch: epoch, phase: 'promotion', visible: true, notAllowed: true});
+          }
+          return nativePlayFailure(error);
+        };
+        const rejected = error => {
+          const outcome = playFailure(error);
+          if (outcome !== undefined) finish(outcome);
+        };
         try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
         catch (error) { rejected(error); }
       });

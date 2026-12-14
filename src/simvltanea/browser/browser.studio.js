@@ -2646,8 +2646,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   /* A readiness deferral on a panel that never had a resident leaves it empty:
    * deferredHeld only revisits slots that kept an old variant, so nothing else
    * would retry this admission. Re-attempt the launch a bounded number of times,
-   * only while the same clip is still wanted in that slot and the panel is still
-   * empty; a user edit cancels it like the loop-mode repair. */
+   * only while the panel is still empty and the selection still names its clip.
+   * The clip is matched by identity, not by position: admission keeps residents
+   * in their panels, so an empty panel can owe a clip the selection lists
+   * elsewhere. A user edit cancels it like the loop-mode repair. */
   const EMPTY_PANEL_REPAIR_ATTEMPTS = 3;
   let panelRepairTimer = null;
   // The empty-panel repair's remaining attempts, carried like loopRepair.
@@ -2665,13 +2667,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const attempt = () => {
       panelRepairTimer = null;
       const live = runtime();
-      const owed = slot => {
-        const index = selection?.loops[slot];
-        if (index == null) return null;
-        return (selection.retained?.get(slot) || pool()[index])?.sha256 || null;
-      };
+      const named = new Set(selection ? selection.loops.map((index, slot) =>
+        (selection.retained?.get(slot) || pool()[index])?.sha256) : []);
       const stillEmpty = [...wanted].some(([slot, digest]) =>
-        owed(slot) === digest && !live?.nodes.get(`loop-${slot + 1}`)?.item);
+        named.has(digest) && !live?.nodes.get(`loop-${slot + 1}`)?.item);
       if (!stillEmpty) return;
       // Paused, held or hidden pages cannot present fresh frames: wait, without
       // spending an attempt, until the studio is running again.

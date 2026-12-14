@@ -150,10 +150,10 @@ def build(folder: Path, out: Path | None = None) -> tuple[list[dict], list[str]]
     entries, skipped = scan(folder)
     target = out if out is not None else folder / 'index.html'
     if target.parent != folder:
-        # Keep links relative to wherever the page is written.
-        prefix = os.path.relpath(folder, target.parent)
+        # Keep links relative to wherever the page is written, in URL form.
+        prefix = os.path.relpath(folder, target.parent).replace(os.sep, '/')
         for entry in entries:
-            entry['href'] = os.path.join(prefix, entry['href'])
+            entry['href'] = f'{prefix}/{entry["href"]}' if prefix != '.' else entry['href']
     target.write_text(render(entries, skipped, folder.name), encoding='utf-8')
     return entries, skipped
 

@@ -1000,6 +1000,13 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
                 self.assertEqual(len(errors['expectedSelfSeekCancels']), 0, label)
                 self.assertEqual(len(errors['unexpected']), 1, label)
 
+    def test_self_seek_cancel_is_cleared_by_seeking_evidence_recorded_only_in_the_prelude(self):
+        move = ('result.prelude = {samples: result.samples.slice(115, 121)};'
+                ' result.samples = result.samples.filter((_, i) => i < 115 || i > 120);')
+        errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['expectedSelfSeekCancels']), 1, errors)
+
     def test_loop_seek_recovery_survives_a_loop_wrap_between_the_first_two_frames(self):
         wrap = ('result.samples[96].decks[0].decoded = 0.9; result.samples[97].decks[0].decoded = 0.1;'
                 ' result.samples[96].decks[0].progress.mediaTime = 0.9; result.samples[97].decks[0].progress.mediaTime = 0.1;')

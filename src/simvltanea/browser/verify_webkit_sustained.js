@@ -787,22 +787,21 @@ function classifySelfSeekCancellation(result, error, index, expectedRetirements)
   if (!url || !Number.isFinite(wall) || !url.startsWith('blob:') || error.method !== 'GET' ||
       error.resourceType !== 'other') return null;
   if (!cleanMediaRequest(result, error, expectedRetirements)) return null;
-  const activeSeekDeck = (result.samples || []).flatMap(row => row.decks || []).find(deck =>
+  // The seeking evidence must be contemporaneous with the cancel: an observation within LOOP_SEEK_RECOVERY_MS of it.
+  const nearCancel = (result.samples || []).filter(row => Number.isFinite(row.wall) &&
+    Math.abs(row.wall - wall) <= LOOP_SEEK_RECOVERY_MS);
+  const activeSeekDeck = nearCancel.flatMap(row => row.decks || []).find(deck =>
     deck.src === url && deck.currentSrc === url && deck.active === true && deck.seeking === true);
   if (!activeSeekDeck || !Number.isFinite(activeSeekDeck.deck)) return null;
   const id = activeSeekDeck.id, deck = activeSeekDeck.deck, epoch = activeSeekDeck.progress?.epoch;
   const receipts = (result.samples || []).flatMap(row => row.progressSummary?.nativeLoopSeek?.receipts || [])
     .filter(receipt => receipt?.url === url && receipt.id === id && receipt.sourceEpoch === epoch);
-  let activeIncomplete = false;
-  for (const started of receipts) {
-    if (started.type !== 'native-loop-seek-recovery' || !Number.isFinite(started.wall) ||
-        started.wall > wall) continue;
-    const recovered = receipts.find(receipt => receipt.type === 'native-loop-seek-recovered' &&
-      receipt.id === id && receipt.sourceEpoch === epoch && receipt.attemptedAt === started.time &&
-      Number.isFinite(receipt.wall) && receipt.wall >= started.wall &&
-      receipt.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
-    if (!recovered) { activeIncomplete = true; break; }
-  }
+  // An attempt is active at the cancel when it started no more than LOOP_SEEK_RECOVERY_MS before it and
+  // no recovery of that attempt had completed by then.
+  const activeIncomplete = receipts.some(started => started.type === 'native-loop-seek-recovery' &&
+    Number.isFinite(started.wall) && started.wall <= wall && wall - started.wall <= LOOP_SEEK_RECOVERY_MS &&
+    !receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' && receipt.attemptedAt === started.time &&
+      Number.isFinite(receipt.wall) && receipt.wall >= started.wall && receipt.wall <= wall));
   if (!activeIncomplete) return null;
   return {id, deck, epoch};
 }

@@ -9,14 +9,21 @@ Exit 0 clean, 1 findings, 2 unusable input. Standard library only.
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 ATTRIBUTES = ('href', 'src', 'poster')
 _EXTERNAL = ('http:', 'https:', 'mailto:', 'data:', 'tel:', 'javascript:', 'blob:', 'about:')
+# Browsers resolve a reference against the base URL by URL rules (a base without a trailing slash names a file,
+# not a folder); resolve the same way on a stand-in address deep enough that ``../`` never reaches its root.
+_ROOT_FOLDER = '/' + '_/' * 40
+_ROOT_FOLDER = _ROOT_FOLDER.rstrip('/')
+_ROOT_PATH = _ROOT_FOLDER + '/sheet.html'
+_ROOT = 'http://sheet.invalid' + _ROOT_PATH
 _DRIVE = re.compile(r'^[A-Za-z]:[\\/]')
 
 
@@ -29,7 +36,7 @@ class _Collector(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag == 'base':
             href = dict(attrs).get('href')
-            if self.base is None and href is not None and href.strip():
+            if self.base is None and href is not None:
                 self.base = (self.getpos()[0], href.strip())
             return
         for name, value in attrs:
@@ -70,7 +77,7 @@ def check_sheet(sheet: Path) -> list[str]:
     html = sheet.read_text(encoding='utf-8')
     findings = []
     found, base = parse(html)
-    folder = sheet.parent
+    base_url = _ROOT
     if base is not None:
         line, value = base
         kind = classify(value)
@@ -79,7 +86,7 @@ def check_sheet(sheet: Path) -> list[str]:
                             'relative links cannot be checked against it')
             found = [item for item in found if classify(item[2]) != 'relative']
         else:
-            folder = folder / unquote(urlsplit(value).path)
+            base_url = urljoin(_ROOT, value)
     for line, attribute, value in found:
         kind = classify(value)
         if kind == 'skip':
@@ -87,10 +94,11 @@ def check_sheet(sheet: Path) -> list[str]:
         if kind == 'absolute':
             findings.append(f'{sheet}:{line}: {attribute}="{value}" is an absolute path; use a relative one')
             continue
-        target = unquote(urlsplit(value).path)
-        if not target:
+        resolved = urlsplit(urljoin(base_url, value)).path
+        if resolved == _ROOT_PATH:
             continue
-        if not (folder / target).exists():
+        target = unquote(posixpath.relpath(resolved, _ROOT_FOLDER))
+        if not (sheet.parent / target).exists():
             findings.append(f'{sheet}:{line}: {attribute}="{value}" does not exist')
     return findings
 

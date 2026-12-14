@@ -81,6 +81,22 @@ class SheetLinkTests(unittest.TestCase):
         (self.root / 'media' / 'clip.mp4').write_bytes(b'x')
         self.assertEqual(run(sheet)[0], 0)
 
+    def test_a_base_without_a_trailing_slash_names_a_file_not_a_folder(self):
+        (self.root / 'media').mkdir()
+        (self.root / 'media' / 'clip.mp4').write_bytes(b'x')
+        sheet = self.sheet('<base href="media"><video src="clip.mp4"></video>')
+        self.assertEqual(run(sheet)[0], 1)
+        (self.root / 'clip.mp4').write_bytes(b'x')
+        self.assertEqual(run(sheet)[0], 0)
+
+    def test_an_empty_first_base_href_still_counts_as_the_first(self):
+        (self.root / 'media').mkdir()
+        (self.root / 'media' / 'clip.mp4').write_bytes(b'x')
+        sheet = self.sheet('<base href=""><base href="media/"><video src="clip.mp4"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('clip.mp4', out)
+
     def test_only_the_first_base_href_counts(self):
         (self.root / 'media').mkdir()
         (self.root / 'media' / 'a.mp4').write_bytes(b'x')

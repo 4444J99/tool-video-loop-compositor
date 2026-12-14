@@ -215,34 +215,65 @@ def layout_states(state: dict, orientation: str) -> list[tuple[int | None, dict]
     return states
 
 
-def candidate_sources(state: dict, loop_id: str, loops: dict) -> list[str]:
-    """Every source a loop can draw: its bank, plus what ``swap`` and ``cue`` events pin onto it.
+def source_timeline(state: dict, loops: dict) -> list[tuple[float, dict]]:
+    """``(frame, reach)`` snapshots: what each loop can show once the events up to ``frame`` are replayed.
 
-    Events are replayed in frame order (ties keep file order): a ``cue`` adds its
-    source to that loop, and a ``swap`` hands each loop everything the other can
-    show at that moment, so a source only reaches panes it can actually travel to.
+    The first snapshot is the banks, at ``-inf``. A ``cue`` pins its source on
+    that loop, a ``swap`` exchanges what the two loops can currently show (each
+    pins the source the other shows), and a ``reroll`` unpins the loop back to
+    its own bank. Every list stays free of repeats, so repeated swaps never grow it.
     """
     reach: dict = {}
     for member, loop in loops.items():
         bank = loop.get('bank')
         if not isinstance(bank, list) or not bank:
             raise ValueError(f'loop {member} has no bank; every loop needs a nonempty bank')
-        reach[member] = list(bank)
+        reach[member] = list(dict.fromkeys(bank))
+    timeline = [(-math.inf, copy.deepcopy(reach))]
     events = [e for e in state.get('events', []) if isinstance(e, dict)]
-    for event in sorted(events, key=lambda e: e.get('frame', 0)
-                        if isinstance(e.get('frame', 0), (int, float)) else 0):
+
+    def when(event):
+        frame = event.get('frame', 0)
+        return frame if isinstance(frame, (int, float)) else 0
+
+    for event in sorted(events, key=when):
         op = event.get('op')
         if op == 'cue' and event.get('loop') in reach:
-            reach[event['loop']].append(event.get('source'))
+            reach[event['loop']] = [event.get('source')]
+        elif op == 'reroll' and event.get('loop') in reach:
+            reach[event['loop']] = list(dict.fromkeys(loops[event['loop']]['bank']))
         elif op == 'swap':
             a, b = event.get('a'), event.get('b')
             for member in (a, b):
                 if member not in reach:
                     raise ValueError(f'swap event names unknown loop {member!r}')
-            before_a, before_b = list(reach[a]), list(reach[b])
-            reach[a].extend(before_b)
-            reach[b].extend(before_a)
-    return list(dict.fromkeys(reach[loop_id]))
+            reach[a], reach[b] = reach[b], reach[a]
+        else:
+            continue
+        if timeline[-1][0] == when(event):
+            timeline[-1] = (when(event), copy.deepcopy(reach))
+        else:
+            timeline.append((when(event), copy.deepcopy(reach)))
+    return timeline
+
+
+def candidate_sources(state: dict, loop_id: str, loops: dict,
+                      start: float = 0, end: float = math.inf) -> list[str]:
+    """Every source a loop can show from frame ``start`` up to (not including) ``end``.
+
+    That is what it shows at ``start`` plus whatever a later event within the
+    interval pins onto it, so a source is only paired with the geometry that is
+    on screen while the loop can actually show it.
+    """
+    timeline = source_timeline(state, loops)
+    active = max(i for i, (frame, _) in enumerate(timeline) if frame <= start)
+    found: list = []
+    for index in range(active, len(timeline)):
+        frame, reach = timeline[index]
+        if index > active and frame >= end:
+            break
+        found.extend(reach[loop_id])
+    return list(dict.fromkeys(found))
 
 
 def jitter_overscan(layout: dict, canvas: tuple[int, int], index: int) -> tuple[int, int]:
@@ -295,21 +326,24 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
             raise ValueError(f'{orientation} cell {index} names unknown loop {cell.get("loop")!r}')
     sizes: dict[str, tuple[int, int]] = {}
     results = []
-    previous: dict[int, list] = {}
-    for frame, moment in layout_states(state, orientation):
+    seen: set = set()
+    moments = layout_states(state, orientation)
+    for position, (frame, moment) in enumerate(moments):
+        start = 0 if frame is None else frame
+        end = moments[position + 1][0] if position + 1 < len(moments) else math.inf
         for index, cell in enumerate(moment['cells'], start=1):
             rect = cell.get('rect')
             if not isinstance(rect, list) or len(rect) != 4:
                 raise ValueError(f'{orientation} cell {index} has no rect of four numbers')
-            if index in previous and previous[index] == rect:
-                continue
-            previous[index] = rect
             loop = loops[cell.get('loop')]
             fit = cell.get('fit', 'cover')
             x, y, w, h = (number(v) for v in rect)
             margin_x, margin_y = jitter_overscan(moment, canvas, index - 1)
             pane = (snapped(x, w, cw) + 2 * margin_x, snapped(y, h, ch) + 2 * margin_y)
-            for clip_id in candidate_sources(state, loop.get('id'), loops):
+            for clip_id in candidate_sources(state, loop.get('id'), loops, start, end):
+                if (index, clip_id, pane, fit) in seen:
+                    continue
+                seen.add((index, clip_id, pane, fit))
                 source = sources.get(clip_id)
                 if source is None:
                     raise ValueError(f'loop {loop.get("id")} banks unknown source {clip_id!r}')

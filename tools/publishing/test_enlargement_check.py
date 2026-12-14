@@ -319,6 +319,47 @@ class ReviewFixTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ec.probe_size(Path('x.mp4'), ffprobe='ffprobe')
 
+    def test_sources_pair_only_with_the_geometry_active_while_they_play(self):
+        SIZES['wide.mp4'] = (1920, 1080)
+        SIZES['tall.mp4'] = (200, 1000)
+        st = state(
+            cells=[{'loop': 'loop-1', 'rect': ['0', '0', '4/5', '1'], 'fit': 'cover'},
+                   {'loop': 'loop-2', 'rect': ['4/5', '0', '1/5', '1'], 'fit': 'cover'}],
+            sources=[{'id': 'wide', 'path': 'media/wide.mp4', 'kind': 'video'},
+                     {'id': 'tall', 'path': 'media/tall.mp4', 'kind': 'video'}],
+            loops=[{'id': 'loop-1', 'bank': ['wide']}, {'id': 'loop-2', 'bank': ['tall']}])
+        st['events'] = [
+            {'frame': 10, 'op': 'move', 'loop': 'loop-1', 'orientation': 'portrait',
+             'rect': ['0', '0', '1/5', '1']},
+            {'frame': 10, 'op': 'move', 'loop': 'loop-2', 'orientation': 'portrait',
+             'rect': ['1/5', '0', '4/5', '1']},
+            {'frame': 10, 'op': 'swap', 'a': 'loop-1', 'b': 'loop-2'}]
+        lines, failed = self.run_check(st)
+        self.assertFalse(failed, lines)
+        self.assertEqual(len(lines), 4)
+
+    def test_repeated_swaps_keep_candidates_unique(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-big']},
+                          {'id': 'loop-2', 'bank': ['clip-small']}])
+        st['events'] = [{'frame': n + 1, 'op': 'swap', 'a': 'loop-1', 'b': 'loop-2'}
+                        for n in range(200)]
+        loops = {item['id']: item for item in st['loops']}
+        self.assertEqual(sorted(ec.candidate_sources(st, 'loop-1', loops)),
+                         ['clip-big', 'clip-small'])
+        lines, _ = self.run_check(st)
+        self.assertEqual(len(lines), 2)
+
+    def test_reroll_returns_a_loop_to_its_bank(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['clip-big']}])
+        st['events'] = [{'frame': 3, 'op': 'cue', 'loop': 'loop-1', 'source': 'clip-small'},
+                        {'frame': 6, 'op': 'reroll', 'loop': 'loop-1'}]
+        loops = {'loop-1': st['loops'][0]}
+        self.assertEqual(ec.candidate_sources(st, 'loop-1', loops, 0, 3), ['clip-big'])
+        self.assertEqual(ec.candidate_sources(st, 'loop-1', loops, 3, 6), ['clip-small'])
+        self.assertEqual(ec.candidate_sources(st, 'loop-1', loops, 6), ['clip-big'])
+
     def test_missing_or_empty_bank_is_unusable(self):
         for loops in ([{'id': 'loop-1'}], [{'id': 'loop-1', 'bank': []}]):
             st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1']}], loops=loops)

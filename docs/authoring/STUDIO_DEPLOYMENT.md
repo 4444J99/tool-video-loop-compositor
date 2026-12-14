@@ -68,14 +68,17 @@ python3 -m tools.verification.verify_site_manifest ~/Downloads/site-copy
 deploy cannot ship a site whose files no longer match its manifest.
 
 The library is pinned to the immutable deployment
-`https://75cafe28.loop-compositor-studio.pages.dev/library/` and manifest SHA-256
-`030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401`:
+`https://158c6ce9.loop-compositor-studio.pages.dev/library/` and manifest SHA-256
+`1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89`:
 580 logical clips with their original forward files and 580 prepared boomerang
-variants, totaling 1,160 media files and 396,651,492 bytes. The original forward
-files remain byte-for-byte intact at 70,480,365 bytes. Keep that deployment
+variants, totaling 1,160 media files and 396,651,492 bytes, plus 580 Watch
+posters (one JPEG still per clip, 2,504,138 bytes). The media files are
+byte-for-byte those of the earlier `75cafe28` publication; the original forward
+files remain intact at 70,480,365 bytes. Keep the pinned deployment
 available because builds retrieve its public assets. The build verifies the
-manifest digest, schema, clip sizes and content hashes, and the Pages 25 MiB per-file limit before
-assembling the output. Missing or changed media fails the build.
+manifest digest, schema, clip sizes and content hashes, poster content hashes,
+and the Pages 25 MiB per-file limit before assembling the output. Missing or
+changed media fails the build.
 
 For a local build, run the same command from the repository root. The output
 must be absent or empty. To preserve a previous build, choose another directory:

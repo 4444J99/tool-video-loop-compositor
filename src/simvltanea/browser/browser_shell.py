@@ -459,6 +459,7 @@ def _shell_html(default_view: str) -> str:
         '</select></label><button type="reset">Clear results</button>'
         f'<p class="catalog-results" id="catalog-results" role="status" aria-live="polite">Showing all {len(ENGINEERED_ITERATIONS)} iterations.</p>'
         '</form><p class="catalog-empty" id="catalog-empty" hidden>No iterations match these filters. Clear results to see the complete catalog.</p>'
+        '<div id="versions">'
         + ''.join((f'<details id="milestones" class="catalog-section">'
                    f'<summary><h2>{heading} ({len(items)})</h2></summary>'
                    f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></details>'
@@ -466,6 +467,7 @@ def _shell_html(default_view: str) -> str:
                    f'<div class="catalog-section"><h2>{heading} ({len(items)})</h2>'
                    f'<ol class="versions" aria-label="{heading}, oldest first">{_iteration_cards(items)}</ol></div>')
                   for heading, items in catalog_groups()) +
+        '</div>'
         '<details id="deployment-history" data-history="iterations.json"><summary>All recorded website deployments '
         f'({len(json.loads(ITERATIONS_JSON))})</summary>'
         '<p>The complete recorded deployment history, newest first. Several builds refine the same '

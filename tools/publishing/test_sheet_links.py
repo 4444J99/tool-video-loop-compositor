@@ -97,6 +97,27 @@ class SheetLinkTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('clip.mp4', out)
 
+    def test_a_link_to_sheet_html_is_checked_when_the_input_has_another_name(self):
+        sheet = self.sheet('<a href="sheet.html">open</a>', 'season.html')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('href="sheet.html" does not exist', out)
+        self.sheet('<p>x</p>', 'sheet.html')
+        self.assertEqual(run(sheet)[0], 0)
+
+    def test_a_link_to_the_sheet_itself_resolves_under_its_own_name(self):
+        sheet = self.sheet('<a href="season.html">self</a><a href="./season.html?x=1">self</a>', 'season.html')
+        self.assertEqual(run(sheet)[0], 0)
+
+    def test_a_fragment_only_base_leaves_the_folder_unchanged(self):
+        (self.root / 'clip.mp4').write_bytes(b'x')
+        sheet = self.sheet('<base href="#top"><video src="clip.mp4"></video><video src="gone.mp4"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('gone.mp4', out)
+        self.assertNotIn('clip.mp4', out)
+        self.assertNotIn('<base', out)
+
     def test_only_the_first_base_href_counts(self):
         (self.root / 'media').mkdir()
         (self.root / 'media' / 'a.mp4').write_bytes(b'x')

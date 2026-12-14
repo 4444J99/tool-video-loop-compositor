@@ -14,7 +14,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 ATTRIBUTES = ('href', 'src', 'poster')
 _EXTERNAL = ('http:', 'https:', 'mailto:', 'data:', 'tel:', 'javascript:', 'blob:', 'about:')
@@ -22,8 +22,7 @@ _EXTERNAL = ('http:', 'https:', 'mailto:', 'data:', 'tel:', 'javascript:', 'blob
 # not a folder); resolve the same way on a stand-in address deep enough that ``../`` never reaches its root.
 _ROOT_FOLDER = '/' + '_/' * 40
 _ROOT_FOLDER = _ROOT_FOLDER.rstrip('/')
-_ROOT_PATH = _ROOT_FOLDER + '/sheet.html'
-_ROOT = 'http://sheet.invalid' + _ROOT_PATH
+_ORIGIN = 'http://sheet.invalid'
 _DRIVE = re.compile(r'^[A-Za-z]:[\\/]')
 
 
@@ -77,16 +76,18 @@ def check_sheet(sheet: Path) -> list[str]:
     html = sheet.read_text(encoding='utf-8')
     findings = []
     found, base = parse(html)
-    base_url = _ROOT
+    root_path = _ROOT_FOLDER + '/' + quote(sheet.name)
+    root = _ORIGIN + root_path
+    base_url = root
     if base is not None:
         line, value = base
         kind = classify(value)
-        if kind != 'relative':
+        if kind == 'absolute' or (kind == 'skip' and not value.startswith('#')):
             findings.append(f'{sheet}:{line}: <base href="{value}"> is not a relative path; '
                             'relative links cannot be checked against it')
             found = [item for item in found if classify(item[2]) != 'relative']
         else:
-            base_url = urljoin(_ROOT, value)
+            base_url = urljoin(root, value)
     for line, attribute, value in found:
         kind = classify(value)
         if kind == 'skip':
@@ -95,7 +96,7 @@ def check_sheet(sheet: Path) -> list[str]:
             findings.append(f'{sheet}:{line}: {attribute}="{value}" is an absolute path; use a relative one')
             continue
         resolved = urlsplit(urljoin(base_url, value)).path
-        if resolved == _ROOT_PATH:
+        if resolved == root_path:
             continue
         target = unquote(posixpath.relpath(resolved, _ROOT_FOLDER))
         if not (sheet.parent / target).exists():

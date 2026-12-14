@@ -947,7 +947,7 @@ function classifyResourceErrors(result) {
         // not completed within LOOP_SEEK_RECOVERY_MS) and the deck is still active and seeking on it, the cancel is
         // the player's own doing, not an unattributed failure. Run 48521816188 attempt 2 (seeded): blob 9a32bc57...
         // on live deck loop-1, cancelled at wall 164218 mid-recovery started at 162929, never retired.
-        const selfSeek = classifySelfSeekCancellation(result, error, index, classified.expectedRetirements);
+        const selfSeek = classifySelfSeekCancellation(evidence, error, index, classified.expectedRetirements);
         if (selfSeek) {
           classified.expectedSelfSeekCancels.push({...reference, ...selfSeek});
           continue;

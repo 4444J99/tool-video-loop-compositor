@@ -137,6 +137,35 @@ class UnitTests(unittest.TestCase):
         self.assertFalse(by_lag[4.0 / 3.0]['failed'])
 
 
+    def test_clicks_in_digital_silence_fail(self):
+        block = array('f', [0.0]) * BLOCK_FRAMES
+        add_click(block, SAMPLE_RATE // 2)
+        samples = make_clip([block] * 4)
+        results = rsc.analyze(rsc.first_difference(samples))
+        self.assertTrue({r['lag']: r for r in results}[2.0]['failed'])
+
+    def test_silent_clip_passes(self):
+        results = rsc.analyze(rsc.first_difference(array('f', [0.0]) * FRAMES))
+        self.assertEqual(results[0]['peak_db'], 0.0)
+        self.assertFalse(any(r['failed'] for r in results))
+
+    def test_fourth_accent_at_the_clip_edge_counts(self):
+        diff = array('f', [0.0]) * (6 * SAMPLE_RATE + SAMPLE_RATE // 200)
+        for second in (0, 2, 4, 6):
+            diff[second * SAMPLE_RATE + SAMPLE_RATE // 1000] = 0.8
+        by_lag = {r['lag']: r for r in rsc.analyze(diff)}
+        self.assertEqual(by_lag[2.0]['count'], 4)
+        self.assertTrue(by_lag[2.0]['failed'])
+
+    def test_fewer_than_four_accents_pass(self):
+        block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
+        results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))
+        by_lag = {r['lag']: r for r in results}
+        self.assertGreaterEqual(by_lag[2.0]['correlation'], rsc.CORRELATION_LIMIT)
+        self.assertEqual(by_lag[2.0]['count'], 2)
+        self.assertFalse(any(r['failed'] for r in results))
+
+
 class RepeatSoundClipTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -354,9 +354,160 @@ class ModularContinuousClipTests(unittest.TestCase):
         self.assertLessEqual(vc.freeze_check.frozen_seconds(report), vc.freeze_check.MAX_FROZEN)
         self.assertGreater(len(set(sample_digests(written[0]))), 3)
 
-    def test_the_two_workspace_deployments_are_not_replays_this_tool_can_record(self):
+    def test_the_workspace_deployments_need_a_library(self):
+        for slug in ('panel-workspace', 'parallel-workspace'):
+            with self.subTest(slug), self.assertRaises(vc.CaptureError):
+                vc.make_clips(OUTPUT, [slug], WORK_DIR / 'version-clips-test-unknown')
+
+    def test_a_preserved_deployment_this_tool_does_not_drive_is_refused(self):
         with self.assertRaises(vc.CaptureError):
-            vc.make_clips(OUTPUT, ['panel-workspace', 'parallel-workspace'], WORK_DIR / 'version-clips-test-unknown')
+            vc.make_clips(OUTPUT, ['continuous-studio'], WORK_DIR / 'version-clips-test-unknown')
+
+
+class PreservedWorkspaceClipTests(unittest.TestCase):
+    """The preserved workspaces' fixture routing and panel-clip preparation (#703); no browser needed."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tools.publishing.launch_captures import make_library
+        cls.root = WORK_DIR / 'version-clips-preserved-test'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        make_library(cls.root)
+        cls.library = cls.root / 'library'
+
+    def test_library_route_serves_range_and_aborts(self):
+        calls = []
+
+        class Request:
+            def __init__(self, url, range_header=None):
+                self.url = url
+                self.headers = {'range': range_header} if range_header else {}
+
+        class Route:
+            def __init__(self, url, range_header=None):
+                self.request = Request(url, range_header)
+
+            def fulfill(self, status, body, content_type, headers):
+                calls.append(('fulfill', status, body, content_type, headers))
+
+            def abort(self):
+                calls.append(('abort',))
+
+        manifest = self.library / 'manifest.json'
+        body = manifest.read_bytes()
+        route = vc.library_route(self.library)
+        route(Route(f'http://site.test/library/manifest.json'))
+        self.assertEqual(calls[-1][0:3], ('fulfill', 200, body))
+        route(Route('http://site.test/library/manifest.json', 'bytes=0-9'))
+        self.assertEqual(calls[-1][0:3], ('fulfill', 206, body[:10]))
+        self.assertEqual(calls[-1][4]['Content-Range'], f'bytes 0-9/{len(body)}')
+        route(Route('http://site.test/library/missing.json'))
+        self.assertEqual(calls[-1], ('abort',))
+        route(Route('http://site.test/library/../secret'))
+        self.assertEqual(calls[-1], ('abort',))
+
+    def test_panel_sources_give_each_workspace_three_long_clips(self):
+        work = self.root / 'panels'
+        found = vc.panel_sources(self.library, work)
+        self.assertEqual(sorted(found), sorted(vc.PANEL_DEPLOYMENTS))
+        for slug, clips in found.items():
+            with self.subTest(slug):
+                self.assertEqual(len(clips), 3)
+                for clip in clips:
+                    self.assertTrue(clip.is_file())
+                duration = streams(clips[0])[1]
+                self.assertAlmostEqual(duration, vc.CLIP_SECONDS, delta=0.5)
+
+    def test_panel_sources_respect_the_allowlist(self):
+        manifest = json.loads((self.library / 'manifest.json').read_text())
+        allowlist = {manifest['clips'][0]['id']: 'the only listed clip'}
+        with self.assertRaises(vc.CaptureError):
+            vc.panel_sources(self.library, self.root / 'panels-listed', allowlist)
+
+
+FIXTURE_PAGE = '''<!doctype html><meta charset="utf-8"><title>fixture workspace</title>
+<style>.center-workspace{display:grid;grid-template-rows:1fr 200px;gap:4px}
+.panel{position:relative;background:#111}.panel video{width:100%;height:100%;object-fit:cover}
+.panel-target{position:absolute;top:4px;left:4px}</style>
+<div class="center-workspace"><div class="stage">
+<div class="panel" id="panel-1"><video muted playsinline></video><button class="panel-target" data-panel="1" aria-label="Select Panel 1, 1 clip">1</button></div>
+<div class="panel" id="panel-2"><video muted playsinline></video><button class="panel-target" data-panel="2" aria-label="Select Panel 2, 1 clip">2</button></div>
+<div class="panel" id="panel-3"><video muted playsinline></video><button class="panel-target" data-panel="3" aria-label="Select Panel 3, 1 clip">3</button></div>
+</div><div class="queue"></div></div>
+<div class="transport"><button id="transport-stop">stop</button>
+<button id="transport-play" disabled>play</button>
+<label><input id="loop-enabled" type="checkbox" checked>Loop</label></div>
+<button id="toggle-inspector">inspector</button>
+<input id="media-input" type="file" accept="video/*" multiple hidden>
+<script>
+const videos = [1, 2, 3].map(n => document.getElementById('panel-' + n).querySelector('video'));
+let selected = 0, looping = true, ready = false;
+document.querySelectorAll('.panel-target').forEach(b => b.addEventListener('click', () => {
+  selected = Number(b.dataset.panel);
+  document.querySelectorAll('.panel-target').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+}));
+document.getElementById('media-input').addEventListener('change', event => {
+  const file = event.target.files[0];
+  if (!file || !selected) return;
+  const video = videos[selected - 1];
+  video.src = URL.createObjectURL(file);
+  video.loop = looping;
+  video.load();
+});
+document.getElementById('loop-enabled').addEventListener('change', event => {
+  looping = event.target.checked;
+  videos.forEach(video => { video.loop = looping; });
+});
+document.getElementById('transport-stop').addEventListener('click', () => {
+  videos.forEach(video => { video.pause(); video.currentTime = 0; });
+});
+document.getElementById('transport-play').addEventListener('click', () => {
+  if (!ready) return;
+  videos.forEach(video => { if (video.src) video.play().catch(() => {}); });
+});
+fetch('library/manifest.json').then(response => {
+  if (!response.ok) throw new Error('no fixture library');
+  ready = true;
+  document.getElementById('transport-play').disabled = false;
+}).catch(() => {});
+</script>'''
+
+
+class PreservedCaptureTests(unittest.TestCase):
+    """``panel-workspace`` records end to end against the fixture page; the freeze check is the gate.
+
+    The fixture answers the same hooks the real workspaces expose (``Select Panel N`` buttons,
+    ``#media-input``, ``#loop-enabled``, ``#transport-play``) and gates Play on a ``/library/`` fetch, so
+    the whole record path — route interception, panel uploads, transport, frames, encode, freeze check —
+    runs offline against ``DEPLOYMENT_URLS`` patched to the fixture.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from tools.publishing.launch_captures import make_library
+        cls.root = WORK_DIR / 'version-clips-preserved-capture'
+        shutil.rmtree(cls.root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, cls.root, True)
+        make_library(cls.root)
+        cls.library = cls.root / 'library'
+
+    def test_panel_workspace_clip_moves(self):
+        from tools.publishing.launch_captures import serve
+        site = self.root / 'site'
+        site.mkdir(parents=True, exist_ok=True)
+        (site / 'workspace.html').write_text(FIXTURE_PAGE, encoding='utf-8')
+        output = self.root / 'out'
+        build = self.root / 'build'
+        with serve(site) as origin, mock.patch.dict(
+                vc.DEPLOYMENT_URLS, {'panel-workspace': f'{origin}/workspace.html'}):
+            written = vc.make_clips(output, ['panel-workspace'], build, library=self.library)
+        self.assertEqual([path.name for path in written], ['panel-workspace.mp4'])
+        target = written[0]
+        found, duration = streams(target)
+        self.assertEqual([item['codec_type'] for item in found], ['video'])
+        self.assertAlmostEqual(duration, 8.0, delta=0.2)
+        self.assertGreater(len(set(sample_digests(target))), 3)
 
 
 class VersionClipDistinctTests(unittest.TestCase):

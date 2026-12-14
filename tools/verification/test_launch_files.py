@@ -30,6 +30,7 @@ CSP_DIRECTIVES = {'default-src', 'script-src', 'script-src-elem', 'script-src-at
                   'frame-src', 'child-src', 'worker-src', 'manifest-src', 'object-src', 'base-uri',
                   'form-action', 'frame-ancestors', 'upgrade-insecure-requests', 'sandbox'}
 CSP_SOURCE = re.compile(r"""^(?:'(?:none|self|unsafe-inline|unsafe-eval|strict-dynamic|wasm-unsafe-eval)'
+    |\*
     |'sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}'
     |[a-z][a-z0-9+.-]*:
     |(?:https?://)?(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d+)?(?:/[^\s;,]*)?)$""", re.X)
@@ -180,7 +181,7 @@ class StagedLaunchFilesTests(unittest.TestCase):
         # (#374, every published file's hash) are the other top-level files.
         self.assertEqual(top, {*STUDIO_FILES, *lf.LAUNCH_FILES, 'build.json', 'manifest.json'})
         self.assertEqual(set(lf.LAUNCH_FILES), {'_headers', '404.html', 'robots.txt', SHARE_PREVIEW_FILE,
-                                                  'feed.xml', 'sitemap.xml'})
+                                                  'feed.xml', 'sitemap.xml', 'versions.json'})
 
     def test_staging_twice_gives_the_same_bytes(self):
         again = self.temp / 'again'
@@ -194,18 +195,78 @@ class StagedLaunchFilesTests(unittest.TestCase):
         html = (self.site / '404.html').read_text(encoding='utf-8')
         page = head(html)
         self.assertEqual(page.title, 'Page not found · SIMVLTANEA')
-        self.assertEqual(page.links, ['/'])
+        self.assertEqual(page.meta['robots'], ['noindex'])
         self.assertIn('Open the Studio', html)
         self.assertIn('#0a0a0b', html)  # the Studio's background
-        self.assertEqual(page.meta['robots'], ['noindex'])
         policy = parse_csp(lf.meta_policies(html)[0])
         self.assertEqual(policy['default-src'], ["'none'"])
         style = re.search(r'<style>(.*?)</style>', html, re.S).group(1)
+        script = re.search(r'<script>(.*?)</script>', html, re.S).group(1)
         self.assertEqual(policy['style-src'], [f"'sha256-{lf.NOT_FOUND_STYLE_HASH}'"])
+        self.assertEqual(policy['script-src'], [f"'sha256-{lf.NOT_FOUND_SCRIPT_HASH}'"])
+        self.assertEqual(policy['form-action'], ["'self'"])
         self.assertEqual(lf.NOT_FOUND_STYLE_HASH, __import__('base64').b64encode(
             hashlib.sha256(style.encode()).digest()).decode())
-        self.assertNotIn('<script', html)
+        self.assertEqual(lf.NOT_FOUND_SCRIPT_HASH, __import__('base64').b64encode(
+            hashlib.sha256(script.encode()).digest()).decode())
+        self.assertEqual(html.count('<script'), 1)
+        self.assertNotIn('src=', html.replace('<script>', ''))  # no external script or image
         self.assertNotIn('http', html.replace('http-equiv', ''))
+
+    def test_not_found_page_links_resolve_and_list_every_version(self):
+        from simvltanea.browser import ENGINEERED_ITERATIONS
+        html = (self.site / '404.html').read_text(encoding='utf-8')
+        hrefs = re.findall(r'<a href="([^"]+)"', html)
+        for target in ('/', '/iterations.html', '/process.html', '/not-recovered/'):
+            self.assertIn(target, hrefs)
+        action = re.search(r'<form action="([^"]+)" method="get"', html).group(1)
+        self.assertEqual(action, '/iterations.html')
+        self.assertIn('name="search"', html)
+        for href in hrefs:
+            self.assertTrue(href.startswith('/'), href)
+            path = self.site / href.lstrip('/')
+            self.assertTrue(path.is_file() or (path / 'index.html').is_file(), href)
+        slugs = [item['slug'] for item in ENGINEERED_ITERATIONS if item.get('url')]
+        self.assertTrue(slugs)
+        for slug in slugs:
+            self.assertIn(f'<li data-slug="{slug.lower()}"><a href="/versions/{slug}/">', html)
+
+    def test_not_found_page_is_not_in_the_offline_precache(self):
+        from simvltanea.browser.browser_offline import read_worker_build
+        build = read_worker_build((self.site / 'sw.js').read_text(encoding='utf-8'))
+        self.assertNotIn('404.html', build['files'])
+
+    def test_nearest_versions_by_edit_distance(self):
+        slugs = ['alpha', 'alphabet', 'beta', 'gamma', 'delta', 'epsilon']
+        self.assertEqual(lf.nearest_slugs('/versions/alpah/', slugs), ['alpha', 'alphabet', 'beta', 'gamma', 'delta'])
+        self.assertEqual(lf.nearest_slugs('GAMMA.html', slugs)[0], 'gamma')
+        self.assertEqual(len(lf.nearest_slugs('x', slugs)), 5)
+
+    def test_page_script_agrees_with_the_python_reference(self):
+        import json as _json
+        import shutil as _shutil
+        from simvltanea import subprocess_retry as retry
+        node = _shutil.which('node')
+        if node is None:
+            self.skipTest('node is not installed')
+        slugs = ['alpha', 'alphabet', 'beta', 'gamma', 'delta', 'epsilon']
+        harness = (
+            "const [script, slugs, path] = JSON.parse(process.argv[1]);\n"
+            "const mk = s => ({getAttribute: n => s, cloneNode(){ return {slug: s}; }});\n"
+            "const lis = slugs.map(mk); const out = [];\n"
+            "const els = {'all-versions': {querySelectorAll: () => lis}, near: {hidden: true},\n"
+            "  'near-list': {appendChild: x => out.push(x.slug)}};\n"
+            "global.document = {getElementById: id => els[id]};\n"
+            "global.location = {pathname: path};\n"
+            "eval(script);\n"
+            "console.log(JSON.stringify({out, shown: els.near.hidden === false}));")
+        for path in ('/versions/alpah/', '/GAMMA.html', '/deltaa', '/x'):
+            with self.subTest(path=path):
+                result = retry.run([node, '-e', harness, _json.dumps([lf.NOT_FOUND_SCRIPT, slugs, path])],
+                                        capture_output=True, text=True, check=True)
+                got = _json.loads(result.stdout)
+                self.assertEqual(got['out'], lf.nearest_slugs(path, slugs))
+                self.assertTrue(got['shown'])
 
     def test_studio_pages_carry_share_preview_metadata(self):
         readme_line = ' '.join(README.read_text(encoding='utf-8').split('\n\n')[1].split()).split('. ')[0] + '.'
@@ -301,11 +362,17 @@ class StagedLaunchFilesTests(unittest.TestCase):
             for path in lf.request_paths(name):
                 sent = lf.headers_for(self.rules, path).get('content-security-policy')
                 with self.subTest(path=path):
+                    if name.startswith('iterations/') and not name.startswith('iterations/era/'):
+                        # Replays and their originals share compact route rules that carry only the
+                        # framing directive; their own meta policy stays in force.
+                        self.assertEqual(sent, 'frame-ancestors *')
+                        continue
                     if not policies:
                         # A page that declares no policy is not given one it was never written against.
-                        self.assertIsNone(sent)
+                        self.assertEqual(sent, "frame-ancestors 'self'")
                         continue
-                    self.assertEqual(sent, policies[0])
+                    # Everything else gets its meta policy plus the one directive a meta tag cannot set.
+                    self.assertEqual(sent, policies[0].rstrip().rstrip(';') + "; frame-ancestors 'self'")
                     self.assertTrue(at_least_as_strict(sent, policies[0]))
             declared += bool(policies)
         self.assertGreaterEqual(declared, 6)  # the shell, Watch, Compose, Lab, the catalog and 404
@@ -381,6 +448,22 @@ class LaunchFileUnitTests(unittest.TestCase):
             (Path(temporary) / 'a.html').write_text(policy * 2)
             with self.assertRaisesRegex(lf.LaunchFilesError, 'more than one'):
                 lf.header_rules(Path(temporary))
+
+    def test_directory_rules_fold_into_a_splat_only_past_the_pages_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            for index in range(lf.MAX_HEADER_RULES):
+                (site / f'page{index}.html').write_text('<p>x</p>')
+            (site / 'gallery').mkdir()
+            (site / 'gallery' / 'index.html').write_text('<p>x</p>')
+            patterns = [pattern for pattern, _ in lf.header_rules(site)]
+            self.assertIn('/gallery/*', patterns)
+            self.assertNotIn('/gallery/index.html', patterns)
+            small = Path(temporary) / 'small'
+            small.mkdir()
+            (small / 'gallery').mkdir()
+            (small / 'gallery' / 'index.html').write_text('<p>x</p>')
+            self.assertIn('/gallery/index.html', [p for p, _ in lf.header_rules(small)])
 
     def test_preview_without_palettes_is_neutral_and_deterministic(self):
         clips = [{'id': f'{index:012x}', 'tags': {}} for index in range(3)]

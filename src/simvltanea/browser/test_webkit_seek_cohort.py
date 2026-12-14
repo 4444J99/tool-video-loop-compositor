@@ -485,7 +485,9 @@ console.log(JSON.stringify({polled: verdict([1690, 2224]), recorded: verdict(wal
   merged: verdict([1690, ...walls(22).slice(1), 2224].filter((wall, i, all) => all.indexOf(wall) === i))}));
 ''')
         self.assertFalse(result['polled']['gate'], result['polled'])
-        self.assertEqual(result['polled']['overlap']['observations'], 0)
+        # Two valid rows are now counted (every row is validated), but two observations never pass.
+        self.assertEqual(result['polled']['overlap']['observations'], 2)
+        self.assertFalse(result['polled']['overlap']['pass'])
         self.assertTrue(result['recorded']['gate'], result['recorded'])
         self.assertGreaterEqual(result['recorded']['overlap']['observations'], 3)
         self.assertGreaterEqual(result['recorded']['overlap']['advances'], 2)
@@ -538,6 +540,29 @@ console.log(JSON.stringify(mutations.map(mutate => {
 })));
 ''')
         self.assertEqual(result, [{'pass': False, 'gate': False}] * 11)
+
+    def test_short_overlap_sets_still_mark_an_invalid_row_terminal(self):
+        # Fewer than three rows used to return before any row was validated, so a populated: 4 row recorded
+        # invalid: false and the retry classifier allowed a retry that the documented rule forbids.
+        result = execute(COHORT + r'''
+const shortInvalid = count => {
+  const value = structuredClone(replay);
+  value.prelude.siblingOverlap = value.prelude.siblingOverlap.slice(0, count);
+  value.prelude.siblingOverlap[0].populated = 4;
+  const report = api.coverage(value, targets);
+  return {gate: report.checks.siblingIncomingOverlap, invalid: report.overlap.invalid === true};
+};
+const shortValid = count => {
+  const value = structuredClone(replay);
+  value.prelude.siblingOverlap = value.prelude.siblingOverlap.slice(0, count);
+  const report = api.coverage(value, targets);
+  return {gate: report.checks.siblingIncomingOverlap, invalid: report.overlap.invalid === true};
+};
+console.log(JSON.stringify({one: shortInvalid(1), two: shortInvalid(2), validTwo: shortValid(2)}));
+''')
+        self.assertEqual(result['one'], {'gate': False, 'invalid': True})
+        self.assertEqual(result['two'], {'gate': False, 'invalid': True})
+        self.assertEqual(result['validTwo'], {'gate': False, 'invalid': False})
 
     def test_missing_or_invalid_incoming_readiness_cannot_prove_native_admission(self):
         result = execute(COHORT + r'''
@@ -633,6 +658,45 @@ console.log(JSON.stringify(cases.map(([check, mutate]) => {
         for report in result:
             self.assertFalse(report['pass'])
             self.assertFalse(report['gate'], report['check'])
+
+    def test_prelude_failure_report_identifies_sample_and_observed_values(self):
+        result = execute(COHORT + r'''
+const value = structuredClone(replay);
+value.prelude.samples[1].progressSummary.maxGapMs = 2000;
+value.prelude.samples[2].hidden = true;
+value.prelude.samples[3].standbys = 2;
+const report = api.coverage(value, targets);
+console.log(JSON.stringify({pass: report.pass, failedSamples: report.failedSamples}));
+''')
+        self.assertFalse(result['pass'])
+        self.assertEqual(result['failedSamples']['resources'], [{
+            'index': 3, 'wall': 1411, 'foregroundLimit': 4, 'populated': 4,
+            'playing': 4, 'standbys': 2, 'maxStandbys': 1, 'nodeCount': 4,
+        }])
+        self.assertEqual([row['index'] for row in result['failedSamples']['nativeProgress']], [1, 2])
+        self.assertEqual(result['failedSamples']['nativeProgress'][0]['maxGapMs'], 2000)
+        self.assertTrue(result['failedSamples']['nativeProgress'][1]['hidden'])
+
+    def test_failure_report_names_held_composition_strategy_and_overlap_details(self):
+        result = execute(COHORT + r'''
+const value = structuredClone(replay);
+value.samples[1].nodes = value.samples[1].nodes.slice(0, 1);
+value.strategyFinal.pauseBeforeSeek = !value.cohortOptions.pauseBeforeSeek;
+value.prelude.incomingObservations = value.prelude.incomingObservations.slice(0, 1);
+const report = api.coverage(value, targets);
+console.log(JSON.stringify({checks: report.checks, failed: report.failedSamples}));
+''')
+        self.assertFalse(result['checks']['heldComposition'])
+        self.assertFalse(result['checks']['strategiesMatch'])
+        self.assertFalse(result['checks']['siblingIncomingOverlap'])
+        held = result['failed']['heldComposition']
+        self.assertEqual([row['index'] for row in held['failedRows']], [1])
+        self.assertFalse(held['failedRows'][0]['setOk'])
+        strategy = result['failed']['strategiesMatch']
+        self.assertNotEqual(strategy['expected'], strategy['finalWith'])
+        overlap = result['failed']['siblingIncomingOverlap']
+        self.assertFalse(overlap['incomingObservations']['pass'])
+        self.assertEqual(overlap['incomingObservations']['observations'], 1)
 
     def test_strategy_must_be_explicit_consistent_and_assigned_before_observation(self):
         result = execute(COHORT + r'''
@@ -782,6 +846,21 @@ for (const row of replay.samples) for (const deck of row.decks)
 console.log(JSON.stringify(api.rescueAudit(replay, targets).pass));
 ''')
         self.assertFalse(result)
+
+    def test_rescue_queued_in_the_guard_millisecond_still_has_predecessor_ownership(self):
+        # Issue 698: overlapped preparation queues the rescue with the seek
+        # attempt, so queued.wall can equal the guard's wall.
+        result = execute(COHORT + RESCUE + r'''
+queued.wall = 2700; queued.time = 2.7; started.wall = 2701; started.time = 2.701;
+for (const row of [...replay.prelude.samples, ...replay.samples]) {
+  const receipts = rescueReceipts.filter(event => event.wall <= row.wall);
+  row.progressSummary.nativeLoopRescue = {queued: Number(row.wall >= 2700),
+    started: Number(row.wall >= 2701), committed: Number(row.wall >= 3000),
+    cancelled: 0, deferred: 0, dropped: 0, receipts};
+}
+console.log(JSON.stringify(api.rescueAudit(replay, targets).pass));
+''')
+        self.assertTrue(result)
 
     def test_partial_new_protocol_cannot_downgrade_to_legacy_strategy_checks(self):
         result = execute(COHORT + r'''

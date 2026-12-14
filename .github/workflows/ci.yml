@@ -14,8 +14,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  # The full suite is split across four runners. Every shard prepares the same
+  # environment; checks that need to run only once run on shard 1.
+  shard:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -28,6 +34,7 @@ jobs:
           python-version: '3.12'
 
       - name: Resolve lint paths from layout
+        if: matrix.shard == 1
         id: layout
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -38,11 +45,13 @@ jobs:
           PY
 
       - name: ls-lint
+        if: matrix.shard == 1
         uses: ls-lint/action@v2.3.1
         with:
           config: ${{ steps.layout.outputs.naming }}
 
       - name: Verify Repository Structure
+        if: matrix.shard == 1
         run: |
           python3 -m tools.verification.sync_layout
           python3 -m tools.verification.verify_repository_structure
@@ -51,11 +60,13 @@ jobs:
           python3 -m tools.verification.sync_plan_index
 
       - name: Set up Node.js for Markdown linting
+        if: matrix.shard == 1
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
       - name: Lint changed Markdown
+        if: matrix.shard == 1
         env:
           MARKDOWN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -97,6 +108,7 @@ jobs:
           python3 -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()"
 
       - name: Verify shared-engine resolution and atomic staging without an owner checkout
+        if: matrix.shard == 1
         run: |
           PYTHONPATH=src python3 -m unittest simvltanea.browser.test_shared_engine.AcceptedPinTest simvltanea.browser.test_shared_engine.ResolutionTest simvltanea.browser.test_shared_engine.RefusalTest simvltanea.browser.test_shared_engine.RefreshedVerificationTest simvltanea.browser.test_shared_engine_rendering simvltanea.browser.test_preview_staging -v
 
@@ -104,6 +116,7 @@ jobs:
         run: python3 -m tools.verification.verify_archive_media
 
       - name: Preserve retained-media byte and stream evidence
+        if: matrix.shard == 1
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: archive-media-${{ github.sha }}
@@ -131,7 +144,7 @@ jobs:
             fi
           done
 
-      - name: Run Full Test Suite
+      - name: Run Test Suite Shard
         env:
           PORTVS_BROWSER_TRANSPORT: in-memory
         run: |
@@ -149,16 +162,18 @@ jobs:
             ls -l "$PW_CHROME" || true
             if [ -n "$PW_CHROME" ]; then export PORTVS_BROWSER_EXECUTABLE="$PW_CHROME"; echo "PORTVS_BROWSER_EXECUTABLE=$PORTVS_BROWSER_EXECUTABLE (playwright)"; fi
           fi
-          python3 -m unittest discover -s tests -v
+          python3 -m tools.verification.run_test_shard --shard ${{ matrix.shard }} --total 4
 
       - name: Verify Local Lifecycle Cleanliness
         run: |
           python3 -m tools.verification.verify_local_lifecycle
 
       - name: Verify Historical Decoded Audio and Video
+        if: matrix.shard == 1
         run: python3 -m tools.verification.verify_legacy_decoded
 
       - name: Preserve Historical Audio Verification Receipt
+        if: matrix.shard == 1
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: legacy-audio-verification-${{ github.sha }}
@@ -166,14 +181,30 @@ jobs:
           if-no-files-found: error
 
       - name: Verify Edition Presets
+        if: matrix.shard == 1
         run: |
           python3 -m tools.verification.verify_editions
 
       - name: Verify Layouts
+        if: matrix.shard == 1
         run: |
           python3 -m tools.verification.verify_layouts --examples
           python3 -m tools.verification.verify_layouts --presets examples/layout-presets/strips.json
 
       - name: Report Edition Status
+        if: matrix.shard == 1
         run: |
           python3 -m tools.editions.edition_status
+
+  # The one status to read: green only when every shard is green.
+  test:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every shard
+        env:
+          SHARDS: ${{ needs.shard.result }}
+        run: |
+          echo "shard matrix result: $SHARDS"
+          test "$SHARDS" = success

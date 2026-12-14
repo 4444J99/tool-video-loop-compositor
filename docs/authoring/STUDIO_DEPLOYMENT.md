@@ -68,14 +68,17 @@ python3 -m tools.verification.verify_site_manifest ~/Downloads/site-copy
 deploy cannot ship a site whose files no longer match its manifest.
 
 The library is pinned to the immutable deployment
-`https://75cafe28.loop-compositor-studio.pages.dev/library/` and manifest SHA-256
-`030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401`:
+`https://158c6ce9.loop-compositor-studio.pages.dev/library/` and manifest SHA-256
+`1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89`:
 580 logical clips with their original forward files and 580 prepared boomerang
-variants, totaling 1,160 media files and 396,651,492 bytes. The original forward
-files remain byte-for-byte intact at 70,480,365 bytes. Keep that deployment
+variants, totaling 1,160 media files and 396,651,492 bytes, plus 580 Watch
+posters (one JPEG still per clip, 2,504,138 bytes). The media files are
+byte-for-byte those of the earlier `75cafe28` publication; the original forward
+files remain intact at 70,480,365 bytes. Keep the pinned deployment
 available because builds retrieve its public assets. The build verifies the
-manifest digest, schema, clip sizes and content hashes, and the Pages 25 MiB per-file limit before
-assembling the output. Missing or changed media fails the build.
+manifest digest, schema, clip sizes and content hashes, poster content hashes,
+and the Pages 25 MiB per-file limit before assembling the output. Missing or
+changed media fails the build.
 
 For a local build, run the same command from the repository root. The output
 must be absent or empty. To preserve a previous build, choose another directory:
@@ -118,7 +121,7 @@ asset-preflight API.
 
 ## Launch files
 
-The build writes four more files into the deploy directory, all derived from what
+The build writes more files into the deploy directory, all derived from what
 it has just staged (`tools/publishing/launch_files.py`), so they cannot drift
 from the pages they describe. A file of the same name already in the staging
 tree stops the build.
@@ -129,6 +132,7 @@ tree stops the build.
 | `404.html` | The page Pages serves, with status 404, for any path that does not exist. It uses the Studio's colours, carries its own Content-Security-Policy and links back to the Studio at `/`. |
 | `robots.txt` | Allows every crawler and names the sitemap. Link-preview fetchers read the pages and `share-preview.png`. |
 | `feed.xml` | An Atom 1.0 feed, newest first, with one entry per version in the Iterations catalog and one per dated section of `docs/PROCESS.md` (stable id from the slug, title, date, the text already on the site, absolute link). It is generated from that data, never from a second list, so a new version or process entry appears on the next build. Every page's `<head>` links it. |
+| `versions.json` | A schema-versioned JSON export of the whole Iterations catalog for reuse in a README, a talk or another site: for every version, edition and milestone its `slug`, `kind`, `date`, `title`, `description`, `changed_from_previous`, `permalink`, `replay_url` and `still` (`url` and `alt`). Absolute URLs on the public origin only; `null` where a record has none (a milestone has no replay, and the preserved external websites have no still). Generated from the same catalog as `feed.xml` by `tools/publishing/versions_json.py`, byte-stable across rebuilds. |
 | `sitemap.xml` | Every public page of the build (a page that says `noindex`, and `404.html`, are left out). `python3 -m tools.verification.verify_public_site` fails when a sitemap URL maps to no built file. The generator is `tools/publishing/site_feeds.py`. |
 | `share-preview.png` | The 1200 x 630 image a shared link shows. |
 | `previews/<page>.png` | The title card of every other public page, described under [Preview tags](#preview-tags). |
@@ -229,6 +233,17 @@ checks each file, each header value, the policy comparison and that two builds
 give the same bytes. `tests/test_launch_site_headers.py` serves the staged site
 with its `_headers` applied and checks in headless Chromium that the Studio
 plays four panels with no policy violation.
+
+## Process timeline graphic
+
+The Process page opens with one drawn timeline from TripTicks (2017) to the newest version, written by
+`src/simvltanea/browser/process_graphic.py` as plain inline SVG (no script, font or image; the same bytes for the
+same data). Its events come from `config/process-timeline.json` and its marks from the playable records of the
+catalog; there is no second list. Events are numbered ticks above a time axis and link to their Process entries,
+playable versions are marks below it, stacked by date, each linking to its catalog card. The axis is drawn to true
+scale from the first 2026 event; the 2017 to 2026 gap is shown as a break marked "not to scale". The same geometry
+is painted into `process-timeline.png` (1200 pixels wide, built by `render_png` in the same module and staged with the Studio files) for posting.
+The graphic rides in the page's first load, so it counts toward the `catalog` budget of `iterations.html`.
 
 ## Offline worker and cache headers
 
@@ -354,7 +369,10 @@ Budgets live in `config/site-budget.json`, one entry per kind of page, each with
 `match` globs (the first kind that matches a page wins, and the last is a catch-all),
 `max_bytes` and a `reason`. A kind may also list `also_loads`: documents its pages mount
 on load through script (the front page frames `watch.html`), counted with everything
-they load. Do not raise a budget to make a build pass: shrink the
+they load. The Iterations catalog also has a non-configurable 150 KiB (153,600-byte)
+product ceiling in the verifier, so raising its JSON budget is itself a gate failure;
+new per-version detail and media must remain deferred until requested. Do not raise a
+budget to make a build pass: shrink the
 asset (resize or recompress the image, drop the font, split the script) or, when the
 extra weight is the point, say why.
 

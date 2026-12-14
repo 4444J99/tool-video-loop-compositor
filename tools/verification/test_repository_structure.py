@@ -161,6 +161,7 @@ class RepositoryStructureTests(unittest.TestCase):
             "archive/chatgpt/bundles/Legacy Script.py",
             "archive/raw/PR9_review_proof_2026-09-06/README.md",
             "evidence/visual-proof/frames/review.png",
+            "evidence/visual-proof/versions/replay.png",
         )
         for path in paths:
             self.write(self.root, path)

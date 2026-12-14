@@ -38,6 +38,8 @@ from tools.verification.verify_studio_accessibility import served
 SETTLE_MS = 1500        # quiet time after the load event for requests made by scripts and frames
 LOAD_TIMEOUT_MS = 30000
 IDLE_TIMEOUT_MS = 15000
+DRAIN_TIMEOUT_MS = 15000  # longest wait for requests still unmeasured after the settle time
+DRAIN_STEP_MS = 50
 
 
 def page_names(site: Path) -> list[str]:
@@ -62,6 +64,12 @@ def render_page(browser, origin: str, page_name: str) -> dict:
             foreign.append(url)
             route_handle.abort()
 
+    inflight: set = set()  # local requests started and not yet measured (finished) or recorded (failed)
+
+    def started(request):
+        if urlsplit(request.url).netloc == local:
+            inflight.add(request)
+
     def finished(request):
         if urlsplit(request.url).netloc != local:
             return
@@ -72,10 +80,12 @@ def render_page(browser, origin: str, page_name: str) -> dict:
         except Exception:  # noqa: BLE001 - a request that went away mid-measure is counted by its failure below
             size = 0
         into[request.url] = into.get(request.url, 0) + size  # read and write with no call between them
+        inflight.discard(request)
 
     def request_failed(request):
         if urlsplit(request.url).netloc == local:
             failed.append(f"{request.url} ({(request.failure or 'failed')})")
+        inflight.discard(request)
 
     def response(resp):
         if urlsplit(resp.url).netloc == local and resp.status >= 400:
@@ -87,10 +97,13 @@ def render_page(browser, origin: str, page_name: str) -> dict:
             web_socket.connect_to_server()
         else:
             foreign.append(web_socket.url)
-            web_socket.close()
+            # Do not call web_socket.close() here: with the pinned playwright 1.57.0 the sync close waits on the
+            # same dispatcher that runs this route handler and never returns. Not connecting the routed socket to a
+            # server already keeps the page from opening it, and the finding above records the foreign host.
 
     context.route("**/*", route)
     context.route_web_socket("**/*", socket)
+    page.on("request", started)
     page.on("requestfinished", finished)
     page.on("requestfailed", request_failed)
     page.on("response", response)
@@ -101,6 +114,12 @@ def render_page(browser, origin: str, page_name: str) -> dict:
         except Exception:  # noqa: BLE001 - a page that never goes idle (streaming) is measured at the timeout
             pass
         page.wait_for_timeout(SETTLE_MS)
+        # A request a script made late may still be on the wire or be measured by now: close the context only once
+        # every local request is counted (or failed), not after a fixed quiet time alone.
+        waited = 0
+        while inflight and waited < DRAIN_TIMEOUT_MS:
+            page.wait_for_timeout(DRAIN_STEP_MS)
+            waited += DRAIN_STEP_MS
     finally:
         context.close()
     return {"bytes": sum(requests.values()), "media_bytes": sum(media.values()), "requests": requests, "foreign": sorted(set(foreign)), "failed": sorted(set(failed))}

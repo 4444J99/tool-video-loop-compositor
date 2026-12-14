@@ -1,0 +1,109 @@
+{
+  "schema": "simvltanea.process-pictures/1",
+  "pictures": {
+    "frames/n3-portrait.png": {
+      "caption": "Three loops in portrait for Artifact 001.",
+      "alt": "A large top panel above two smaller panels.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/n3-landscape.png": {
+      "caption": "Three loops in landscape for Artifact 001.",
+      "alt": "One wide field on the left and two panels stacked on the right.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/n4-portrait.png": {
+      "caption": "The staggered four-loop portrait arrangement.",
+      "alt": "Four colored test panels arranged as staggered pairs in a tall frame.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/n4-landscape.png": {
+      "caption": "The four-loop landscape arrangement.",
+      "alt": "Four colored test panels arranged at different widths across a wide frame.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/n5-portrait.png": {
+      "caption": "The five-loop portrait arrangement.",
+      "alt": "A wide panel above four panels in a two-by-two grid.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/n5-landscape.png": {
+      "caption": "The five-loop landscape arrangement.",
+      "alt": "A tall left panel next to a two-by-two grid on the right.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/n6-portrait.png": {
+      "caption": "The six-loop portrait arrangement.",
+      "alt": "Two top panels, one wide middle band and three panels along the bottom.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/n6-landscape.png": {
+      "caption": "The six-loop landscape arrangement.",
+      "alt": "Two panels stacked on the left, a tall center panel and three stacked on the right.",
+      "event": "p-simvltanea-canonical-home"
+    },
+    "frames/launch-first-visit.png": {
+      "caption": "The Studio’s first-visit screen.",
+      "alt": "Four video strips behind a welcome card, a flashing notice and a control bar.",
+      "event": "p-launch-public-path"
+    },
+    "frames/launch-twelve-strips.png": {
+      "caption": "Twelve independent loops in the Studio.",
+      "alt": "Twelve distinct upright video strips fill the wide Studio window.",
+      "event": "p-launch-public-path"
+    },
+    "frames/launch-authored-portrait.png": {
+      "caption": "Five loops in the Studio’s authored portrait layout.",
+      "alt": "One wide video panel above four smaller panels in a two-by-two bank.",
+      "event": "p-launch-public-path"
+    },
+    "versions/authored-loops.png": {
+      "caption": "The first authored three-loop replay.",
+      "alt": "Three moving test patterns captured in equal landscape columns."
+    },
+    "versions/seamed-slices.png": {
+      "caption": "Three cropped loops meet at the seams.",
+      "alt": "Three narrow slices from different test patterns touch edge to edge."
+    },
+    "versions/spatial-audio.png": {
+      "caption": "The spatial-audio replay uses the same geometry at a different moment.",
+      "alt": "Three cropped test patterns touch along two vertical seams."
+    },
+    "versions/viewport-composition.png": {
+      "caption": "The browser replay preserves a separate viewport for each loop.",
+      "alt": "A wide frame holds three side-by-side panels, each containing its own test pattern."
+    },
+    "versions/studio-authored.png": {
+      "caption": "The Studio exposes its authored layout choices.",
+      "alt": "Three video panels above Pause and Restart controls and a row of layout options."
+    },
+    "versions/studio-strips.png": {
+      "caption": "The Studio offers an edge-to-edge strip layout.",
+      "alt": "Three adjacent video strips above playback and layout controls."
+    },
+    "versions/studio-instant.png": {
+      "caption": "The immediate-play Studio starts when clips are added.",
+      "alt": "Three side-by-side strips above a notice confirming that three loops were added and no files uploaded."
+    },
+    "versions/studio-library.png": {
+      "caption": "The Studio opens on a composition from its library.",
+      "alt": "Two large panels and two small panels in an alternating grid behind the playback control bar."
+    },
+    "versions/modular-lab.png": {
+      "caption": "The original Modular Lab puts instrument controls over the loops.",
+      "alt": "Four narrow vertical video strips with Start sound and Settings overlaid."
+    },
+    "versions/modular-continuous.png": {
+      "caption": "The Modular Lab adds continuous playback.",
+      "alt": "A bank of four tall video panels with Start sound and Settings buttons."
+    },
+    "versions/modular-preload.png": {
+      "caption": "The Modular Lab prepares successor clips.",
+      "alt": "Four adjacent strips with the sound and settings controls over the picture."
+    },
+    "versions/modular-integrated.png": {
+      "caption": "The Modular Lab combines prepared successors with continuous playback.",
+      "alt": "Four upright strips with Start sound and Settings overlaid across the player."
+    }
+  },
+  "omit": {}
+}

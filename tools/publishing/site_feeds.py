@@ -53,7 +53,8 @@ def version_entries() -> list[dict]:
     """One feed entry per version in the catalog."""
     entries = []
     for item in ENGINEERED_ITERATIONS:
-        link = item.get('url') or f'{ITERATIONS_FILE}#{item["slug"]}'
+        link = (f'versions/{item["slug"]}/' if item.get('url') else
+                f'{ITERATIONS_FILE}#v-{item["slug"]}')
         entries.append(dict(
             id=f'tag:{TAG_AUTHORITY},{item["date"]}:version/{item["slug"]}', kind='version', slug=item['slug'],
             title=item['title'], updated=item.get('committed_at') or item['date'] + 'T00:00:00Z',

@@ -28,8 +28,8 @@ const ORIGIN = Object.freeze({run: '42444130199', artifact: '13602957458',
   head: '373e3870a82421ff99a1a3add283ddbece785697', sample: 'fresh.json',
   lastDecodedWall: 95119, attemptWall: 95754, nextDecodedWall: 98340, recoveredWall: 99080,
   cohortObservationWall: 95733, maxCriticalSampleGapMs: 335,
-  sourceManifestSha256: '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401',
-  libraryUrl: 'https://75cafe28.loop-compositor-studio.pages.dev/library/'});
+  sourceManifestSha256: '1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89',
+  libraryUrl: 'https://158c6ce9.loop-compositor-studio.pages.dev/library/'});
 const ROLES = ['peer-1', 'peer-2', 'sibling-resident', 'target', 'predecessor', 'sibling-incoming'];
 const SLOTS = ['loop-1', 'loop-2', 'loop-3', 'loop-4', 'loop-4', 'loop-3'];
 const RAW_CHECKS = ['completed', 'noFailure', 'fullDuration', 'enoughSamples', 'observationCoverage',
@@ -188,10 +188,12 @@ function rescueAudit(result, targets) {
       fail('rescue lifecycle incomplete or duplicated'); continue;
     }
     const target = targets.find(target => target.id === first.item && target.slot === first.id && target.sha256 === first.sha256);
+    // The guard may share the queue's millisecond: overlapped preparation
+    // starts the rescue with the seek attempt itself (issue 698).
     const guard = [...guards.values()].find(event => event.type === 'native-loop-seek-recovery' &&
       event.id === first.id && event.url === first.url && event.sourceEpoch === first.sourceEpoch &&
       timestamp(event.time) && timestamp(first.attemptedAt) && event.time === first.attemptedAt &&
-      event.strategy === strategy && event.wall >= assignedAt && event.wall < first.wall);
+      event.strategy === strategy && event.wall >= assignedAt && event.wall <= first.wall);
     const owner = rows.filter(row => row.wall <= first.wall).at(-1)?.nodes?.find(node => ownedNode(first, node));
     if (!target || !guard || !owner || group.some(event => event.strategy !== strategy ||
         !['id', 'url', 'sourceEpoch', 'deck', 'attemptedAt', 'item', 'sha256', 'birth']
@@ -356,6 +358,21 @@ function cohortNativeProgress(row) {
     summary.suspensionCount === 0;
 }
 
+// Keep the strict boolean gates small, but retain the values that made an
+// intermittent hosted-WebKit sample fail.  The sustained verifier only prints
+// the coverage result (not the multi-megabyte raw capture), so without this a
+// preludeNativeProgress failure merely says `false` and cannot distinguish a
+// decoder gap from a suspended/hidden document or malformed instrumentation.
+function failedPreludeSamples(samples, predicate, fields) {
+  const failures = [];
+  for (const [index, row] of samples.entries()) if (!predicate(row)) {
+    const failure = {index, wall: row?.wall};
+    for (const [name, read] of Object.entries(fields)) failure[name] = read(row);
+    failures.push(failure);
+  }
+  return failures;
+}
+
 const cohortOverlapKey = row => {
   const incoming = row?.incoming, p = incoming?.progress;
   return JSON.stringify([row?.wall, incoming?.id, incoming?.deck, incoming?.item, incoming?.sha,
@@ -428,7 +445,7 @@ function cohortIncomingObservations(rows, qualified, afterTarget, afterSibling, 
         ![p.currentGapMs, p.maxGapMs].every(gap => Number.isFinite(gap) && gap >= 0 && gap < 2000) ||
         p.maxGapMs < p.currentGapMs || (p.sourceChanges > 0 &&
           (!Number.isFinite(incoming.decoded) || incoming.decoded < 0 || p.mediaTime !== incoming.decoded ||
-           !Number.isFinite(p.lastChangeWall) || p.lastChangeWall > row.wall || p.lastChangeWall < 0))) return report;
+           !Number.isFinite(p.lastChangeWall) || p.lastChangeWall > row.wall || p.lastChangeWall < 0))) return {...report, invalid: true};
     previousWall = row.wall; previousEpoch = p.epoch;
   }
   const recorded = new Set(rows.map(cohortOverlapKey));
@@ -443,7 +460,7 @@ function cohortIncomingObservations(rows, qualified, afterTarget, afterSibling, 
 function overlapEvidence(rows, afterTarget, afterSibling, targetCohort, incomingTarget, bridges = []) {
   const result = {pass: false, observations: 0, advances: 0, evidence: []};
   const promoted = afterSibling?.nodes?.find(node => node.id === incomingTarget.slot);
-  if (!Array.isArray(rows) || rows.length < 3 || !cohortIdentity(promoted)) return result;
+  if (!Array.isArray(rows) || !cohortIdentity(promoted)) return result;
   const promotedIdentity = JSON.stringify([promoted.id, promoted.deck, promoted.progress.url, promoted.progress.epoch]);
   let previous;
   for (const row of rows) {
@@ -465,13 +482,13 @@ function overlapEvidence(rows, afterTarget, afterSibling, targetCohort, incoming
         !Number.isSafeInteger(p.changes) || p.changes < p.sourceChanges || p.mediaTime !== incoming.decoded ||
         !Number.isFinite(p.lastChangeWall) || p.lastChangeWall < 0 || p.lastChangeWall > row.wall ||
         ![p.currentGapMs, p.maxGapMs].every(gap => Number.isFinite(gap) && gap >= 0 && gap < 2000) ||
-        p.maxGapMs < p.currentGapMs) return result;
+        p.maxGapMs < p.currentGapMs) return {...result, invalid: true};
     const identity = JSON.stringify([incoming.id, incoming.deck, p.url, p.epoch]);
-    if (identity !== promotedIdentity) return result;
+    if (identity !== promotedIdentity) return {...result, invalid: true};
     if (previous) {
       const gap = row.wall - previous.wall;
       if (gap <= 0 || gap >= 2000 || identity !== previous.identity ||
-          p.sourceChanges < previous.sourceChanges || incoming.callbacks < previous.callbacks) return result;
+          p.sourceChanges < previous.sourceChanges || incoming.callbacks < previous.callbacks) return {...result, invalid: true};
       if (p.sourceChanges > previous.sourceChanges && incoming.callbacks > previous.callbacks && incoming.decoded !== previous.decoded) {
         result.advances++;
         result.evidence.push({fromWall: previous.wall, wall: row.wall, id: incoming.id, deck: incoming.deck,
@@ -541,8 +558,45 @@ function coverage(result, targets = TARGETS) {
     heldComposition: baseline.length > 0 && baseline.every(row =>
       cohortPeersStable(prelude.afterSibling, row, ['loop-1', 'loop-2', 'loop-3', 'loop-4'])),
   };
+  const failedSamples = {
+    resources: failedPreludeSamples(samples, cohortResources, {
+      foregroundLimit: row => row?.foregroundLimit, populated: row => row?.populated,
+      playing: row => row?.playing, standbys: row => row?.standbys,
+      maxStandbys: row => row?.maxStandbys, nodeCount: row => row?.nodes?.length,
+    }),
+    nativeProgress: failedPreludeSamples(samples, cohortNativeProgress, {
+      running: row => row?.running, hidden: row => row?.hidden, audioState: row => row?.audioState,
+      schema: row => row?.progressSummary?.schema, supported: row => row?.progressSummary?.supported,
+      maxGapMs: row => row?.progressSummary?.maxGapMs,
+      suspensionCount: row => row?.progressSummary?.suspensionCount,
+    }),
+  };
+  // Same idea for the three other recurring failure shapes: report which baseline rows broke the held composition,
+  // which overlap measurements fell short, and which strategy fields disagreed, instead of a bare `false`.
+  const heldRows = [];
+  for (const [index, row] of baseline.entries()) {
+    const setOk = cohortSet(row, finalCohort);
+    const peersStable = cohortPeersStable(prelude.afterSibling, row, ['loop-1', 'loop-2', 'loop-3', 'loop-4'], bridges);
+    if (!setOk || !peersStable) heldRows.push({index, wall: row?.wall, setOk, peersStable});
+  }
+  failedSamples.heldComposition = {
+    rescueAuditPass: audit.pass, evolving: result?.initialStudio?.evolving, loopMode: result?.initialStudio?.loopMode,
+    baselineRows: baseline.length, failedRows: heldRows,
+  };
+  failedSamples.siblingIncomingOverlap = {
+    overlap: {pass: overlap.pass, observations: overlap.observations, advances: overlap.advances, spanMs: overlap.spanMs,
+      invalid: overlap.invalid === true},
+    incomingObservations: {pass: incomingObservations.pass, observations: incomingObservations.observations,
+      advances: incomingObservations.advances, spanMs: incomingObservations.spanMs,
+      invalid: incomingObservations.invalid === true},
+    qualifiedRows: Array.isArray(prelude.siblingOverlap) ? prelude.siblingOverlap.length : null,
+  };
+  failedSamples.strategiesMatch = {
+    expected: strategy, startedWith: prelude.strategyStart?.pauseBeforeSeek, finalWith: result?.strategyFinal?.pauseBeforeSeek,
+    assignedAt, firstSampleWall: samples[0]?.wall, rescueAuditPass: audit.pass,
+  };
   return {pass: Object.values(checks).every(value => value === true), checks, sources, sustained, overlap, incomingObservations,
-    rescueAudit: audit, physicalStability};
+    rescueAudit: audit, physicalStability, failedSamples};
 }
 
 module.exports = {TARGETS, ORIGIN, RESCUE_POLICY, buildManifest, controlledVerdict, coverage, rescueAudit,

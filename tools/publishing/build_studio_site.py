@@ -21,26 +21,32 @@ import re
 import subprocess
 import sys
 import tempfile
+import shutil
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from tools.paths import REPO_ROOT, SITE_DIR
 from simvltanea import subprocess_retry as retry
 from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, check_offline_site, stage_studio
+from simvltanea.browser import version_page_files
+from tools.publishing.version_embed_fallback import apply_embed_fallback
+from tools.publishing.version_qr import add_version_qr
 from tools.publishing.iteration_archive import preserved_iteration_files
 from tools.publishing.launch_files import write_launch_files
 from tools.publishing.page_previews import write_page_previews
+from tools.media.flash_traces import FOLDER as TRACE_FOLDER, TraceError, build_traces, write_index
 from tools.publishing.iteration_replays import historical_replay_files
-from tools.publishing.stage_library_site import (LibrarySiteError, check_library, manifest_assets,
+from tools.publishing.stage_library_site import (MAX_THUMB_BYTES, LibrarySiteError, check_library, manifest_assets,
                                                  stage_library_site, validate_manifest)
 
 
-LIBRARY_URL = 'https://75cafe28.loop-compositor-studio.pages.dev/library/'
-MANIFEST_SHA256 = '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401'
+LIBRARY_URL = 'https://158c6ce9.loop-compositor-studio.pages.dev/library/'
+MANIFEST_SHA256 = '1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89'
 PAGES_MAX_BYTES = 25 * 1024 * 1024
 BUILD_RECORD = 'build.json'
 MANIFEST_FILE = 'manifest.json'
 COMMIT = re.compile(r'^[0-9a-f]{40}$')
+TRACE_MODES = ('auto', 'required', 'off')
 
 
 # Hosted builds name the commit they check out even where the clone carries no usable .git.
@@ -91,7 +97,8 @@ def site_manifest(release: Path, commit: str) -> bytes:
     return (json.dumps(document, sort_keys=True, indent=2) + '\n').encode()
 
 
-def assemble_release(output: Path, library: Path, commit: str) -> int:
+def assemble_release(output: Path, library: Path, commit: str, flash_traces: str = 'auto',
+                     ffmpeg: str | None = None) -> int:
     """Build every advertised local iteration before publishing one complete tree."""
     record = build_record(commit)
     clips = check_library(library)
@@ -121,7 +128,17 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
         if any(path.stat().st_size > PAGES_MAX_BYTES for path in studio.iterdir()):
             raise LibrarySiteError('studio file exceeds the Pages 25 MiB file limit')
         count = stage_library_site(studio, library, release)
+        trace_release(release / 'library', clips, flash_traces, ffmpeg)
         for name, body in historical.items():
+            destination = release / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(body)
+        for name, body in add_version_qr(apply_embed_fallback(version_page_files())).items():
+            destination = release / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(body)
+        from simvltanea.browser import edition_page_files
+        for name, body in edition_page_files().items():
             destination = release / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(body)
@@ -143,6 +160,38 @@ def assemble_release(output: Path, library: Path, commit: str) -> int:
     return count
 
 
+def trace_release(library: Path, clips: list[dict], mode: str, ffmpeg: str | None) -> None:
+    """Write the flash traces the viewer-safety guard measures from (tools.media.flash_traces).
+
+    ``required`` refuses when no clip could be traced (missing ffmpeg, empty library after skips);
+    individual variable-frame-rate or otherwise unsafe clips are left untraced so their cuts soften.
+    ``auto`` builds without them when ffmpeg is missing or every clip is skipped, and the Studio then
+    softens every cut on WebKit instead of reading video back. Without traces (``off`` or a failed
+    ``auto``) the library keeps the empty index staging wrote.
+    """
+    if mode not in TRACE_MODES:
+        raise LibrarySiteError(f'flash traces must be one of {", ".join(TRACE_MODES)}')
+    if mode == 'off':
+        # The Studio still asks for the index; an empty one means every clip is measured as untraced.
+        write_index(library)
+        return
+    try:
+        index = build_traces(library, clips, ffmpeg)
+    except (TraceError, OSError) as error:  # unreadable paths / folder escapes fall back as untraceable ones do
+        shutil.rmtree(library / TRACE_FOLDER, ignore_errors=True)
+        write_index(library)
+        if mode == 'required':
+            raise LibrarySiteError(f'flash traces: {error}') from None
+        print(f'notice: built without flash traces ({error})', file=sys.stderr)
+        return
+    if clips and not index.get('clips'):
+        shutil.rmtree(library / TRACE_FOLDER, ignore_errors=True)
+        write_index(library)
+        if mode == 'required':
+            raise LibrarySiteError('flash traces: no clip could be traced')
+        print('notice: built without flash traces (no clip could be traced)', file=sys.stderr)
+
+
 def download(url: str, limit: int) -> bytes:
     """Read a bounded public asset using inherited proxy and TLS settings."""
     request = Request(url, headers={'User-Agent': 'simvltanea-pages-build/1'})
@@ -155,7 +204,7 @@ def download(url: str, limit: int) -> bytes:
 
 def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
                       manifest_sha256: str = MANIFEST_SHA256, *, library: Path | None = None,
-                      commit: str | None = None) -> int:
+                      commit: str | None = None, flash_traces: str = 'auto', ffmpeg: str | None = None) -> int:
     """Validate and assemble a complete site; leave existing content untouched."""
     output = Path(output)
     commit = source_commit() if commit is None else commit
@@ -169,7 +218,7 @@ def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
             raise LibrarySiteError('library clip exceeds the Pages 25 MiB file limit')
         if (library / 'manifest.json').stat().st_size > PAGES_MAX_BYTES:
             raise LibrarySiteError('library manifest exceeds the Pages 25 MiB file limit')
-        return assemble_release(output, library, commit)
+        return assemble_release(output, library, commit, flash_traces, ffmpeg)
     library_url = library_url.rstrip('/') + '/'
     manifest = download(library_url + 'manifest.json', PAGES_MAX_BYTES)
     if hashlib.sha256(manifest).hexdigest() != manifest_sha256:
@@ -191,10 +240,23 @@ def build_studio_site(output: Path, library_url: str = LIBRARY_URL,
                 raise LibrarySiteError('downloaded clip size does not match its manifest entry')
             (library / clip['file']).write_bytes(data)
 
+        thumbnails = {clip['thumbnail']: clip.get('thumbnail_sha256') for clip in clips if 'thumbnail' in clip}
+        if thumbnails:
+            (library / 'thumbs').mkdir()
+        if any(digest is None for digest in thumbnails.values()):
+            raise LibrarySiteError('library manifest lists a thumbnail without a thumbnail_sha256 to pin it')
+
+        def fetch_thumbnail(path: str) -> None:
+            data = download(library_url + path, MAX_THUMB_BYTES)
+            if hashlib.sha256(data).hexdigest() != thumbnails[path]:
+                raise LibrarySiteError('downloaded thumbnail SHA-256 does not match its manifest entry')
+            (library / path).write_bytes(data)
+
         with ThreadPoolExecutor(max_workers=4) as executor:
             list(executor.map(fetch_clip, assets))
-        # Existing staging checks every content hash before creating the output.
-        return assemble_release(output, library, commit)
+            list(executor.map(fetch_thumbnail, sorted(thumbnails)))
+        # Existing staging checks every content hash and JPEG before creating the output.
+        return assemble_release(output, library, commit, flash_traces, ffmpeg)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -205,10 +267,13 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument('--library', type=Path, help='already admitted public library with optional variants')
     parser.add_argument('--manifest-sha256', default=MANIFEST_SHA256)
     parser.add_argument('--commit', help='the source commit to record in build.json (default: HEAD)')
+    parser.add_argument('--flash-traces', choices=TRACE_MODES, default='auto',
+                        help='write viewer-safety flash traces (auto: when ffmpeg can make them)')
+    parser.add_argument('--ffmpeg', help='ffmpeg for flash traces (default: $SIMVLTANEA_FFMPEG or ffmpeg)')
     args = parser.parse_args(argv)
     try:
         count = build_studio_site(args.output, args.library_url, args.manifest_sha256, library=args.library,
-                                  commit=args.commit)
+                                  commit=args.commit, flash_traces=args.flash_traces, ffmpeg=args.ffmpeg)
     except (LibrarySiteError, OSError, URLError, ValueError) as error:
         print(f'refused: {error}', file=sys.stderr)
         return 2

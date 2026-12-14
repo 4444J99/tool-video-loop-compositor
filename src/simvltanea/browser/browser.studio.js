@@ -440,6 +440,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (orientation !== (height > width ? 'portrait' : 'landscape')) return null;
     if (!Number.isFinite(seconds) || seconds < MIN_FRAMES / FPS || seconds > LIBRARY_MAX_SECONDS) return null;
     const asset = {id, file, bytes, orientation, width, height, duration_seconds: seconds};
+    if (clip.thumbnail !== undefined) {
+      if (clip.thumbnail !== `thumbs/${id}.jpg`) return null;
+      asset.thumbnail = clip.thumbnail;
+    }
     if (variant) {
       if (clip.fps !== 30 || !size(clip.frame_count, 18000) ||
           Math.abs(clip.frame_count / 30 - seconds) >= 0.001 ||
@@ -2385,10 +2389,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const EARLY_START_MS = 2500;
   const EARLY = Symbol('early');
   async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false, exact = false,
-    duplicateRepair = false} = {}) {
+    duplicateRepair = false, panelRepair = null} = {}) {
     // A playback-only relaunch (resume, an evolve replacement) that lands while an
     // earlier launch still owns the retry budget inherits it; edits clear it.
     if (repair) loopRepair = repair; else repair = loopRepair;
+    if (panelRepair) panelRepairBudget = panelRepair; else panelRepair = panelRepairBudget;
     const bounded = boundedSelection(selection);
     if (bounded !== selection) { selection = bounded; renderControls(); }
     const token = ++launches, r = runtime(), requested = selection, sourcePool = pool();
@@ -2410,7 +2415,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const finish = () => {
       if (token !== launches) return;
       // No newer launch can inherit the budget, so it is spent with this one.
-      loopRepair = null;
+      loopRepair = null; panelRepairBudget = null;
       if (!published && !ownsIntent()) return;
       const previousCurrent = session && r.plan === session.plan && r.nodes.size === session.byTrack.size &&
         [...session.byTrack].every(([id, item]) => r.nodes.get(id)?.active && r.nodes.get(id).item === item);
@@ -2508,6 +2513,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       // one late, and a failure of this request must not inherit it.
       const deferredSlots = new Set(r.lastDeferral?.revision === submittedRevision ? r.lastDeferral.slots : []);
       if (!ownsIntent()) return false;
+      // A deferred panel that never had a resident keeps nothing on screen: the
+      // loop-mode repair below only revisits slots holding an old variant, so an
+      // empty panel (a slow first load's full roll can leave its last one empty)
+      // would stay empty forever. Re-attempt its admission a bounded number of
+      // times; this runs before the cohort check, which refuses to publish it.
+      if (!completed && deferredSlots.size) {
+        const attempts = panelRepair?.attempts ?? EMPTY_PANEL_REPAIR_ATTEMPTS;
+        if (attempts > 0) schedulePanelRepair(attempts, admission, deferredSlots);
+      }
       const revision = r.revision;
       const cohort = plan.tracks.map(track => {
         const node = r.nodes.get(track.id), deck = node?.active;
@@ -2629,6 +2643,44 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let repairTimer = null;
   // The toggle's remaining attempts, carried across a playback-only relaunch.
   let loopRepair = null;
+  /* A readiness deferral on a panel that never had a resident leaves it empty:
+   * deferredHeld only revisits slots that kept an old variant, so nothing else
+   * would retry this admission. Re-attempt the launch a bounded number of times,
+   * only while the panel is still empty and the selection still names its clip.
+   * The clip is matched by identity, not by position: admission keeps residents
+   * in their panels, so an empty panel can owe a clip the selection lists
+   * elsewhere. A user edit cancels it like the loop-mode repair. */
+  const EMPTY_PANEL_REPAIR_ATTEMPTS = 3;
+  let panelRepairTimer = null;
+  // The empty-panel repair's remaining attempts, carried like loopRepair.
+  let panelRepairBudget = null;
+  function schedulePanelRepair(attempts, incoming, deferredSlots) {
+    clearTimeout(panelRepairTimer);
+    const r = runtime(), wanted = new Map();
+    for (const id of deferredSlots) {
+      const slot = Number(id.slice('loop-'.length)) - 1, item = incoming[slot];
+      if (item && selection?.loops[slot] != null && !r?.nodes.get(id)?.item)
+        wanted.set(slot, item.sha256);
+    }
+    if (!wanted.size) return;
+    const delayMs = repairDelayMs([...wanted.keys()].map(slot => incoming[slot]));
+    const attempt = () => {
+      panelRepairTimer = null;
+      const live = runtime();
+      const named = new Set(selection ? selection.loops.map((index, slot) =>
+        (selection.retained?.get(slot) || pool()[index])?.sha256) : []);
+      const stillEmpty = [...wanted].some(([slot, digest]) =>
+        named.has(digest) && !live?.nodes.get(`loop-${slot + 1}`)?.item);
+      if (!stillEmpty) return;
+      // Paused, held or hidden pages cannot present fresh frames: wait, without
+      // spending an attempt, until the studio is running again.
+      if (document.hidden || hold || paused) { panelRepairTimer = setTimeout(attempt, delayMs); return; }
+      live?.record('handoff-reattempt', null,
+        {slots: [...wanted.keys()], empty: true, remaining: attempts - 1});
+      launch({shareMix: true, panelRepair: {attempts: attempts - 1}});
+    };
+    panelRepairTimer = setTimeout(attempt, delayMs);
+  }
   // Slot -> retained old item, for readiness deferrals only.
   const deferredHeld = new Map();
   function dropDeferredRetention() {
@@ -2755,13 +2807,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     selection = rolled;
     // A user edit owns the field: a pending repair must not outlive it, even if
     // the edit is refused or reverted and the intent happens to match again.
-    clearTimeout(repairTimer); repairTimer = null; loopRepair = null; deferredHeld.clear();
+    clearTimeout(repairTimer); repairTimer = null; loopRepair = null; panelRepairBudget = null;
+    clearTimeout(panelRepairTimer); panelRepairTimer = null; deferredHeld.clear();
     renderControls();
     launch({shareMix: manualPopulation});
   }
   function edited() {
     userEdits += 1;
     clearTimeout(repairTimer); repairTimer = null; loopRepair = null;
+    clearTimeout(panelRepairTimer); panelRepairTimer = null; panelRepairBudget = null;
     // The edit's own launch replaces a readiness-deferred panel that keeps its slot.
     dropDeferredRetention();
     renderControls();
@@ -2867,15 +2921,64 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const PREVIEW_SIZE = 384;
   const orientationNow = () => (ui.frame.clientWidth >= ui.frame.clientHeight ? 'landscape' : 'portrait');
   const fraction = value => { const [n, d = 1] = String(value).split('/').map(Number); return n / d; };
+  let posterImages = new Map();
 
   function renderPreview() {
-    // The generated pictures stand in only for the built-ins; library clips need no preview.
+    // A library still sits beneath the safety guard while the first resident is admitted.
+    // Existing residents remain visible during subsequent edits.
+    if (usingLibrary() && !library.local && selection) {
+      let entry;
+      try { entry = arrangement(selection); } catch (_) { return; }
+      const orientation = orientationNow(), items = selectedItems();
+      // Same binding as compile(): custom cell names map onto the runtime loop-N ids the frame loop looks up.
+      const previewIds = items.map((_, index) => `loop-${index + 1}`);
+      const previewNamed = new Set(entry.layouts.portrait.cells.map(cell => cell.loop));
+      let previewLayouts = entry.layouts;
+      if (!(previewNamed.size === previewIds.length && previewIds.every(id => previewNamed.has(id)))) {
+        try { previewLayouts = compiler().bindLayouts(entry.layouts, previewIds); } catch (_) { return; }
+      }
+      const cells = previewLayouts[orientation].cells;
+      const key = `library|${orientation}|${selection.family}|${items.map(item => item.clip.id).join('.')}`;
+      if (ui.preview.dataset.key !== key) {
+        ui.preview.dataset.key = key;
+        const currentImages = new Map();
+        ui.preview.replaceChildren(...cells.map((cell, index) => {
+          const loopNumber = Number(String(cell.loop).replace('loop-', '')) || index + 1;
+          const box = document.createElement('div'), item = items[loopNumber - 1];
+          const [x, y, w, h] = cell.rect.map(fraction);
+          box.className = 'loop'; box.dataset.posterId = cell.loop;
+          Object.assign(box.style, {left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`});
+          if (item?.clip.thumbnail) {
+            const image = posterImages.get(item.clip.id) || document.createElement('img');
+            if (!image.src) {
+              image.dataset.clipId = item.clip.id; image.alt = ''; image.style.objectFit = 'cover';
+              image.onerror = () => {
+                image.dataset.failed = '1';
+                if (image.parentElement) image.parentElement.style.display = 'none';
+              };
+              image.src = `library/${item.clip.thumbnail}`;
+            }
+            currentImages.set(item.clip.id, image);
+            if (image.dataset.failed) box.style.display = 'none';
+            box.append(image);
+          } else box.style.display = 'none';
+          return box;
+        }));
+        posterImages = currentImages;
+      }
+      ui.preview.style.transition = 'none';
+      ui.preview.classList.add('on');
+      return;
+    }
+    posterImages.clear();
+    ui.preview.style.transition = '';
+    // The generated pictures stand in only for the built-ins.
     const showing = !own.length && !library.active && selection && (recordMode === 'canvas' || !itemsReady(selectedItems()) ||
       studio.dataset.phase !== 'playing');
     if (!showing) {
       if (ui.preview.childElementCount) {
         ui.preview.classList.remove('on');
-        setTimeout(() => { if (!ui.preview.classList.contains('on')) ui.preview.replaceChildren(); }, fadeMs() + 60);
+        setTimeout(() => { if (!ui.preview.classList.contains('on')) { ui.preview.replaceChildren(); ui.preview.dataset.key = ''; } }, fadeMs() + 60);
       }
       previewClock = null;
       return;
@@ -2945,6 +3048,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       VISUALS[job.name](job.context, job.canvas.width, phase((now - job.start) / 1000, job.period), job.period);
     }
     const still = hold || paused || calm;
+    if (ui.preview.dataset.key?.startsWith('library|')) {
+      for (const box of ui.preview.children) {
+        const node = live.nodes.get(box.dataset.posterId);
+        const image = box.querySelector('img');
+        const display = image && !image.dataset.failed && !node?.active ? '' : 'none';
+        if (box.style.display !== display) box.style.display = display;
+      }
+    }
     for (const canvas of ui.preview.querySelectorAll('canvas')) {
       const item = builtins.find(entry => entry.name === canvas.dataset.loop);
       const elapsed = still ? 0 : (now - (previewClock ? previewClock.start : 0)) / 1000;
@@ -3328,7 +3439,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     library.received.set(item.name, 0);
     try {
       let response;
-      try { response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error'}); } catch (error) {
+      // Clip URLs are content-addressed and their bytes are checked below. Reuse a cached copy even
+      // if the browser would otherwise revalidate it when the iframe is revealed.
+      try {
+        response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error', cache: 'force-cache'});
+      } catch (error) {
         if (error && error.name === 'AbortError') throw error;
         throw failure('network', 'the network failed');
       }
@@ -4593,7 +4708,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.filterTune.setAttribute('aria-expanded', 'false'); ui.filterTune.focus(); wake();
   });
   ui.loopMode.addEventListener('click', () => {
-    clearTimeout(repairTimer); deferredHeld.clear();
+    clearTimeout(repairTimer); clearTimeout(panelRepairTimer); panelRepairBudget = null; deferredHeld.clear();
     loopMode = loopMode === 'boomerang' ? 'forward' : 'boomerang';
     for (const job of library.inflight.values()) job.controller.abort();
     library.inflight.clear(); library.cache.clear(); library.broken.clear(); library.prefetch = []; library.next = null;
@@ -5152,7 +5267,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       const rect = item.getBoundingClientRect();
       return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
     });
-    return box ? Number(String(box.dataset.loopId || '').replace('loop-', '')) - 1 : -1;
+    return box ? Number(String(box.dataset.loopId || box.dataset.posterId || '').replace('loop-', '')) - 1 : -1;
   }
   function onGesture(gesture) {
     const action = touchGestures.actionFor(gesture), index = panelIndexAt(gesture.x, gesture.y);
@@ -5493,7 +5608,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     if (status === 'playing') guardAll();
   }
   new MutationObserver(sync).observe(stage, {attributes: true, attributeFilter: ['data-status']});
-  new ResizeObserver(() => { if (ui.preview.childElementCount) { ui.preview.dataset.key = ''; renderPreview(); } }).observe(ui.frame);
+  new ResizeObserver(() => {
+    if (!ui.preview.childElementCount) return;
+    if (!ui.preview.dataset.key?.startsWith('library|')) ui.preview.dataset.key = '';
+    renderPreview();
+  }).observe(ui.frame);
 
   // ---- Start ----------------------------------------------------------------------
 
@@ -5534,7 +5653,37 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       libraryNotice = libraryFailureNotice(clipFailure(error)); return null;
     });
 
-  const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(([, clips]) => {
+  // The shell may mount Watch while Compose is still open. Prepare only stills
+  // there, and wait for the first visible Watch frame before admitting videos.
+  const preparedFrame = root.frameElement?.dataset.preparePosters !== undefined ? root.frameElement : null;
+  function waitForWatch(frame) {
+    if (!frame.hidden) return Promise.resolve();
+    return new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        if (!frame.hidden) { observer.disconnect(); resolve(); }
+      });
+      observer.observe(frame, {attributes: true, attributeFilter: ['hidden']});
+    });
+  }
+
+  function paintPosters(decoded) {
+    return new Promise(resolve => {
+      let frame, finished = false;
+      const finish = () => {
+        finished = true;
+        clearTimeout(timer);
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        resolve();
+      };
+      // Missing or slow posters must not hold up video admission on a cold visit.
+      const timer = setTimeout(finish, 100);
+      decoded.then(() => {
+        if (!finished) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+      });
+    });
+  }
+
+  const startup = Promise.all([layoutsLoaded, manifestLoaded]).then(async ([, clips]) => {
     layout.loading = false;
     if (!Object.keys(layout.families).length) {
       showTrouble(layout.failure ?
@@ -5576,10 +5725,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       mix = mix.loops.every(index => positions.has(index)) ? {...mix, loops: mix.loops.map(index => positions.get(index))} : null;
     }
     if (selection && mix) selection = boundedSelection({...selection, ...mix});
-    writeUrl(mix ? formatSelectionMix(selection.family, selection.loops) : null);
+    const initialMix = mix ? formatSelectionMix(selection.family, selection.loops) : null, initialSelection = selection;
+    if (!preparedFrame) writeUrl(initialMix);
     renderControls();
     renderPreview();
     sync();
+    if (preparedFrame) {
+      const images = [...posterImages.values()];
+      const decoded = Promise.allSettled(images.map(image => image.decode()));
+      await waitForWatch(preparedFrame);
+      if (images.length) await paintPosters(decoded);
+      await waitForWatch(preparedFrame);
+      delete preparedFrame.dataset.preparePosters;
+      if (selection === initialSelection) writeUrl(initialMix);  // an edit during the wait already wrote its own address
+    }
     if (library.active) launch();
     else { builtinRecording = recordBuiltins(); launch(); }
     restoreLocal();

@@ -906,6 +906,20 @@ assembled by `stage_library_site`. They prove the following:
 - an invalid manifest falls back to the built-in loops;
 - `?gen=1` forces the built-in loops.
 
+### Entering Watch from Compose
+
+`test_studio_panes_draw_together_when_entered_from_compose` times every pane's first presented frame after a
+switch from Compose, in headless Chromium with the clips served locally. Measured on a 4-core Linux container
+(issue 711):
+
+- **Returning to a Watch that has already played** (leave for Compose, return, press Play): every pane presents a
+  new frame within about 13 ms. The test holds this to 200 ms.
+- **First entry** (Watch is mounted by the switch): the clips arrive within about 40 ms, but the preparation
+  gate primes one panel at a time (one standby at a time, a decoder budget for phones), so the four panes
+  draw about 0.4, 0.5, 0.6 and 0.7 s after the switch. A pane is black until its turn. The test holds every
+  pane to 1.5 s. Showing the panes together needs either a poster frame per clip (the library has none) or
+  priming empty panels concurrently, which the single-standby budget tests forbid today; that is the owner's call.
+
 ### End-to-end journey
 
 `tests/test_studio_e2e.py` proves the launched site as a visitor meets it. It

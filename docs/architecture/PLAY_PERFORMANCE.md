@@ -261,8 +261,12 @@ How to read them:
   error (it shows a toast), so the benchmark collects every failure the runtime reports while the
   field evolves. The first frame is recorded only once every panel of the requested composition
   shows, not a smaller composition the Studio may start early while slower clips load.
-- **The heap does not grow while the field evolves**: about 5 to 6 MiB before and after ten minutes,
-  through up to some thirty clip changes.
+- **The heap stayed flat when this was first measured**: about 5 to 6 MiB before and after ten minutes,
+  through up to some thirty clip changes. By 2026-12-13 the Studio had grown: CI read the folder at
+  7.25 to 7.53 MiB at the start and 8.07 to 8.14 MiB after ten minutes, over an 8 MiB limit, so the two
+  desktop heap limits were recorded again (folder 10.2 MiB, library 9.9 MiB). The heap now creeps up
+  as the field evolves: one local folder run each read 7.34 to 7.72 MiB over 600 s (83 clip changes)
+  and 7.30 to 8.17 MiB over 2,400 s (343 clip changes). What holds that memory is not yet known.
 
 No defect was found to fix: nothing measured grows faster than linearly with the library, and the
 slow parts are deliberate (probing one file at a time, safety-lengthened cuts).

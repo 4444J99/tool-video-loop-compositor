@@ -1,12 +1,16 @@
 """The Pages build publishes a pinned library and staged code, never repository files."""
 from __future__ import annotations
 
+import base64
 import functools
 import hashlib
+from html import escape
 import http.server
+from html.parser import HTMLParser
 import json
 import os
 import re
+import shutil
 from simvltanea import subprocess_retry as retry
 import sys
 import tempfile
@@ -15,8 +19,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES
-from tools.publishing.launch_files import LAUNCH_FILES
+from simvltanea.browser import ENGINEERED_ITERATIONS, STUDIO_FILES, link_terms
+from tools.publishing.launch_files import LAUNCH_FILES, pattern_matches
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,14 +80,14 @@ class BuildStudioSiteTests(unittest.TestCase):
         (self.library / 'manifest.json').write_bytes(self.manifest)
         self.pin = hashlib.sha256(self.manifest).hexdigest()
 
-    def run_build(self, pin=None, output=None):
+    def run_build(self, pin=None, extra=(), timeout=30, output=None):
         env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
         destination = output if output is not None else self.output
         return retry.run(
             [sys.executable, '-m', 'tools.publishing.build_studio_site',
              '--library-url', self.url, '--manifest-sha256', pin or self.pin,
-             '--output', str(destination)], cwd=ROOT, env=env,
-            capture_output=True, text=True, timeout=30,
+             '--output', str(destination), *extra], cwd=ROOT, env=env,
+            capture_output=True, text=True, timeout=max(timeout, 180),
         )
 
     @staticmethod
@@ -104,9 +108,10 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.assertEqual({name for name in files if '/' not in name},
                          {*STUDIO_FILES, *LAUNCH_FILES, 'build.json', 'manifest.json'})
         self.assertEqual({name for name in files if name.startswith('library/')},
-                         {'library/manifest.json'} | {'library/' + clip['file'] for clip in self.clips})
+                         {'library/manifest.json', 'library/flash-traces.json'}   # these clips cannot be traced: empty index
+                         | {'library/' + clip['file'] for clip in self.clips})
         unexpected = {name for name in files
-                      if '/' in name and not name.startswith(('about/', 'library/', 'iterations/', 'previews/'))}
+                      if '/' in name and not name.startswith(('about/', 'story/', 'terms/', 'history/', 'not-recovered/', 'compare/', 'safety/', 'iterations-poster/', 'library/', 'iterations/', 'versions/', 'editions/', 'previews/', 'visual-proof/versions/', 'visual-proof/frames/', 'process/pictures/'))}
         self.assertEqual(unexpected, set())
         self.assertFalse(any(name.endswith(('.py', '.toml', '.zip')) for name in files))
         catalog = json.loads((self.output / 'engineered-iterations.json').read_text())
@@ -114,9 +119,183 @@ class BuildStudioSiteTests(unittest.TestCase):
         for item in catalog:
             if item.get('url', '').startswith('iterations/'):
                 self.assertIn(item['url'] + 'index.html', files)
+            if item.get('url'):
+                page_name = f'versions/{item["slug"]}/index.html'
+                self.assertIn(page_name, files)
+                page = (self.output / page_name).read_text(encoding='utf-8')
+                self.assertIn(f'<p class="description">{link_terms(item["description"], "../../terms/")}</p>', page)
+                self.assertIn(f'/tree/{item["revision"]}', page)
+                self.assertIn(f'../../iterations.html#v-{item["slug"]}', page)
+                expected_open = item['url'] if '://' in item['url'] else '../../' + item['url']
+                self.assertIn(f'class="open-version" href="{expected_open}"', page)
+        self.assert_version_page_links_resolve()
         self.assertEqual((self.output / 'library/manifest.json').read_bytes(), self.manifest)
         self.assertEqual((self.output / 'library' / self.clip['file']).read_bytes(), self.data)
         self.assertIn('3 library clips', result.stdout)
+
+    def test_required_flash_traces_refuse_clips_that_cannot_be_traced(self):
+        result = self.run_build(extra=('--flash-traces', 'required', '--ffmpeg', str(self.root / 'no-ffmpeg')))
+        self.assert_refused(result, 'flash traces')
+
+    def test_auto_flash_traces_without_ffmpeg_build_with_an_empty_index(self):
+        from tools.media import flash_traces
+        result = self.run_build(extra=('--flash-traces', 'auto', '--ffmpeg', str(self.root / 'no-ffmpeg')))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('built without flash traces', result.stderr)
+        self.assertEqual(flash_traces.read_index(self.output / 'library')['clips'], {})
+        self.assertFalse((self.output / 'library' / flash_traces.FOLDER).exists())
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg prerequisite')
+    def test_flash_traces_are_written_beside_the_pinned_manifest_keyed_by_clip_digest(self):
+        from tools.media import flash_traces
+        for shade, clip in zip(('404040', '808080', 'c0c0c0'), self.clips):
+            path = self.library / clip['file']
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c=0x{shade}:s=48x28:r=30:d=1',
+                       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-f', 'mp4', str(path)], check=True, timeout=60)
+            body = path.read_bytes()
+            clip.update(id=hashlib.sha256(body).hexdigest()[:12], bytes=len(body))
+            clip['file'] = f"clips/{clip['id']}.mp4"
+            path.rename(self.library / clip['file'])
+        self.write_manifest()
+        result = self.run_build(extra=('--flash-traces', 'required'), timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        library = self.output / 'library'
+        self.assertEqual((library / 'manifest.json').read_bytes(), self.manifest)   # the pinned manifest is untouched
+        index = flash_traces.read_index(library)
+        self.assertEqual(set(index['clips']),
+                         {hashlib.sha256((library / clip['file']).read_bytes()).hexdigest() for clip in self.clips})
+        off = self.root / 'off'
+        self.output = off
+        result = self.run_build(extra=('--flash-traces', 'off'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Without traces the Studio still finds an index, empty, so every clip is measured as untraced.
+        self.assertEqual(flash_traces.read_index(off / 'library')['clips'], {})
+        self.assertFalse((off / 'library' / flash_traces.FOLDER).exists())
+
+    def test_version_embed_snippets_resolve_and_only_replays_may_be_framed(self):
+        """Every version supplies the constrained frame, while staged non-replay pages stay denied."""
+        from tools.publishing.launch_files import headers_for, parse_headers
+
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rules = parse_headers((self.output / '_headers').read_text(encoding='utf-8'))
+
+        class EmbedCollector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.in_snippet = False
+                self.snippet = ''
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == 'textarea' and attrs.get('class') == 'embed-code':
+                    self.in_snippet = True
+
+            def handle_endtag(self, tag):
+                if tag == 'textarea':
+                    self.in_snippet = False
+
+            def handle_data(self, data):
+                if self.in_snippet:
+                    self.snippet += data
+
+        for item in (entry for entry in ENGINEERED_ITERATIONS if entry.get('url')):
+            page = self.output / 'versions' / item['slug'] / 'index.html'
+            collector = EmbedCollector()
+            collector.feed(page.read_text(encoding='utf-8'))
+            snippet = collector.snippet
+            self.assertIn('<iframe ', snippet, item['slug'])
+            self.assertIn('sandbox="allow-scripts allow-same-origin"', snippet)
+            self.assertIn('allow="autoplay; fullscreen"', snippet)
+            self.assertIn('aspect-ratio:16/9', snippet)
+            self.assertIn('<a href=', snippet)  # fallback content, not a second hand-kept URL
+            self.assertIn(item['title'], snippet)
+            self.assertIn(item['date'], snippet)
+            self.assertIn(f'iterations.html#v-{item["slug"]}', snippet)
+            self.assertIn('permanent catalog entry', snippet)
+            self.assertNotIn(f'Open the {item["title"]} replay', snippet)
+            match = re.search(r'<iframe src="([^"]+)"', snippet)
+            self.assertIsNotNone(match, item['slug'])
+            if not item['url'].startswith('http'):
+                expected = 'https://loop-compositor-studio.pages.dev/' + item['url']
+                self.assertEqual(match.group(1), expected)
+                staged = self.output / item['url'] / 'index.html'
+                self.assertTrue(staged.is_file(), item['url'])
+                policy = headers_for(rules, '/' + item['url']).get('content-security-policy', '')
+                self.assertIn('frame-ancestors *', policy)
+                # A nested original must also be frameable, or the replay (and so the embed) is blank.
+                originals = sorted((self.output / item['url'] / 'original').glob('*.html'))
+                for original in originals:
+                    request = '/' + original.relative_to(self.output).as_posix()
+                    self.assertEqual(headers_for(rules, request).get('content-security-policy'),
+                                     'frame-ancestors *', request)
+        page_text = (self.output / 'versions' / next(entry for entry in ENGINEERED_ITERATIONS if entry.get('url'))['slug'] / 'index.html').read_text(encoding='utf-8')
+        script = re.search(r'<script>(.*?)</script>', page_text, re.S).group(1)
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn(f"script-src 'sha256-{digest}'", page_text)
+        self.assertNotIn("script-src 'unsafe-inline'", page_text)
+        self.assertTrue(pattern_matches('/iterations/:slug/original/*', '/iterations/a/original/index.html'))
+        self.assertFalse(pattern_matches('/iterations/:slug/original/*', '/iterations/a/index.html'))
+
+        for request in ('/', '/watch.html', '/iterations.html', '/versions/authored-loops/'):
+            policy = headers_for(rules, request).get('content-security-policy', '')
+            self.assertIn("frame-ancestors 'self'", policy, request)
+
+    def assert_version_page_links_resolve(self):
+        """Every relative link on every built version page reaches a file in the built tree (and its fragment)."""
+        class Collector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.hrefs, self.ids = [], set()
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if attrs.get('href'):
+                    self.hrefs.append(attrs['href'])
+                if attrs.get('id'):
+                    self.ids.add(attrs['id'])
+
+        def parse(path):
+            collector = Collector()
+            collector.feed(path.read_text(encoding='utf-8'))
+            return collector
+
+        pages = sorted((self.output / 'versions').glob('*/index.html'))
+        self.assertTrue(pages)
+        for page in pages:
+            self.assertNotIn('aria-current', page.read_text(encoding='utf-8'), page.name)  # no nav link is this page
+            for href in parse(page).hrefs:
+                if '://' in href:
+                    continue
+                target, _, fragment = href.partition('#')
+                resolved = (page.parent / target).resolve() if target else page
+                if resolved.is_dir():
+                    resolved = resolved / 'index.html'
+                self.assertTrue(resolved.is_file(), f'{page.relative_to(self.output)}: broken link {href}')
+                self.assertTrue(resolved.is_relative_to(self.output.resolve()), href)
+                if fragment and resolved.suffix == '.html':
+                    self.assertIn(fragment, parse(resolved).ids,
+                                  f'{page.relative_to(self.output)}: no anchor {href}')
+
+    def test_a_broken_version_page_link_is_caught(self):
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = next((self.output / 'versions').glob('*/index.html'))
+        page.write_text(page.read_text(encoding='utf-8').replace('../../watch.html', '../../gone.html'), encoding='utf-8')
+        with self.assertRaises(AssertionError):
+            self.assert_version_page_links_resolve()
+
+    def test_a_missing_version_catalog_anchor_is_caught(self):
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = next((self.output / 'versions').glob('*/index.html'))
+        anchor = f'id="v-{page.parent.name}"'
+        catalog = self.output / 'iterations.html'
+        catalog_text = catalog.read_text(encoding='utf-8')
+        self.assertIn(anchor, catalog_text)
+        catalog.write_text(catalog_text.replace(anchor, '', 1), encoding='utf-8')
+        with self.assertRaises(AssertionError):
+            self.assert_version_page_links_resolve()
 
     def test_build_record_names_the_source_commit(self):
         # check.html reads build.json and puts the commit in its receipt (issue 231).
@@ -155,7 +334,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
         refused = retry.run([sys.executable, '-m', 'tools.publishing.build_studio_site', '--library-url', self.url,
                              '--manifest-sha256', self.pin, '--output', str(self.output), '--commit', 'main'],
-                            cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+                            cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
         self.assert_refused(refused, 'full 40-character')
 
     def test_hosted_build_without_git_names_its_commit_from_the_environment(self):
@@ -183,6 +362,43 @@ class BuildStudioSiteTests(unittest.TestCase):
         self.write_manifest()
         return variant, data
 
+    def test_remote_library_copies_validated_manifest_thumbnails(self):
+        from tools.verification.test_stage_library_site import tiny_jpeg
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        still = tiny_jpeg()
+        self.clip['thumbnail_sha256'] = hashlib.sha256(still).hexdigest()
+        (self.library / self.clip['thumbnail']).write_bytes(still)
+        self.write_manifest()
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.output / 'library' / self.clip['thumbnail']).read_bytes(), still)
+
+    def test_remote_library_rejects_a_damaged_thumbnail(self):
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        self.clip['thumbnail_sha256'] = hashlib.sha256(b'not a jpeg').hexdigest()
+        (self.library / self.clip['thumbnail']).write_bytes(b'not a jpeg')
+        self.write_manifest()
+        self.assert_refused(self.run_build(), 'thumbnail')
+
+    def test_remote_library_rejects_a_valid_thumbnail_that_is_not_the_pinned_one(self):
+        from tools.verification.test_stage_library_site import tiny_jpeg, segment
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        self.clip['thumbnail_sha256'] = hashlib.sha256(tiny_jpeg()).hexdigest()
+        (self.library / self.clip['thumbnail']).write_bytes(tiny_jpeg(extra=segment(0xFE, b'swapped still')))
+        self.write_manifest()
+        self.assert_refused(self.run_build(), 'thumbnail SHA-256')
+
+    def test_remote_library_refuses_a_thumbnail_the_manifest_does_not_pin(self):
+        from tools.verification.test_stage_library_site import tiny_jpeg
+        (self.library / 'thumbs').mkdir()
+        self.clip['thumbnail'] = f"thumbs/{self.clip['id']}.jpg"
+        (self.library / self.clip['thumbnail']).write_bytes(tiny_jpeg())
+        self.write_manifest()
+        self.assert_refused(self.run_build(), 'thumbnail_sha256')
+
     def test_downloads_manifest_listed_variants_and_checks_their_hashes(self):
         variant, data = self.add_boomerang()
         result = self.run_build()
@@ -207,7 +423,7 @@ class BuildStudioSiteTests(unittest.TestCase):
         result = retry.run(
             [sys.executable, '-m', 'tools.publishing.build_studio_site',
              '--library', str(self.library), '--output', str(self.output)],
-            cwd=ROOT, capture_output=True, text=True, timeout=30)
+            cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.output / 'library' / variant['file']).read_bytes(), data)
 

@@ -13,8 +13,11 @@ never goes stale:
     clips (``library/clips/<sha256 prefix>.mp4``) are cached for a year as immutable; HTML and the
     library manifest are revalidated on every load.
 ``404.html``
-    A plain page in the Studio's colours that links back to the Studio. Pages serves it for any path
-    that does not exist.
+    A noindex page in the Studio's colours: a search box for the Iterations catalog, links to the Studio,
+    Iterations, Process and Not recovered, and every version page from the catalog. A hashed inline script
+    shows the five versions nearest the mistyped address by edit distance; without it the whole list stays
+    visible. Pages serves it for any path that does not exist. It is not a Studio file, so the offline worker
+    never precaches it.
 ``robots.txt``
     Allows every crawler; link-preview fetchers need the pages and ``share-preview.png``. Names the sitemap.
 ``feed.xml`` and ``sitemap.xml``
@@ -41,15 +44,17 @@ from pathlib import Path, PurePosixPath
 import struct
 import zlib
 
-from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_FILE, SHARE_PREVIEW_SIZE, WELCOME_LINE
+from simvltanea.browser import (ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_FILE,
+                                SHARE_PREVIEW_SIZE, WELCOME_LINE)
 from tools.paths import LAYOUT, REPO_ROOT
 from tools.publishing.site_feeds import FEED_FILE, SITEMAP_FILE, robots_lines, write_feed_files
 from tools.publishing.about_page import public_pages
+from tools.publishing.versions_json import VERSIONS_FILE, write_versions_file
 
 HEADERS_FILE = '_headers'
 NOT_FOUND_FILE = '404.html'
 ROBOTS_FILE = 'robots.txt'
-LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE)
+LAUNCH_FILES = (HEADERS_FILE, NOT_FOUND_FILE, ROBOTS_FILE, SHARE_PREVIEW_FILE, FEED_FILE, SITEMAP_FILE, VERSIONS_FILE)
 # Cloudflare Pages reads at most 100 header rules; more is a build error, not a silent truncation.
 MAX_HEADER_RULES = 100
 # Cloudflare Pages rejects a _headers line longer than 2,000 characters.
@@ -80,19 +85,58 @@ BACKGROUND = (10, 10, 11)  # the Studio's --bg
 PREVIEW_PANELS = 4
 PREVIEW_GAP = 8
 
-NOT_FOUND_STYLE = (':root{color-scheme:dark}html,body{margin:0;height:100%;background:#0a0a0b;'
+NOT_FOUND_STYLE = (':root{color-scheme:dark}html,body{margin:0;background:#0a0a0b;'
                    'color:rgba(255,255,255,.88);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
-                   'main{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;'
-                   'gap:6px;padding:24px;box-sizing:border-box;text-align:center}'
-                   'h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.01em}'
-                   'p{margin:0;max-width:30rem;color:rgba(255,255,255,.55)}'
-                   'a{display:inline-flex;align-items:center;min-height:44px;margin-top:14px;padding:0 20px;'
+                   'main{box-sizing:border-box;max-width:40rem;margin:0 auto;padding:24px}'
+                   'header{padding:14px 24px;border-bottom:1px solid rgba(255,255,255,.09)}'
+                   'header a{color:#fff;font-weight:600;letter-spacing:.04em;text-decoration:none}'
+                   'h1{margin:24px 0 6px;font-size:22px;font-weight:600;letter-spacing:-.01em}'
+                   'h2{margin:28px 0 6px;font-size:16px}'
+                   'p{margin:0 0 8px;color:rgba(255,255,255,.55)}'
+                   'a{color:#cfe3ff}ul{padding-left:1.2em}li{margin:2px 0}'
+                   'nav a,.go{display:inline-flex;align-items:center;min-height:44px;margin:6px 8px 0 0;padding:0 18px;'
                    'border-radius:999px;color:#fff;text-decoration:none;background:rgba(20,20,23,.74);'
-                   'border:1px solid rgba(255,255,255,.09)}a:hover{background:rgba(255,255,255,.1)}'
-                   'a:focus-visible{outline:2px solid #fff;outline-offset:2px}')
+                   'border:1px solid rgba(255,255,255,.09)}nav a:hover,.go:hover{background:rgba(255,255,255,.1)}'
+                   'form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}'
+                   'input[type=search]{flex:1 1 14rem;min-height:44px;box-sizing:border-box;padding:0 14px;'
+                   'border-radius:8px;border:1px solid rgba(255,255,255,.25);background:#141417;color:#fff;font:inherit}'
+                   'button.go{font:inherit;cursor:pointer}'
+                   'a:focus-visible,input:focus-visible,button:focus-visible{outline:2px solid #fff;outline-offset:2px}')
 NOT_FOUND_STYLE_HASH = base64.b64encode(hashlib.sha256(NOT_FOUND_STYLE.encode()).digest()).decode()
-NOT_FOUND_CSP = (f"default-src 'none'; style-src 'sha256-{NOT_FOUND_STYLE_HASH}'; base-uri 'none'; "
-                 "form-action 'none'")
+# Ranks the precomputed version list by edit distance to the mistyped address. Without it the whole list stays visible.
+NOT_FOUND_SCRIPT = (
+    "(function(){var all=document.getElementById('all-versions'),box=document.getElementById('near'),"
+    "list=document.getElementById('near-list');if(!all||!box||!list)return;"
+    "var raw=decodeURIComponent(location.pathname).toLowerCase().replace(/^\\/+|\\/+$/g,'')"
+    ".replace(/^versions\\//,'').replace(/\\.html$/,'').split('/')[0].slice(0,80);"
+    "if(!raw)return;"
+    "function dist(a,b){var p=[],i,j,c,t;for(j=0;j<=b.length;j++)p[j]=j;"
+    "for(i=1;i<=a.length;i++){t=p[0];p[0]=i;for(j=1;j<=b.length;j++){c=p[j];"
+    "p[j]=Math.min(p[j]+1,p[j-1]+1,t+(a.charAt(i-1)===b.charAt(j-1)?0:1));t=c;}}return p[b.length];}"
+    "var items=[].slice.call(all.querySelectorAll('li')).map(function(li,n){"
+    "return{li:li,n:n,d:dist(raw,li.getAttribute('data-slug'))};});"
+    "items.sort(function(x,y){return x.d-y.d||x.n-y.n;});"
+    "items.slice(0,5).forEach(function(x){list.appendChild(x.li.cloneNode(true));});"
+    "box.hidden=false;})();")
+NOT_FOUND_SCRIPT_HASH = base64.b64encode(hashlib.sha256(NOT_FOUND_SCRIPT.encode()).digest()).decode()
+NOT_FOUND_CSP = (f"default-src 'none'; style-src 'sha256-{NOT_FOUND_STYLE_HASH}'; "
+                 f"script-src 'sha256-{NOT_FOUND_SCRIPT_HASH}'; base-uri 'none'; form-action 'self'")
+NEAREST_VERSIONS = 5
+
+
+def nearest_slugs(address: str, slugs: list[str], count: int = NEAREST_VERSIONS) -> list[str]:
+    """The ``count`` slugs nearest to the mistyped ``address`` by edit distance (the page script's reference)."""
+    raw = address.lower().strip('/')
+    raw = raw.removeprefix('versions/').removesuffix('.html').split('/')[0][:80]
+
+    def distance(a: str, b: str) -> int:
+        row = list(range(len(b) + 1))
+        for i, x in enumerate(a, 1):
+            diagonal, row[0] = row[0], i
+            for j, y in enumerate(b, 1):
+                diagonal, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, diagonal + (x != y))
+        return row[-1]
+    return [slug for _, _, slug in sorted((distance(raw, slug), n, slug) for n, slug in enumerate(slugs))][:count]
 
 
 class LaunchFilesError(ValueError):
@@ -176,6 +220,10 @@ def png_chunk_types(data: bytes) -> list[str]:
 # ---- 404.html and robots.txt --------------------------------------------------------------------------
 
 def not_found_html() -> bytes:
+    versions = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+    rows = ''.join(f'<li data-slug="{escape(item["slug"].lower(), quote=True)}">'
+                   f'<a href="/versions/{escape(item["slug"], quote=True)}/">{escape(item["title"])}</a></li>'
+                   for item in versions)
     return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
             f'<meta http-equiv="Content-Security-Policy" content="{NOT_FOUND_CSP}">\n'
@@ -183,12 +231,21 @@ def not_found_html() -> bytes:
             '<meta name="robots" content="noindex">\n'
             '<meta name="theme-color" content="#0a0a0b">\n'
             '<title>Page not found · SIMVLTANEA</title>\n'
-            f'<style>{NOT_FOUND_STYLE}</style>\n</head>\n<body>\n<main>\n'
+            f'<style>{NOT_FOUND_STYLE}</style>\n</head>\n<body>\n'
+            '<header><a href="/">SIMVLTANEA</a></header>\n<main>\n'
             '<h1>Page not found</h1>\n'
             '<p>There is nothing at this address. The link may be mistyped or out of date.</p>\n'
             f'<p>{escape(WELCOME_LINE)}</p>\n'
-            '<a href="/">Open the Studio</a>\n'
-            '</main>\n</body>\n</html>\n').encode()
+            '<form action="/iterations.html" method="get" role="search">'
+            '<label for="q">Search the versions</label>'
+            '<input id="q" name="search" type="search" autocomplete="off" placeholder="Name, description, date, or revision">'
+            '<button class="go" type="submit">Search</button></form>\n'
+            '<nav aria-label="Where to go"><a href="/">Open the Studio</a><a href="/iterations.html">Iterations</a>'
+            '<a href="/process.html">Process</a><a href="/not-recovered/">Not recovered</a></nav>\n'
+            '<section id="near" hidden><h2>Closest versions to that address</h2><ul id="near-list"></ul></section>\n'
+            '<section><h2>All versions</h2>'
+            f'<ul id="all-versions">{rows}</ul></section>\n'
+            f'</main>\n<script>{NOT_FOUND_SCRIPT}</script>\n</body>\n</html>\n').encode()
 
 
 def robots_txt() -> bytes:
@@ -243,16 +300,61 @@ def header_rules(site: Path) -> list[tuple[str, list[tuple[str, str]]]]:
     rules.extend((f'/{name}', [('Cache-Control', REVALIDATE_CACHE)]) for name in OFFLINE_REVALIDATED
                  if (site / name).is_file())
     pages = sorted(path.relative_to(site).as_posix() for path in site.rglob('*.html') if path.is_file())
+    embeddable = {item['url'] + 'index.html' for item in ENGINEERED_ITERATIONS
+                  if item.get('url', '').startswith('iterations/')}
+    # Preserved originals are implementation details nested by a replay. Compact route-shape rules keep
+    # them from becoming independently frameable without spending Pages' 100-rule allowance on every file.
+    rules.extend([
+        ('/iterations/:slug/', [('Content-Security-Policy', 'frame-ancestors *')]),
+        ('/iterations/:slug/index.html', [('Content-Security-Policy', 'frame-ancestors *')]),
+        # An external embed nests the replay, which nests its original, so every ancestor must be allowed.
+        ('/iterations/:slug/original/*', [('Content-Security-Policy', 'frame-ancestors *')]),
+    ])
     for name in pages:
         policies = meta_policies((site / name).read_text(encoding='utf-8'))
         if len(policies) > 1:
             raise LaunchFilesError(f'{name} declares more than one Content-Security-Policy')
-        headers = [('Content-Security-Policy', policies[0])] if policies else []
+        # Same-origin framing stays open (the shell mounts Watch and Compose); external framing is denied.
+        framing = "frame-ancestors 'self'"
+        # The wildcard above supplies framing for nested originals; their own meta policy remains enforced.
+        if '/original/' in name or name in embeddable:
+            headers = []
+        else:
+            policy = (policies[0].rstrip().rstrip(';') + '; ' + framing) if policies else framing
+            headers = [('Content-Security-Policy', policy)]
         if not name.startswith('iterations/'):
             headers.append(('Cache-Control', REVALIDATE_CACHE))
         if headers:
             rules.extend((path, headers) for path in request_paths(name))
+    if len(rules) > MAX_HEADER_RULES:
+        rules = _compact_directory_rules(rules, pages)
     return rules
+
+
+def _compact_directory_rules(rules, pages):
+    """Fold the ``/dir/`` and ``/dir/index.html`` rules of a directory whose only page is its index into ``/dir/*``.
+
+    Used only when the per-page rules would exceed Pages' limit. The two rules of such a directory carry the
+    same headers, so one splat gives the page the same policy and the directory's few static assets (such as
+    preview images) a revalidating cache, which is the same policy the rest of the site already gets.
+    """
+    by_dir: dict[str, list[str]] = {}
+    for name in pages:
+        by_dir.setdefault(PurePosixPath(name).parent.as_posix(), []).append(name)
+    foldable = {folder for folder, names in by_dir.items()
+                if folder != '.' and not folder.startswith('iterations') and not folder.startswith('versions')
+                and names == [f'{folder}/index.html']
+                and not any(other != folder and other.startswith(folder + '/') for other in by_dir)}
+    folded: dict[str, tuple[str, list]] = {}
+    out = []
+    for pattern, headers in rules:
+        folder = next((f for f in foldable if pattern in (f'/{f}/', f'/{f}/index.html')), None)
+        if folder is None:
+            out.append((pattern, headers))
+        elif folder not in folded:
+            folded[folder] = (f'/{folder}/*', headers)
+            out.append(folded[folder])
+    return out
 
 
 def headers_text(rules: list[tuple[str, list[tuple[str, str]]]]) -> bytes:
@@ -292,7 +394,15 @@ def pattern_matches(pattern: str, path: str) -> bool:
     """Pages path matching: literal segments, ``*`` splat (any characters) and ``:name`` placeholders."""
     if '*' in pattern:
         head, _, tail = pattern.partition('*')
-        return path.startswith(head) and path.endswith(tail) and len(path) >= len(head) + len(tail)
+        head_parts = head.split('/')
+        # The head may hold ``:name`` placeholders; they match one non-empty segment each, as without a splat.
+        if len(path.split('/')) < len(head_parts) or not all(
+                part == actual or (part.startswith(':') and actual)
+                for part, actual in zip(head_parts[:-1], path.split('/'))):
+            return False
+        last = path.split('/', len(head_parts) - 1)[len(head_parts) - 1]
+        rest = path[len(path) - len(last):]
+        return rest.startswith(head_parts[-1]) and path.endswith(tail) and len(rest) >= len(head_parts[-1]) + len(tail)
     pattern_parts, path_parts = pattern.split('/'), path.split('/')
     return len(pattern_parts) == len(path_parts) and all(
         part == actual or (part.startswith(':') and actual) for part, actual in zip(pattern_parts, path_parts))
@@ -349,6 +459,7 @@ def write_launch_files(site: Path, clips: list[dict]) -> None:
     # The Atom feed and the sitemap read the staged pages and the version and process data; ``process_md`` is the
     # curated timeline (absent until it exists).
     write_feed_files(site, REPO_ROOT / LAYOUT.relative('docs') / 'PROCESS.md')
+    write_versions_file(site)
     # The header rules are derived from the pages, the 404 page included, so _headers is written last.
     rules = header_rules(site)
     check_single_sources(site, rules)

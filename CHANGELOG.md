@@ -34,6 +34,8 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Studio
 
+- A browser test times every Studio pane after a switch from Compose: a returning Studio redraws all panes within 0.2 s of Play, and a first entry draws them within 1.5 s (about 0.4 to 0.7 s measured, one panel at a time) ([#711](https://github.com/4444J99/tool-video-loop-compositor/issues/711))
+- Process Pictures presents dated proof frames, replay stills, and launch captures with captions, Process links, and share anchors ([#652](https://github.com/4444J99/tool-video-loop-compositor/pull/652))
 - The web Studio: a page where a visitor chooses 2 to 7 of their own video loops and watches them play at once on independent clocks, entirely in the browser ([#51](https://github.com/4444J99/tool-video-loop-compositor/pull/51))
 - The Studio opens already playing built-in generative loops with sound, re-rolls on shuffle or a panel tap with a reproducible `?seed`, and replaces the text wall with a floating icon bar ([#75](https://github.com/4444J99/tool-video-loop-compositor/pull/75))
 - A public demo library mode that fetches only the clips in the current roll, with seeded, palette-aware selection ([#79](https://github.com/4444J99/tool-video-loop-compositor/pull/79))
@@ -45,6 +47,9 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - Clip succession keeps moving on small libraries, and native loop wraps recover from a frozen first frame ([#96](https://github.com/4444J99/tool-video-loop-compositor/pull/96))
 - One persistent Watch / Compose / Iterations application, with separate in-memory sessions per view ([#98](https://github.com/4444J99/tool-video-loop-compositor/pull/98))
 - Iterations restores a chronological catalogue of playable engineered versions ([#99](https://github.com/4444J99/tool-video-loop-compositor/pull/99))
+- Iterations can search and filter its complete catalog while preserving permanent version links ([#556](https://github.com/4444J99/tool-video-loop-compositor/pull/556))
+- Version still descriptions match their visible panel geometry, and verification checks panel counts and requires its browser dependency ([#565](https://github.com/4444J99/tool-video-loop-compositor/pull/565))
+- A script-free printable poster presents every playable iteration, its change and permanent link on one large sheet, with clean small-sheet pagination ([#622](https://github.com/4444J99/tool-video-loop-compositor/pull/622))
 - Playback accepts media-clock progress while the page is starved of animation frames, measured over the most recent window ([#103](https://github.com/4444J99/tool-video-loop-compositor/pull/103), [#107](https://github.com/4444J99/tool-video-loop-compositor/pull/107))
 - A versioned seeded roll: the Studio offers authored 8 to 12 panels, and existing share links keep their rolls ([#106](https://github.com/4444J99/tool-video-loop-compositor/pull/106))
 - A deferred loop-mode handoff is re-attempted, bounded, and repaired across edits, relaunches and sibling replacement ([#117](https://github.com/4444J99/tool-video-loop-compositor/pull/117), [#136](https://github.com/4444J99/tool-video-loop-compositor/pull/136))
@@ -152,6 +157,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Command line and media tools
 
+- Flash traces beside the library: each clip is traced at its own cadence (source rate rounded up, bounded to 30-120 fps, area-averaged to the flash meter's 72 px long side) as an SVFT file keyed by clip SHA-256 in flash-traces.json, so the Studio can measure flashing without reading playing WebKit video back; VFR clips are traced at a constant rate with a notice, undecodable clips are skipped, and `required`/`auto`/`off` modes are set with --flash-traces/--ffmpeg ([#677](https://github.com/4444J99/tool-video-loop-compositor/pull/677))
 - `python3 -m tools.publishing.release_handoff` writes a deterministic Markdown handoff sheet under `var/` from a GO preflight receipt and the matching changelog section, and refuses a mismatched version, commit or missing release section ([#480](https://github.com/4444J99/tool-video-loop-compositor/pull/480))
 - `python3 -m tools.publishing.release_candidate` builds the wheel, sdist and public-site zip, runs the existing release gates and writes one atomic candidate directory with a manifest of SHA-256, size, version and source commit; `tools.verification.release_candidate` re-checks it ([#488](https://github.com/4444J99/tool-video-loop-compositor/pull/488))
 - The `independent_loop_compositor` package and `independent-loop-compositor preview|render` command, compatible with the existing APIs ([#32](https://github.com/4444J99/tool-video-loop-compositor/pull/32))
@@ -168,9 +174,14 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - Site builds are reproducible and publish a SHA-256 manifest of their commit, paths, sizes and contents ([#395](https://github.com/4444J99/tool-video-loop-compositor/pull/395))
 - The live-site check verifies the deployed pages, assets, headers and feeds; a separate browser check exercises the deployed Studio end to end ([#335](https://github.com/4444J99/tool-video-loop-compositor/pull/335), [#384](https://github.com/4444J99/tool-video-loop-compositor/pull/384))
 - Process-page publishing, the public-record allowlist and frame probing were repaired after the timeline landed ([#402](https://github.com/4444J99/tool-video-loop-compositor/pull/402))
+- The post kit refuses footage not on a checked-in clip allowlist: `config/post-kit-allowlist.json` pairs each pinned public-library clip id with what it shows, `post_kit_allowlist.py` raises on any unlisted identifier, and `layout_clips --library` / `version_clips --library` select only allowlisted clips ([#713](https://github.com/4444J99/tool-video-loop-compositor/pull/713))
 
 ### Tooling
 
+- The macOS seek-cohort retry stays closed for the recorded 3929 ms prelude gap from run 48023943400 ([#682](https://github.com/4444J99/tool-video-loop-compositor/pull/682))
+- Bound the macOS WebKit seek-cohort retry to its setup-observation flake while retaining both attempts and every existing gate (issue #655; [#662](https://github.com/4444J99/tool-video-loop-compositor/pull/662))
+
+- A bounded command compares two verified release candidates and explains the first differences in their archives, metadata and SBOM ([#516](https://github.com/4444J99/tool-video-loop-compositor/pull/516))
 - The release candidate's wheel check refuses RECORD digests weaker than sha256 and rows without a size ([#515](https://github.com/4444J99/tool-video-loop-compositor/pull/515))
 - The release candidate carries a deterministic CycloneDX software bill of materials as a fourth deliverable, verified offline against its own wheel, site and sdist ([#505](https://github.com/4444J99/tool-video-loop-compositor/pull/505))
 - Release candidates carry deterministic offline verification instructions and a standard-library-only verifier that checks their manifest, exact file set, sizes and hashes without executing deliverables ([#497](https://github.com/4444J99/tool-video-loop-compositor/pull/497))
@@ -206,6 +217,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - The changelog is checked against squash and merge commits in first-parent history; each pull request records itself ([#430](https://github.com/4444J99/tool-video-loop-compositor/pull/430), [#439](https://github.com/4444J99/tool-video-loop-compositor/pull/439))
 - Test and offline-worker child processes consistently use the retry helper, including launch-checklist and Node children ([#302](https://github.com/4444J99/tool-video-loop-compositor/pull/302), [#363](https://github.com/4444J99/tool-video-loop-compositor/pull/363))
 - Archive integrity verification checks the recorded archive bytes and identifiers ([#386](https://github.com/4444J99/tool-video-loop-compositor/pull/386))
+- The post kit reports each pane's loop-restart step and largest ordinary step in absolute luma levels, with their ratio, at half scale and at 432 px wide (`python3 -m tools.publishing.restart_step_scales`) ([#787](https://github.com/4444J99/tool-video-loop-compositor/pull/787))
 
 ## 0.1.0
 

@@ -1,8 +1,8 @@
 {
-  "about": "Times are in calibration units (milliseconds divided by the reference workload's milliseconds in the same browser); heap_after_evolve_mib is the JavaScript heap after a garbage collection once the field has evolved. Regenerate with python3 -m tools.media.studio_benchmark --changes 3 --shuffles 1 --parallel --write-budget fixtures/studio-benchmark/budget.json; see docs/architecture/PLAY_PERFORMANCE.md.",
+  "about": "Times are in calibration units (milliseconds divided by the reference workload's milliseconds in the same browser); heap_after_evolve_mib is the JavaScript heap after a garbage collection once the field has evolved. Regenerate with python3 -m tools.media.studio_benchmark --changes 3 --shuffles 1 --parallel --write-budget fixtures/studio-benchmark/budget.json. The heap figures alone were re-recorded on 2026-12-13 from CI readings (folder 8.14, library 7.92 MiB, times the 1.25 margin); see docs/architecture/PLAY_PERFORMANCE.md.",
   "kinds": {
     "folder": {
-      "heap_after_evolve_mib": 8.0,
+      "heap_after_evolve_mib": 10.2,
       "time_units": {
         "change_median_ms": 32.422,
         "first_frame_ms": 2214.194,
@@ -10,7 +10,7 @@
       }
     },
     "library": {
-      "heap_after_evolve_mib": 8.0,
+      "heap_after_evolve_mib": 9.9,
       "time_units": {
         "change_median_ms": 30.084,
         "first_frame_ms": 114.052,

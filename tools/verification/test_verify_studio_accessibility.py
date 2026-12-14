@@ -90,7 +90,11 @@ class StudioAuditTests(unittest.TestCase):
             self.assertEqual(self.report['states'][f'trouble {size}']['tab_order'], ['#trouble-retry'], size)
             # The device check frames the Studio: its link, then the frame as one stop.
             self.assertEqual(self.report['states'][f'check.html {size}']['tab_order'], ['#device-check a', '#check-frame'])
-            self.assertEqual(self.report['states'][f'404.html {size}']['tab_order'], ['a'])
+            # The 404 page lists every version as a link without an id: each stop is keyed by its path, so none repeats.
+            stops = self.report['states'][f'404.html {size}']['tab_order']
+            self.assertEqual(stops[:3], ['header > a', '#q', 'main > form > button'], size)
+            self.assertGreater(len(stops), 3, size)
+            self.assertEqual(len(stops), len(set(stops)), size)
         self.assertTrue(self.report['announcements']['cycle display'])
 
     def test_the_report_is_the_same_bytes_every_time(self):
@@ -492,7 +496,10 @@ class PublicSiteAuditTests(unittest.TestCase):
         self.assertTrue(report['passed'])
         self.assertEqual(report['schema'], 'simvltanea.public-pages-accessibility/1')
         self.assertIn('iterations.html', report['pages'])
-        self.assertEqual(len([name for name in report['pages'] if name.startswith('iterations/')]), 12)
+        self.assertEqual(len([name for name in report['pages']
+                              if name.startswith('iterations/') and not name.startswith('iterations/era/')]), 12)
+        self.assertEqual(sorted(name for name in report['pages'] if name.startswith('iterations/era/')),
+                         [f'iterations/era/{era}/index.html' for era in ('portvs', 'simvltanea', 'tripticks')])
         for name in report['pages']:
             for size in ('1280x720', '390x844'):
                 for scheme in ('light', 'dark'):

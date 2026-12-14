@@ -71,11 +71,14 @@
    * contrast that frame is written and how long a cut starting on it lasts. `limit: false` is a switch
    * for tests only: the frames are still measured but written as composed, which is how the proofs show
    * that an unlimited export of the same composition does flash. */
+  /* The export's limiter counts a transition at this fraction of the screen's luminance step: the encoder
+   * moves written colours by a few levels, so a file can show a step the frames measured here just missed. */
+  const ENCODE_MARGIN = .7;
   class ExportFlashGuard {
     constructor({calm = false, limit = true, safety = safetyModule()} = {}) {
       if (!safety || typeof safety.FlashLimiter !== 'function') throw new ExportError(UNCHECKED);
       this.safety = safety; this.limit = limit !== false; this.calm = Boolean(calm);
-      this.limiter = new safety.FlashLimiter({calm: this.calm});
+      this.limiter = new safety.FlashLimiter({calm: this.calm, delta: safety.TRANSITION_DELTA * ENCODE_MARGIN});
       this.meter = this.limit ? null : new safety.FlashMeter();
       this.frames = 0; this.greyedFrames = 0; this.lowestContrast = 1; this.softenedCuts = 0; this.peak = 0;
       this.width = safety.SAMPLE_WIDTH; this.height = safety.SAMPLE_HEIGHT;

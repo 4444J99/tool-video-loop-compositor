@@ -7,84 +7,96 @@
       "revision": "df076d1316aae780ab2148351813840f1fbbfbe9",
       "committed_at": "2026-10-10T18:48:41Z",
       "message": "Align adapter source filename with repository naming policy",
-      "description": "This state aligned the shared-engine adapter filename with repository naming policy. It kept the consumer integration on the repository-approved path."
+      "title": "Browser Adapter Rename",
+      "description": "Internal housekeeping: the browser adapter file was renamed to follow the project’s filename rules. References and tests were updated to use the new name."
     },
     {
       "name": "archive/2026-10-13/fix/preview-post-merge-acceptance",
       "revision": "18ee18ebad9b49b1bb5ca9da62b415e616ac2dd1",
       "committed_at": "2026-10-10T20:50:42Z",
       "message": "Retain displaced generations and require exact legacy receipts",
-      "description": "This state retained displaced preview generations instead of discarding them. It also required legacy receipts to match exactly during acceptance checks."
+      "title": "Safer Preview Updates",
+      "description": "Preview updates now keep earlier generated files instead of discarding them. Checks also require older build records to match exactly."
     },
     {
       "name": "archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
       "message": "fix: pin archive verification to isolated Git and read-only snapshots",
-      "description": "This state isolated archive verification from ambient Git configuration and imposed a finite command timeout. It verified media through inherited read-only snapshot descriptors and added regression coverage for isolation, identity, cleanup, and timeout behavior."
+      "title": "Safer Archive Checks",
+      "description": "Archive checks now run with isolated settings, stop after a time limit, and inspect a read-only copy of private media. Added tests cover identity, cleanup, time limits, and video decoding."
     },
     {
       "name": "archive/2026-10-13/lane/evolve",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
       "message": "fix: pin archive verification to isolated Git and read-only snapshots",
-      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
+      "title": "Evolve Lane Archive",
+      "description": "Internal housekeeping: this tag gives the safer archive-checking commit an additional historical label. It contains no implementation change beyond that commit."
     },
     {
       "name": "archive/2026-10-13/lane/expand",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
       "message": "fix: pin archive verification to isolated Git and read-only snapshots",
-      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
+      "title": "Expand Lane Archive",
+      "description": "Internal housekeeping: this second historical label points to the same safer archive-checking commit. It contains no implementation change of its own."
     },
     {
       "name": "archive/2026-10-13/lane/heal",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
       "message": "fix: pin archive verification to isolated Git and read-only snapshots",
-      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
+      "title": "Heal Lane Archive",
+      "description": "Internal housekeeping: this heal-lane label also records the safer archive-checking commit. The label introduces no implementation change."
     },
     {
       "name": "archive/2026-10-13/lane/verify",
       "revision": "d60553ad4901a683fae08e09610915f03fdaabc5",
       "committed_at": "2026-10-03T21:24:58Z",
       "message": "fix: pin archive verification to isolated Git and read-only snapshots",
-      "description": "This archival Git tag is an alias of `archive/2026-10-13/fix/simvltanea-25-postmerge-review-20261003` and points to the same commit. It introduces no implementation change from that already listed repository state."
+      "title": "Verify Lane Archive",
+      "description": "Internal housekeeping: this verify-lane label marks the same safer archive-checking work. There is no implementation change unique to this tag."
     },
     {
       "name": "archive/2026-10-13/refactor/ace-functional-identities-20261013",
       "revision": "b03c2280cd054b3a767d37f4bc924e07d0e9b9ae",
       "committed_at": "2026-10-13T18:58:10Z",
       "message": "Expose functional loop-compositor identity with compatible APIs",
-      "description": "This state exposed the functional loop-compositor identity through new public APIs. It retained compatibility entry points for existing SIMVLTANEA consumers."
+      "title": "Independent Loop Compositor Identity",
+      "description": "The project gained the Independent Loop Compositor name, commands, and public programming interfaces. Existing SIMVLTANEA integrations remain compatible."
     },
     {
       "name": "archive/2026-10-13/work/heal/current-projections",
       "revision": "5ea595183ab848c890c0dea638735f602e77b13e",
       "committed_at": "2026-10-03T19:16:22Z",
       "message": "fix: derive all generated plan-index roles from the layout boundary",
-      "description": "This state derived generated plan-index roles from the repository layout boundary. It removed separately maintained role assignments that could drift from that boundary."
+      "title": "Plan Index Consistency",
+      "description": "Internal housekeeping: the project’s plan index now gets section roles from the same layout configuration used elsewhere. Tests guard against the two records drifting apart."
     },
     {
       "name": "archive/2026-10-13/work/heal/media-atom-reconstruction",
       "revision": "8559af7760ac4a8eb9d8526f12f7624206467d24",
       "committed_at": "2026-10-03T21:15:52Z",
       "message": "fix: pin archive verification to isolated Git and read-only snapshots",
-      "description": "This state isolated archive verification from ambient Git state and made snapshot access read-only. It added checks covering snapshot identity, timeout handling, cleanup, and media decoding."
+      "title": "Read-only Media Verification",
+      "description": "Archive checks now inspect a read-only copy of private media with isolated settings and a time limit. New tests cover identity, cleanup, time limits, and actual video decoding."
     },
     {
       "name": "archive/2026-10-13/work/heal/repository-profile",
       "revision": "939a336af318e965b9bf54219b8fcb269de88552",
       "committed_at": "2026-10-03T18:49:43Z",
       "message": "fix: reconcile draft profile with integrated layout and co-located verification",
-      "description": "This state reconciled the draft repository profile with the integrated layout. It co-located verification with the layout rules it checks."
+      "title": "Repository Guide Alignment",
+      "description": "Internal housekeeping: the repository guide was shortened and aligned with the project’s actual folder layout. Its test moved beside the other verification tools."
     },
     {
       "name": "archive/2026-10-13/work/verify/installed-wheel",
       "revision": "9661509271c390319646cb0f43682e69f5a07f7d",
       "committed_at": "2026-10-03T18:28:18Z",
       "message": "ci: preserve wheel inputs and run clean consumer verification",
-      "description": "This state preserved wheel build inputs for clean-consumer verification. It added verification against an installed artifact rather than relying only on the source checkout."
+      "title": "Installed Package Check",
+      "description": "The package workflow now keeps the files needed to build an installable package. It tests that package in a clean environment instead of relying only on the source folder."
     }
   ]
 }

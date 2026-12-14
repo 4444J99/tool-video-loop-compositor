@@ -9,7 +9,8 @@ own (fonts, CDNs, analytics, embeds) fails too, unless the config names the host
 What counts as loaded before interaction:
 
 * from HTML: ``script src``, ``link`` stylesheets, icons, manifest and preloads, ``img``/``source``/``srcset``/
-  ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``;
+  ``poster``/``iframe``/``embed``/``object`` sources, and ``video``/``audio`` sources unless ``preload="none"``.
+  An ``img`` with both ``hidden`` and ``loading="lazy"`` is not rendered on screen and is not counted (print loads it);
 * from CSS: ``@import`` and ``url()``;
 * from inline SVG in a page: ``image``, ``use``, ``feImage`` and ``script`` ``href``/``xlink:href``;
 * from an embedded SVG: its ``href``/``xlink:href``/``src`` references and CSS ``url()``;
@@ -39,6 +40,10 @@ from urllib.parse import unquote, urljoin, urlsplit
 SCHEMA = "simvltanea.site-budget/1"
 CONFIG_NAME = "site-budget.json"
 HEADROOM = 0.25
+# This product limit is deliberately independent of the configurable per-kind
+# budgets.  Keeping it here means a future catalog feature cannot make the gate
+# green merely by relaxing config/site-budget.json.
+ITERATIONS_FIRST_LOAD_MAX_BYTES = 150 * 1024
 TEXT_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".webmanifest", ".xml", ".txt", ".svg"}
 # Files a script can fetch or inject that a page loads before interaction. Clip media is deliberately absent.
 SCRIPT_LOADABLE = {".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
@@ -124,7 +129,9 @@ class _Refs(HTMLParser):
             if a.get("href") and rels & LOADING_RELS:
                 self.loads.append(a["href"])
         elif tag in ("img", "source", "iframe", "embed", "track", "input"):
-            if tag != "input" or a.get("type", "").lower() == "image":
+            # hidden + loading=lazy is not rendered on screen, so the browser does not fetch it until print.
+            print_only = tag == "img" and "hidden" in a and a.get("loading", "").lower() == "lazy"
+            if not print_only and (tag != "input" or a.get("type", "").lower() == "image"):
                 width_set = tag in ("img", "source") and re.search(r"(?:\d\s*w|(?<![\d.])1(?:\.0+)?\s*x)\s*(?:,|$)", a.get("srcset", ""))
                 if a.get("src") and not width_set and not (tag in ("source", "track") and self._deferred_media) \
                         and not (tag == "iframe" and "srcdoc" in a):  # srcdoc wins: the fallback src is never requested
@@ -140,11 +147,13 @@ class _Refs(HTMLParser):
                 self.images.append(a["poster"])
         elif tag == "object" and a.get("data"):
             self.loads.append(a["data"])
-        for name in ("srcset", "imagesrcset"):
-            self.candidates += [c.split()[0] for c in a.get(name, "").split(",") if c.split()]
-            best = _largest_candidate(a.get(name, ""))
-            if best:
-                self._load(best, tag)
+        print_only = tag == "img" and "hidden" in a and a.get("loading", "").lower() == "lazy"
+        if not print_only:
+            for name in ("srcset", "imagesrcset"):
+                self.candidates += [c.split()[0] for c in a.get(name, "").split(",") if c.split()]
+                best = _largest_candidate(a.get(name, ""))
+                if best:
+                    self._load(best, tag)
         if a.get("style"):
             self.inline_css.append(a["style"])
 
@@ -655,6 +664,12 @@ def load_config(path: Path) -> dict:
         also = kind.get("also_loads", [])
         if not isinstance(also, list) or not all(isinstance(item, str) and item for item in also):
             raise ValueError(f"{path}: kind {kind.get('name')!r}: also_loads must be a list of site paths")
+    iterations = kind_of("iterations.html", config["kinds"])
+    if iterations["max_bytes"] > ITERATIONS_FIRST_LOAD_MAX_BYTES:
+        raise ValueError(
+            f"{path}: iterations.html budget must not exceed the 150 KiB product limit "
+            f"({ITERATIONS_FIRST_LOAD_MAX_BYTES} bytes)"
+        )
     for host, reason in config["hosts"]["allowed"].items():
         if not reason:
             raise ValueError(f"{path}: allowed host {host} needs a reason")

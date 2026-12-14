@@ -45,6 +45,17 @@ class SiteBudgetTests(unittest.TestCase):
         self.assertEqual(index["bytes"], expected)  # css url() and script literal followed; page names are not loads
         self.assertEqual(rows, sorted(rows, key=lambda row: -row["bytes"]))
 
+    def test_hidden_lazy_image_is_not_a_screen_first_load(self):
+        hidden = build({"still.png": b"\0" * 100_000},
+                       PAGE + '<img src="still.png" width="480" height="270" loading="lazy" alt="" hidden>')
+        self.assertNotIn("still.png", budget.first_load(hidden, "index.html"))
+        shown = build({"still.png": b"\0" * 100_000},
+                      PAGE + '<img src="still.png" width="480" height="270" loading="lazy" alt="">')
+        self.assertIn("still.png", budget.first_load(shown, "index.html"))
+        eager = build({"still.png": b"\0" * 100_000},
+                      PAGE + '<img src="still.png" width="480" height="270" alt="" hidden>')
+        self.assertIn("still.png", budget.first_load(eager, "index.html"))
+
     def test_planted_five_megabyte_image_fails(self):
         site = build({"huge.jpg": b"\0" * (5 * 1024 * 1024)}, PAGE + '<img src="huge.jpg" alt="">')
         failures = budget.check(site, CONFIG)[1]
@@ -309,6 +320,19 @@ class SiteBudgetTests(unittest.TestCase):
                            ("iterations/spatial-audio/index.html", "replay-plan"), ("iterations.html", "catalog"),
                            ("about.html", "page")):
             self.assertEqual(budget.kind_of(page, config["kinds"])["name"], kind, page)
+
+    def test_iterations_product_limit_cannot_be_relaxed_in_config(self):
+        config = budget.load_config(budget.config_path())
+        catalog = budget.kind_of("iterations.html", config["kinds"])
+        self.assertEqual(catalog["max_bytes"], budget.ITERATIONS_FIRST_LOAD_MAX_BYTES)
+
+        relaxed = json.loads(json.dumps(config))
+        budget.kind_of("iterations.html", relaxed["kinds"])["max_bytes"] += 1
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "site-budget.json"
+            path.write_text(json.dumps(relaxed), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "150 KiB product limit"):
+                budget.load_config(path)
 
     def test_srcset_counts_only_the_largest_candidate(self):
         site = build({"a.png": b"x" * 100, "b.png": b"x" * 900, "c.png": b"x" * 3000},

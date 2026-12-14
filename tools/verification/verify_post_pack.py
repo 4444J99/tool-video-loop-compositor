@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.paths import REPO_ROOT, SITE_DIR, WORK_DIR
+from tools.publishing.check_sound import check_sound, resolve_silent_exemptions
 
 
 SCRIPT_DIR = REPO_ROOT
@@ -43,6 +44,13 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=64.0,
         help="Fail if one post-pack export exceeds this size. Defaults to 64 MB.",
+    )
+    parser.add_argument(
+        "--allow-silent",
+        metavar="NAME",
+        action="append",
+        default=[],
+        help="Export name (or file name) that truly has no audio; skips the sound check. Repeatable.",
     )
     return parser.parse_args()
 
@@ -140,6 +148,7 @@ def validate_export(
     site_dir: Path,
     max_export_mb: float,
     errors: list[str],
+    exempt: set[str] = (),
 ) -> dict[str, Any] | None:
     if receipt_export.get("exists") is not True:
         errors.append(f"{name}: public receipt does not mark export as existing")
@@ -189,6 +198,13 @@ def validate_export(
     if mb(size_bytes) > max_export_mb:
         errors.append(f"{name}: size {mb(size_bytes):.1f} MB exceeds {max_export_mb:.1f} MB")
 
+    if name not in exempt:
+        try:
+            for reason in check_sound(public_path):
+                errors.append(f"{name}: sound check: {reason}")
+        except RuntimeError as error:
+            errors.append(f"{name}: sound check: {error}")
+
     return {
         "name": name,
         "layout": receipt_export.get("layout"),
@@ -230,6 +246,24 @@ def main() -> int:
     project_exports, receipt_exports = export_maps(project, receipt)
     errors: list[str] = []
     verified: list[dict[str, Any]] = []
+
+    def export_matchable(name: str) -> list[str]:
+        """The strings a --allow-silent selector may match for one export:
+        its configured name and the file name of its project or receipt src."""
+        matchable = [name]
+        for exports in (project_exports, receipt_exports):
+            export = exports.get(name)
+            if isinstance(export, dict) and export.get('src'):
+                matchable.append(Path(str(export['src'])).name)
+        return matchable
+
+    # The resolver hashes its inputs and the loop below reports by str(name), so hand it
+    # the same strings: a malformed entry is then listed as missing instead of raising.
+    exempt = resolve_silent_exemptions([str(name) for name in export_names],
+                                       args.allow_silent, export_matchable)
+    if exempt is None:
+        return 1
+
     for raw_name in export_names:
         name = str(raw_name)
         project_export = project_exports.get(name)
@@ -249,6 +283,7 @@ def main() -> int:
             site_dir=site_dir,
             max_export_mb=args.max_export_mb,
             errors=errors,
+            exempt=exempt,
         )
         if result is not None:
             verified.append(result)

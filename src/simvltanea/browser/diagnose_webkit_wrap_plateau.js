@@ -13,7 +13,7 @@ const {libraryClips} = require('./browser.studio.js');
 const {silentLaunch, assertNoClosedShadowRoots} = require('./silent_browser.js');
 const BASE = 'f3c724ecd7d4483e11e8d0b623a8e283cf0501a3';
 const BASE_LIVE_SHA = '6b317d6951a9248faabdd8991a94f99174314ae757102e4b5a27e3ed351eb055';
-const MANIFEST_SHA = '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401';
+const MANIFEST_SHA = '1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89';
 const TARGETS = Object.freeze([
   ['8a8170c5c786', '0e584919d052d1b229ee4b13d6f9e7d3e38cb6422249b2cac945fdd7dc1633f3'],
   ['a7101c824f85', '78eab5da6fc98d39840b0975ab0be040c5953857bf54757f9559b6b655989fc0'],

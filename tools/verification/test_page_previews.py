@@ -11,7 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from simvltanea.browser import PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
+from simvltanea.browser import ENGINEERED_ITERATIONS, PUBLIC_SITE_URL, SHARE_PREVIEW_SIZE
+from simvltanea.browser.edition_diagrams import configuration_png, configuration_svg, diagram_alt, diagram_path
 from simvltanea.browser.browser_iterations import catalog_counts
 from tools.publishing import page_previews as pp
 from tools.publishing.build_studio_site import build_studio_site
@@ -45,7 +46,12 @@ class BuiltSiteTests(unittest.TestCase):
     def test_the_site_walk_finds_the_catalog_and_every_replay_but_no_studio_or_frozen_page(self):
         pages = pp.public_pages(self.site)
         self.assertIn('iterations.html', pages)
-        self.assertEqual(len([name for name in pages if name.startswith('iterations/')]), 12)
+        self.assertEqual(len([name for name in pages
+                              if name.startswith('iterations/') and not name.startswith('iterations/era/')]), 12)
+        self.assertEqual([name for name in pages if name.startswith('iterations/era/')],
+                         [f'iterations/era/{era}/index.html' for era in ('portvs', 'simvltanea', 'tripticks')])
+        self.assertEqual(len([name for name in pages if name.startswith('versions/')]),
+                         sum(bool(item.get('url')) for item in ENGINEERED_ITERATIONS))
         self.assertFalse(set(pages) & {*pp.STUDIO_PAGES, '404.html'})
         self.assertFalse([name for name in pages if '/original/' in name])
 
@@ -61,9 +67,33 @@ class BuiltSiteTests(unittest.TestCase):
                 self.assertTrue(page.meta['description'][0].strip())
                 self.assertEqual(page.meta['twitter:card'], ['summary_large_image'])
                 image = page.meta['og:image'][0]
-                self.assertTrue(image.startswith(PUBLIC_SITE_URL + pp.PREVIEW_DIR + '/'), image)
+                self.assertTrue(image.startswith(PUBLIC_SITE_URL), image)
                 data = (self.site / image[len(PUBLIC_SITE_URL):]).read_bytes()
                 self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)
+
+    def test_public_editions_have_shareable_pages_whose_head_uses_the_diagram(self):
+        html = (self.site / "iterations.html").read_text(encoding="utf-8")
+        self.assertIn('.edition-diagram{height:auto;object-fit:contain}', html)
+        manifest = __import__("json").loads((self.site / "manifest.json").read_text())["files"]
+        public = [item for item in ENGINEERED_ITERATIONS if item.get("configuration")]
+        self.assertTrue(public)
+        for item in public:
+            path = diagram_path(item["slug"])
+            self.assertEqual((self.site / path).read_bytes(), configuration_svg(item["configuration"]))
+            self.assertIn(path, manifest)
+            self.assertIn(f'alt="{diagram_alt(item["configuration"])}"', html)
+            page = pp.read_page(self.site / f'editions/{item["source_id"]}/index.html')
+            preview = diagram_path(item["slug"], "png")
+            self.assertEqual((self.site / preview).read_bytes(), configuration_png(item["configuration"]))
+            self.assertEqual(page.meta["og:image"], [PUBLIC_SITE_URL + preview])
+            self.assertEqual(page.meta["twitter:image"], [PUBLIC_SITE_URL + preview])
+            self.assertEqual(page.meta["og:image:alt"], [diagram_alt(item["configuration"])])
+            self.assertIn(preview, manifest)
+        withheld = [item for item in ENGINEERED_ITERATIONS
+                    if item["kind"] == "edition" and not item.get("configuration")]
+        self.assertTrue(withheld)
+        for item in withheld:
+            self.assertNotIn(f'edition-configuration-{item["slug"]}', html)
 
     def test_the_catalog_keeps_the_tags_written_in_its_own_source(self):
         page = pp.read_page(self.site / 'iterations.html')
@@ -81,10 +111,55 @@ class BuiltSiteTests(unittest.TestCase):
         self.assertTrue(page.meta['description'][0].startswith('The initial silent native-media renderer'))
 
     def test_each_card_is_drawn_from_its_own_page_and_the_same_page_gives_the_same_bytes(self):
-        cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in pp.public_pages(self.site)}
-        self.assertEqual(len(set(cards.values())), len(cards))
+        names = [name for name in pp.public_pages(self.site)
+                 if not name.startswith(('editions/', 'versions/'))]
+        cards = {name: (self.site / pp.preview_file(name)).read_bytes() for name in names}
+        self.assertTrue(all(cards.values()))
+        for name, card in cards.items():
+            expected = pp.title_card_png(pp.card_title(pp.read_page(self.site / name)))
+            self.assertEqual(card, expected, name)
         again = pp.title_card_png(pp.card_title(pp.read_page(self.site / 'iterations.html')))
         self.assertEqual(again, cards['iterations.html'])
+
+    def test_each_playable_version_uses_its_capture_or_an_honest_title_card(self):
+        playable = [item for item in ENGINEERED_ITERATIONS if item.get('url')]
+        images, cards = [], []
+        for item in playable:
+            page = pp.read_page(self.site / f'versions/{item["slug"]}/index.html')
+            image = page.meta['og:image'][0]
+            self.assertEqual(image, page.meta['twitter:image'][0])
+            still = self.site / f'visual-proof/versions/{item["slug"]}.png'
+            expected_alt = (f'SIMVLTANEA version {item["title"]}, {item["date"]}, over its captured still.'
+                            if still.is_file() else f'SIMVLTANEA: {pp.card_title(page)}.')
+            self.assertEqual(page.meta['og:image:alt'], [expected_alt])
+            relative = image[len(PUBLIC_SITE_URL):]
+            self.assertEqual(relative, f'previews/version-{item["slug"]}.png')
+            card = (self.site / relative).read_bytes()
+            self.assertEqual(pp.png_size(card), SHARE_PREVIEW_SIZE)
+            self.assertLessEqual(len(card), pp.MAX_PREVIEW_BYTES)
+            expected = (pp.version_card_png(still.read_bytes(), item['title'], item['date'])
+                        if still.is_file() else pp.title_card_png(pp.card_title(page)))
+            self.assertEqual(card, expected)
+            images.append(image); cards.append(card)
+        self.assertEqual(len(images), len(playable))
+        self.assertEqual(len(set(images)), len(playable))
+        self.assertEqual(len(set(cards)), len(playable))
+
+    def test_version_card_fits_the_entire_still_above_the_text_band(self):
+        still = self.site / 'visual-proof/versions/authored-loops.png'
+        source_width, source_height, source = pp._rgb_png(still.read_bytes())
+        _, _, card = pp._rgb_png(pp.version_card_png(still.read_bytes(), 'A', '2000-01-01'))
+        scale = min(1200 / source_width, 380 / source_height)
+        drawn_width, drawn_height = int(source_width * scale), int(source_height * scale)
+        left, top = (1200 - drawn_width) // 2, (380 - drawn_height) // 2
+        # Both the first and final source rows survive; the old fixed crop never sampled the lower rows.
+        self.assertEqual(card[top][left], source[0][0])
+        self.assertEqual(card[top + drawn_height - 1][left], source[int((drawn_height - 1) / scale)][0])
+        # Interior and right-edge columns too: a card that placed the still but sampled the wrong columns fails.
+        for x in (drawn_width // 4, drawn_width // 2, drawn_width - 1):
+            for y in (0, drawn_height // 2, drawn_height - 1):
+                self.assertEqual(card[top + y][left + x], source[min(int(y / scale), source_height - 1)][min(int(x / scale), source_width - 1)],
+                                 (x, y))
 
     def test_a_page_added_later_is_covered_by_the_walk(self):
         site = self.copy()
@@ -133,6 +208,16 @@ class BuiltSiteTests(unittest.TestCase):
         self.assertTrue(any('og:image must be an absolute URL' in problem for problem in problems), problems)
         self.assertTrue(any('exactly one canonical link' in problem for problem in problems), problems)
 
+    def test_two_pages_declaring_the_same_card_fail(self):
+        site = self.copy()
+        pages = [site / f'versions/{item["slug"]}/index.html'
+                 for item in ENGINEERED_ITERATIONS if item.get('url')][:2]
+        first, second = (pp.read_page(path) for path in pages)
+        text = pages[1].read_text(encoding='utf-8')
+        text = text.replace(second.meta['og:image'][0], first.meta['og:image'][0])
+        pages[1].write_text(text, encoding='utf-8')
+        self.assertTrue(any('og:image duplicates the card' in problem for problem in pp.preview_problems(site)))
+
     def test_an_image_that_is_missing_or_not_a_card_fails(self):
         site = self.copy()
         (site / 'previews/iterations.png').unlink()
@@ -167,6 +252,28 @@ class BuiltSiteTests(unittest.TestCase):
 
 
 class TitleCardTests(unittest.TestCase):
+    def test_diagrams_without_recorded_geometry_are_glyphs_and_previews_carry_the_label(self):
+        from simvltanea.browser.edition_diagrams import derive_configuration
+        config = {"unit": "panels", "counts": [3, 4, 5, 6],
+                  "layouts": [{"label": "PORTRAIT RELATIONAL GRID", "cells": []},
+                              {"label": "LANDSCAPE RELATIONAL GRID", "cells": []}]}
+        svg = configuration_svg(config).decode()
+        self.assertEqual(svg.count('class="glyph"'), 2)
+        self.assertNotIn('class="cell"', svg)
+        self.assertIn("3–6", svg)
+        blank = {"unit": "panels", "counts": [3, 4, 5, 6], "layouts": [{"label": "X", "cells": []}]}
+        labelled = configuration_png(config)
+        self.assertEqual(labelled, configuration_png(config))
+        # the notice occupies the top band of the card; a card with no label would leave it empty
+        import struct, zlib
+        width, height = struct.unpack(">II", labelled[16:24])
+        idat = labelled[labelled.index(b"IDAT") + 4:labelled.index(b"IEND") - 8]
+        raw = zlib.decompress(idat)
+        stride = 1 + 3 * width
+        band = [raw[row * stride + 1:(row + 1) * stride] for row in range(40, 90)]
+        self.assertTrue(any(set(line[i:i + 3] for i in range(0, len(line), 3)) != {b"\x10\x11\x14"} for line in band))
+        self.assertNotEqual(configuration_png(blank), labelled)
+
     def test_a_card_is_a_plain_png_of_the_advertised_size(self):
         data = pp.title_card_png('Iterations')
         self.assertEqual(pp.png_size(data), SHARE_PREVIEW_SIZE)

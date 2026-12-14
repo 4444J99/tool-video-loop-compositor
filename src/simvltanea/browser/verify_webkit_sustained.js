@@ -18,6 +18,14 @@ const DURATION_MS = 180000, SAMPLE_MS = 137, MAX_HOLD_MS = 2000;
 // least MAX_HOLD_MS is an episode, up to MAX_STALL_EPISODES episodes each shorter than STALL_CAP_MS
 // are tolerated, and a decoder that stays frozen (longer than the cap) or stalls repeatedly fails.
 const STALL_CAP_MS = 4000, MAX_STALL_EPISODES = 2;
+// The 137 ms observation poll must never wait on the journal or on the
+// once-per-second application snapshot. Observations go into a bounded FIFO
+// buffer that a single writer drains in collection order, so a slow journal or
+// snapshot cannot delay the next poll. Buffer overflow is counted and reported
+// instead of being silent, and every sample carries the stage timings (evaluate,
+// queue, write, snapshot) taken with the runner's own clocks.
+const OBSERVATION_QUEUE_CAP = 200;
+const COARSE_INTERVAL_MS = 1000;
 // Stalls that open within CONCURRENT_STALL_MS of one another on different residents are one host event
 // (the whole runner paused every decoder at once), so they are one episode; a lone frozen decoder is
 // still caught by the cap and by repeated episodes at distinct times.
@@ -222,6 +230,70 @@ function capabilityGate(capability) {
 
 // A rerun into a reused output directory must not leave an earlier run's verdicts beside this run's receipt.
 const EVIDENCE_FILE = /^(receipt|playback-capability|seeded|fresh|controls|audio|held-sources)\.json$|^(held-source|seek-cohort)-.*\.json$/;
+const SEEK_COHORT_RETRY_CHECKS = Object.freeze(new Set([
+  'siblingIncomingOverlap', 'preludeNativeProgress', 'strategiesMatch',
+]));
+
+// WebKit occasionally loses only the short, page-side setup observation while
+// the ensuing 180 second cohort remains healthy.  A retry is deliberately much
+// narrower than "candidate failed": the completed controlled verdict must have
+// passed every ordinary playback check, and source coverage may differ only in
+// the three setup checks seen in the macOS flake. Infrastructure, media,
+// continuity, resource, source identity, and sustained failures therefore
+// remain terminal on their first observation.
+// A failed preludeNativeProgress sample is only the setup flake when the page lost its observation
+// (missing or unsupported progress summary). A measured native gap of 2000 ms or more, a suspension,
+// a hidden document, a stopped page or a non-running audio context is positive stall evidence and stays terminal,
+// even if a later retry would pass. Run 48023943400 (066ad6c, the macOS flake named in issue 655)
+// failed only this check: prelude samples 101-105 recorded maxGapMs 3929 with the page running,
+// visible and the audio context running. That receipt stays terminal.
+function nativeStallEvidence(failure) {
+  return !failure || (Number.isFinite(failure.maxGapMs) && failure.maxGapMs >= 2000) ||
+    (Number.isFinite(failure.suspensionCount) && failure.suspensionCount > 0) ||
+    failure.hidden === true || failure.running === false ||
+    (failure.audioState !== undefined && failure.audioState !== 'running');
+}
+function nativeProgressIsObservationOnly(coverage) {
+  if (coverage.checks.preludeNativeProgress !== false) return true;
+  const failed = coverage.failedSamples?.nativeProgress;
+  return Array.isArray(failed) && failed.length > 0 && !failed.some(nativeStallEvidence);
+}
+// siblingIncomingOverlap is retryable only when the recorder produced too little overlap evidence. A recorded row that
+// is itself invalid (resource excess, media error, wrong source identity, a measured gap) is positive regression
+// evidence and stays terminal, as does a failure that carries no detail.
+function overlapIsMissingEvidenceOnly(coverage) {
+  if (coverage.checks.siblingIncomingOverlap !== false) return true;
+  const detail = coverage.failedSamples?.siblingIncomingOverlap;
+  return Boolean(detail) && detail.overlap?.invalid === false && detail.incomingObservations?.invalid === false;
+}
+function seekCohortRetrySignature(result) {
+  const verdict = result?.controlledCohort, coverage = verdict?.sourceCoverage;
+  if (!verdict || verdict.pass !== false || result.infrastructureUnavailable || result.finalizeFailure ||
+      !coverage || coverage.pass !== false || !coverage.checks ||
+      coverage.interventions?.pass !== true) return null;
+  const failedVerdict = Object.entries(verdict.checks || {}).filter(([, value]) => value !== true).map(([key]) => key);
+  const failedCoverage = Object.entries(coverage.checks).filter(([, value]) => value !== true).map(([key]) => key);
+  if (failedVerdict.length !== 1 || failedVerdict[0] !== 'sourceCoverage' || !failedCoverage.length ||
+      failedCoverage.some(key => !SEEK_COHORT_RETRY_CHECKS.has(key)) ||
+      !nativeProgressIsObservationOnly(coverage) || !overlapIsMissingEvidenceOnly(coverage)) return null;
+  return {kind: 'webkit-seek-cohort-setup-observation', failedCoverage};
+}
+// Runs one seek-cohort arm. Only the candidate may be retried, at most once, and the retry's verdict
+// replaces the reported result while the first attempt stays recorded in `attempts`.
+async function runSeekCohortArm(arm, record, run) {
+  const first = await run('seek-cohort-' + arm);
+  record.result = first;
+  record.attempts = [{path: `seek-cohort-${arm}.json`, result: first}];
+  if (arm !== 'candidate') return record;
+  const signature = seekCohortRetrySignature(first);
+  record.retry = {maximumRetries: 1, used: Boolean(signature), signature};
+  if (signature) {
+    const retry = await run('seek-cohort-candidate-retry');
+    record.attempts.push({path: 'seek-cohort-candidate-retry.json', result: retry});
+    record.result = retry;
+  }
+  return record;
+}
 function clearPriorEvidence(out) {
   for (const name of fs.readdirSync(out)) if (EVIDENCE_FILE.test(name)) fs.rmSync(path.join(out, name));
 }
@@ -347,7 +419,7 @@ function cleanMediaRequest(result, error, expectedRetirements) {
     !(result.httpErrors || []).some(row => row.url === error.url);
 }
 
-function advancingFramePair(frames) {
+function advancingFramePair(frames, forwardOnly = false) {
   const previous = new Map();
   for (const frame of frames) {
     const sequence = frame.origin === 'callback-trace' ? frame.changes : frame.callbacks;
@@ -355,7 +427,7 @@ function advancingFramePair(frames) {
         !Number.isFinite(frame.decoded) || !Number.isFinite(sequence)) continue;
     const identity = JSON.stringify([frame.id, frame.deck, frame.epoch, frame.origin]), old = previous.get(identity);
     const oldSequence = old?.origin === 'callback-trace' ? old.changes : old?.callbacks;
-    if (old && frame.wall > old.wall && frame.decoded !== old.decoded && sequence > oldSequence) return [old, frame];
+    if (old && frame.wall > old.wall && (forwardOnly ? frame.decoded > old.decoded : frame.decoded !== old.decoded) && sequence > oldSequence) return [old, frame];
     previous.set(identity, frame);
   }
   return undefined;
@@ -516,11 +588,17 @@ function recoveredLoadingStandby(result, error, expectedRetirements) {
   const afterIndex = rows.findIndex(row => row.wall >= error.wall);
   if (afterIndex < 1) return null;
   const before = rows[afterIndex - 1], after = rows[afterIndex];
-  if (after.wall - before.wall > 1000 || before.wall > error.wall) return null;
+  if (before.wall > error.wall) return null;
   const present = row => (row.decks || []).filter(deck => deck.populated && deck.src === url);
   const initial = present(before);
   if (initial.length !== 1) return null;
   const owner = initial[0], epoch = owner.progress?.epoch;
+  // One observer-side gap around the cancel may be bridged (run 48459364919: the sampler itself paused 1766 ms while the
+  // page's clock and this deck's frame callbacks advanced). Ownership across the gap is still proven by ownDeck on the
+  // row after it (same deck, url and epoch), so a swapped or retired source is refused. Any other gap refuses as before.
+  const gapMs = after.wall - before.wall;
+  const bridged = gapMs > 1000;
+  if (bridged && (gapMs > OBSERVER_GAP_BRIDGE_MS || !pageAliveAcross(before, after, owner))) return null;
   if (!(owner.ready >= 0 && owner.ready < 4) || owner.active || owner.nativeError || !hiddenStandby(owner) ||
       !validProgress(owner.progress, before.wall) || owner.progress.url !== url ||
       before.running !== true || before.hidden !== false || before.audioState !== 'running' ||
@@ -546,10 +624,12 @@ function recoveredLoadingStandby(result, error, expectedRetirements) {
   for (let index = afterIndex; index < rows.length; index++) {
     const row = rows[index];
     if (!(row.wall > rows[index - 1].wall)) return null;
+    // The bridge is spent on the gap around the cancel: any later gap through the proof frames refuses.
+    if (bridged && index > afterIndex && row.wall - rows[index - 1].wall > 1000) return null;
     const deck = ownDeck(row);
     if (!deck) return null;
     if (!readyRow) {
-      if (row.wall - before.wall > 1000 || deck.active || !hiddenStandby(deck)) return null;
+      if (row.wall - (bridged ? after.wall : before.wall) > 1000 || deck.active || !hiddenStandby(deck)) return null;
       if (deck.ready === 4 && deck.currentSrc === url) readyRow = row;
       continue;
     }
@@ -614,6 +694,85 @@ function neverVisibleStandby(observations, event) {
 const OBSERVER_GAP_BRIDGE_MS = 5000;
 // How long after a cancelled read in the harness's sound-unlock phase the same source may take to show advancing frames.
 const SOUND_UNLOCK_RECOVERY_MS = 5000;
+
+// Bound on a native loop-seek recovery, from the player's first receipt to its `recovered` receipt.
+const LOOP_SEEK_RECOVERY_MS = 3000;
+
+// The player's own receipts for one successful loop-seek recovery that brackets `wall` on this exact source.
+function loopSeekRecovery(observations, url, wall) {
+  const receipts = observations.flatMap(row => row.progressSummary?.nativeLoopSeek?.receipts || [])
+    .filter(receipt => receipt?.url === url && Number.isFinite(receipt.wall));
+  for (const started of receipts) {
+    if (started.type !== 'native-loop-seek-recovery' || started.wall > wall) continue;
+    const recovered = receipts.find(receipt => receipt.type === 'native-loop-seek-recovered' &&
+      receipt.id === started.id && receipt.sourceEpoch === started.sourceEpoch && receipt.attemptedAt === started.time &&
+      receipt.wall >= wall && receipt.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    if (recovered) return {started, recovered};
+  }
+  return null;
+}
+
+function playbackReceipts(result, summaryKey, typePrefix) {
+  const fromRows = (result.samples || []).flatMap(row => row.progressSummary?.[summaryKey]?.receipts || []);
+  const fromEvents = (result.events || []).filter(event => typeof event?.type === 'string' &&
+    event.type.startsWith(typePrefix));
+  return [...fromRows, ...fromEvents];
+}
+
+// A stalled visible deck whose native loop seek never delivers two frames is replaced by a standby rescue.
+// The seek (currentTime = 1/fps) is what cancels the blob read; the rescue's unload() is later and stamps
+// resource-retired first, so that later cancel cannot precede the retirement. Run 48377913254 (seeded,
+// blob d3caa28c, loop-2 deck 0, active at weight 1): seek recovery at 3276 ms, rescue queued and started at
+// 3482 ms, maxGapMs 1513 while still seeking, cancel reported at 4237 ms, resource-retired at 4563 ms,
+// rescue committed at 4566 ms onto another blob that is then the playing deck. The early receipts fall out of
+// the 16-deep progress-summary ring (dropped: 6), so the page's own event list is read as well.
+// Accepted only for that completed rescue. A visible stall with no committed rescue stays unexpected.
+function rescueOwnedCancellation(result, error, expectedRetirements) {
+  if (!cleanMediaRequest(result, error, expectedRetirements)) return null;
+  const url = error.url, wall = error.wall;
+  const seeks = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-');
+  const rescues = playbackReceipts(result, 'nativeLoopRescue', 'native-loop-rescue-');
+  for (const started of seeks) {
+    if (started.type !== 'native-loop-seek-recovery' || started.url !== url || started.id == null ||
+        !Number.isFinite(started.wall) || !Number.isFinite(started.time) || !Number.isFinite(started.sourceEpoch) ||
+        started.wall > wall || wall - started.wall > LOOP_SEEK_RECOVERY_MS) continue;
+    const sameAttempt = event => event.id === started.id && event.url === url &&
+      event.sourceEpoch === started.sourceEpoch && event.attemptedAt === started.time && Number.isFinite(event.wall);
+    if (seeks.some(event => event.type === 'native-loop-seek-recovered' && sameAttempt(event))) continue;
+    const queued = rescues.find(event => event.type === 'native-loop-rescue-queued' && sameAttempt(event) &&
+      event.wall >= started.wall && event.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    const begun = queued && rescues.find(event => event.type === 'native-loop-rescue-started' && sameAttempt(event) &&
+      event.wall >= queued.wall && event.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    const committed = begun && rescues.find(event => event.type === 'native-loop-rescue-committed' &&
+      sameAttempt(event) && event.wall >= begun.wall && event.wall >= wall &&
+      event.wall - started.wall <= LOOP_SEEK_RECOVERY_MS);
+    if (!committed) continue;
+    if (rescues.some(event => (event.type === 'native-loop-rescue-cancelled' ||
+        event.type === 'native-loop-rescue-deferred') && sameAttempt(event) && event.wall <= committed.wall)) continue;
+    if (typeof committed.successorUrl !== 'string' || !committed.successorUrl.startsWith('blob:') ||
+        committed.successorUrl === url || !Number.isInteger(committed.successorDeck) ||
+        !(committed.promotionChanges >= 2) || !Number.isFinite(committed.promotionDecoded) ||
+        !Number.isFinite(committed.promotionLastWall) || committed.promotionLastWall > committed.wall ||
+        committed.promotionLastWall < begun.wall) continue;
+    const retired = (result.events || []).find(event => event?.type === 'resource-retired' && event.role === 'deck' &&
+      event.url === url && event.id === started.id && event.paused === true && event.readyState === 0 &&
+      Number.isFinite(event.wall) && event.wall >= wall && event.wall <= committed.wall);
+    if (!retired) continue;
+    const observations = result.samples || [];
+    if (observations.some(row => row.wall >= retired.wall && (row.decks || []).some(deck => deck.populated &&
+        (deck.src === url || (deck.active && deck.currentSrc === url))))) continue;
+    const successorPlaying = observations.some(row => row.wall >= committed.wall &&
+      row.wall - committed.wall <= LOOP_SEEK_RECOVERY_MS && (row.decks || []).some(deck => deck.populated &&
+        deck.active && deck.weight > 0 && !deck.paused && !deck.nativeError && deck.id === committed.id &&
+        deck.deck === committed.successorDeck && deck.src === committed.successorUrl &&
+        deck.currentSrc === committed.successorUrl));
+    if (!successorPlaying) continue;
+    return {role: 'deck', id: started.id, retiredAt: retired.wall, lagMs: wall - retired.wall,
+      rescueCommittedAt: committed.wall, seekStartedAt: started.wall};
+  }
+  return null;
+}
+
 function classifyResourceErrors(result) {
   // Prelude reads belong to the same document and native source lifetimes.
   // Include them only in resource evidence, never in sustained timing/progress.
@@ -685,8 +844,9 @@ function classifyResourceErrors(result) {
       // A cancelled internal read can coexist with successful decoding. Require
       // positive same-deck, same-native-source evidence; callback counts alone
       // or a future retirement are insufficient. Console failures never qualify.
+      let parkedStandbyFrames;
       if (blob && cancelled) {
-        const collect = (from, to, only) => {
+        const collect = (from, to, only, forwardOnly = false) => {
           const frames = [];
           for (const row of observations) if (row.wall >= from && row.wall <= to) {
             for (const deck of row.decks || []) if (deck.src === url && deck.currentSrc === url) {
@@ -702,7 +862,22 @@ function classifyResourceErrors(result) {
           frames.sort((a, b) => a.wall - b.wall);
           if (trace.invalid || trace.nativeFailure || trace.ambiguous || !frames.length ||
               !frames.every(frame => !frame.nativeError)) return undefined;
-          return advancingFramePair(frames);
+          return advancingFramePair(frames, forwardOnly);
+        };
+        parkedStandbyFrames = () => {
+          const before = [...observations].reverse().find(row => row.wall <= wall &&
+            (row.decks || []).some(deck => deck.src === url && deck.populated));
+          const owner = before?.decks.find(deck => deck.src === url && deck.populated);
+          if (owner && owner.ready === 4 && !owner.active && !owner.nativeError && hiddenStandby(owner) &&
+              (result.progressSchema !== 1 || (validProgress(owner.progress, before.wall) && owner.progress.url === url))) {
+            const later = collect(wall, Infinity, owner);
+            if (later && later[1].epoch === owner.progress?.epoch && observations.every(row => row.wall < wall ||
+                row.wall > later[1].wall || (row.decks || []).some(deck => deck.id === owner.id && deck.deck === owner.deck &&
+                  deck.src === url && deck.populated && !deck.nativeError))) {
+              return later;
+            }
+          }
+          return undefined;
         };
         let proof = collect(wall, wall + 1000);
         // The speaker gesture binds every loaded deck to the audio graph (createMediaElementSource), and WebKit can cancel the
@@ -717,23 +892,28 @@ function classifyResourceErrors(result) {
           if (later && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
               (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
         }
+        // A visible deck stalled at its loop seam: the player seeks it back itself, WebKit can cancel the read in flight,
+        // and the deck can take just over the 1 s window to present again (run 48410064025 attempt 2, held-sources:
+        // cancelled 263 ms into the recovery, recovered 1037 ms after the cancel). Cleared only when the player's receipts
+        // for this exact url bracket the cancel and end in `recovered`, the same deck and epoch then advance decoded frames,
+        // nothing else failed on the url and it was not retired first. The stall itself stays judged by the hold checks.
+        const seek = !proof && cleanMediaRequest(evidence, error, classified.expectedRetirements) &&
+          loopSeekRecovery(observations, url, wall);
+        if (seek) {
+          const owner = observations.flatMap(row => row.decks || []).find(deck => deck.src === url &&
+            deck.populated && deck.id === seek.started.id);
+          const later = owner && collect(seek.recovered.wall, seek.recovered.wall + 1000, owner, true);
+          // Forward only: a deck bouncing between seek targets also changes decoded time and presents frames.
+          if (later && later[1].decoded > later[0].decoded && later[1].epoch === seek.started.sourceEpoch &&
+              !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
+                (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
+        }
         // A hidden standby whose read had already completed (ready 4, no native error) is not decoding, so a read
         // cancelled after load cannot show frames inside the sampling window. It is cleared only by the SAME deck,
         // source and native epoch continuously owning the url (never retired, never errored) until it is promoted
         // and decodes advancing frames: a failed read cannot later play.
         if (!proof && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url)) {
-          const before = [...observations].reverse().find(row => row.wall <= wall &&
-            (row.decks || []).some(deck => deck.src === url && deck.populated));
-          const owner = before?.decks.find(deck => deck.src === url && deck.populated);
-          if (owner && owner.ready === 4 && !owner.active && !owner.nativeError && hiddenStandby(owner) &&
-              (result.progressSchema !== 1 || (validProgress(owner.progress, before.wall) && owner.progress.url === url))) {
-            const later = collect(wall, Infinity, owner);
-            if (later && later[1].epoch === owner.progress?.epoch && observations.every(row => row.wall < wall ||
-                row.wall > later[1].wall || (row.decks || []).some(deck => deck.id === owner.id && deck.deck === owner.deck &&
-                  deck.src === url && deck.populated && !deck.nativeError))) {
-              proof = later;
-            }
-          }
+          proof = parkedStandbyFrames();
         }
         if (proof) { classified.recoveredReads.push({...reference, frames: proof}); continue; }
       }
@@ -741,6 +921,22 @@ function classifyResourceErrors(result) {
       if (admitted) { classified.admittedPreparations.push({...reference, ...admitted}); continue; }
       const standbyLoad = blob && cancelled && recoveredLoadingStandby(evidence, error, classified.expectedRetirements);
       if (standbyLoad) { classified.recoveredReads.push({...reference, ...standbyLoad}); continue; }
+      // Last resort for the loaded hidden standby above once its source has since been retired. Ordinary rotation
+      // retires every source sooner or later (run 48400654099, held-sources: the deck played on for 68 s and was retired
+      // 74 s after the cancel), so only a retirement at or before the proof frames refutes them, as in the other deferred
+      // proofs. It runs after every other proof and also requires a request with no console, HTTP or page error.
+      const rotated = blob && cancelled && cleanMediaRequest(evidence, error, classified.expectedRetirements) &&
+        parkedStandbyFrames();
+      if (rotated && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
+          (!Number.isFinite(event.wall) || event.wall <= rotated[1].wall))) {
+        classified.recoveredReads.push({...reference, frames: rotated}); continue;
+      }
+      // The seek cancelled this read and the rescue then retired the deck. See rescueOwnedCancellation.
+      const rescueRetired = blob && cancelled && rescueOwnedCancellation(evidence, error, classified.expectedRetirements);
+      if (rescueRetired) {
+        classified.expectedRetirements.push({...reference, ...rescueRetired});
+        continue;
+      }
       classified.unexpected.push(reference);
     }
   }
@@ -1072,6 +1268,104 @@ function sampleControls(page, result) {
   return async () => { running = false; await task; };
 }
 
+// One sustained observation session: a native sample every sampleMs, an
+// application snapshot every coarseIntervalMs, and per-sample stage timings
+// (evaluate, queue, write, snapshot) taken with the runner's own clocks.
+// Observations are enqueued without waiting on the journal: a single writer
+// drains the bounded FIFO buffer in collection order, so delivery order always
+// matches observation order and a slow journal or snapshot cannot delay the
+// next poll. Buffer overflow is counted on the session instead of being silent.
+async function observeSession(page, journal, {
+  durationMs = DURATION_MS, sampleMs = SAMPLE_MS,
+  coarseIntervalMs = COARSE_INTERVAL_MS, journalErrors = async () => {},
+  samples = [], coarse = [],
+} = {}) {
+  // Callers may pass their own arrays so observations survive a session failure.
+  let began = performance.now(), nextCoarse = 0;
+  const pending = []; let overflowed = 0; let writer = null; let writerFailure = null;
+  const take = async (includeTrace) => {
+    const row = await observe(page, sample, includeTrace);
+    row.measurement = {
+      evaluateMs: row.runner && Number.isFinite(row.runner.returnedAtMs) &&
+        Number.isFinite(row.runner.sentAtMs) ? row.runner.returnedAtMs - row.runner.sentAtMs : null,
+      enqueuedMs: performance.now() - began,
+    };
+    if (includeTrace) {
+      const snapBegan = performance.now();
+      const entry = {wall: row.wall, studio: await page.evaluate(() => SimvltaneaStudio.snapshot())};
+      coarse.push(entry);
+      row.coarseSnapshot = entry;
+      row.measurement.coarseMs = performance.now() - snapBegan;
+      nextCoarse = performance.now() - began + coarseIntervalMs;
+    }
+    return {row};
+  };
+  const deliver = async entry => {
+    const writtenAt = performance.now();
+    // The queue timing is known before serialization, so the persisted row has it.
+    entry.row.measurement = {...entry.row.measurement, queuedMs: writtenAt - entry.enqueuedAt};
+    await journal.append(entry.type, entry.row);
+    entry.row.measurement.writtenMs = performance.now() - writtenAt;
+    // The write time exists only after the row was serialized: persist it as a
+    // follow-up record so partial NDJSON evidence carries it too.
+    await journal.append('sample-timing', {wall: entry.row.wall,
+      queuedMs: entry.row.measurement.queuedMs, writtenMs: entry.row.measurement.writtenMs});
+  };
+  // A journal failure is captured here and rethrown inside the session, so it
+  // reaches the caller's catch/finally instead of becoming an unhandled rejection.
+  const drain = async () => {
+    try {
+      while (pending.length) await deliver(pending.shift());
+    } catch (error) { writerFailure = error; pending.length = 0; }
+    writer = null;
+  };
+  try {
+    while (performance.now() - began < durationMs) {
+      const entry = {type: 'sample', ...await take(performance.now() - began >= nextCoarse)};
+      samples.push(entry.row);
+      // Queue residence starts here, after any coarse snapshot has finished.
+      entry.enqueuedAt = performance.now();
+      pending.push(entry);
+      if (pending.length > OBSERVATION_QUEUE_CAP) {
+        // The oldest undelivered observation gives way: the run records the loss
+        // instead of stalling the next poll or letting the backlog grow silently.
+        overflowed++; pending.shift();
+      }
+      if (!writer) writer = drain();
+      if (writerFailure) throw writerFailure;
+      await journalErrors();
+      await pause(sampleMs);
+    }
+  } finally {
+    // Whatever ends the session, the writer drains before the caller may close
+    // the journal; drain() records its own failure, so this never masks the
+    // original sampling error.
+    if (writer) await writer;
+  }
+  if (writerFailure) throw writerFailure;
+  return {samples, coarse, overflowed, began, ended: performance.now()};
+}
+
+// Summarise where the observer's time goes between native observations, using
+// the runner's own clocks so a hosted receipt can show evaluation, queueing,
+// delivery and snapshot costs separately.
+function observationTiming(samples) {
+  const stats = values => {
+    const finite = values.filter(value => Number.isFinite(value)).sort((a, b) => a - b);
+    const count = finite.length;
+    return count === 0 ? {count: 0}
+      : {count, min: finite[0], max: finite[finite.length - 1],
+        mean: finite.reduce((sum, value) => sum + value, 0) / count,
+        p95: finite[Math.ceil(count * .95) - 1]};
+  };
+  return {
+    evaluateMs: stats(samples.map(sample => sample.measurement?.evaluateMs)),
+    queueMs: stats(samples.map(sample => sample.measurement?.queuedMs)),
+    writeMs: stats(samples.map(sample => sample.measurement?.writtenMs)),
+    coarseSnapshotMs: stats(samples.map(sample => sample.measurement?.coarseMs)),
+  };
+}
+
 // Append one bounded record asynchronously. Re-serializing the entire growing
 // run on the measurement thread creates observation gaps of its own. This
 // journal preserves partial evidence if the job terminates before final JSON.
@@ -1170,24 +1464,19 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     }
     result.actualUrl = page.url(); result.initialStudio = await page.evaluate(() => SimvltaneaStudio.snapshot());
     result.phase = 'sustained';
-    const began = performance.now(); let nextCoarse = 0, nextReport = 20000;
-    while (performance.now() - began < DURATION_MS) {
-      const includeTrace = performance.now() - began >= nextCoarse;
-      const row = await observe(page, sample, includeTrace); result.samples.push(row);
-      await journal.append('sample', row); await journalErrors();
-      const elapsed = performance.now() - began;
-      if (elapsed >= nextCoarse) {
-        const coarse = {wall: row.wall, studio: await page.evaluate(() => SimvltaneaStudio.snapshot())};
-        result.coarse.push(coarse); await journal.append('coarse', coarse);
-        nextCoarse = elapsed + 1000;
-      }
+    const session = await observeSession(page, journal, {journalErrors, samples: result.samples, coarse: result.coarse});
+    const began = session.began; let nextReport = 20000;
+    // Replay the original progress cadence over the samples that were taken.
+    for (const row of session.samples) {
+      const elapsed = row.wall - began;
       if (elapsed >= nextReport) {
         console.log(`${name}: ${(elapsed / 1000).toFixed(1)}s, simulation ${row.simTime.toFixed(1)}s`);
         nextReport += 20000;
       }
-      await pause(SAMPLE_MS);
     }
-    result.elapsedMs = performance.now() - began;
+    result.elapsedMs = session.ended - began;
+    result.observationTiming = observationTiming(session.samples);
+    result.observationOverflow = session.overflowed;
     const finalSample = await observe(page, sample, true); result.samples.push(finalSample);
     await journal.append('sample', finalSample);
     result.events = await page.evaluate(() => compositionRuntime.events);
@@ -1229,6 +1518,9 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
   }
   save(out, name + '.json', result);
   const reported = {...result.summary, infrastructureUnavailable: unavailableInfrastructure(result),
+    observationTiming: result.observationTiming,
+    ...(result.observationOverflow ? {observationOverflow: result.observationOverflow} : {}),
+    ...(result.finalizeFailure ? {finalizeFailure: result.finalizeFailure} : {}),
     ...(result.controlledCohort ? {controlledCohort: result.controlledCohort} : {})};
   console.log(JSON.stringify({name, ...reported}));
   if (reported.availability?.status === 'UNAVAILABLE') console.log('UNAVAILABLE: ' + reported.availability.message);
@@ -1465,8 +1757,8 @@ async function main() {
       const seekBase = `http://127.0.0.1:${seekServer.address().port}/`;
       for (const arm of ['control', 'candidate']) {
         const options = {manifestSha256, pauseBeforeSeek: arm === 'candidate'};
-        receipt.seekCohort[arm].result = await sustained(webkit, device, seekBase, out, 'seek-cohort-' + arm, fixture.query,
-          {...diagnostic, ...adapter, targets: fixture.targets, options});
+        await runSeekCohortArm(arm, receipt.seekCohort[arm], (name) => sustained(webkit, device, seekBase, out, name,
+          fixture.query, {...diagnostic, ...adapter, targets: fixture.targets, options}));
       }
       receipt.pass = receipt.pass && receipt.seekCohort.candidate.result.controlledCohort.pass;
     }
@@ -1482,4 +1774,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click};

@@ -1,0 +1,53 @@
+{
+  "schema": "simvltanea.preserved-deployments/1",
+  "deployments": [
+    {
+      "slug": "continuous-studio",
+      "url": "https://c1054351.loop-compositor-studio.pages.dev/",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    },
+    {
+      "slug": "presence-filters",
+      "url": "https://33af4610.loop-compositor-studio.pages.dev/",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    },
+    {
+      "slug": "adjustable-filters",
+      "url": "https://0fe8f773.loop-compositor-studio.pages.dev/",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    },
+    {
+      "slug": "effects-lab",
+      "url": "https://3d678bfa.loop-compositor-studio.pages.dev/lab.html",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    },
+    {
+      "slug": "arrangement-editor",
+      "url": "https://16d63a9f.loop-compositor-studio.pages.dev/lab.html",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    },
+    {
+      "slug": "panel-workspace",
+      "url": "https://fafae868.loop-compositor-studio.pages.dev/lab.html",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    },
+    {
+      "slug": "integrated-filters",
+      "url": "https://6061fab7.loop-compositor-studio.pages.dev/lab.html",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    },
+    {
+      "slug": "parallel-workspace",
+      "url": "https://bf6d702a.loop-compositor-studio.pages.dev/workspace.html",
+      "status": "preserved external site",
+      "last_verified": "2026-12-09"
+    }
+  ]
+}

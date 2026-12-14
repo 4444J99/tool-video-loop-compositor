@@ -169,6 +169,32 @@ console.log(JSON.stringify({contrasts, cuts, worst, worstLuminance, summary: gua
         # Near flashing a cut would be lengthened, exactly as on screen.
         self.assertIn(24, result['cuts'])
 
+    def test_the_guard_counts_a_step_the_screen_would_just_miss(self):
+        """An encoder moves written colours by a few levels, so the export's guard counts transitions at a
+        smaller luminance step than the screen's meter, and a flicker of 0.08 that the screen would not
+        count is greyed (calm exports once measured 4 transitions in the file against the limit of 3)."""
+        result = node(r'''
+const E = require(process.argv[1]), S = require(process.argv[2]);
+const W = S.SAMPLE_WIDTH, H = S.SAMPLE_HEIGHT;
+// Grey 100 and grey 100 plus a luminance step of 0.08 (linear relative luminance), alternating each frame.
+const level = target => { let lo = 0, hi = 255; while (hi - lo > 1) { const m = (lo + hi) >> 1; (S.relativeLuminance(m / 255, m / 255, m / 255) < target ? lo = m : hi = m); } return hi; };
+const low = level(.2), high = level(.28);
+const frame = grey => { const a = new Uint8ClampedArray(W * H * 4); for (let i = 0; i < a.length; i += 4) { a[i] = a[i + 1] = a[i + 2] = grey; a[i + 3] = 255; } return a; };
+const guard = new E.ExportFlashGuard({calm: true}), screen = new S.FlashMeter();
+let screenWorst = 0, contrasts = [];
+for (let f = 0; f < 72; f++) {
+  const rgba = frame(f % 2 ? high : low);
+  contrasts.push(guard.measure(f, rgba));
+  screen.push(f * 1000 / 24, S.cellColour(rgba, W, H)); screenWorst = Math.max(screenWorst, screen.worstTransitions());
+}
+console.log(JSON.stringify({screenWorst, clamps: guard.summary().clamps, lowest: Math.min(...contrasts), step: S.relativeLuminance(high / 255, high / 255, high / 255) - S.relativeLuminance(low / 255, low / 255, low / 255)}));
+''')
+        self.assertLess(result['step'], 0.1)
+        self.assertGreater(result['step'], 0.07)
+        self.assertEqual(result['screenWorst'], 0, 'the screen does not count so small a step')
+        self.assertGreater(result['clamps'], 0, 'the export guard does')
+        self.assertLess(result['lowest'], 1)
+
     def test_calm_mode_writes_at_most_one_flash_a_second(self):
         result = self.run_guard('flash6', calm=True)
         self.assertLessEqual(result['worst'], 3)

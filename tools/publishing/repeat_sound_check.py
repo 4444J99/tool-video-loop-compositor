@@ -1,0 +1,210 @@
+"""Flag clips whose sound accent repeats on a fixed beat.
+
+A loop with a short sound can be heard as a timed pattern when the same accent
+lands four or more times in a clip. Looped steady rain or running water
+correlates with itself just as strongly, so correlation alone cannot convict:
+the clip fails only when the first-differenced 48 kHz mono audio also has an
+accent that stands out (the loudest 20 ms RMS window at least 10 dB above the
+median window) and lands at least four times in the clip at that lag.
+
+For each lag in ``LAGS_SECONDS`` (1 s, 4/3 s, 2 s) the Pearson correlation of
+the differenced signal with itself shifted by that lag is measured over the
+overlapping samples. A lag fails when its correlation is 0.9 or more and the
+accent peak is 10 dB or more. One line per lag with lag, correlation and peak
+height; exits 1 on any failure.
+
+    python3 -m tools.publishing.repeat_sound_check clip.mp4
+
+Requires FFmpeg on PATH.
+"""
+from __future__ import annotations
+
+from array import array
+import argparse
+import math
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import sys
+
+SAMPLE_RATE = 48000
+LAGS_SECONDS = (1.0, 4.0 / 3.0, 2.0)
+CORRELATION_LIMIT = 0.9
+WINDOW_SECONDS = 0.02
+WINDOW_SAMPLES = round(WINDOW_SECONDS * SAMPLE_RATE)
+WINDOW_HOP = WINDOW_SAMPLES // 2
+PEAK_LIMIT_DB = 10.0
+MIN_OVERLAP_SECONDS = 1.0
+MIN_WINDOWS = 8
+MIN_ACCENTS = 4
+RMS_FLOOR = 1e-12
+
+
+def decode_mono_float(path: Path, ffmpeg: str | None = None) -> array:
+    """Decode ``path``'s first audio stream to 48 kHz mono float32 samples."""
+    ffmpeg = ffmpeg or shutil.which('ffmpeg')
+    if not ffmpeg:
+        raise RuntimeError('ffmpeg must be on PATH to check repeated sound accents')
+    done = subprocess.run(
+        [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2',
+         '-i', str(path), '-map', '0:a:0', '-ac', '1', '-ar', str(SAMPLE_RATE),
+         '-f', 'f32le', '-'],
+        capture_output=True,
+        timeout=120,
+    )
+    if done.returncode != 0:
+        tail = '\n'.join(done.stderr.decode('utf-8', 'replace').strip().splitlines()[-12:])
+        raise RuntimeError(f'ffmpeg failed to decode {path.name} (exit {done.returncode}):\n{tail}')
+    raw = done.stdout
+    usable = len(raw) - (len(raw) % 4)
+    if usable < 2 * 4:
+        raise RuntimeError(f'{path.name} has too few audio samples to check repeated accents')
+    samples = array('f')
+    samples.frombytes(memoryview(raw)[:usable])
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    return samples
+
+
+def first_difference(samples: array) -> array:
+    """The first difference of ``samples``: ``d[i] = s[i+1] - s[i]``."""
+    return array('f', (samples[i + 1] - samples[i] for i in range(len(samples) - 1)))
+
+
+def pearson_overlap(diff: array, lag: int) -> float | None:
+    """Pearson correlation of ``diff`` with itself shifted by ``lag`` samples.
+
+    Measured over the ``len(diff) - lag`` overlapping samples. Returns None when
+    the overlap is under ``MIN_OVERLAP_SECONDS`` or either side has zero variance
+    (a flat differenced signal carries no pattern to correlate).
+    """
+    n = len(diff) - lag
+    if n < round(MIN_OVERLAP_SECONDS * SAMPLE_RATE):
+        return None
+    sa = sb = saa = sbb = sab = 0.0
+    for i in range(n):
+        x = diff[i]
+        y = diff[i + lag]
+        sa += x
+        sb += y
+        saa += x * x
+        sbb += y * y
+        sab += x * y
+    cov = sab - sa * sb / n
+    var_a = saa - sa * sa / n
+    var_b = sbb - sb * sb / n
+    if var_a <= 0.0 or var_b <= 0.0:
+        return None
+    return cov / math.sqrt(var_a * var_b)
+
+
+def window_levels(diff: array) -> list[float]:
+    """RMS of each 20 ms window, floored at ``RMS_FLOOR``; empty when too short to judge.
+
+    Windows advance by half their length so an accent on a window edge still
+    lands whole inside one.
+    """
+    n = len(diff)
+    if n < MIN_WINDOWS * WINDOW_HOP + WINDOW_SAMPLES:
+        return []
+    prefix = [0.0] * (n + 1)
+    total = 0.0
+    for i, value in enumerate(diff):
+        total += value * value
+        prefix[i + 1] = total
+    levels = []
+    for start in range(0, n - WINDOW_SAMPLES + 1, WINDOW_HOP):
+        energy = prefix[start + WINDOW_SAMPLES] - prefix[start]
+        levels.append(math.sqrt(max(energy / WINDOW_SAMPLES, RMS_FLOOR ** 2)))
+    return levels
+
+
+def accent_peak_db(diff: array, levels: list[float] | None = None) -> float:
+    """How far the loudest 20 ms RMS window stands above the median window, in dB.
+
+    Returns 0.0 when there is too little signal to judge. A silent clip also
+    reads 0.0 because every window sits on the floor, while clicks separated by
+    digital silence stand far above it.
+    """
+    levels = window_levels(diff) if levels is None else levels
+    if not levels:
+        return 0.0
+    return 20.0 * math.log10(max(levels) / statistics.median(levels))
+
+
+def accent_count(peak_at: int, lag: int, length: int) -> int:
+    """How many times an accent at sample ``peak_at`` lands in the clip when it repeats every ``lag``."""
+    return peak_at // lag + (length - 1 - peak_at) // lag + 1
+
+
+def analyze(diff: array) -> list[dict]:
+    """One result per lag: correlation, accent peak, accent count and whether they convict."""
+    levels = window_levels(diff)
+    peak_db = accent_peak_db(diff, levels)
+    accent = peak_db >= PEAK_LIMIT_DB
+    peak_at = 0
+    if levels:
+        # The loudest sample, not the window's centre: an accent at a clip edge must stay inside the clip.
+        start = levels.index(max(levels)) * WINDOW_HOP
+        peak_at = max(range(start, start + WINDOW_SAMPLES), key=lambda i: abs(diff[i]))
+    results = []
+    for lag_seconds in LAGS_SECONDS:
+        lag = round(lag_seconds * SAMPLE_RATE)
+        correlation = pearson_overlap(diff, lag)
+        count = accent_count(peak_at, lag, len(diff)) if accent else 0
+        results.append({
+            'lag': lag_seconds,
+            'lag_samples': lag,
+            'correlation': correlation,
+            'peak_db': peak_db,
+            'accent': accent,
+            'count': count,
+            'failed': (count >= MIN_ACCENTS and correlation is not None
+                       and correlation >= CORRELATION_LIMIT),
+        })
+    return results
+
+
+def format_line(result: dict) -> str:
+    """One human-readable report line for a lag's correlation and accent peak."""
+    corr = 'n/a' if result['correlation'] is None else f"{result['correlation']:.4f}"
+    status = 'FAIL' if result['failed'] else 'OK'
+    return (f"lag {result['lag']:.3f} s: correlation {corr}, "
+            f"accent peak +{result['peak_db']:.1f} dB, {result['count']} accents  {status}")
+
+
+def check(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
+    """Decode ``path``, check every lag, print one line per lag, return ``(results, failed)``."""
+    samples = decode_mono_float(path, ffmpeg)
+    results = analyze(first_difference(samples))
+    for result in results:
+        print(format_line(result))
+    return results, any(result['failed'] for result in results)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog='python3 -m tools.publishing.repeat_sound_check',
+        description='Flag clips whose sound accent repeats on a fixed beat '
+                    f'(correlation >= {CORRELATION_LIMIT:g} at a fixed lag with an accent '
+                    f'>= {PEAK_LIMIT_DB:g} dB over the median window that lands {MIN_ACCENTS} or more times).',
+    )
+    parser.add_argument('clip', type=Path, help='video or audio clip to check')
+    args = parser.parse_args(argv)
+    if not args.clip.is_file():
+        print(f'repeat_sound_check: file not found: {args.clip}', file=sys.stderr)
+        return 2
+    try:
+        _, failed = check(args.clip)
+    except ValueError as error:
+        print(f'repeat_sound_check: {error}', file=sys.stderr)
+        return 2
+    except RuntimeError as error:
+        print(f'repeat_sound_check: {error}', file=sys.stderr)
+        return 1
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

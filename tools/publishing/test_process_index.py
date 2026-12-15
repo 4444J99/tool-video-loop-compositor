@@ -147,6 +147,56 @@ class MainTests(Fixture):
         self.assertIn('1 entries, 1 skipped', out.getvalue())
 
 
+class CheckTests(Fixture):
+    def quiet_main(self, argv):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = pi.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_up_to_date_index_exits_zero(self):
+        self.entry('2026-12-14-newer', sheet=SHEET)
+        pi.build(self.folder)
+        code, out, _ = self.quiet_main([str(self.folder), '--check'])
+        self.assertEqual(code, 0)
+        self.assertIn('--check up to date', out)
+
+    def test_stale_index_exits_one(self):
+        self.entry('2026-12-14-newer', sheet=SHEET)
+        pi.build(self.folder)
+        self.entry('2026-12-15-later', sheet=SHEET.replace('Season 2', 'Season 3'))
+        before = (self.folder / 'index.html').read_bytes()
+        code, _, err = self.quiet_main([str(self.folder), '--check'])
+        self.assertEqual(code, 1)
+        self.assertIn('stale', err)
+        self.assertEqual((self.folder / 'index.html').read_bytes(), before)
+
+    def test_missing_index_exits_one_and_writes_nothing(self):
+        self.entry('2026-12-14-newer', sheet=SHEET)
+        code, _, err = self.quiet_main([str(self.folder), '--check'])
+        self.assertEqual(code, 1)
+        self.assertIn('missing', err)
+        self.assertFalse((self.folder / 'index.html').exists())
+
+    def test_check_honours_out_elsewhere(self):
+        self.entry('2026-12-14-newer', sheet=SHEET)
+        out = Path(self.temp.name) / 'elsewhere' / 'index.html'
+        out.parent.mkdir()
+        pi.build(self.folder, out)
+        code, _, _ = self.quiet_main([str(self.folder), '--out', str(out), '--check'])
+        self.assertEqual(code, 0)
+        out.write_text('tampered', encoding='utf-8')
+        code, _, _ = self.quiet_main([str(self.folder), '--out', str(out), '--check'])
+        self.assertEqual(code, 1)
+
+    def test_check_missing_folder_is_usage_error(self):
+        code, _, err = self.quiet_main([str(self.folder / 'nope'), '--check'])
+        self.assertEqual(code, 2)
+        self.assertIn('not a folder', err)
+
+
 class ReviewFixTests(Fixture):
     def test_html_entities_in_title_decode_once(self):
         self.entry('2026-12-14-amp', sheet='<html><head><title>Before &amp; after &#8212; r9</title></head></html>')

@@ -138,6 +138,14 @@ class SheetLinkTests(unittest.TestCase):
         self.assertIn('src="clip.mp4/" does not exist', out)
         self.assertNotIn('folder/', out)
 
+    def test_percent_encoded_dot_segments_collapse_like_a_browser_does(self):
+        (self.root / 'clip.mp4').write_bytes(b'x')
+        sheet = self.sheet('<video src="media/%2e%2e/clip.mp4"></video><video src="x/%2E%2E/gone.mp4"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('gone.mp4', out)
+        self.assertNotIn('"media/%2e%2e/clip.mp4"', out)
+
     def test_only_the_first_base_href_counts(self):
         (self.root / 'media').mkdir()
         (self.root / 'media' / 'a.mp4').write_bytes(b'x')

@@ -59,6 +59,12 @@ def references(html: str) -> list[tuple[int, str, str]]:
     return parse(html)[0]
 
 
+def _normal(value: str) -> str:
+    """``value`` as a browser reads it before resolving: a backslash is a path separator and a
+    percent-encoded dot (``%2e``) is a dot, so ``%2e%2e`` is a ``..`` segment."""
+    return re.sub(r'%2e', '.', value.replace('\\', '/'), flags=re.IGNORECASE)
+
+
 def classify(value: str) -> str:
     """``'skip'`` for a web link or in-page anchor, ``'absolute'`` for a path that breaks when moved,
     otherwise ``'relative'``."""
@@ -87,7 +93,7 @@ def check_sheet(sheet: Path) -> list[str]:
                             'relative links cannot be checked against it')
             found = [item for item in found if classify(item[2]) != 'relative']
         else:
-            base_url = urljoin(root, value.replace('\\', '/'))
+            base_url = urljoin(root, _normal(value))
     for line, attribute, value in found:
         kind = classify(value)
         if kind == 'skip':
@@ -96,7 +102,7 @@ def check_sheet(sheet: Path) -> list[str]:
             findings.append(f'{sheet}:{line}: {attribute}="{value}" is an absolute path; use a relative one')
             continue
         # A browser reads a backslash in a web or file URL as a path separator.
-        resolved = urlsplit(urljoin(base_url, value.replace('\\', '/'))).path
+        resolved = urlsplit(urljoin(base_url, _normal(value))).path
         if resolved == root_path:
             continue
         target = sheet.parent / unquote(posixpath.relpath(resolved, _ROOT_FOLDER))

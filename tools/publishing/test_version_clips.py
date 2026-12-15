@@ -25,7 +25,7 @@ LIT, DARK = 60, 20  # side-bar brightness (0-255) of a landscape field and of a 
 
 
 def streams(path):
-    done = retry.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,codec_type,pix_fmt',
+    done = retry.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,codec_type,pix_fmt,sample_rate,channels',
                            '-show_entries', 'format=duration', '-of', 'json', str(path)],
                           check=True, capture_output=True, text=True)
     data = json.loads(done.stdout)
@@ -425,6 +425,57 @@ class PreservedWorkspaceClipTests(unittest.TestCase):
         with self.assertRaises(vc.CaptureError):
             vc.panel_sources(self.library, self.root / 'panels-listed', allowlist)
 
+    def test_panel_sound_is_the_source_clips_with_a_track_per_workspace(self):
+        found = vc.panel_sound(self.library)
+        self.assertEqual(sorted(found), sorted(vc.PANEL_DEPLOYMENTS))
+        for slug, tracks in found.items():
+            with self.subTest(slug):
+                self.assertEqual(len(tracks), 3)
+                for track in tracks:
+                    self.assertTrue(vc.clip_sound.has_audio(track))
+                    self.assertEqual(track.parent, self.library / 'clips')
+
+    def test_panel_sound_leaves_out_silent_clips_and_is_empty_when_all_are_silent(self):
+        with mock.patch.object(vc.clip_sound, 'has_audio', return_value=False):
+            self.assertEqual(vc.panel_sound(self.library), {slug: [] for slug in vc.PANEL_DEPLOYMENTS})
+        first = []
+
+        def only_first(path):
+            first.append(path)
+            return len(first) == 1
+        with mock.patch.object(vc.clip_sound, 'has_audio', side_effect=only_first):
+            found = vc.panel_sound(self.library)
+        self.assertEqual(len(found['panel-workspace']), 1)
+
+    def test_panel_sound_respects_the_allowlist_and_probe_failures(self):
+        manifest = json.loads((self.library / 'manifest.json').read_text())
+        with self.assertRaises(vc.CaptureError):
+            vc.panel_sound(self.library, {manifest['clips'][0]['id']: 'the only listed clip'})
+        with mock.patch.object(vc.clip_sound, 'has_audio', side_effect=vc.clip_sound.SoundError('no ffprobe')):
+            with self.assertRaises(vc.CaptureError):
+                vc.panel_sound(self.library)
+
+    def test_record_deployed_passes_the_sound_to_the_encode_and_stays_silent_without_it(self):
+        class Context:
+            def new_page(self):
+                return mock.Mock()
+
+            def close(self):
+                pass
+
+        class Browser:
+            def new_context(self, **_kwargs):
+                return Context()
+
+        tracks = [self.library / 'clips' / 'a.mp4']
+        for sound, expected in ((tracks, tracks), ([], None), (None, None)):
+            with mock.patch.object(vc, 'prepare_workspace'), mock.patch.object(vc, 'workspace_playing'), \
+                    mock.patch.object(vc, 'record', return_value=[0.0]), mock.patch.object(vc, 'encode') as encode:
+                target = vc.record_deployed(Browser(), 'panel-workspace', 'http://x.test/', self.library, [],
+                                            self.root / 'shots', self.root / 'rd', sound)
+            self.assertEqual(encode.call_args.args[3], expected)
+            self.assertEqual(target.name, vc.clip_name('panel-workspace'))
+
 
 FIXTURE_PAGE = '''<!doctype html><meta charset="utf-8"><title>fixture workspace</title>
 <style>.center-workspace{display:grid;grid-template-rows:1fr 200px;gap:4px}
@@ -508,6 +559,26 @@ class PreservedCaptureTests(unittest.TestCase):
         self.assertEqual([item['codec_type'] for item in found], ['video'])
         self.assertAlmostEqual(duration, 8.0, delta=0.2)
         self.assertGreater(len(set(sample_digests(target))), 3)
+
+    def test_workspace_sound_muxes_the_mixed_source_audio(self):
+        from tools.publishing.launch_captures import serve
+        site = self.root / 'site-sound'
+        site.mkdir(parents=True, exist_ok=True)
+        (site / 'workspace.html').write_text(FIXTURE_PAGE, encoding='utf-8')
+        output = self.root / 'out-sound'
+        with serve(site) as origin, mock.patch.dict(
+                vc.DEPLOYMENT_URLS, {'panel-workspace': f'{origin}/workspace.html'}):
+            written = vc.make_clips(output, ['panel-workspace'], self.root / 'build-sound',
+                                    library=self.library, workspace_sound=True)
+        target = written[0]
+        found, duration = streams(target)
+        self.assertEqual([item['codec_type'] for item in found], ['video', 'audio'])
+        audio = found[1]
+        self.assertEqual(audio['codec_name'], 'aac')
+        self.assertEqual(int(audio['sample_rate']), 48000)
+        self.assertEqual(audio['channels'], 2)
+        self.assertAlmostEqual(duration, 8.0, delta=0.2)
+        self.assertGreater(mean_volume(target), SILENCE_DB)
 
 
 class VersionClipDistinctTests(unittest.TestCase):

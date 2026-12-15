@@ -87,7 +87,7 @@ def check_sheet(sheet: Path) -> list[str]:
                             'relative links cannot be checked against it')
             found = [item for item in found if classify(item[2]) != 'relative']
         else:
-            base_url = urljoin(root, value)
+            base_url = urljoin(root, value.replace('\\', '/'))
     for line, attribute, value in found:
         kind = classify(value)
         if kind == 'skip':
@@ -95,11 +95,13 @@ def check_sheet(sheet: Path) -> list[str]:
         if kind == 'absolute':
             findings.append(f'{sheet}:{line}: {attribute}="{value}" is an absolute path; use a relative one')
             continue
-        resolved = urlsplit(urljoin(base_url, value)).path
+        # A browser reads a backslash in a web or file URL as a path separator.
+        resolved = urlsplit(urljoin(base_url, value.replace('\\', '/'))).path
         if resolved == root_path:
             continue
-        target = unquote(posixpath.relpath(resolved, _ROOT_FOLDER))
-        if not (sheet.parent / target).exists():
+        target = sheet.parent / unquote(posixpath.relpath(resolved, _ROOT_FOLDER))
+        # A trailing slash asks for a folder, so a plain file of that name does not satisfy it.
+        if not (target.is_dir() if resolved.endswith('/') else target.exists()):
             findings.append(f'{sheet}:{line}: {attribute}="{value}" does not exist')
     return findings
 

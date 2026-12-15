@@ -118,6 +118,26 @@ class SheetLinkTests(unittest.TestCase):
         self.assertNotIn('clip.mp4', out)
         self.assertNotIn('<base', out)
 
+    def test_backslashes_in_relative_references_and_bases_are_path_separators(self):
+        (self.root / 'media').mkdir()
+        (self.root / 'media' / 'clip.mp4').write_bytes(b'x')
+        sheet = self.sheet('<video src="media\\clip.mp4"></video><video src="media\\gone.mp4"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('gone.mp4', out)
+        self.assertNotIn('"media\\clip.mp4"', out)
+        based = self.sheet('<base href="media\\"><video src="clip.mp4"></video>', 'based.html')
+        self.assertEqual(run(based)[0], 0)
+
+    def test_a_trailing_slash_needs_a_folder_not_a_file(self):
+        (self.root / 'clip.mp4').write_bytes(b'x')
+        (self.root / 'folder').mkdir()
+        sheet = self.sheet('<a href="folder/">ok</a><video src="clip.mp4/"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('src="clip.mp4/" does not exist', out)
+        self.assertNotIn('folder/', out)
+
     def test_only_the_first_base_href_counts(self):
         (self.root / 'media').mkdir()
         (self.root / 'media' / 'a.mp4').write_bytes(b'x')

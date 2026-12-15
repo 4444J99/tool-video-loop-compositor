@@ -118,13 +118,15 @@ def render_page(browser, origin: str, page_name: str) -> dict:
         quiet_ms = 0
         waited = 0
         max_wait_ms = SETTLE_MS + DRAIN_TIMEOUT_MS
-        while quiet_ms < SETTLE_MS and waited < max_wait_ms:
-            page.wait_for_timeout(DRAIN_STEP_MS)
-            waited += DRAIN_STEP_MS
+        while waited < max_wait_ms:
             if inflight:
                 quiet_ms = 0
             else:
                 quiet_ms += DRAIN_STEP_MS
+                if quiet_ms >= SETTLE_MS:
+                    break
+            page.wait_for_timeout(DRAIN_STEP_MS)
+            waited += DRAIN_STEP_MS
     finally:
         context.close()
     return {"bytes": sum(requests.values()), "media_bytes": sum(media.values()), "requests": requests, "foreign": sorted(set(foreign)), "failed": sorted(set(failed))}

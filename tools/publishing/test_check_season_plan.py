@@ -123,6 +123,22 @@ class SeasonPlanTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('points outside the season directory', out)
 
+    def test_short_plan_row_reports_missing_cells(self):
+        self.edit('plan.md', '| 01 | 2027-01-11 | `post-01` | `posts/post-01/post.mp4` | `posts/post-01/cover.jpg` | First card & caption. |',
+                  '| 01 | 2027-01-11 | `post-01` |')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 1)
+        self.assertIn('post 1 (post-01): video path differs', out)
+        self.assertIn('post 1 (post-01): caption differs', out)
+
+    def test_duplicate_slugs_are_reported(self):
+        self.edit('plan.md', '`post-02`', '`post-01`')
+        self.edit('sheet.html', 'id="post-02"', 'id="post-01"')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 1)
+        self.assertIn("plan.md lists slug 'post-01' more than once", out)
+        self.assertIn("sheet.html lists slug 'post-01' more than once", out)
+
     def test_missing_directory_exits_two(self):
         code, _, err = run(self.season.parent / 'nope')
         self.assertEqual(code, 2)

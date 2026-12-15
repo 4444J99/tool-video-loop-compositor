@@ -111,10 +111,10 @@ def read_plan(path: Path) -> list[dict]:
                 continue
             post = {'seq': int(cells[seq_col]), 'line': offset}
             for key, column in columns.items():
-                if column is not None and column < len(cells):
-                    value = cells[column]
+                if column is not None:
+                    value = cells[column] if column < len(cells) else ''
                     post[key] = value if key == 'caption' else _unquote(value)
-            if 'slug' not in post and post.get('video'):
+            if not post.get('slug') and post.get('video'):
                 post['slug'] = Path(post['video']).stem
             posts.append(post)
         if posts:
@@ -205,6 +205,9 @@ def check_season(season: Path) -> list[str]:
             and plan_slugs != sheet_slugs):
         report(f'sheet.html figures are in a different order than plan.md '
                f'(plan {plan_slugs}, sheet {sheet_slugs})')
+    for what, slugs in (('plan.md', plan_slugs), ('sheet.html', sheet_slugs)):
+        for slug in sorted({s for s in slugs if s is not None and slugs.count(s) > 1}):
+            report(f'{what} lists slug {slug!r} more than once')
     by_slug = {figure['slug']: figure for figure in sheet}
     for post in plan:
         slug = post.get('slug')

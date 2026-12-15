@@ -532,7 +532,8 @@ function applySlice(node) {
       this.territory = null; this.bindings = new WeakMap();
       this.audio = {context: null, mode: 'none', enabled: false, blocked: null, input: null};
       this.sound = {enabled: false, volume: .7}; this.master = null;
-      this.events = []; this.activeStandbys = 0; this.maxConcurrentStandbys = 0;
+      this.events = []; this.droppedEvents = 0;
+      this.activeStandbys = 0; this.maxConcurrentStandbys = 0;
       this.gate = new PreparationGate(active => {
         this.activeStandbys = active;
         this.maxConcurrentStandbys = Math.max(active, this.maxConcurrentStandbys);
@@ -565,7 +566,12 @@ function applySlice(node) {
     get origin() { return (this.audio.context?.currentTime ?? 0) - this.clock.simTime; }
     record(type, id = null, detail = {}) {
       this.events.push({type, id, time: this.clock.simTime, wall: performance.now(), ...detail});
-      if (this.events.length > 256) this.events.shift();
+      // The sustained verifier reads this history after playback finishes.
+      // Proof needs earlier disposal events that can fall out of the Studio's recent history.
+      if (this.events.length > (this.proof ? 4096 : 256)) {
+        this.events.shift();
+        this.droppedEvents++;
+      }
     }
     proofProgressSummary(wall, includeTrace = false) {
       if (!this.proof) return null;

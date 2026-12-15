@@ -20,11 +20,12 @@ import argparse
 import hashlib
 import json
 import os
-import selectors
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -123,43 +124,63 @@ def decode_frames(path: Path, crop: tuple[int, int, int, int] | None, restarts: 
     kept: dict[int, Image.Image] = {}
     total = 0
     deadline = time.monotonic() + FFMPEG_TIMEOUT
-    selector = selectors.DefaultSelector()
     with tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors)
+        assert process.stdout is not None
+        chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=8)
+
+        def pump() -> None:
+            # A thread works on every platform (selectors cannot poll pipes on
+            # Windows) and may block mid-frame; the deadline lives in the consumer
+            # and killing ffmpeg unblocks this reader.
+            try:
+                while True:
+                    chunk = process.stdout.read(stride)
+                    if len(chunk) < stride:
+                        break
+                    chunks.put(chunk)
+            except (OSError, ValueError):
+                pass
+            finally:
+                try:
+                    chunks.put(None, timeout=FFMPEG_TIMEOUT)
+                except queue.Full:
+                    pass
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
         try:
-            assert process.stdout is not None
-            selector.register(process.stdout, selectors.EVENT_READ)
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     process.kill()
                     raise RuntimeError(f'ffmpeg timed out decoding {path.name}')
-                if not selector.select(remaining):
+                try:
+                    chunk = chunks.get(timeout=remaining)
+                except queue.Empty:
                     process.kill()
-                    raise RuntimeError(f'ffmpeg timed out decoding {path.name}')
-                chunk = process.stdout.read(stride)
-                if len(chunk) < stride:
+                    raise RuntimeError(f'ffmpeg timed out decoding {path.name}') from None
+                if chunk is None:
                     break
                 if total in wanted:
                     kept[total] = Image.frombytes('RGB', (crop_w, crop_h), chunk)
                 total += 1
-        finally:
-            selector.close()
-            if process.stdout is not None:
-                process.stdout.close()
-            if process.poll() is None:
-                remaining = deadline - time.monotonic()
-                if remaining > 0:
-                    try:
-                        code = process.wait(timeout=remaining)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        code = process.wait()
-                else:
-                    process.kill()
-                    code = process.wait()
-            else:
-                code = process.poll()
+        except BaseException:
+            process.kill()
+            process.wait()
+            reader.join(timeout=5)
+            process.stdout.close()
+            raise
+        try:
+            code = process.wait(timeout=max(deadline - time.monotonic(), 0.001))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            reader.join(timeout=5)
+            process.stdout.close()
+            raise RuntimeError(f'ffmpeg timed out decoding {path.name}') from None
+        reader.join(timeout=5)
+        process.stdout.close()
         if code != 0:
             errors.seek(0)
             tail = '\n'.join(errors.read().decode('utf-8', 'replace').strip().splitlines()[-12:])

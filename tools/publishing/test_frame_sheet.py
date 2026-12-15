@@ -10,6 +10,7 @@ import io
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -277,13 +278,46 @@ class NumberedFrameClipTests(unittest.TestCase):
         self.assertEqual(label.crop(inner).tobytes(), expected.crop(inner).tobytes())
 
     def test_output_that_is_a_directory_returns_exit_code_one(self):
-        target = FOLDER / 'output_is_a_directory'
-        target.mkdir(exist_ok=True)
+        parent = Path(tempfile.mkdtemp(dir=FOLDER))
+        target = parent / 'output_is_a_directory'
+        target.mkdir()
         code, _, err = self.run_command(self.clip, '--restarts', '5', '--crop',
                                         f'0,0,{WIDTH},{HEIGHT}', '--output', target)
         self.assertEqual(code, 1, err)
         self.assertIn('cannot write', err)
-        self.assertEqual([p for p in target.iterdir() if p.suffix == '.png'], [])
+        self.assertEqual([p.name for p in parent.iterdir()], ['output_is_a_directory'])
+        self.assertEqual(list(target.iterdir()), [])
+
+    def fake_ffmpeg(self, body: str) -> str:
+        script = Path(tempfile.mkdtemp(dir=FOLDER)) / 'fake_ffmpeg.py'
+        script.write_text(f'#!{sys.executable}\nimport sys, time\n{body}\n')
+        script.chmod(0o755)
+        return str(script)
+
+    def test_ffmpeg_stalling_mid_frame_times_out(self):
+        fake = self.fake_ffmpeg('sys.stdout.buffer.write(b"x"); sys.stdout.buffer.flush(); time.sleep(60)')
+        original = fs.FFMPEG_TIMEOUT
+        fs.FFMPEG_TIMEOUT = 1
+        try:
+            started = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                fs.decode_frames(self.clip, (0, 0, WIDTH, HEIGHT), [5], ffmpeg=fake)
+            self.assertLess(time.monotonic() - started, 10)
+        finally:
+            fs.FFMPEG_TIMEOUT = original
+
+    def test_ffmpeg_that_stops_after_its_frames_without_exiting_times_out(self):
+        frame = WIDTH * HEIGHT * 3
+        fake = self.fake_ffmpeg(f'sys.stdout.buffer.write(b"\\0" * {frame} * 3); sys.stdout.buffer.flush(); time.sleep(60)')
+        original = fs.FFMPEG_TIMEOUT
+        fs.FFMPEG_TIMEOUT = 1
+        try:
+            started = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                fs.decode_frames(self.clip, (0, 0, WIDTH, HEIGHT), [1], ffmpeg=fake)
+            self.assertLess(time.monotonic() - started, 10)
+        finally:
+            fs.FFMPEG_TIMEOUT = original
 
     def test_failed_png_save_removes_the_partial_temporary_file(self):
         folder = Path(tempfile.mkdtemp(dir=FOLDER))

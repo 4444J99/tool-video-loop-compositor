@@ -95,8 +95,10 @@ The playable lab, `src/simvltanea/lab/`, is a static web app distributed with it
 subpackage (see [the lab](../authoring/LAB.md)). `src/` allows `.js`, `.md`, `.py`
 and `.typed` files; one scoped `source_extensions` entry in the layout contract also
 allows `.css`, `.html` and `.mjs` (Node unit tests) below `{package}/lab` only, and
-`{package}/lab/package.json` is a registered source file exception. The most
-specific matching entry wins, so the rest of `src/` is unchanged. The
+`{package}/lab/package.json` is a registered source file exception. `tools/publishing`
+additionally allows `.swift` for the SoundAnalysis classifier that
+`tools/publishing/sound_classify.py` compiles at run time. The most
+specific matching entry wins, so the rest of `src/` and `tools/` are unchanged. The
 `private_dataset_directories` policy names the dataset folders (`data/`, `media/`,
 `still/`) that must never appear below the lab: the structure verifier rejects them
 even when force-added, and `sync_layout` derives matching ignore rules.

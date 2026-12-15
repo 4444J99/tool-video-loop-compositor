@@ -549,6 +549,41 @@ process.stdout.write(JSON.stringify({pass: resourceErrors.unexpected.length === 
 
 
 class WebKitVerifierTests(unittest.TestCase):
+    def test_proof_history_preserves_early_retirement_past_the_studio_ring(self):
+        summary = classify(RETIRED_BLOB + r'''
+const {Session} = require(require('node:path').join(require('node:path').dirname(process.argv[1]), 'browser.live.js'));
+const proof = Object.assign(Object.create(Session.prototype),
+  {events: [], droppedEvents: 0, clock: {simTime: 0}, proof: true});
+const studio = Object.assign(Object.create(Session.prototype),
+  {events: [], droppedEvents: 0, clock: {simTime: 0}, proof: null});
+for (const session of [proof, studio]) {
+  session.record('resource-retired', 'loop-1', result.events[0]);
+  for (let index = 0; index < 256; index++) session.record('resident');
+}
+require('node:assert/strict').equal(studio.events.length, 256);
+require('node:assert/strict').equal(studio.droppedEvents, 1);
+result.events = proof.events;
+result.droppedRuntimeEvents = proof.droppedEvents;
+''')
+        self.assertTrue(summary['pass'])
+        self.assertEqual(summary['progressCoverage']['droppedRuntimeEvents'], 0)
+        self.assertEqual(len(summary['resourceErrors']['expectedRetirements']), 2)
+
+    def test_proof_history_overflow_keeps_an_otherwise_green_receipt_inconclusive(self):
+        summary = classify(r'''
+const {Session} = require(require('node:path').join(require('node:path').dirname(process.argv[1]), 'browser.live.js'));
+const proof = Object.assign(Object.create(Session.prototype),
+  {events: [], droppedEvents: 0, clock: {simTime: 0}, proof: true});
+for (let index = 0; index < 4100; index++) proof.record('resident');
+require('node:assert/strict').equal(proof.events.length, 4096);
+result.events = proof.events;
+result.droppedRuntimeEvents = proof.droppedEvents;
+''')
+        self.assertEqual(summary['verdict'], 'INCONCLUSIVE')
+        self.assertEqual(summary['progressCoverage']['droppedRuntimeEvents'], 4)
+        self.assertFalse(summary['checks']['observationCoverage'])
+        self.assertTrue(summary['checks']['noErrors'])
+
     def test_seek_cohort_retry_is_limited_to_the_recorded_setup_flake(self):
         result = run_node(r'''
 const {seekCohortRetrySignature: classify} = require(process.argv[1]);

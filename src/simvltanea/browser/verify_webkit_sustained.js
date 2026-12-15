@@ -1185,7 +1185,7 @@ function analyse(result, options = {}) {
     noFailure: !result.failure,
     fullDuration: (result.elapsedMs || 0) >= DURATION_MS,
     enoughSamples: result.samples.length >= 600,
-    observationCoverage: coverage.issueCount === 0,
+    observationCoverage: coverage.issueCount === 0 && (result.droppedRuntimeEvents ?? 0) === 0,
     jointProgress: jointMs < MAX_HOLD_MS || stallsTolerated,
     decodedProgress: Math.max(decodedMs, coverage.stallPeakMs) < MAX_HOLD_MS || stallsTolerated,
     // A resting resident's hold is a stall episode counted and bounded with the active ones (run 43744264084: one
@@ -1210,7 +1210,8 @@ function analyse(result, options = {}) {
   return {pass, verdict, availability, checks, samples: result.samples.length,
     notApplicable: fixedCohort ? {succession: 'Fixed controlled cohort; natural succession is required by the original phases.'} : {},
     progressCoverage: {schema: result.progressSchema ?? null, issues: coverage.issues, issueCount: coverage.issueCount,
-      maxSampleGapMs: coverage.maxSampleGapMs, nativeMaximumGapMs: coverage.maxGapMs},
+      maxSampleGapMs: coverage.maxSampleGapMs, nativeMaximumGapMs: coverage.maxGapMs,
+      droppedRuntimeEvents: result.droppedRuntimeEvents ?? 0},
     stalls: {episodes: stallEpisodes, peakMs: stallPeakMs, tolerated: stallsTolerated && stallEpisodes > 0},
     longestJointHoldMs: jointMs, longestDecodedHoldMs: Math.max(decodedMs, coverage.stallPeakMs), holds,
     births: births.size, changedSlots: [...changedSlots], regimes, wraps,
@@ -1462,6 +1463,17 @@ function preludeJournalMetadata(prelude) {
   return {...metadata, samples: samples.length};
 }
 
+async function collectRuntimeEvents(page, result) {
+  const history = await page.evaluate(() => {
+    const runtime = globalThis.compositionRuntime;
+    return {events: runtime.events, dropped: runtime.droppedEvents};
+  });
+  if (!Array.isArray(history.events) || !Number.isSafeInteger(history.dropped) || history.dropped < 0)
+    throw new Error('Missing or invalid Studio event history');
+  result.events = history.events;
+  result.droppedRuntimeEvents = history.dropped;
+}
+
 async function sustained(webkit, device, base, out, name, query, diagnostic = null) {
   const result = {name, progressSchema: 1, requestedUrl: studioPageUrl(base, query), samples: [], coarse: [], errors: [], consoleErrors: [], httpErrors: [], requestFailures: []};
   let browser, page; const journal = proofJournal(out, name), errorOffsets = {};
@@ -1524,8 +1536,9 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     result.observationOverflow = session.overflowed;
     const finalSample = await observe(page, sample, true); result.samples.push(finalSample);
     await journal.append('sample', finalSample);
-    result.events = await page.evaluate(() => compositionRuntime.events);
+    await collectRuntimeEvents(page, result);
     await journal.append('events', result.events);
+    await journal.append('event-history', {dropped: result.droppedRuntimeEvents});
     result.completed = true;
   } catch (error) {
     result.failure = String(error.stack || error);
@@ -1538,8 +1551,9 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     if (diagnostic?.finalize && page) {
       try {
         await diagnostic.finalize(page, result);
-        result.events = await page.evaluate(() => compositionRuntime.events);
-        await journal.append('diagnostic-final', {strategyFinal: result.strategyFinal, events: result.events});
+        await collectRuntimeEvents(page, result);
+        await journal.append('diagnostic-final', {strategyFinal: result.strategyFinal, events: result.events,
+          droppedRuntimeEvents: result.droppedRuntimeEvents});
       } catch (error) { result.finalizeFailure = String(error.stack || error); }
     }
     result.phase = 'closing';
@@ -1679,13 +1693,14 @@ async function controls(webkit, device, base, out) {
   finally {
     await stopSampling();
     if (page && !page.isClosed()) {
-      try { result.events = await page.evaluate(() => compositionRuntime.events); }
+      try { await collectRuntimeEvents(page, result); }
       catch (error) { result.errors.push('Control event collection failed: ' + error); }
     }
     result.phase = 'closing'; if (browser) await browser.close();
   }
   result.resourceErrors = classifyResourceErrors(result);
-  result.checks.noErrors = !result.errors.length && !result.httpErrors.length && !result.resourceErrors.unexpected.length &&
+  result.checks.noErrors = result.droppedRuntimeEvents === 0 &&
+    !result.errors.length && !result.httpErrors.length && !result.resourceErrors.unexpected.length &&
     !result.final?.lastFailure && result.final?.nodes.every(node => !node.nativeError) &&
     result.samples.every(row => !row.lastFailure && row.decks.every(deck => !deck.nativeError)) &&
     !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type));

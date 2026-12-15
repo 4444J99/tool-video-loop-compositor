@@ -169,6 +169,41 @@ class StudioDeferredRecoveryTests(unittest.TestCase):
         page.evaluate('index => { window.forceReplace = index; }', slot_index)
         page.wait_for_function('() => window.forceReplace === null', timeout=15000)
 
+    def test_an_empty_panel_is_refilled_when_admission_reordered_the_selection(self):
+        """A slow first load starts with the clip that arrived, in loop-1. The full
+        roll keeps it there, so loop-2 owes the clip the selection lists first; a
+        deferral there must still be re-attempted (#769)."""
+        early = sorted(self.ids)[1]
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, has_touch=True,
+                                           service_workers='block')
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.add_init_script(silent_init_script() + '\n' + """(() => { const original = window.fetch;
+          window.fetch = async (...args) => {
+            const url = String(args[0]);
+            if (url.includes('/clips/') && !url.includes('%s'))
+              await new Promise(resolve => setTimeout(resolve, 6000));
+            return original(...args);
+          }; })();""" % early)
+        page.goto(f'{self.origin}/good/watch.html?seed=99&mix=s0.1.2.3&evolve=0&proof=1')
+        page.wait_for_function('() => window.compositionRuntime && compositionRuntime.ready && '
+                               'compositionRuntime.nodes.size === 1 && SimvltaneaStudio.snapshot().provisional',
+                               timeout=30000)
+        self.defer(page, 'loop-2')
+        # The field is not `ready` while a panel is empty, so wait on the event itself.
+        page.wait_for_function("() => compositionRuntime.events.some(e=>e.type==='handoff-deferred')",
+                               timeout=30000)
+        self.assertEqual(page.evaluate("compositionRuntime.nodes.get('loop-1').item.name"),
+                         page.evaluate('SimvltaneaStudio.snapshot().selection[1]'), 'the admission is reordered')
+        page.evaluate('restoreSettlementFault()')
+        self.wait_reattempts(page, 1)
+        page.wait_for_function('() => compositionRuntime.nodes.size === 4 && '
+                               '[...compositionRuntime.nodes.values()].every(n => n.item && !n.media.paused)',
+                               timeout=30000)
+        self.assertEqual(self.reattempts(page), [{'slots': [1], 'remaining': 2}])
+        self.assertEqual(len(set(page.evaluate(
+            '[...compositionRuntime.nodes.values()].map(n => n.item.sha256)'))), 4)
+
     def test_loop_mode_toggle_deferral_recovers_without_another_edit(self):
         page = self.ready(site='settlement-variant')
         boomerang = page.evaluate("compositionRuntime.nodes.get('loop-1').item.clip.variants.boomerang.id")

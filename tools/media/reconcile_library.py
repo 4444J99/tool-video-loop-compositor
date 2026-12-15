@@ -26,7 +26,10 @@ to be absent. ``--require-complete`` makes them count as well.
 
 A private export root (``export_photos_album`` and ``tag_clips``) holds no ``photos_index.json``: give
 ``--export-manifest ROOT/export-manifest.jsonl`` and/or ``--export-failures ROOT/export-failures.jsonl``
-(with ``--tags``) instead of ``--index`` and ``--library``. The report then carries an ``export`` block of
+(with ``--tags``) instead of ``--index`` and ``--library``. Give each log only when the file exists: the
+exporter writes ``export-failures.jsonl`` after the first failed attempt, so a clean root has none (and a
+root where every attempt failed has no manifest). A log named but missing is an unreadable input (exit 2).
+The report then carries an ``export`` block of
 exact counts (album, exported, failed, tagged, exported but untagged, tagged but not in the album,
 unattempted) and the unattempted album items count as unmatched only with ``--require-complete``.
 
@@ -142,7 +145,7 @@ def load_export_log(path: pathlib.Path, what: str) -> tuple[set[str], int]:
             continue
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             record = None
         photos_id = record.get("photos_id") if isinstance(record, dict) else None
         if isinstance(photos_id, str) and PHOTOS_ID_RE.fullmatch(photos_id):

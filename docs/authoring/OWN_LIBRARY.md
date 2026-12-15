@@ -72,7 +72,10 @@ python3 -m tools.media.reconcile_library --album /path/to/live-photos/album-ids.
 | Export failures | `--export-failures` | `export-failures.jsonl` from `export_photos_album` |
 
 A private export root has no `photos_index.json`. Reconcile it directly with
-`--export-manifest`, `--export-failures` and `--tags`. The report adds an
+`--export-manifest`, `--export-failures` and `--tags`. Pass each log only
+when the file exists: the exporter creates `export-failures.jsonl` after its
+first failed attempt, so a root with no failures has none. A log that is named
+but missing exits 2. The report adds an
 `export` block of counts (album, exported, failed, tagged, exported but
 untagged, unattempted) and lists, by id only, failed items, exported items not
 in the album, exported items with no tag record and tag records not in the

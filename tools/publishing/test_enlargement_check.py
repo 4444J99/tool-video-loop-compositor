@@ -376,7 +376,8 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(len(lines), 4)
 
     def test_repeated_swaps_keep_candidates_unique(self):
-        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'},
+                          {'loop': 'loop-2', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
                    loops=[{'id': 'loop-1', 'bank': ['clip-big']},
                           {'id': 'loop-2', 'bank': ['clip-small']}])
         st['events'] = [{'frame': n + 1, 'op': 'swap', 'a': 'loop-1', 'b': 'loop-2'}
@@ -385,7 +386,7 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(sorted(ec.candidate_sources(st, 'loop-1', loops)),
                          ['clip-big', 'clip-small'])
         lines, _ = self.run_check(st)
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 4)
 
     def test_reroll_returns_a_loop_to_its_bank(self):
         st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
@@ -402,6 +403,29 @@ class ReviewFixTests(unittest.TestCase):
             st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1']}], loops=loops)
             with self.assertRaises(ValueError):
                 self.run_check(st)
+
+    def test_cue_or_reroll_of_unknown_loop_is_unusable(self):
+        for event in ({'frame': 3, 'op': 'cue', 'loop': 'nope', 'source': 'clip-small'},
+                      {'frame': 3, 'op': 'reroll', 'loop': 'nope'}):
+            st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1']}],
+                       loops=[{'id': 'loop-1', 'bank': ['clip-big']}])
+            st['events'] = [event]
+            with self.assertRaises(ValueError):
+                self.run_check(st)
+
+    def test_layout_must_map_every_loop_once(self):
+        loops = [{'id': 'loop-1', 'bank': ['clip-big']}]
+        cell = {'loop': 'loop-1', 'rect': ['0', '0', '1', '1']}
+        for cells in ([], [cell, dict(cell)]):
+            with self.assertRaises(ValueError):
+                self.run_check(state(cells=cells, loops=loops))
+
+    def test_crop_that_collapses_is_unusable_and_stills_skip_chroma_alignment(self):
+        with self.assertRaises(ValueError):
+            ec.sliced_size((270, 480), (0.001, 0.5))
+        self.assertEqual(ec.sliced_size((270, 480), (0.5, 0.5)), (134, 240))
+        self.assertEqual(ec.sliced_size((270, 480), (0.5, 0.5), align=1), (135, 240))
+        self.assertEqual(ec.sliced_size((270, 480), (0.01, 0.5), align=1), (2, 240))
 
 
 class MainTests(unittest.TestCase):

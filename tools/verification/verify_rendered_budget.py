@@ -65,10 +65,12 @@ def render_page(browser, origin: str, page_name: str) -> dict:
             route_handle.abort()
 
     inflight: set = set()  # local requests started and not yet measured (finished) or recorded (failed)
+    activity = [False]  # a local request started or ended since the drain loop last looked
 
     def started(request):
         if urlsplit(request.url).netloc == local:
             inflight.add(request)
+            activity[0] = True
 
     def finished(request):
         if urlsplit(request.url).netloc != local:
@@ -81,10 +83,12 @@ def render_page(browser, origin: str, page_name: str) -> dict:
             size = 0
         into[request.url] = into.get(request.url, 0) + size  # read and write with no call between them
         inflight.discard(request)
+        activity[0] = True
 
     def request_failed(request):
         if urlsplit(request.url).netloc == local:
             failed.append(f"{request.url} ({(request.failure or 'failed')})")
+            activity[0] = True
         inflight.discard(request)
 
     def response(resp):
@@ -119,14 +123,14 @@ def render_page(browser, origin: str, page_name: str) -> dict:
         waited = 0
         max_wait_ms = SETTLE_MS + DRAIN_TIMEOUT_MS
         while waited < max_wait_ms:
-            if inflight:
-                quiet_ms = 0
-            else:
-                quiet_ms += DRAIN_STEP_MS
-                if quiet_ms >= SETTLE_MS:
-                    break
+            if not inflight and quiet_ms >= SETTLE_MS:
+                break
+            activity[0] = False
             page.wait_for_timeout(DRAIN_STEP_MS)
             waited += DRAIN_STEP_MS
+            # Credit the step only after it has fully elapsed with no request started, ended or pending
+            # (a request that came and went within the step still resets the quiet window).
+            quiet_ms = 0 if inflight or activity[0] else quiet_ms + DRAIN_STEP_MS
     finally:
         context.close()
     return {"bytes": sum(requests.values()), "media_bytes": sum(media.values()), "requests": requests, "foreign": sorted(set(foreign)), "failed": sorted(set(failed))}

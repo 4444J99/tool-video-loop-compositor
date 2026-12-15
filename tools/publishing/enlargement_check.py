@@ -215,12 +215,18 @@ def layout_states(state: dict, orientation: str) -> list[tuple[int | None, dict]
     return states
 
 
+def _bootstrap_src() -> None:
+    """Put the checkout's ``src/`` on ``sys.path`` so ``simvltanea`` imports without an install."""
+    import tools.paths  # noqa: F401
+
+
 def _exact_replay(state: dict):
     """A function applying one event and returning the pinned ``(a, b)`` sources of a swap, or None.
 
     Returns None when the state lacks what the compositor's replay needs.
     """
     try:
+        _bootstrap_src()
         from simvltanea.authoring import composition
         loops, layouts = composition._replay_start(state)
         for loop in loops.values():
@@ -273,9 +279,11 @@ def source_timeline(state: dict, loops: dict) -> list[tuple[float, dict]]:
         op = event.get('op')
         if replay is not None and op != 'swap':
             replay(event)
-        if op == 'cue' and event.get('loop') in reach:
+        if op in ('cue', 'reroll') and event.get('loop') not in reach:
+            raise ValueError(f'{op} event names unknown loop {event.get("loop")!r}')
+        if op == 'cue':
             reach[event['loop']] = [event.get('source')]
-        elif op == 'reroll' and event.get('loop') in reach:
+        elif op == 'reroll':
             reach[event['loop']] = list(dict.fromkeys(loops[event['loop']]['bank']))
         elif op == 'swap':
             a, b = event.get('a'), event.get('b')
@@ -325,6 +333,7 @@ def jitter_overscan(layout: dict, canvas: tuple[int, int], index: int) -> tuple[
     presentation = layout.get('presentation')
     if not isinstance(presentation, dict) or number(presentation.get('lateral_jitter', 0)) <= 0:
         return 0, 0
+    _bootstrap_src()
     from simvltanea.authoring import pixel_placements
     filled = copy.deepcopy(layout)
     for cell in filled['cells']:
@@ -366,17 +375,23 @@ def snapped(start, length, dimension: int) -> int:
     return edge(start + length) - edge(start)
 
 
-def sliced_size(size: tuple[int, int], crop: tuple[float, float] | None) -> tuple[float, float]:
+def sliced_size(size: tuple[int, int], crop: tuple[float, float] | None,
+                align: int = 2) -> tuple[float, float]:
     """The pixels of ``size`` left after the renderer's slice crop.
 
     The renderer crops with ``in_w*fraction`` written to six decimals, which FFmpeg
     truncates, and then drops an odd width or height to the next even one
-    for 4:2:0 sources. Without a slice the size is unchanged.
+    for 4:2:0 sources (``align`` 2, video); stills have no chroma restriction
+    (``align`` 1). A crop that collapses to zero pixels is unusable and raises
+    ``ValueError``, as FFmpeg rejects it. Without a slice the size is unchanged.
     """
     if crop is None:
         return size
     def kept(pixels: int, fraction: float) -> int:
-        return max(2, int(pixels * float(f"{fraction:.6f}")) // 2 * 2)
+        result = int(pixels * float(f"{fraction:.6f}")) // align * align
+        if result <= 0:
+            raise ValueError(f'slice fraction {fraction:g} crops a {pixels}-pixel side to nothing')
+        return result
     return kept(size[0], crop[0]), kept(size[1], crop[1])
 
 
@@ -399,6 +414,10 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
     for index, cell in enumerate(layout['cells'], start=1):
         if loops.get(cell.get('loop')) is None:
             raise ValueError(f'{orientation} cell {index} names unknown loop {cell.get("loop")!r}')
+    mapped = [cell.get('loop') for cell in layout['cells']]
+    if sorted(map(str, mapped)) != sorted(map(str, loops)):
+        raise ValueError(f'{orientation} layout must map every loop exactly once '
+                         f'(cells give {mapped!r}, loops are {list(loops)!r})')
     sizes: dict[str, tuple[int, int]] = {}
     results = []
     seen: set = set()
@@ -428,7 +447,7 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
                 if clip_id not in sizes:
                     sizes[clip_id] = probe(media)
                 size = sizes[clip_id]
-                shown = sliced_size(size, crop)
+                shown = sliced_size(size, crop, 2 if source.get('kind', 'video') == 'video' else 1)
                 factor = enlargement(pane, shown, fit)
                 results.append({
                     'orientation': orientation, 'cell': index, 'loop': loop.get('id'),

@@ -121,7 +121,7 @@ class SeasonPlanTests(unittest.TestCase):
         self.edit('sheet.html', 'posts/post-01/post.mp4', '../outside.mp4')
         code, out, _ = run(self.season)
         self.assertEqual(code, 1)
-        self.assertIn('points outside the season directory', out)
+        self.assertIn('is not a relative path inside the season directory', out)
 
     def test_short_plan_row_reports_missing_cells(self):
         self.edit('plan.md', '| 01 | 2027-01-11 | `post-01` | `posts/post-01/post.mp4` | `posts/post-01/cover.jpg` | First card & caption. |',
@@ -199,6 +199,50 @@ class SeasonPlanTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         (self.season / 'posts/post-02/caption.txt').write_text('Second cardcaption.\n', encoding='utf-8')
         self.assertEqual(run(self.season)[0], 1)
+
+    def test_non_relative_media_references_are_rejected(self):
+        for ref in ('file:posts/post-01/post.mp4', 'http://host/posts/post-01/post.mp4',
+                    str((self.season / 'posts/post-01/post.mp4').resolve())):
+            with self.subTest(ref=ref):
+                season = write_season(self.season.parent / 'abs', POSTS)
+                for name in ('plan.md', 'sheet.html'):
+                    path = season / name
+                    path.write_text(path.read_text(encoding='utf-8').replace('posts/post-01/post.mp4', ref),
+                                    encoding='utf-8')
+                code, out, _ = run(season)
+                self.assertEqual(code, 1, out)
+                self.assertIn('is not a relative path inside the season directory', out)
+
+    def test_slug_that_climbs_out_of_posts_is_rejected(self):
+        outside = self.season.parent / 'outside'
+        outside.mkdir()
+        (outside / 'caption.txt').write_text('First card & caption.\n', encoding='utf-8')
+        self.edit('plan.md', '`post-01`', '`../../outside`')
+        self.edit('sheet.html', 'id="post-01"', 'id="../../outside"')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 1)
+        self.assertIn('is not a single folder name inside posts/', out)
+
+    def test_malformed_sequence_cell_exits_two_and_other_seasons_still_run(self):
+        self.edit('plan.md', '| 03 |', '| x3 |')
+        other = write_season(self.season.parent / 'other')
+        (other / 'posts/post-01/caption.txt').unlink()
+        code, out, err = run(self.season, other)
+        self.assertEqual(code, 2)
+        self.assertIn('no valid sequence number', err)
+        self.assertIn('missing posts/post-01/caption.txt', out)
+
+    def test_unicode_digit_sequence_and_bad_url_do_not_crash(self):
+        self.edit('plan.md', '| 03 |', '| \u00b2 |')
+        code, _, err = run(self.season)
+        self.assertEqual(code, 2)
+        self.assertIn('no valid sequence number', err)
+        season = write_season(self.season.parent / 'bad-url', POSTS)
+        sheet = season / 'sheet.html'
+        sheet.write_text(sheet.read_text(encoding='utf-8').replace('posts/post-01/post.mp4', 'http://[bad'),
+                         encoding='utf-8')
+        code, out, _ = run(season)
+        self.assertEqual(code, 1, out)
 
     def test_missing_directory_exits_two(self):
         code, _, err = run(self.season.parent / 'nope')

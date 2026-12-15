@@ -109,15 +109,23 @@ def read_plan(path: Path) -> list[dict]:
             cells = _cells(row)
             if all(re.fullmatch(r':?-{2,}:?', cell) for cell in cells if cell) and not posts:
                 continue
-            if seq_col >= len(cells) or not cells[seq_col].isdigit():
+            if all(re.fullmatch(r':?-{2,}:?', cell) for cell in cells if cell):
                 continue
+            if seq_col >= len(cells) or not re.fullmatch(r'[0-9]+', cells[seq_col]):
+                raise SeasonInputError(
+                    f'{path}:{offset}: table row has no valid sequence number in the '
+                    f'{headers[seq_col]!r} column: {row.strip()!r}')
             post = {'seq': int(cells[seq_col]), 'line': offset}
             for key, column in columns.items():
                 if column is not None:
                     value = cells[column] if column < len(cells) else ''
                     post[key] = value if key == 'caption' else _unquote(value)
             if not post.get('slug') and post.get('video'):
-                post['slug'] = Path(unquote(urlsplit(post['video']).path)).stem
+                try:
+                    post['slug'] = Path(unquote(urlsplit(post['video']).path)).stem
+                except ValueError as error:
+                    raise SeasonInputError(
+                        f'{path}:{offset}: unreadable video reference {post["video"]!r}: {error}') from error
             posts.append(post)
         if posts:
             return posts
@@ -187,7 +195,15 @@ def read_sheet(path: Path) -> list[dict]:
 
 
 def _inside(season: Path, relative: str) -> Path | None:
-    target = (season / unquote(urlsplit(relative).path)).resolve()
+    try:
+        parts = urlsplit(relative)
+    except ValueError:
+        return None
+    decoded = unquote(parts.path)
+    if (parts.scheme or parts.netloc or decoded.startswith(('/', '\\'))
+            or re.match(r'[A-Za-z]:', decoded)):
+        return None
+    target = (season / decoded).resolve()
     root = season.resolve()
     return target if root in target.parents else None
 
@@ -241,7 +257,11 @@ def check_season(season: Path) -> list[str]:
         if 'date' in post and not ISO_DATE.fullmatch(post['date']):
             report(f'{label}: plan.md date {post["date"]!r} is not YYYY-MM-DD')
         caption_path = season / 'posts' / slug / 'caption.txt'
-        if not caption_path.is_file():
+        posts_root = (season / 'posts').resolve()
+        if (slug in ('.', '..') or '/' in slug or '\\' in slug
+                or posts_root not in caption_path.resolve().parents):
+            report(f'{label}: slug {slug!r} is not a single folder name inside posts/')
+        elif not caption_path.is_file():
             report(f'{label}: missing posts/{slug}/caption.txt')
         else:
             try:
@@ -263,7 +283,7 @@ def check_season(season: Path) -> list[str]:
                 continue
             target = _inside(season, relative)
             if target is None:
-                report(f'{label}: {what} {relative!r} points outside the season directory')
+                report(f'{label}: {what} {relative!r} is not a relative path inside the season directory')
             elif not target.is_file():
                 report(f'{label}: {what} {relative!r} does not exist')
     for figure in sheet:

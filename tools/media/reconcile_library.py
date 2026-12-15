@@ -200,7 +200,8 @@ def reconcile(album: list[str], *, imported: dict[str, str] | None = None, skipp
             matched = sum(1 for item in exported_in_album if uuid_of(item) in tag_records)
         elif imported is None and manifest is None:
             matched = len(exported_in_album)
-        not_imported = unattempted
+    if export_mode and imported is None:
+        not_imported = unattempted   # no import index: export completion is the only completeness there is
     else:
         done = set(imported or {}) | set(skipped or {})
         if imported is None and tag_records is not None:
@@ -209,7 +210,10 @@ def reconcile(album: list[str], *, imported: dict[str, str] | None = None, skipp
     pending = {"album_items_not_imported": len(not_imported),
                "album_items_skipped": sum(1 for item in album if item in (skipped or {}))}
     if require_complete:
-        unmatched["album_items_unattempted" if export_mode else "album_items_not_imported"] = not_imported
+        if export_mode:
+            unmatched["album_items_unattempted"] = unattempted
+        if not export_mode or imported is not None:
+            unmatched["album_items_not_imported"] = not_imported
     total = sum(len(values) for values in unmatched.values())
     report = {"schema": SCHEMA, "album_items": len(album), "matched": matched, "pending": pending,
               "unmatched_total": total, "unmatched": {key: unmatched[key] for key in sorted(unmatched)}}

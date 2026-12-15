@@ -247,6 +247,18 @@ class ExportRootTests(unittest.TestCase):
         self.assertIn("export failures log is missing or unreadable", err)
         self.assertNotIn(str(self.fx.folder), err)
 
+    def test_an_index_keeps_its_own_import_completeness_check_beside_the_export_logs(self):
+        album = [pid(1)]
+        self.root(album, exported=album, tag_ids=album)
+        self.fx.index.write_text(json.dumps({"imported": {}, "skipped": {}}))
+        (self.fx.library / "manifest.json").write_text(json.dumps({"schema": rec.MANIFEST_SCHEMA, "clips": []}))
+        code, stdout, _ = self.fx.run("--index", str(self.fx.index), "--library", str(self.fx.library),
+                                      "--export-manifest", str(self.manifest), "--require-complete")
+        report = json.loads(stdout)
+        self.assertEqual(code, rec.EXIT_UNMATCHED)
+        self.assertEqual(report["unmatched"]["album_items_not_imported"], [pid(1)])
+        self.assertEqual(report["unmatched"]["album_items_unattempted"], [])
+
     def test_the_manifest_alone_needs_no_tags(self):
         album = [pid(1), pid(2)]
         self.root(album, exported=[pid(1)])

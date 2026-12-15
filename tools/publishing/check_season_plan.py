@@ -117,7 +117,7 @@ def read_plan(path: Path) -> list[dict]:
                     value = cells[column] if column < len(cells) else ''
                     post[key] = value if key == 'caption' else _unquote(value)
             if not post.get('slug') and post.get('video'):
-                post['slug'] = Path(post['video']).stem
+                post['slug'] = Path(unquote(urlsplit(post['video']).path)).stem
             posts.append(post)
         if posts:
             return posts

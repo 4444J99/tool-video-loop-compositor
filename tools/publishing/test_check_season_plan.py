@@ -155,6 +155,27 @@ class SeasonPlanTests(unittest.TestCase):
         code, out, _ = run(self.season)
         self.assertEqual(code, 0, out)
 
+    def test_fallback_slug_ignores_fragment_in_the_video_reference(self):
+        text = (self.season / 'plan.md').read_text(encoding='utf-8')
+        lines = []
+        for line in text.splitlines():
+            cells = line.split(' | ')
+            if line.startswith('| Post'):
+                cells = [cells[0], cells[1], *cells[3:]]
+            elif line.startswith('| ---'):
+                cells = cells[:-1]
+            elif line.startswith('| 0'):
+                cells = [cells[0], cells[1], *cells[3:]]
+                cells[2] = cells[2].replace('.mp4`', '.mp4#t=0.1`')
+            lines.append(' | '.join(cells))
+        (self.season / 'plan.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        for slug in ('post-01', 'post-02', 'post-03'):
+            (self.season / 'posts' / slug / f'{slug}.mp4').write_bytes(b'v')
+            self.edit('plan.md', f'posts/{slug}/post.mp4#t=0.1', f'posts/{slug}/{slug}.mp4#t=0.1')
+            self.edit('sheet.html', f'posts/{slug}/post.mp4', f'posts/{slug}/{slug}.mp4#t=0.1')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 0, out)
+
     def test_br_in_a_caption_is_a_line_break(self):
         self.edit('plan.md', '| Post | Date | Slug | Video | Cover | Caption |', '| Post | Date | Slug | Video | Cover |')
         self.edit('plan.md', '| --- | --- | --- | --- | --- | --- |', '| --- | --- | --- | --- | --- |')

@@ -68,6 +68,18 @@ python3 -m tools.media.reconcile_library --album /path/to/live-photos/album-ids.
 | Import index | `--index` | `photos_index.json`: Photos id to clip id, plus refused ids |
 | Proxy library | `--library` | Directory with `manifest.json` (`simvltanea.public-demo/1`) |
 | Tag records | `--tags` | `analysis/tags/<uuid>.json` from `tag_clips` |
+| Export manifest | `--export-manifest` | `export-manifest.jsonl` from `export_photos_album` |
+| Export failures | `--export-failures` | `export-failures.jsonl` from `export_photos_album` |
+
+A private export root has no `photos_index.json`. Reconcile it directly with
+`--export-manifest`, `--export-failures` and `--tags`. Pass each log only
+when the file exists: the exporter creates `export-failures.jsonl` after its
+first failed attempt, so a root with no failures has none. A log that is named
+but missing exits 2. The report adds an
+`export` block of counts (album, exported, failed, tagged, exported but
+untagged, unattempted) and lists, by id only, failed items, exported items not
+in the album, exported items with no tag record and tag records not in the
+album. Unattempted album items count as unmatched only with `--require-complete`.
 
 `--library` is always paired with `--index`: the manifest alone cannot prove
 which Photos assets were refused during import.

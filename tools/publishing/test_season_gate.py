@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import math
 import shutil
 import unittest
@@ -181,6 +182,45 @@ class SeasonGateTests(unittest.TestCase):
         empty.mkdir()
         self.assertEqual(run(empty)[0], 2)
         self.assertEqual(run(self.folder('badpanels', *self.good), '--panels', '0x1')[0], 2)
+
+    def test_json_mode_on_a_clean_folder(self):
+        folder = self.folder('json-clean', *self.good)
+        text_code, text_out, text_err = run(folder)
+        json_code, json_out, json_err = run(folder, '--json')
+        self.assertEqual((text_code, json_code), (0, 0))
+        self.assertEqual(json_err, '')
+        self.assertNotIn('All clear', json_out)
+        self.assertNotIn('FAIL', json_out)
+        report = json.loads(json_out)
+        self.assertEqual(report['schema'], season_gate.SCHEMA)
+        self.assertEqual(report['checked_files'], 2)
+        self.assertEqual(report['finding_count'], 0)
+        self.assertTrue(report['pass'])
+        self.assertEqual(report['findings'], [])
+
+    def test_json_mode_on_a_failing_folder_matches_text_exit_code(self):
+        folder = self.folder('json-fail-wrap', *self.good, self.bad['wrap'])
+        text_code, text_out, text_err = run(folder)
+        json_code, json_out, json_err = run(folder, '--json')
+        self.assertEqual(text_code, json_code)
+        self.assertEqual(text_code, 1)
+        self.assertEqual(json_err, '')
+        self.assertNotIn('FAIL ', json_out)
+        report = json.loads(json_out)
+        self.assertFalse(report['pass'])
+        self.assertGreater(report['finding_count'], 0)
+        text_lines = [line.removeprefix('FAIL ') for line in text_out.splitlines() if line.startswith('FAIL ')]
+        json_lines = [season_gate.finding_text_line(entry) for entry in report['findings']]
+        self.assertEqual(json_lines, text_lines)
+
+    def test_json_error_exit_matches_text_mode(self):
+        for target in (ROOT / 'json-nowhere',):
+            self.assertEqual(run(target)[0], 2)
+            self.assertEqual(run(target, '--json')[0], 2)
+        empty = ROOT / 'json-empty'
+        empty.mkdir(exist_ok=True)
+        self.assertEqual(run(empty)[0], 2)
+        self.assertEqual(run(empty, '--json')[0], 2)
 
 
 if __name__ == '__main__':

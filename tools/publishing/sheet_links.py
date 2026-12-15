@@ -14,7 +14,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 ATTRIBUTES = ('href', 'src', 'poster')
 _EXTERNAL = ('http:', 'https:', 'mailto:', 'data:', 'tel:', 'javascript:', 'blob:', 'about:')
@@ -22,7 +22,6 @@ _EXTERNAL = ('http:', 'https:', 'mailto:', 'data:', 'tel:', 'javascript:', 'blob
 # not a folder); resolve the same way on a stand-in address deep enough that ``../`` never reaches its root.
 _ROOT_FOLDER = '/' + '_/' * 40
 _ROOT_FOLDER = _ROOT_FOLDER.rstrip('/')
-_ORIGIN = 'http://sheet.invalid'
 _DRIVE = re.compile(r'^[A-Za-z]:[\\/]')
 
 
@@ -65,6 +64,27 @@ def _normal(value: str) -> str:
     return re.sub(r'%2e', '.', value.replace('\\', '/'), flags=re.IGNORECASE)
 
 
+def _resolve(base_path: str, reference: str) -> str:
+    """RFC 3986 resolution of the relative path ``reference`` against the absolute ``base_path``.
+
+    Empty segments are kept until ``.`` and ``..`` are applied (``a//../b`` is ``a/b``), as a browser does;
+    ``urllib.parse.urljoin`` drops them first."""
+    if not reference:
+        return base_path
+    segments = (base_path[:base_path.rfind('/') + 1] + reference).split('/')
+    out: list[str] = []
+    for index, segment in enumerate(segments):
+        last = index == len(segments) - 1
+        if segment in ('.', '..'):
+            if segment == '..' and len(out) > 1:
+                out.pop()
+            if last:
+                out.append('')
+        else:
+            out.append(segment)
+    return '/'.join(out)
+
+
 def classify(value: str) -> str:
     """``'skip'`` for a web link or in-page anchor, ``'absolute'`` for a path that breaks when moved,
     otherwise ``'relative'``."""
@@ -83,8 +103,7 @@ def check_sheet(sheet: Path) -> list[str]:
     findings = []
     found, base = parse(html)
     root_path = _ROOT_FOLDER + '/' + quote(sheet.name)
-    root = _ORIGIN + root_path
-    base_url = root
+    base_path = root_path
     if base is not None:
         line, value = base
         kind = classify(value)
@@ -93,7 +112,7 @@ def check_sheet(sheet: Path) -> list[str]:
                             'relative links cannot be checked against it')
             found = [item for item in found if classify(item[2]) != 'relative']
         else:
-            base_url = urljoin(root, _normal(value))
+            base_path = _resolve(root_path, urlsplit(_normal(value)).path)
     for line, attribute, value in found:
         kind = classify(value)
         if kind == 'skip':
@@ -102,7 +121,7 @@ def check_sheet(sheet: Path) -> list[str]:
             findings.append(f'{sheet}:{line}: {attribute}="{value}" is an absolute path; use a relative one')
             continue
         # A browser reads a backslash in a web or file URL as a path separator.
-        resolved = urlsplit(urljoin(base_url, _normal(value))).path
+        resolved = _resolve(base_path, urlsplit(_normal(value)).path)
         if resolved == root_path:
             continue
         target = sheet.parent / unquote(posixpath.relpath(resolved, _ROOT_FOLDER))

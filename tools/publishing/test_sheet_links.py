@@ -146,6 +146,16 @@ class SheetLinkTests(unittest.TestCase):
         self.assertIn('gone.mp4', out)
         self.assertNotIn('"media/%2e%2e/clip.mp4"', out)
 
+    def test_empty_path_segments_survive_until_dot_segments_are_applied(self):
+        (self.root / 'clip.mp4').write_bytes(b'x')
+        sheet = self.sheet('<video src="media//../clip.mp4"></video>')
+        code, out, _ = run(sheet)
+        self.assertEqual(code, 1)
+        self.assertIn('media//../clip.mp4', out)
+        (self.root / 'media').mkdir()
+        (self.root / 'media' / 'clip.mp4').write_bytes(b'x')
+        self.assertEqual(run(sheet)[0], 0)
+
     def test_only_the_first_base_href_counts(self):
         (self.root / 'media').mkdir()
         (self.root / 'media' / 'a.mp4').write_bytes(b'x')

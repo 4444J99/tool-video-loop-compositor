@@ -92,6 +92,8 @@ def sha256_file(path: Path) -> str:
 def parse_post_time(text: str) -> str:
     """Validate and return an ``HH:MM`` post time."""
     try:
+        if not re.fullmatch(r"\d{2}:\d{2}", text):
+            raise ValueError(text)
         dt.datetime.strptime(text, "%H:%M")
     except ValueError as error:
         raise MusePackageError(f"--post-time must be HH:MM, got {text!r}") from error
@@ -333,7 +335,7 @@ def render_start_here(records: list[dict], season_name: str, timezone: str) -> s
         "Read this file first. It is the complete set of instructions.",
         "",
         "**HOLD — PRIVATE DRAFT.** Do not schedule or publish anything until the "
-        "owner gives one whole-season approval on `../sheet.html` covering the "
+        "owner gives one whole-season approval on `sheet.html` in this folder covering the "
         "full post set, the provisional schedule and the target social account.",
         "",
         "Account: **pending owner choice** (creating or opening a new social "
@@ -353,7 +355,7 @@ def render_start_here(records: list[dict], season_name: str, timezone: str) -> s
         "| `manifest.csv` | The schedule and the full text of every post, one row per post. `manifest.json` holds the same data. |",
         f"| `posts/<id>/<id>.png` | The exact pinned media for that post, byte-for-byte unchanged from the season directory. |",
         "| `posts/<id>/caption.txt` | The caption (same text as the manifest and `../plan.md`). |",
-        "| `posts/<id>/alt_text.txt` | The alt text (same text as the manifest and `../sheet.html`). |",
+        "| `posts/<id>/alt_text.txt` | The alt text (same text as the manifest and `sheet.html`). |",
         "| `contact_sheet.jpg` | All covers, in posting order, for a visual check. |",
         "| `held.csv` | Posts left out on purpose, with the reason. Empty here (0 held posts). |",
         "",
@@ -400,7 +402,7 @@ def render_start_here(records: list[dict], season_name: str, timezone: str) -> s
         "## Schedule",
         "",
         f"- Provisional window: {first['post_at'][:10]} through "
-        f"{last['post_at'][:10]}, one post daily at {DEFAULT_POST_TIME}, "
+        f"{last['post_at'][:10]}, one post daily at {first['post_at'][11:16]}, "
         f"timezone {timezone}.",
         f"- First post: `seq` 1 (`{first['id']}`) on {first['post_at']}.",
         f"- Last post: `seq` {len(records)} (`{last['id']}`) on {last['post_at']}.",
@@ -492,6 +494,12 @@ def write_manifests(out_dir: Path, records: list[dict]) -> None:
 def build_package(season_dir: Path, out_dir: Path, records: list[dict]) -> None:
     """Write the complete ``for_muse/`` package into ``out_dir``."""
     pinned_digests = {path: sha256_file(path) for path in pinned_files(season_dir, records)}
+    resolved_out = out_dir.resolve()
+    resolved_season = season_dir.resolve()
+    if resolved_out == resolved_season or resolved_out in resolved_season.parents:
+        raise MusePackageError(
+            f"--out {out_dir} is or contains the pinned season {season_dir}; refusing to delete it"
+        )
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

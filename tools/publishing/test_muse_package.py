@@ -190,6 +190,33 @@ class MusePackageTests(unittest.TestCase):
         self.assertIn("seq` 2 (`post-02`)", start_here)
         self.assertIn("seq` 3 (`post-03`)", start_here)
 
+    def test_start_here_uses_configured_time_and_packaged_sheet(self):
+        season = self.season_dir("season-time")
+        make_season(season, POSTS)
+        self.assertEqual(self.build(season, "--write-sha256")[0], 0)
+        code, out, err = run([str(season), "--post-time", "09:30", "--timezone", TIMEZONE])
+        self.assertEqual(code, 0, out + err)
+        text = (season / "for_muse" / "START_HERE.md").read_text(encoding="utf-8")
+        self.assertIn("one post daily at 09:30", text)
+        self.assertNotIn("../sheet.html", text)
+        self.assertIn("`sheet.html` in this folder", text)
+
+    def test_post_time_must_be_zero_padded(self):
+        for bad in ("9:30", "9:5", "09:5", "24:00"):
+            with self.assertRaises(muse_package.MusePackageError, msg=bad):
+                muse_package.parse_post_time(bad)
+        self.assertEqual(muse_package.parse_post_time("09:05"), "09:05")
+
+    def test_build_refuses_out_that_contains_the_season(self):
+        season = self.season_dir("season-out-guard")
+        make_season(season, POSTS)
+        self.assertEqual(self.build(season, "--write-sha256")[0], 0)
+        for out in (season, season.parent):
+            code, stdout, stderr = self.build(season, "--out", str(out))
+            self.assertNotEqual(code, 0, stdout + stderr)
+            self.assertTrue((season / "plan.md").is_file())
+            self.assertTrue((season / "sheet.html").is_file())
+
     def test_verify_only_passes_on_matching_package(self):
         season = self.season_dir("season-verify")
         make_season(season, POSTS)

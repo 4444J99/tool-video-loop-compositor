@@ -139,6 +139,28 @@ class SeasonPlanTests(unittest.TestCase):
         self.assertIn("plan.md lists slug 'post-01' more than once", out)
         self.assertIn("sheet.html lists slug 'post-01' more than once", out)
 
+    def test_url_escaped_media_names_resolve_on_disk(self):
+        video = self.season / 'posts/post-01/post one.mp4'
+        (self.season / 'posts/post-01/post.mp4').rename(video)
+        self.edit('plan.md', 'posts/post-01/post.mp4', 'posts/post-01/post%20one.mp4')
+        self.edit('sheet.html', 'posts/post-01/post.mp4', 'posts/post-01/post%20one.mp4')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 0, out)
+
+    def test_br_in_a_caption_is_a_line_break(self):
+        self.edit('plan.md', '| Post | Date | Slug | Video | Cover | Caption |', '| Post | Date | Slug | Video | Cover |')
+        self.edit('plan.md', '| --- | --- | --- | --- | --- | --- |', '| --- | --- | --- | --- | --- |')
+        text = (self.season / 'plan.md').read_text(encoding='utf-8')
+        (self.season / 'plan.md').write_text(
+            '\n'.join(line.rsplit(' | ', 1)[0] + ' |' if line.startswith('| 0') else line
+                      for line in text.splitlines()) + '\n', encoding='utf-8')
+        self.edit('sheet.html', 'Second card caption.', 'Second card<br>caption.')
+        (self.season / 'posts/post-02/caption.txt').write_text('Second card\ncaption.\n', encoding='utf-8')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 0, out)
+        (self.season / 'posts/post-02/caption.txt').write_text('Second cardcaption.\n', encoding='utf-8')
+        self.assertEqual(run(self.season)[0], 1)
+
     def test_missing_directory_exits_two(self):
         code, _, err = run(self.season.parent / 'nope')
         self.assertEqual(code, 2)

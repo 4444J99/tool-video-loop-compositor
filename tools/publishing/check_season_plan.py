@@ -15,7 +15,8 @@ the video file's stem (``post-01.mp4`` -> ``post-01``). A column that is absent 
 
 ``sheet.html`` holds one ``<figure id="slug">`` card per post: a ``<video src poster>`` (or an ``<img src>``),
 a ``<time datetime="YYYY-MM-DD">`` and a ``<figcaption>`` whose text, apart from the ``<time>``, is the
-caption (HTML entities unescaped).
+caption (HTML entities unescaped, ``<br>`` read as a line break).
+Media paths are URL-decoded (``%20`` -> space) before they are looked up on disk, but compared as written.
 
 For each season the check reports, one plain line per mismatch:
 
@@ -36,6 +37,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 SEQ_HEADERS = ('post', 'seq', '#', 'no', 'number')
 DATE_HEADERS = ('date', 'proposed date')
@@ -147,8 +149,15 @@ class _Sheet(HTMLParser):
                 self.current['date'] = attrs['datetime'].strip()[:10]
         elif tag == 'figcaption':
             self.in_caption = True
+        elif tag == 'br' and self.in_caption:
+            self.current['caption'] += '\n'
         if tag == 'video' and self.current is not None and attrs.get('poster'):
             self.current['cover'] = attrs['poster'].strip()
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag != 'figure':
+            self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
         if tag == 'figure':
@@ -178,7 +187,7 @@ def read_sheet(path: Path) -> list[dict]:
 
 
 def _inside(season: Path, relative: str) -> Path | None:
-    target = (season / relative).resolve()
+    target = (season / unquote(relative)).resolve()
     root = season.resolve()
     return target if root in target.parents else None
 

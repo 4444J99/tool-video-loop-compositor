@@ -163,5 +163,106 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(before, after)
 
 
+class ExportRootTests(unittest.TestCase):
+    """An export root has album-ids.json, export-manifest.jsonl, export-failures.jsonl and tag records, no index."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.fx = Fixture(pathlib.Path(self._tmp.name))
+        self.manifest = self.fx.folder / "export-manifest.jsonl"
+        self.failures = self.fx.folder / "export-failures.jsonl"
+
+    def root(self, album, exported=(), failed=(), tag_ids=()):
+        self.fx.album.write_text(json.dumps(album))
+        self.manifest.write_text("".join(json.dumps({"uuid": rec.uuid_of(i), "photos_id": i, "name": "secret.mov"}) + "\n"
+                                         for i in exported))
+        self.failures.write_text("".join(json.dumps({"photos_id": i, "round": 1, "detail": "/private/path"}) + "\n"
+                                         for i in failed))
+        for i in tag_ids:
+            (self.fx.tags / f"{rec.uuid_of(i)}.json").write_text("{}")
+
+    def run_export(self, *extra):
+        return self.fx.run("--export-manifest", str(self.manifest), "--export-failures", str(self.failures),
+                           "--tags", str(self.fx.tags), *extra)
+
+    def test_a_clean_export_root_reconciles_without_an_index_or_library(self):
+        album = [pid(n) for n in range(1, 4)]
+        self.root(album, exported=album, tag_ids=album)
+        code, stdout, _ = self.run_export("--require-complete")
+        report = json.loads(stdout)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["export"], {"album_total": 3, "exported_total": 3, "failed_total": 0,
+                                            "unattempted_total": 0, "tagged_total": 3,
+                                            "tag_records_not_in_album_total": 0, "exported_untagged_total": 0})
+        self.assertEqual(report["matched"], 3)
+
+    def test_failed_orphan_untagged_and_unattempted_items_are_named_by_id(self):
+        album = [pid(n) for n in range(1, 7)]
+        self.root(album, exported=[pid(1), pid(2), pid(9)], failed=[pid(3), pid(2)],
+                  tag_ids=[pid(1), pid(7)])
+        code, stdout, _ = self.run_export()
+        report = json.loads(stdout)
+        self.assertEqual(code, rec.EXIT_UNMATCHED)
+        self.assertEqual(report["unmatched"], {
+            "export_failed_items": [pid(3)],            # pid(2) failed once but later exported
+            "export_items_not_in_album": [pid(9)],
+            "exported_items_untagged": [pid(2)],
+            "tag_records_not_in_album": [rec.uuid_of(pid(7))],
+        })
+        self.assertEqual(report["export"]["unattempted_total"], 3)
+        self.assertEqual(report["pending"]["album_items_not_imported"], 3)
+        self.assertNotIn("secret.mov", stdout)
+        self.assertNotIn("/private/path", stdout)
+
+    def test_unattempted_items_count_only_with_require_complete(self):
+        album = [pid(n) for n in range(1, 4)]
+        self.root(album, exported=[pid(1)], failed=[pid(2)], tag_ids=[pid(1)])
+        _, stdout, _ = self.run_export("--require-complete")
+        self.assertEqual(json.loads(stdout)["unmatched"]["album_items_unattempted"], [pid(3)])
+        _, stdout, _ = self.run_export()
+        self.assertNotIn("album_items_unattempted", json.loads(stdout)["unmatched"])
+
+    def test_counts_only_prints_no_id(self):
+        album = [pid(1), pid(2)]
+        self.root(album, exported=[pid(1), pid(8)], failed=[pid(2)], tag_ids=[pid(6)])
+        code, stdout, _ = self.run_export("--counts-only", "--require-complete")
+        self.assertEqual(code, rec.EXIT_UNMATCHED)
+        for secret in (pid(1), pid(2), pid(8), rec.uuid_of(pid(6)), rec.uuid_of(pid(1))):
+            self.assertNotIn(secret, stdout)
+        report = json.loads(stdout)
+        self.assertEqual(report["unmatched"]["export_failed_items"], 1)
+        self.assertEqual(report["unmatched"]["export_items_not_in_album"], 1)
+
+    def test_a_malformed_log_line_is_counted_and_a_missing_log_exits_two(self):
+        album = [pid(1)]
+        self.root(album, exported=album, tag_ids=album)
+        self.manifest.write_text(self.manifest.read_text() + "{not json\n\n")
+        code, stdout, _ = self.run_export()
+        self.assertEqual(code, rec.EXIT_UNMATCHED)
+        self.assertEqual(json.loads(stdout)["malformed_inputs"]["export_manifest"], 1)
+        self.failures.unlink()
+        code, stdout, err = self.run_export()
+        self.assertEqual((code, stdout), (rec.EXIT_BAD_INPUT, ""))
+        self.assertIn("export failures log is missing or unreadable", err)
+        self.assertNotIn(str(self.fx.folder), err)
+
+    def test_the_manifest_alone_needs_no_tags(self):
+        album = [pid(1), pid(2)]
+        self.root(album, exported=[pid(1)])
+        code, stdout, _ = self.fx.run("--export-manifest", str(self.manifest))
+        report = json.loads(stdout)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["export"], {"album_total": 2, "exported_total": 1, "failed_total": 0,
+                                            "unattempted_total": 1})
+
+    def test_export_logs_are_never_written(self):
+        album = [pid(1)]
+        self.root(album, exported=album, failed=album, tag_ids=album)
+        before = {p: p.read_bytes() for p in self.fx.folder.rglob("*") if p.is_file()}
+        self.run_export()
+        self.assertEqual(before, {p: p.read_bytes() for p in self.fx.folder.rglob("*") if p.is_file()})
+
+
 if __name__ == "__main__":
     unittest.main()

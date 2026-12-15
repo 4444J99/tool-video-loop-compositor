@@ -15,17 +15,28 @@ never writes, and reports what does not line up:
   skipped_items_not_in_album    a refusal recorded for a Photos item that is not in the album
   tag_records_not_in_album      a tag record whose clip is not in the album inventory
   untagged_manifest_clips       a proxy with no usable tag (no keyword, mood, shot or palette)
+  export_items_not_in_album     an export-manifest.jsonl item whose Photos id is not in the album inventory
+  export_failed_items           an album item with a line in export-failures.jsonl and no completed export
+  exported_items_untagged       an exported album item with no tag record (needs --tags)
   malformed_inputs              ids or entries that are not in the expected shape
 
 Album items that are simply not imported yet are counted under ``pending``, not as unmatched: with
 ``--visible`` imports only the clips a demo shows are requested, so most of an album is expected
 to be absent. ``--require-complete`` makes them count as well.
 
+A private export root (``export_photos_album`` and ``tag_clips``) holds no ``photos_index.json``: give
+``--export-manifest ROOT/export-manifest.jsonl`` and/or ``--export-failures ROOT/export-failures.jsonl``
+(with ``--tags``) instead of ``--index`` and ``--library``. The report then carries an ``export`` block of
+exact counts (album, exported, failed, tagged, exported but untagged, tagged but not in the album,
+unattempted) and the unattempted album items count as unmatched only with ``--require-complete``.
+
 Only ids are reported (Photos ids, tag-record UUIDs and public 12-hex clip ids), never names,
 captions, tags or paths. ``--counts-only`` leaves the ids out too.
 
 Run:   python3 -m tools.media.reconcile_library --album ROOT/album-ids.json --index LIB/photos_index.json \\
            --library LIB/library [--tags ROOT/analysis/tags]
+       python3 -m tools.media.reconcile_library --album ROOT/album-ids.json --export-manifest ROOT/export-manifest.jsonl \\
+           --export-failures ROOT/export-failures.jsonl --tags ROOT/analysis/tags
 Exit:  0 everything matched, 1 unmatched inputs reported, 2 bad arguments or an unreadable input.
 """
 from __future__ import annotations
@@ -119,9 +130,32 @@ def load_tag_records(tags_dir: pathlib.Path) -> tuple[set[str], int]:
     return uuids, malformed
 
 
+def load_export_log(path: pathlib.Path, what: str) -> tuple[set[str], int]:
+    """(Photos ids on the lines of a JSONL export log, lines that name no Photos id). Blank lines are ignored."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        raise InputError(f"{what} is missing or unreadable") from None
+    ids, malformed = set(), 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            record = None
+        photos_id = record.get("photos_id") if isinstance(record, dict) else None
+        if isinstance(photos_id, str) and PHOTOS_ID_RE.fullmatch(photos_id):
+            ids.add(photos_id)
+        else:
+            malformed += 1
+    return ids, malformed
+
+
 def reconcile(album: list[str], *, imported: dict[str, str] | None = None, skipped: dict[str, str] | None = None,
               manifest: dict[str, bool] | None = None, variants: set[str] | frozenset = frozenset(),
-              tag_records: set[str] | None = None, require_complete: bool = False) -> dict:
+              tag_records: set[str] | None = None, exported: set[str] | None = None,
+              failed: set[str] | None = None, require_complete: bool = False) -> dict:
     """Match every input against the album inventory. Inputs left as None were not given and are not checked."""
     album_set, album_uuids = set(album), {uuid_of(item) for item in album}
     unmatched: dict[str, list[str]] = {}
@@ -141,17 +175,47 @@ def reconcile(album: list[str], *, imported: dict[str, str] | None = None, skipp
         unmatched["tag_records_not_in_album"] = sorted(uuid for uuid in tag_records if uuid not in album_uuids)
         if imported is None and manifest is None:
             matched = sum(1 for item in album if uuid_of(item) in tag_records)
-    done = set(imported or {}) | set(skipped or {})
-    if imported is None and tag_records is not None:
-        done = {item for item in album if uuid_of(item) in tag_records}
-    not_imported = [item for item in album if item not in done]
+    export_mode = exported is not None or failed is not None
+    exported_set, failed_set = set(exported or ()), set(failed or ())
+    export: dict[str, int] = {}
+    if export_mode:
+        exported_in_album = [item for item in album if item in exported_set]
+        failed_open = [item for item in album if item in failed_set and item not in exported_set]
+        attempted = exported_set | failed_set
+        unattempted = [item for item in album if item not in attempted]
+        if exported is not None:
+            unmatched["export_items_not_in_album"] = sorted(item for item in exported_set if item not in album_set)
+        if failed is not None:
+            unmatched["export_failed_items"] = failed_open
+        export = {"album_total": len(album), "exported_total": len(exported_in_album),
+                  "failed_total": len(failed_open), "unattempted_total": len(unattempted)}
+        if tag_records is not None:
+            export["tagged_total"] = sum(1 for item in album if uuid_of(item) in tag_records)
+            export["tag_records_not_in_album_total"] = len(unmatched["tag_records_not_in_album"])
+            if exported is not None:
+                untagged = [item for item in exported_in_album if uuid_of(item) not in tag_records]
+                unmatched["exported_items_untagged"] = untagged
+                export["exported_untagged_total"] = len(untagged)
+        if imported is None and manifest is None and exported is not None and tag_records is not None:
+            matched = sum(1 for item in exported_in_album if uuid_of(item) in tag_records)
+        elif imported is None and manifest is None:
+            matched = len(exported_in_album)
+        not_imported = unattempted
+    else:
+        done = set(imported or {}) | set(skipped or {})
+        if imported is None and tag_records is not None:
+            done = {item for item in album if uuid_of(item) in tag_records}
+        not_imported = [item for item in album if item not in done]
     pending = {"album_items_not_imported": len(not_imported),
                "album_items_skipped": sum(1 for item in album if item in (skipped or {}))}
     if require_complete:
-        unmatched["album_items_not_imported"] = not_imported
+        unmatched["album_items_unattempted" if export_mode else "album_items_not_imported"] = not_imported
     total = sum(len(values) for values in unmatched.values())
-    return {"schema": SCHEMA, "album_items": len(album), "matched": matched, "pending": pending,
-            "unmatched_total": total, "unmatched": {key: unmatched[key] for key in sorted(unmatched)}}
+    report = {"schema": SCHEMA, "album_items": len(album), "matched": matched, "pending": pending,
+              "unmatched_total": total, "unmatched": {key: unmatched[key] for key in sorted(unmatched)}}
+    if export_mode:
+        report["export"] = export
+    return report
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -161,6 +225,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--index", type=pathlib.Path, help="import index (photos_index.json beside the library)")
     parser.add_argument("--library", type=pathlib.Path, help="library directory holding manifest.json")
     parser.add_argument("--tags", type=pathlib.Path, help="tag records directory (analysis/tags)")
+    parser.add_argument("--export-manifest", type=pathlib.Path,
+                        help="export-manifest.jsonl written by export_photos_album (one line per completed item)")
+    parser.add_argument("--export-failures", type=pathlib.Path,
+                        help="export-failures.jsonl written by export_photos_album (one line per failed attempt)")
     parser.add_argument("--require-complete", action="store_true",
                         help="also count album items that are not imported yet as unmatched")
     parser.add_argument("--counts-only", action="store_true", help="report counts, without any id")
@@ -169,15 +237,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if not (args.index or args.library or args.tags):
-        print("give at least one of --index, --library or --tags to reconcile against the album.", file=sys.stderr)
+    if not (args.index or args.library or args.tags or args.export_manifest or args.export_failures):
+        print("give at least one of --index, --library, --tags, --export-manifest or --export-failures "
+              "to reconcile against the album.", file=sys.stderr)
         return EXIT_BAD_INPUT
     if args.library and not args.index:
         print("--library requires --index so manifest clips can be matched to album items.", file=sys.stderr)
         return EXIT_BAD_INPUT
     try:
         album, malformed_album = load_album(args.album)
-        imported = skipped = manifest = tag_records = None
+        imported = skipped = manifest = tag_records = exported = failed = None
         variants: set[str] = set()
         malformed = {"album": malformed_album}
         if args.index:
@@ -186,11 +255,16 @@ def main(argv: list[str] | None = None) -> int:
             manifest, variants, malformed["manifest"] = load_manifest(args.library)
         if args.tags:
             tag_records, malformed["tags"] = load_tag_records(args.tags)
+        if args.export_manifest:
+            exported, malformed["export_manifest"] = load_export_log(args.export_manifest, "export manifest")
+        if args.export_failures:
+            failed, malformed["export_failures"] = load_export_log(args.export_failures, "export failures log")
     except InputError as error:
         print(f"cannot reconcile: {error}.", file=sys.stderr)
         return EXIT_BAD_INPUT
     report = reconcile(album, imported=imported, skipped=skipped, manifest=manifest, variants=variants,
-                       tag_records=tag_records, require_complete=args.require_complete)
+                       tag_records=tag_records, exported=exported, failed=failed,
+                       require_complete=args.require_complete)
     report["malformed_inputs"] = malformed
     report["unmatched_total"] += sum(malformed.values())
     if args.counts_only:

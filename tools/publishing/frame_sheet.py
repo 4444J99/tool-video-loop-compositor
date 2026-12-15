@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import os
+import selectors
 import shutil
 import subprocess
 import sys
@@ -107,7 +108,11 @@ def decode_frames(path: Path, crop: tuple[int, int, int, int] | None, restarts: 
         if x + crop_w > width or y + crop_h > height:
             raise RuntimeError(f'{path.name}: crop {crop} exceeds frame {width}x{height}')
         vf = f'format=rgb24,crop={crop_w}:{crop_h}:{x}:{y}:exact=1'
-    command = [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2', '-i', str(path)]
+    # -noautorotate keeps decoded frames at the coded size ffprobe reports,
+    # whatever the display rotation; -map 0:v:0 decodes the same first video
+    # stream that video_size probed, so crop validation and decoding use one stream.
+    command = [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2',
+               '-noautorotate', '-i', str(path), '-map', '0:v:0']
     if vf is not None:
         command += ['-vf', vf]
     command += ['-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
@@ -118,26 +123,43 @@ def decode_frames(path: Path, crop: tuple[int, int, int, int] | None, restarts: 
     kept: dict[int, Image.Image] = {}
     total = 0
     deadline = time.monotonic() + FFMPEG_TIMEOUT
+    selector = selectors.DefaultSelector()
     with tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors)
         try:
             assert process.stdout is not None
+            selector.register(process.stdout, selectors.EVENT_READ)
             while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    process.kill()
+                    raise RuntimeError(f'ffmpeg timed out decoding {path.name}')
+                if not selector.select(remaining):
+                    process.kill()
+                    raise RuntimeError(f'ffmpeg timed out decoding {path.name}')
                 chunk = process.stdout.read(stride)
                 if len(chunk) < stride:
                     break
                 if total in wanted:
                     kept[total] = Image.frombytes('RGB', (crop_w, crop_h), chunk)
                 total += 1
-                if time.monotonic() > deadline:
-                    process.kill()
-                    raise RuntimeError(f'ffmpeg timed out decoding {path.name}')
         finally:
+            selector.close()
             if process.stdout is not None:
                 process.stdout.close()
-            if process.poll() is None and total == 0:
-                process.kill()
-            code = process.wait()
+            if process.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    try:
+                        code = process.wait(timeout=remaining)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        code = process.wait()
+                else:
+                    process.kill()
+                    code = process.wait()
+            else:
+                code = process.poll()
         if code != 0:
             errors.seek(0)
             tail = '\n'.join(errors.read().decode('utf-8', 'replace').strip().splitlines()[-12:])
@@ -159,14 +181,28 @@ def frames_around(restart: int, total: int) -> list[int]:
 
 
 def _draw_text(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], text: str,
-               font: ImageFont.ImageFont) -> None:
+               font: ImageFont.ImageFont, image: Image.Image | None = None) -> None:
     left, top, right, bottom = box
     width = draw.textlength(text, font=font)
     ascent, descent = font.getmetrics()
     text_height = ascent + descent
-    x = left + (right - left - width) / 2
-    y = top + (bottom - top - text_height) / 2
-    draw.text((x, y), text, font=font, fill=INK)
+    if width <= right - left or image is None:
+        x = left + (right - left - width) / 2
+        y = top + (bottom - top - text_height) / 2
+        draw.text((x, y), text, font=font, fill=INK)
+        return
+    # The label is wider than its slot: render it once and scale it down so it
+    # stays readable inside the cell instead of spilling into the neighbour or
+    # off the sheet edge.
+    tmp_w = max(1, int(width))
+    tmp_h = max(1, text_height)
+    tmp = Image.new('RGB', (tmp_w, tmp_h), BACKGROUND)
+    tdraw = ImageDraw.Draw(tmp)
+    tdraw.text((0, ascent), text, font=font, fill=INK)
+    scale = (right - left) / width
+    tmp = tmp.resize((right - left, max(1, int(text_height * scale))), Image.LANCZOS)
+    ty = top + (bottom - top - tmp.height) // 2
+    image.paste(tmp, (left, ty))
 
 
 def compose(video_frames: list[tuple[str, int, dict[int, Image.Image]]],
@@ -177,7 +213,17 @@ def compose(video_frames: list[tuple[str, int, dict[int, Image.Image]]],
     video), otherwise the banner text (for example ``'old'`` and ``'new'``).
     """
     font = ImageFont.load_default()
-    cell_w, cell_h = next(iter(video_frames[0][2].values())).size
+    # Cell size from the first kept frame; a video that kept no frames (for
+    # example a one-frame clip at restart 0) falls back to a later video so the
+    # sheet still draws. If nothing was retained at all, report it explicitly
+    # instead of raising StopIteration.
+    cell_w = cell_h = None
+    for _, _, frames in video_frames:
+        if frames:
+            cell_w, cell_h = next(iter(frames.values())).size
+            break
+    if cell_w is None:
+        raise RuntimeError('frame_sheet: no frames were retained for the sheet')
     cell_total = cell_h + LABEL_HEIGHT
     rows_per_video: list[tuple[str | None, list[tuple[int, list[tuple[int, Image.Image]]]]]] = []
     sheet_width = 0
@@ -215,19 +261,27 @@ def compose(video_frames: list[tuple[str, int, dict[int, Image.Image]]],
                 sheet.paste(frame, (x, y))
                 label_box = (x, y + cell_h, x + cell_w, y + cell_total)
                 draw.rectangle(label_box, fill=BACKGROUND, outline=BORDER)
-                _draw_text(draw, label_box, f'frame {index}', font)
+                _draw_text(draw, label_box, f'frame {index}', font, image=sheet)
                 x += cell_w + PAD
             y += cell_total + ROW_GAP
     return sheet
 
 
 def write_png(sheet: Image.Image, output: Path) -> None:
-    """Write ``sheet`` to ``output`` atomically."""
+    """Write ``sheet`` to ``output`` atomically, removing the temp file on any failure."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.png', delete=False) as handle:
-        sheet.save(handle, 'PNG')
-        temporary = Path(handle.name)
-    os.replace(temporary, output)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.png', delete=False) as handle:
+            sheet.save(handle, 'PNG')
+            temporary = Path(handle.name)
+        os.replace(temporary, output)
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def build(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int] | None,
@@ -247,6 +301,11 @@ def run(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int]
     for path in videos:
         if not path.is_file():
             print(f'frame_sheet: file not found: {path}', file=sys.stderr)
+            return 2
+    output_resolved = output.resolve()
+    for path in videos:
+        if path.resolve() == output_resolved:
+            print(f'frame_sheet: output {output} would overwrite input {path}', file=sys.stderr)
             return 2
     try:
         sheet = build(videos, restarts, crop)

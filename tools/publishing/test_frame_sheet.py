@@ -108,7 +108,9 @@ class NumberedFrameClipTests(unittest.TestCase):
         FOLDER = Path(tempfile.mkdtemp(prefix='frame-sheet-'))
         cls.addClassCleanup(shutil.rmtree, FOLDER, ignore_errors=True)
         frames = all_frames()
+        frames_new = [numbered_frame(index + 100) for index in range(TOTAL_FRAMES)]
         cls.clip = encode_clip('numbered.mkv', frames)
+        cls.clip_new = encode_clip('numbered-new.mkv', frames_new)
         decoded = decode_mp4(cls.clip)
         assert len(decoded) == TOTAL_FRAMES, (len(decoded), TOTAL_FRAMES)
         for index, frame in enumerate(decoded):
@@ -173,7 +175,7 @@ class NumberedFrameClipTests(unittest.TestCase):
 
     def test_two_videos_stack_old_above_new(self):
         output = FOLDER / 'two.png'
-        code, _, err = self.run_command(self.clip, self.clip, '--restarts', '30',
+        code, _, err = self.run_command(self.clip, self.clip_new, '--restarts', '30',
                                         '--crop', f'0,0,{WIDTH},{HEIGHT}', '--output', output)
         self.assertEqual(code, 0, err)
         sheet = Image.open(output)
@@ -185,8 +187,10 @@ class NumberedFrameClipTests(unittest.TestCase):
         for cell, index in enumerate([27, 28, 29, 31, 32, 33]):
             top = sheet.crop(self.cell_rect(0, cell, top_offset)).tobytes()
             below = sheet.crop(self.cell_rect(0, cell, bottom_offset)).tobytes()
-            self.assertEqual(top, numbered_frame(index).tobytes())
-            self.assertEqual(below, numbered_frame(index).tobytes())
+            self.assertEqual(top, numbered_frame(index).tobytes(),
+                             f'old block cell {cell} must show the old clip')
+            self.assertEqual(below, numbered_frame(index + 100).tobytes(),
+                             f'new block cell {cell} must show the new clip')
 
     def test_rerun_reproduces_the_same_cells(self):
         first = FOLDER / 'first.png'

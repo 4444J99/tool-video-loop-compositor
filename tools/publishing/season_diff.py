@@ -8,14 +8,26 @@ listed as changed, added, removed and unchanged, followed by each manifest's own
 
 Exit 0 when both folders verify, 1 on a hash mismatch, a missing file or an unreadable or
 malformed manifest.
+
+Options:
+
+* ``--json``: emit one structured JSON object on stdout with
+  ``old_manifest_sha256``, ``new_manifest_sha256``, ``changed``, ``added``, ``removed``,
+  ``unchanged`` and ``counts`` instead of the text report. On a verification failure the
+  problems are still printed to stderr and the command exits 1 without writing JSON.
+* ``--only-posts``: filter the reported diff lists to rendered post videos matching
+  ``posts/*/post.mp4``. Every entry in both manifests is still verified first.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
+
+POST_VIDEO = re.compile(r'^posts/.+/post\.mp4$')
 
 MANIFEST = 'manifest.sha256'
 LINE = re.compile(r'^([0-9a-fA-F]{64}) [ *](.+)$')
@@ -80,6 +92,10 @@ def main(argv: list[str] | None = None) -> int:
         description='List changed, added, removed and unchanged posts between two season folders.')
     parser.add_argument('old', type=Path)
     parser.add_argument('new', type=Path)
+    parser.add_argument('--json', action='store_true',
+                        help='emit one structured JSON object on stdout instead of the text report')
+    parser.add_argument('--only-posts', action='store_true',
+                        help='filter the reported diff lists to rendered post videos (posts/*/post.mp4)')
     args = parser.parse_args(argv)
     loaded = {}
     problems: list[str] = []
@@ -93,6 +109,21 @@ def main(argv: list[str] | None = None) -> int:
     if problems:
         return 1
     groups = compare(loaded['old'][0], loaded['new'][0])
+    if args.only_posts:
+        groups = {title: [name for name in names if POST_VIDEO.match(name)]
+                  for title, names in groups.items()}
+    if args.json:
+        payload = {
+            'old_manifest_sha256': loaded['old'][1],
+            'new_manifest_sha256': loaded['new'][1],
+            'changed': groups['changed'],
+            'added': groups['added'],
+            'removed': groups['removed'],
+            'unchanged': groups['unchanged'],
+            'counts': {title: len(names) for title, names in groups.items()},
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
     for title, names in groups.items():
         print(f'{title} ({len(names)}):')
         for name in names:

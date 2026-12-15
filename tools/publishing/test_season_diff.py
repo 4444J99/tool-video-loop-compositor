@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import tempfile
@@ -14,17 +15,19 @@ from tools.publishing import season_diff
 def make_season(root: Path, posts: dict[str, bytes], listed: dict[str, bytes] | None = None) -> Path:
     root.mkdir(parents=True)
     for name, data in posts.items():
-        (root / name).write_bytes(data)
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
     rows = posts if listed is None else listed
     (root / 'manifest.sha256').write_text(
         ''.join(f'{hashlib.sha256(d).hexdigest()}  {n}\n' for n, d in rows.items()), encoding='utf-8')
     return root
 
 
-def run(old: Path, new: Path) -> tuple[int, str, str]:
+def run(old: Path, new: Path, *flags: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = season_diff.main([str(old), str(new)])
+        code = season_diff.main([str(old), str(new), *flags])
     return code, out.getvalue(), err.getvalue()
 
 
@@ -89,6 +92,86 @@ class SeasonDiffTest(unittest.TestCase):
         code, _, err = run(old, new)
         self.assertEqual(code, 1)
         self.assertIn('points outside the folder', err)
+
+    def test_json_mode(self):
+        old = make_season(self.root / 'old', {'a.mp4': b'a', 'b.mp4': b'b', 'c.mp4': b'c'})
+        new = make_season(self.root / 'new', {'a.mp4': b'a', 'b.mp4': b'B', 'd.mp4': b'd'})
+        code, out, err = run(old, new, '--json')
+        self.assertEqual(code, 0)
+        self.assertEqual(err, '')
+        payload = json.loads(out)
+        self.assertEqual(payload['changed'], ['b.mp4'])
+        self.assertEqual(payload['added'], ['d.mp4'])
+        self.assertEqual(payload['removed'], ['c.mp4'])
+        self.assertEqual(payload['unchanged'], ['a.mp4'])
+        self.assertEqual(payload['counts'], {'changed': 1, 'added': 1, 'removed': 1, 'unchanged': 1})
+        self.assertEqual(payload['old_manifest_sha256'],
+                         hashlib.sha256((old / 'manifest.sha256').read_bytes()).hexdigest())
+        self.assertEqual(payload['new_manifest_sha256'],
+                         hashlib.sha256((new / 'manifest.sha256').read_bytes()).hexdigest())
+
+    def test_only_posts_filters_reported_lists(self):
+        old = make_season(self.root / 'old', {
+            'posts/p1/post.mp4': b'same',
+            'posts/p1/thumb.jpg': b'thumb',
+            'notes.txt': b'notes',
+        })
+        new = make_season(self.root / 'new', {
+            'posts/p1/post.mp4': b'same',
+            'posts/p1/thumb.jpg': b'thumb-edited',
+            'notes.txt': b'notes-edited',
+            'posts/p2/post.mp4': b'new-post',
+        })
+        code, out, err = run(old, new, '--only-posts')
+        self.assertEqual(code, 0)
+        self.assertEqual(err, '')
+        self.assertIn('changed (0):', out)
+        self.assertIn('added (1):\n  posts/p2/post.mp4', out)
+        self.assertIn('removed (0):', out)
+        self.assertIn('unchanged (1):\n  posts/p1/post.mp4', out)
+        # Non-post entries are not reported even though they changed.
+        self.assertNotIn('thumb.jpg', out)
+        self.assertNotIn('notes.txt', out)
+
+    def test_only_posts_still_verifies_every_entry(self):
+        old = make_season(self.root / 'old', {
+            'posts/p1/post.mp4': b'one',
+            'notes.txt': b'notes',
+        })
+        new = make_season(self.root / 'new', {
+            'posts/p1/post.mp4': b'one',
+            'notes.txt': b'tampered',
+        }, listed={'notes.txt': b'other', 'posts/p1/post.mp4': b'one'})
+        code, _, err = run(old, new, '--only-posts')
+        self.assertEqual(code, 1)
+        self.assertIn('notes.txt does not match its manifest hash', err)
+
+    def test_json_and_only_posts_together(self):
+        old = make_season(self.root / 'old', {
+            'posts/p1/post.mp4': b'one',
+            'notes.txt': b'notes',
+        })
+        new = make_season(self.root / 'new', {
+            'posts/p1/post.mp4': b'ONE',
+            'notes.txt': b'notes',
+            'posts/p2/post.mp4': b'two',
+        })
+        code, out, err = run(old, new, '--json', '--only-posts')
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload['changed'], ['posts/p1/post.mp4'])
+        self.assertEqual(payload['added'], ['posts/p2/post.mp4'])
+        self.assertEqual(payload['removed'], [])
+        self.assertEqual(payload['unchanged'], [])
+        self.assertEqual(payload['counts'], {'changed': 1, 'added': 1, 'removed': 0, 'unchanged': 0})
+
+    def test_json_hash_mismatch_fails_exit_1(self):
+        old = make_season(self.root / 'old', {'a.mp4': b'a'})
+        new = make_season(self.root / 'new', {'a.mp4': b'tampered'}, listed={'a.mp4': b'a'})
+        code, out, err = run(old, new, '--json')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, '')
+        self.assertIn('a.mp4 does not match its manifest hash', err)
 
 
 if __name__ == '__main__':

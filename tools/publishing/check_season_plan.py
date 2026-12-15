@@ -200,7 +200,7 @@ def _inside(season: Path, relative: str) -> Path | None:
     except ValueError:
         return None
     decoded = unquote(parts.path)
-    if (parts.scheme or parts.netloc or decoded.startswith(('/', '\\'))
+    if ('\0' in decoded or parts.scheme or parts.netloc or decoded.startswith(('/', '\\'))
             or re.match(r'[A-Za-z]:', decoded)):
         return None
     target = (season / decoded).resolve()
@@ -258,7 +258,7 @@ def check_season(season: Path) -> list[str]:
             report(f'{label}: plan.md date {post["date"]!r} is not YYYY-MM-DD')
         caption_path = season / 'posts' / slug / 'caption.txt'
         posts_root = (season / 'posts').resolve()
-        if (slug in ('.', '..') or '/' in slug or '\\' in slug
+        if ('\0' in slug or slug in ('.', '..') or '/' in slug or '\\' in slug
                 or posts_root not in caption_path.resolve().parents):
             report(f'{label}: slug {slug!r} is not a single folder name inside posts/')
         elif not caption_path.is_file():

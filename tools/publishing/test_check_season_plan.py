@@ -244,6 +244,15 @@ class SeasonPlanTests(unittest.TestCase):
         code, out, _ = run(season)
         self.assertEqual(code, 1, out)
 
+    def test_nul_in_a_media_path_is_reported_not_raised(self):
+        other = write_season(self.season.parent / 'other')
+        self.edit('plan.md', 'posts/post-01/post.mp4', 'posts/post-01/post%00.mp4')
+        self.edit('sheet.html', 'posts/post-01/post.mp4', 'posts/post-01/post%00.mp4')
+        code, out, _ = run(self.season, other)
+        self.assertEqual(code, 1)
+        self.assertIn('is not a relative path inside the season directory', out)
+        self.assertIn('plan.md, sheet.html and captions agree', out)
+
     def test_missing_directory_exits_two(self):
         code, _, err = run(self.season.parent / 'nope')
         self.assertEqual(code, 2)

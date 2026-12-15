@@ -425,7 +425,8 @@ def render_sheet_html(records: list[dict], season_name: str) -> str:
     """A dated approval view matching the scheduled ``post_at`` values."""
     rows = []
     for rec in records:
-        day = dt.date.fromisoformat(rec["post_at"][:10]).strftime("%b %-d, %Y")
+        when = dt.date.fromisoformat(rec["post_at"][:10])
+        day = f"{when.strftime('%b')} {when.day}, {when.year}"
         rows.append(
             f'    <figure id="{rec["id"]}">\n'
             f'      <img src="{rec["video"]}" alt="{html.escape(rec["alt_text"])}" width="1080" height="1350">\n'
@@ -633,6 +634,10 @@ def run(argv: list[str] | None = None) -> int:
     parser.add_argument("--verify-only", action="store_true", help="verify an existing package without writing anything")
     parser.add_argument("--write-sha256", action="store_true", help="(re)write the season's manifest.sha256 from the pinned files")
     args = parser.parse_args(argv)
+
+    if args.verify_only and args.write_sha256:
+        print("muse_package: --verify-only cannot be combined with --write-sha256 (verify-only writes nothing)", file=sys.stderr)
+        return 2
 
     season_dir: Path = args.season
     if not season_dir.is_dir():

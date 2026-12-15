@@ -226,6 +226,21 @@ class MusePackageTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertIn("package matches pinned season", out)
 
+    def test_verify_only_with_write_sha256_is_refused_and_writes_nothing(self):
+        season = self.season_dir("season-verify-write")
+        make_season(season, POSTS)
+        self.assertEqual(self.build(season, "--write-sha256")[0], 0)
+        manifest = season / "manifest.sha256"
+        before = manifest.read_bytes()
+        code, out, err = self.build(season, "--verify-only", "--write-sha256")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertEqual(manifest.read_bytes(), before)
+
+    def test_approval_sheet_day_is_portable_and_unpadded(self):
+        rec = {"id": "p1", "video": "v.mp4", "alt_text": "a", "caption": "c", "post_at": "2027-01-05T12:00", "timezone": "UTC"}
+        page = muse_package.render_sheet_html([rec], "s")
+        self.assertIn("Jan 5, 2027 12:00 UTC", page)
+
     def test_verify_only_rejects_caption_drift(self):
         season = self.season_dir("season-caption-drift")
         make_season(season, POSTS)

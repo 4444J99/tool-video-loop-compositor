@@ -4,8 +4,13 @@ Requires FFmpeg; a missing tool fails, nothing skips.
 """
 from __future__ import annotations
 
+import io
+import json
 import shutil
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from simvltanea import subprocess_retry as retry
@@ -42,6 +47,80 @@ class FreezeReportTests(unittest.TestCase):
 
     def test_no_freeze_is_zero(self):
         self.assertEqual(fc.frozen_seconds('Duration: 00:00:08.00\n'), 0.0)
+
+
+class FreezeCommandTests(unittest.TestCase):
+    """The command and its ``--json`` mode, with the ffmpeg report stubbed so nothing is encoded."""
+
+    REPORTS = {
+        'moving.mp4': 'lavfi.freezedetect.freeze_start: 1\nlavfi.freezedetect.freeze_duration: 0.5\n',
+        'still.mp4': 'lavfi.freezedetect.freeze_start: 1\nlavfi.freezedetect.freeze_duration: 2.5\n',
+        'broken.mp4': RuntimeError('ffmpeg freezedetect failed on broken.mp4 with exit status 1:\nboom'),
+    }
+
+    def setUp(self):
+        folder = Path(tempfile.mkdtemp(prefix='freeze-cli-'))
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        for name in self.REPORTS:
+            (folder / name).write_bytes(b'x')
+        self.folder = folder
+
+    def run_cli(self, *names, json_mode=False, raw=()):
+        def fake(path, ffmpeg=None):
+            value = self.REPORTS[Path(path).name]
+            if isinstance(value, Exception):
+                raise value
+            return value
+        args = (['--json'] if json_mode else []) + [str(self.folder / n) for n in names] + list(raw)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = fc.main(args, measure=fake)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_clean_json(self):
+        code, out, err = self.run_cli('moving.mp4', json_mode=True)
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(len(out.splitlines()), 1)
+        doc = json.loads(out)
+        self.assertEqual((doc['schema'], doc['checked_files'], doc['pass']), ('simvltanea.freeze-check/1', 1, True))
+        entry = doc['files'][0]
+        self.assertEqual((entry['file'], entry['pass'], entry['frozen_seconds']), (str(self.folder / 'moving.mp4'), True, 0.5))
+        self.assertEqual(entry['spans'], [dict(start=1.0, end=1.5, duration=0.5)])
+
+    def test_frozen_clip_json_matches_text_exit_code(self):
+        code, out, _ = self.run_cli('moving.mp4', 'still.mp4', json_mode=True)
+        text_code, text_out, _ = self.run_cli('moving.mp4', 'still.mp4')
+        doc = json.loads(out)
+        self.assertEqual((code, text_code), (1, 1))
+        self.assertIs(doc['pass'], False)
+        self.assertEqual([f['pass'] for f in doc['files']], [True, False])
+        self.assertEqual([f['file'] for f in doc['files']], sorted(f['file'] for f in doc['files']))
+        self.assertEqual(doc['files'][1]['spans'], [dict(start=1.0, end=3.5, duration=2.5)])
+        self.assertIn('still.mp4: FAIL holds a still picture for 2.5 s', text_out)
+
+    def test_clean_text_run_exits_zero(self):
+        code, out, _ = self.run_cli('moving.mp4')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.rstrip().endswith('All clear: every clip moves'))
+
+    def test_ffmpeg_failure_is_reported_per_file(self):
+        code, out, _ = self.run_cli('broken.mp4', json_mode=True)
+        doc = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertIn('freezedetect failed on broken.mp4', doc['files'][0]['error'])
+        self.assertIsNone(doc['files'][0]['frozen_seconds'])
+
+    def test_missing_input_exits_two_with_nothing_on_stdout(self):
+        for json_mode in (False, True):
+            code, out, err = self.run_cli('moving.mp4', raw=[str(self.folder / 'nope.mp4')], json_mode=json_mode)
+            self.assertEqual((code, out), (2, ''))
+            self.assertIn('nope.mp4: not a file', err)
+
+    def test_a_directory_is_invalid_input(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(fc.main(['--json', str(self.folder)], measure=lambda p: ''), 2)
+        self.assertEqual(out.getvalue(), '')
 
 
 class FreezeCheckTests(unittest.TestCase):

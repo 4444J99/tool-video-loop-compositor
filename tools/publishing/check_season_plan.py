@@ -232,10 +232,10 @@ def check_season(season: Path) -> list[str]:
                           ('caption', 'caption')):
             if key not in post:
                 continue
-            theirs = figure.get(key)
+            theirs = figure.get(key) or ''
             mine = post[key]
             if key == 'caption':
-                mine, theirs = html.unescape(mine).strip(), (theirs or '')
+                mine = html.unescape(mine).strip()
             if theirs != mine:
                 report(f'{label}: {what} differs: plan.md {mine!r}, sheet.html {theirs!r}')
         if 'date' in post and not ISO_DATE.fullmatch(post['date']):

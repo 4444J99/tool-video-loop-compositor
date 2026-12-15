@@ -176,6 +176,16 @@ class SeasonPlanTests(unittest.TestCase):
         code, out, _ = run(self.season)
         self.assertEqual(code, 0, out)
 
+    def test_absent_cover_on_both_sides_is_not_a_mismatch(self):
+        self.edit('plan.md', '| `posts/post-03/cover.jpg` |', '|  |')
+        self.edit('sheet.html', ' poster="posts/post-03/cover.jpg"', '')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 0, out)
+        self.edit('plan.md', '|  |', '| `posts/post-03/cover.jpg` |')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 1)
+        self.assertIn('post 3 (post-03): cover path differs', out)
+
     def test_br_in_a_caption_is_a_line_break(self):
         self.edit('plan.md', '| Post | Date | Slug | Video | Cover | Caption |', '| Post | Date | Slug | Video | Cover |')
         self.edit('plan.md', '| --- | --- | --- | --- | --- | --- |', '| --- | --- | --- | --- | --- |')

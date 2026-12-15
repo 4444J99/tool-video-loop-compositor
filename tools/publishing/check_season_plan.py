@@ -16,7 +16,7 @@ the video file's stem (``post-01.mp4`` -> ``post-01``). A column that is absent 
 ``sheet.html`` holds one ``<figure id="slug">`` card per post: a ``<video src poster>`` (or an ``<img src>``),
 a ``<time datetime="YYYY-MM-DD">`` and a ``<figcaption>`` whose text, apart from the ``<time>``, is the
 caption (HTML entities unescaped, ``<br>`` read as a line break).
-Media paths are URL-decoded (``%20`` -> space) before they are looked up on disk, but compared as written.
+Media paths lose any ``?query``/``#fragment`` and are URL-decoded (``%20`` -> space) before they are looked up on disk, but compared as written.
 
 For each season the check reports, one plain line per mismatch:
 
@@ -37,7 +37,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 SEQ_HEADERS = ('post', 'seq', '#', 'no', 'number')
 DATE_HEADERS = ('date', 'proposed date')
@@ -187,7 +187,7 @@ def read_sheet(path: Path) -> list[dict]:
 
 
 def _inside(season: Path, relative: str) -> Path | None:
-    target = (season / unquote(relative)).resolve()
+    target = (season / unquote(urlsplit(relative).path)).resolve()
     root = season.resolve()
     return target if root in target.parents else None
 

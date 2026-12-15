@@ -147,6 +147,14 @@ class SeasonPlanTests(unittest.TestCase):
         code, out, _ = run(self.season)
         self.assertEqual(code, 0, out)
 
+    def test_media_fragment_and_query_are_not_part_of_the_file_name(self):
+        self.edit('plan.md', 'posts/post-01/post.mp4', 'posts/post-01/post.mp4#t=0.1')
+        self.edit('sheet.html', 'posts/post-01/post.mp4', 'posts/post-01/post.mp4#t=0.1')
+        self.edit('sheet.html', 'posts/post-02/cover.jpg', 'posts/post-02/cover.jpg?v=2')
+        self.edit('plan.md', 'posts/post-02/cover.jpg', 'posts/post-02/cover.jpg?v=2')
+        code, out, _ = run(self.season)
+        self.assertEqual(code, 0, out)
+
     def test_br_in_a_caption_is_a_line_break(self):
         self.edit('plan.md', '| Post | Date | Slug | Video | Cover | Caption |', '| Post | Date | Slug | Video | Cover |')
         self.edit('plan.md', '| --- | --- | --- | --- | --- | --- |', '| --- | --- | --- | --- | --- |')

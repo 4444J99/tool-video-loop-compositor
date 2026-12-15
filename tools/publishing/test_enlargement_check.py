@@ -153,16 +153,18 @@ class ReviewFixTests(unittest.TestCase):
                    loops=[{'id': 'loop-1', 'bank': ['clip-small']}])
         st['slice'] = {'enabled': True, 'width': '1/4', 'height': '1/4'}
         lines, failed = self.run_check(st)
-        # 270x480 source, quarter slice = 67.5x120, pane 1080x1350 -> max(16, 11.25)
+        # 270x480 source, quarter slice = 67.5x120; the render truncates and then keeps
+        # an even width, 66x120, so pane 1080x1350 -> max(1080/66, 1350/120) = 16.36
         self.assertTrue(failed)
-        self.assertIn('16.00x', lines[0])
+        self.assertIn('16.36x', lines[0])
 
     def test_slice_defaults_to_half(self):
         st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
                    loops=[{'id': 'loop-1', 'bank': ['clip-small']}])
         st['slice'] = {'enabled': True}
         lines, _ = self.run_check(st)
-        self.assertIn('8.00x', lines[0])
+        # 270 px halves to 135, which the render keeps as 134: 1080/134 = 8.06
+        self.assertIn('8.06x', lines[0])
 
     def test_disabled_slice_is_ignored(self):
         st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '1', '1'], 'fit': 'cover'}],
@@ -207,6 +209,41 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn('@frame 9', lines[1])
         self.assertIn('pane 540x676', lines[1])
+
+    def test_rect_fractions_snap_exactly_like_the_compositor(self):
+        st = state(cells=[{'loop': 'loop-1', 'rect': ['0', '0', '741666667/1000000000', '1'], 'fit': 'cover'}],
+                   loops=[{'id': 'loop-1', 'bank': ['tall']}],
+                   sources=[{'id': 'tall', 'path': 'media/tall.mp4', 'kind': 'video'}])
+        SIZES['tall.mp4'] = (200, 1000)
+        lines, _ = self.run_check(st)
+        self.assertIn('pane 802x1350', lines[0])
+        self.assertIn('4.01x', lines[0])
+
+    def test_swap_pins_only_the_source_the_other_loop_shows(self):
+        from simvltanea.authoring import composition
+        SIZES['wide.mp4'] = (1920, 1080)
+        SIZES['narrow.mp4'] = (200, 1000)
+        sources = [{'id': 'wide', 'path': 'media/wide.mp4', 'kind': 'video'},
+                   {'id': 'narrow', 'path': 'media/narrow.mp4', 'kind': 'video'}]
+        for seed in range(64):
+            st = state(
+                cells=[{'loop': 'loop-1', 'rect': ['0', '0', '4/5', '1'], 'fit': 'cover'},
+                       {'loop': 'loop-2', 'rect': ['4/5', '0', '1/5', '1'], 'fit': 'cover'}],
+                sources=sources,
+                loops=[{'id': 'loop-1', 'bank': ['narrow'], 'period': '1', 'rate': '1', 'offset': '0', 'epoch': 0,
+                        'held': False},
+                       {'id': 'loop-2', 'bank': ['wide', 'narrow'], 'period': '1', 'rate': '1', 'offset': '0',
+                        'epoch': 0, 'held': False}])
+            st.update({'seed': seed, 'fps': 10})
+            st['events'] = [{'frame': 12, 'op': 'swap', 'a': 'loop-1', 'b': 'loop-2'}]
+            loops, _ = composition._replay_start(st)
+            if composition.choose_source(st, loops['loop-2'], 12) == 'wide':
+                break
+        else:
+            self.fail('no seed made the narrow loop show the wide clip')
+        lines, _ = self.run_check(st)
+        after = [line for line in lines if line.startswith('portrait cell 1') and 'loop-1' in line]
+        self.assertEqual([line.split()[4] for line in after], ['narrow', 'wide'])
 
     def test_swap_checks_sources_pinned_into_the_other_pane(self):
         SIZES['wide.mp4'] = (1920, 1080)

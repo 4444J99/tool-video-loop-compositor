@@ -215,6 +215,34 @@ def layout_states(state: dict, orientation: str) -> list[tuple[int | None, dict]
     return states
 
 
+def _exact_replay(state: dict):
+    """A function applying one event and returning the pinned ``(a, b)`` sources of a swap, or None.
+
+    Returns None when the state lacks what the compositor's replay needs.
+    """
+    try:
+        from simvltanea.authoring import composition
+        loops, layouts = composition._replay_start(state)
+        for loop in loops.values():
+            composition.rational(loop['period'], 'period')
+        state['seed'], state['fps']  # noqa: B018 - presence check
+    except Exception:
+        return None
+    broken = []
+
+    def apply(event: dict):
+        if broken:
+            return None
+        try:
+            composition._replay_event(state, loops, layouts, event)
+            if event.get('op') == 'swap':
+                return loops[event['a']]['pin'], loops[event['b']]['pin']
+        except Exception:
+            broken.append(True)
+        return None
+    return apply
+
+
 def source_timeline(state: dict, loops: dict) -> list[tuple[float, dict]]:
     """``(frame, reach)`` snapshots: what each loop can show once the events up to ``frame`` are replayed.
 
@@ -231,6 +259,11 @@ def source_timeline(state: dict, loops: dict) -> list[tuple[float, dict]]:
         reach[member] = list(dict.fromkeys(bank))
     timeline = [(-math.inf, copy.deepcopy(reach))]
     events = [e for e in state.get('events', []) if isinstance(e, dict)]
+    # A swap pins, on each loop, the one source the other loop shows at that frame, which
+    # depends on the composition's seed and clocks. Replay with the compositor's own
+    # functions when the state is complete enough to do so; otherwise fall back to
+    # exchanging whole banks, which over-approximates what each loop can show.
+    replay = _exact_replay(state)
 
     def when(event):
         frame = event.get('frame', 0)
@@ -238,6 +271,8 @@ def source_timeline(state: dict, loops: dict) -> list[tuple[float, dict]]:
 
     for event in sorted(events, key=when):
         op = event.get('op')
+        if replay is not None and op != 'swap':
+            replay(event)
         if op == 'cue' and event.get('loop') in reach:
             reach[event['loop']] = [event.get('source')]
         elif op == 'reroll' and event.get('loop') in reach:
@@ -247,7 +282,11 @@ def source_timeline(state: dict, loops: dict) -> list[tuple[float, dict]]:
             for member in (a, b):
                 if member not in reach:
                     raise ValueError(f'swap event names unknown loop {member!r}')
-            reach[a], reach[b] = reach[b], reach[a]
+            pinned = replay(event) if replay is not None else None
+            if pinned is not None:
+                reach[a], reach[b] = [pinned[0]], [pinned[1]]
+            else:
+                reach[a], reach[b] = reach[b], reach[a]
         else:
             continue
         if timeline[-1][0] == when(event):
@@ -298,11 +337,47 @@ def jitter_overscan(layout: dict, canvas: tuple[int, int], index: int) -> tuple[
     return placements[index].raster.overscan
 
 
-def snapped(start: float, length: float, dimension: int) -> int:
-    """Pixels between the two shared edges, each rounded to an even pixel as the compositor does."""
-    def edge(value: float) -> int:
-        return 2 * round(Fraction(value).limit_denominator(10**6) * dimension / 2)
+def exact(value) -> Fraction:
+    """A schema number as the exact fraction the compositor computes with (no float step)."""
+    if isinstance(value, bool):
+        raise ValueError(f"not a number: {value!r}")
+    try:
+        if isinstance(value, (int, str, Fraction)):
+            result = Fraction(value)
+        elif isinstance(value, float) and math.isfinite(value):
+            result = Fraction(str(value))
+        else:
+            raise ValueError(f"not a number: {value!r}")
+    except (ZeroDivisionError, OverflowError) as error:
+        raise ValueError(f"not a number: {value!r}") from error
+    return result
+
+
+def snapped(start, length, dimension: int) -> int:
+    """Pixels between the two shared edges, each rounded to an even pixel as the compositor does.
+
+    ``start`` and ``length`` are exact fractions (or anything ``exact`` accepts), so a
+    rect such as ``741666667/1000000000`` snaps exactly where the compositor's own
+    ``pixel_placements`` does.
+    """
+    def edge(value: Fraction) -> int:
+        return 2 * round(value * dimension / 2)
+    start, length = exact(start), exact(length)
     return edge(start + length) - edge(start)
+
+
+def sliced_size(size: tuple[int, int], crop: tuple[float, float] | None) -> tuple[float, float]:
+    """The pixels of ``size`` left after the renderer's slice crop.
+
+    The renderer crops with ``in_w*fraction`` written to six decimals, which FFmpeg
+    truncates, and then drops an odd width or height to the next even one
+    for 4:2:0 sources. Without a slice the size is unchanged.
+    """
+    if crop is None:
+        return size
+    def kept(pixels: int, fraction: float) -> int:
+        return max(2, int(pixels * float(f"{fraction:.6f}")) // 2 * 2)
+    return kept(size[0], crop[0]), kept(size[1], crop[1])
 
 
 def panes(state: dict, orientation: str, canvas: tuple[int, int],
@@ -337,7 +412,7 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
                 raise ValueError(f'{orientation} cell {index} has no rect of four numbers')
             loop = loops[cell.get('loop')]
             fit = cell.get('fit', 'cover')
-            x, y, w, h = (number(v) for v in rect)
+            x, y, w, h = (exact(v) for v in rect)
             margin_x, margin_y = jitter_overscan(moment, canvas, index - 1)
             pane = (snapped(x, w, cw) + 2 * margin_x, snapped(y, h, ch) + 2 * margin_y)
             for clip_id in candidate_sources(state, loop.get('id'), loops, start, end):
@@ -353,7 +428,7 @@ def panes(state: dict, orientation: str, canvas: tuple[int, int],
                 if clip_id not in sizes:
                     sizes[clip_id] = probe(media)
                 size = sizes[clip_id]
-                shown = size if crop is None else (size[0] * crop[0], size[1] * crop[1])
+                shown = sliced_size(size, crop)
                 factor = enlargement(pane, shown, fit)
                 results.append({
                     'orientation': orientation, 'cell': index, 'loop': loop.get('id'),

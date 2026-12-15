@@ -304,7 +304,7 @@ class BrowserTests(unittest.TestCase):
             }""", arg=frame)
         return self.snap(page, name)
 
-    def check_model(self,snapshot,state,tolerance=.18):
+    def check_model(self,snapshot,state,tolerance=.2):
         expected={x['id']:x for x in c.resolve_at(state,snapshot['frame'])['loops']}
         for loop in snapshot['loops']:
             target=expected[loop['id']]

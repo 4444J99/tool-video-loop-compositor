@@ -532,7 +532,8 @@ function applySlice(node) {
       this.territory = null; this.bindings = new WeakMap();
       this.audio = {context: null, mode: 'none', enabled: false, blocked: null, input: null};
       this.sound = {enabled: false, volume: .7}; this.master = null;
-      this.events = []; this.activeStandbys = 0; this.maxConcurrentStandbys = 0;
+      this.events = []; this.droppedEvents = 0;
+      this.activeStandbys = 0; this.maxConcurrentStandbys = 0;
       this.gate = new PreparationGate(active => {
         this.activeStandbys = active;
         this.maxConcurrentStandbys = Math.max(active, this.maxConcurrentStandbys);
@@ -565,7 +566,12 @@ function applySlice(node) {
     get origin() { return (this.audio.context?.currentTime ?? 0) - this.clock.simTime; }
     record(type, id = null, detail = {}) {
       this.events.push({type, id, time: this.clock.simTime, wall: performance.now(), ...detail});
-      if (this.events.length > 256) this.events.shift();
+      // The sustained verifier reads this history after playback finishes.
+      // Proof needs earlier disposal events that can fall out of the Studio's recent history.
+      if (this.events.length > (this.proof ? 4096 : 256)) {
+        this.events.shift();
+        this.droppedEvents++;
+      }
     }
     proofProgressSummary(wall, includeTrace = false) {
       if (!this.proof) return null;
@@ -779,7 +785,7 @@ function applySlice(node) {
         }
       } finally { this.draining = false; }
     }
-    async prime(deck, node, signal) {
+    async prime(deck, node, signal, deferTimeout = false) {
       const media = deck.media;
       await new Promise((resolve, reject) => {
         let done = false, frame = null;
@@ -793,7 +799,12 @@ function applySlice(node) {
         const abort = () => finish(cancelled());
         const failure = () => finish(new Error('Incoming clip could not be decoded'));
         const fallback = () => { if (media.readyState >= 2 && media.videoWidth > 0) finish(); };
-        const timer = setTimeout(() => finish(new Error('Incoming clip did not present a frame in time')), this.primeTimeoutMs);
+        // With no outgoing resident a timeout leaves the panel empty, so it is a
+        // retryable deferral like a stalled handoff; a decode error stays fatal.
+        const timer = setTimeout(() => finish(deferTimeout && !media.error ?
+          new DeferredHandoffError('Incoming clip did not present a frame in time',
+            {url: deck.url, sourceEpoch: deck.sourceEpoch, phase: 'prime'}) :
+          new Error('Incoming clip did not present a frame in time')), this.primeTimeoutMs);
         signal.addEventListener('abort', abort, {once: true});
         media.addEventListener('error', failure, {once: true});
         if (media.requestVideoFrameCallback) frame = media.requestVideoFrameCallback(() => finish());
@@ -801,7 +812,14 @@ function applySlice(node) {
         if (signal.aborted) { abort(); return; }
         node.phase = 'PRIMING';
         // Request playback first. Passive canplay waits deadlock on mobile preload policies.
-        try { media.play().catch(error => finish(error)); } catch (error) { finish(error); }
+        const primePlayFailure = error => {
+          if (deferTimeout && error?.name === 'NotAllowedError' && !media.error)
+            return new DeferredHandoffError('Native playback refused',
+              {url: deck.url, sourceEpoch: deck.sourceEpoch, phase: 'prime', notAllowed: true});
+          return error;
+        };
+        try { media.play().catch(error => finish(primePlayFailure(error))); }
+        catch (error) { finish(primePlayFailure(error)); }
       });
     }
     waitForSeam(node, signal) {
@@ -1015,9 +1033,13 @@ function applySlice(node) {
           if (!done) frame = media.requestVideoFrameCallback(decoded);
         };
         const fallback = () => { if (media.readyState >= 2) progress(media.currentTime); };
+        // Without a handoff there is no outgoing resident to protect, so a
+        // promotion stall is a retryable deferral; a decode error stays fatal.
         const timer = setTimeout(() => finish(handoff
           ? handoff.timeout('Promoted clip did not present new frames in time')
-          : new Error('Promoted clip did not present new frames in time')),
+          : media.error ? new Error('Promoted clip could not be decoded')
+          : new DeferredHandoffError('Promoted clip did not present new frames in time',
+              {url, sourceEpoch: epoch, phase: 'promotion', visible: true})),
           Math.min(this.primeTimeoutMs, this.progressTimeoutMs));
         const promotion = this.promotion = {deck, finish, handoff};
         signal.addEventListener('abort', abort, {once: true});
@@ -1025,8 +1047,29 @@ function applySlice(node) {
         if (media.requestVideoFrameCallback) frame = media.requestVideoFrameCallback(decoded);
         else { previous = media.currentTime; media.addEventListener('timeupdate', fallback); }
         unwatch = this.watchStarvedProgress(media, (wall, current) => progress(current, wall));
-        const rejected = error => finish(signal.aborted || this.disposed || this.generation !== generation ||
-          deck.url !== url || deck.sourceEpoch !== epoch ? cancelled() : nativePlayFailure(error));
+        let playNotAllowedRetries = 0;
+        const playFailure = error => {
+          if (signal.aborted || this.disposed || this.generation !== generation ||
+              deck.url !== url || deck.sourceEpoch !== epoch) return cancelled();
+          if (!handoff && error?.name === 'NotAllowedError' && !media.error) {
+            // Hosted WebKit can refuse a late unmuted promotion on an empty panel
+            // even after sound unlock; once muted is also refused, defer for repair.
+            if (!media.muted && playNotAllowedRetries === 0) {
+              playNotAllowedRetries += 1;
+              media.muted = true;
+              try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
+              catch (retryError) { return playFailure(retryError); }
+              return;
+            }
+            return new DeferredHandoffError('Native playback refused',
+              {url, sourceEpoch: epoch, phase: 'promotion', visible: true, notAllowed: true});
+          }
+          return nativePlayFailure(error);
+        };
+        const rejected = error => {
+          const outcome = playFailure(error);
+          if (outcome !== undefined) finish(outcome);
+        };
         try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
         catch (error) { rejected(error); }
       });
@@ -1121,7 +1164,7 @@ function applySlice(node) {
         node.box.style.display = '';
         this.applyLayout();
         try {
-          await this.prime(incoming, node, signal);
+          await this.prime(incoming, node, signal, !outgoing);
           if (signal.aborted) throw cancelled();
           rescue?.assert();
           node.phase = 'READY';
@@ -1141,6 +1184,7 @@ function applySlice(node) {
             handoff = this.watchHandoff(node, incoming, outgoing, signal);
             await handoff.ready; handoff.assert();
             rescue?.assert();
+            if (rescue) { await rescue.awaitGrace(signal); handoff.assert(); rescue.assert(); }
             preparation.reveal?.();
             handoff.visible = true; handoff.phase = 'fade';
           }
@@ -1165,9 +1209,11 @@ function applySlice(node) {
             // fade instead of retaining that known frozen picture for 1.2 s.
             // An owned rescue gets only 50 ms here after potentially slow
             // priming; the two fresh promoted frames remain required below.
+            // seeking is not required: a fulfilled seek that produced no
+            // decoded change is the same frozen picture.
             if (handoff && attempt && attempt.generation === this.generation &&
                 seek.url === outgoing.url && seek.epoch === outgoing.sourceEpoch &&
-                outgoing.media.currentSrc === outgoing.url && outgoing.media.seeking &&
+                outgoing.media.currentSrc === outgoing.url &&
                 !outgoing.media.paused && !outgoing.media.error && !attempt.progressed &&
                 Number.isFinite(attempt.decoded) && duration > rapidFade) {
               this.record('handoff-expedited', node.id, {reason: 'outgoing-native-seek-stalled',
@@ -1532,7 +1578,18 @@ function applySlice(node) {
         detail: {url, sourceEpoch: epoch, deck: node.decks.indexOf(deck), attemptedAt: attempt.time,
           strategy: attempt.strategy, item: item.clip?.id || item.name || item.sha256,
           sha256: item.sha256, birth: node.birthTime},
-        assert: () => { if (!owned()) throw cancelled(); }};
+        assert: () => { if (!owned()) throw cancelled(); },
+        // Preparation overlaps the native seek, but the visible handoff waits
+        // for the seek's own grace (or for its recovery, which cancels this
+        // rescue) so a seek that would recover in time keeps its decoder.
+        graceOpen: () => attempt.waited + 1e-9 >= policy.graceSimSec,
+        releaseGrace: null,
+        awaitGrace: signal => new Promise((resolve, reject) => {
+          if (rescue.graceOpen()) { resolve(); return; }
+          const abort = () => { rescue.releaseGrace = null; reject(cancelled()); };
+          signal.addEventListener('abort', abort, {once: true});
+          rescue.releaseGrace = () => { signal.removeEventListener('abort', abort); rescue.releaseGrace = null; resolve(); };
+        })};
       this.recordNativeRescue('queued', node.id, rescue.detail);
       this.replace(node, item, source, controller.signal, policy.fadeSec, false, rescue)
         .catch(error => {
@@ -1629,8 +1686,10 @@ function applySlice(node) {
         // proof threshold or a guarantee while another preparation owns the
         // permit. A fulfilled play() alone never extends the allowance.
         state.attempt.waited = (state.attempt.waited || 0) + Math.max(0, Math.min(.1, Number(dt) || 0));
-        if (state.attempt.waited + 1e-9 >= this.nativeLoopRescuePolicy().graceSimSec)
+        if (state.attempt.waited + 1e-9 >= this.nativeLoopRescuePolicy().graceSimSec) {
           this.rescueNativeLoop(node, deck, state, state.attempt);
+          node.nativeRescue?.releaseGrace?.();
+        }
       }
       // The host tick can skip a slow clock's whole end window. Frame-callback evidence of the
       // source's own end frame then proves the seam, but only once the clock has demonstrably left
@@ -1702,6 +1761,14 @@ function applySlice(node) {
         if (stillOwned()) this.record('native-loop-seek-play-fulfilled', node.id,
           {url: state.url, sourceEpoch: state.epoch, strategy, ...nativeState()});
       }, failed);
+      // Begin the successor's preparation together with the attempt rather
+      // than after its grace: the frozen picture's gap is dominated by decode
+      // and promotion proof time, so overlapping the grace window is what
+      // hands a ready source over sooner. The seek keeps the whole
+      // preparation as its budget - decoded frames still cancel the rescue
+      // through the same ownership checks, and freshness, fade and promotion
+      // proofs still gate the commit exactly as before.
+      this.rescueNativeLoop(node, deck, state, attempt);
     }
     tick(time, dt = 0) {
       this.frame = Math.floor(time * (this.plan?.fps || 24));

@@ -195,6 +195,10 @@ def validate_manifest(document) -> list[dict]:
         if 'thumbnail' in clip and (not isinstance(thumbnail, str) or not THUMB_FILE.fullmatch(thumbnail)
                                       or thumbnail != f"{THUMBS}/{clip['id']}.jpg"):
             raise LibrarySiteError(f'{where}: thumbnail must be thumbs/<id>.jpg')
+        digest = clip.get('thumbnail_sha256')
+        if 'thumbnail_sha256' in clip and ('thumbnail' not in clip or not isinstance(digest, str)
+                                           or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+            raise LibrarySiteError(f'{where}: thumbnail_sha256 must be 64 lowercase hex digits and needs a thumbnail')
         if not isinstance(clip.get('tags', {}), dict):
             raise LibrarySiteError(f'{where}: tags must be an object')
         remember(clip, where)
@@ -271,6 +275,7 @@ def check_library(library: Path) -> list[dict]:
 def check_thumbnails(library: Path, clips: list[dict]) -> None:
     """``thumbs/`` holds exactly the listed thumbnails, each a small plain JPEG without EXIF metadata."""
     listed = {clip['thumbnail'].split('/', 1)[1] for clip in clips if 'thumbnail' in clip}
+    digests = {clip['thumbnail'].split('/', 1)[1]: clip['thumbnail_sha256'] for clip in clips if 'thumbnail_sha256' in clip}
     folder = library / THUMBS
     if not folder.exists() and not folder.is_symlink():
         if listed:
@@ -289,9 +294,12 @@ def check_thumbnails(library: Path, clips: list[dict]) -> None:
         path = present[name]
         if not _plain_file(path):
             raise LibrarySiteError('library thumbnails must be regular files, not links or directories')
-        problem = thumbnail_problem(path.read_bytes())
+        data = path.read_bytes()
+        problem = thumbnail_problem(data)
         if problem:
             raise LibrarySiteError(f'library thumbnail {problem}')
+        if name in digests and hashlib.sha256(data).hexdigest() != digests[name]:
+            raise LibrarySiteError('library thumbnail SHA-256 does not match its manifest entry')
 
 
 # Start-of-frame markers (SOF0..SOF15 without DHT C4, JPG C8 and DAC CC): the segment that gives the

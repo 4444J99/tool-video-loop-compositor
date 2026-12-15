@@ -289,14 +289,37 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     # and string values are scanned too.
     private = list(dict.fromkeys([*text_problems(manifest_text), *text_problems('\n'.join(decoded_strings(document)))]))
     try:
-        assets = manifest_assets(validate_manifest(document))
+        clips = validate_manifest(document)
     except LibrarySiteError as error:
         return {'present': True, 'problems': [f'manifest: {error}', *private]}
+    # Every served library asset: clips, variants, and the listed thumbnails.
+    # Thumbnails are mirrored too, so the library gate finds them instead of
+    # reporting missing thumbs/ for a library the manifest lists them for.
+    assets = list(manifest_assets(clips))
+    for clip in clips:
+        thumbnail = clip.get('thumbnail')
+        if thumbnail:
+            entry: dict[str, Any] = {'file': thumbnail, 'still': True}
+            digest = clip.get('thumbnail_sha256')
+            if digest:
+                entry['digest'] = digest
+            assets.append(entry)
+    if any('thumbnail' in clip for clip in clips):
+        (library / 'thumbs').mkdir(parents=True, exist_ok=True)
 
     def download(asset: dict) -> str | None:
         destination = library / asset['file']
-        if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest()[:12] == asset['id']:
-            return None
+        if destination.is_file():
+            cached = destination.read_bytes()
+            pinned = asset.get('digest')
+            if pinned is not None:
+                if cached and hashlib.sha256(cached).hexdigest() == pinned:
+                    return None
+            elif asset.get('still'):
+                if cached:
+                    return None
+            elif cached and hashlib.sha256(cached).hexdigest()[:len(asset['id'])] == asset['id']:
+                return None
         data = get(urljoin(root, 'library/' + asset['file']))
         if data is None:
             return f"{asset['file']}: listed in the manifest but not served"
@@ -314,6 +337,8 @@ def check_live_library(root: str, mirror: Path, *, jobs: int = 8,
     except LibrarySiteError as error:
         report['problems'].append(f'stage_library_site gate: {error}')
     for asset in assets:
+        if asset.get('still'):
+            continue  # JPEG stills: check_library already checks their digest and EXIF
         path = library / asset['file']
         problems, tags = video_metadata(path, path.read_bytes())
         report['problems'] += [f"{asset['file']}: {problem}" for problem in problems]

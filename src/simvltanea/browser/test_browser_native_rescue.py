@@ -140,6 +140,21 @@ class NativeRescueTests(unittest.TestCase):
                     json.dumps(result, indent=2) + '\n')
                 page.close()
 
+    def test_rescue_is_not_revealed_before_the_native_seek_grace_expires(self):
+        page = self.open()
+        page.evaluate("""() => {
+          window.graceAtFade=null;
+          live.clock.subscribe(()=>{
+            if(live.fade?.node===node && graceAtFade===null)
+              graceAtFade=outgoing.loopSeek?.attempt?.waited ?? null;
+          });
+        }""")
+        self.freeze(page)
+        page.wait_for_function('graceAtFade!==null', timeout=5000)
+        waited = page.evaluate('graceAtFade')
+        self.assertGreaterEqual(waited + 1e-9, .2,
+                                'the replacement faded in before the native seek grace expired')
+
     def queue_behind_permit(self, page):
         page.evaluate('''() => {
           window.lease=live.withPreparation(()=>new Promise(resolve=>{window.releaseLease=resolve}));
@@ -177,7 +192,13 @@ class NativeRescueTests(unittest.TestCase):
             self.assertTrue(all(not row['interrupted'] for row in timing['repairSeekStates']))
             page.wait_for_timeout(300)
             self.assertTrue(page.evaluate('node.active===outgoing && outgoing.url===before.url && !incoming.url'))
-            self.assertFalse(page.evaluate('live.events.some(e=>e.type==="native-loop-rescue-started")'))
+            # Preparation may overlap the seek's grace, but a recovered seek
+            # must cancel it before any commit: no committed receipt, and any
+            # started preparation carries its cancelled terminal.
+            self.assertFalse(page.evaluate('''live.events.some(e=>
+              e.type==='native-loop-rescue-committed' ||
+              (e.type==='native-loop-rescue-started' && !live.events.some(x=>
+                x.type==='native-loop-rescue-cancelled' && x.attemptedAt===e.attemptedAt)))'''))
         finally:
             diagnostic = page.evaluate('''() => ({
               repairCallWall:window.repairCallWall,repairCallSim:window.repairCallSim,

@@ -347,6 +347,28 @@ class ThumbnailCheckTests(unittest.TestCase):
         self.assertIn('at most 1 MiB', thumbnail_problem(tiny_jpeg(extra=padding)))
 
 
+class ThumbnailDigestTests(unittest.TestCase):
+    def setUp(self):
+        from tools.publishing.stage_library_site import check_thumbnails
+        self.check = check_thumbnails
+        self.library = Path(tempfile.mkdtemp(prefix='thumb-digest-'))
+        self.addCleanup(shutil.rmtree, self.library, True)
+        (self.library / 'thumbs').mkdir()
+        self.still = tiny_jpeg()
+        (self.library / 'thumbs' / ('a' * 12 + '.jpg')).write_bytes(self.still)
+
+    def clip(self, digest):
+        return {'id': 'a' * 12, 'thumbnail': f"thumbs/{'a' * 12}.jpg", 'thumbnail_sha256': digest}
+
+    def test_a_matching_digest_passes(self):
+        self.check(self.library, [self.clip(hashlib.sha256(self.still).hexdigest())])
+
+    def test_a_different_valid_still_is_refused(self):
+        other = hashlib.sha256(tiny_jpeg(extra=segment(0xFE, b'other'))).hexdigest()
+        with self.assertRaisesRegex(LibrarySiteError, 'thumbnail SHA-256'):
+            self.check(self.library, [self.clip(other)])
+
+
 class StageLabSiteTests(unittest.TestCase):
     def setUp(self):
         self.temp = Path(tempfile.mkdtemp(prefix='lab-site-'))

@@ -55,6 +55,7 @@ engineered_iteration_files = ["{archive}/engineered-iterations/README.md", "{arc
 "{package}/lab" = [".css", ".html", ".js", ".md", ".mjs", ".py"]
 "{tools}" = [".md", ".py"]
 "{tools}/mac-app" = [".md", ".plist", ".py", ".sh", ".swift"]
+"{tools}/publishing" = [".md", ".py", ".swift"]
 "{examples}" = [".json", ".md"]
 "{fixtures}" = [".json"]
 

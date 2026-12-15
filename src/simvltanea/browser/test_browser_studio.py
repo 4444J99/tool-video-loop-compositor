@@ -1903,6 +1903,19 @@ class LibrarySelectionTests(unittest.TestCase):
         self.assertIsNone(out['badPath'])
         self.assertIsNone(out['badEnergy'])
 
+    def test_library_thumbnail_is_bound_to_the_clip_id(self):
+        manifest = fake_manifest(1)
+        clip = manifest['clips'][0]
+        clip['thumbnail'] = f"thumbs/{clip['id']}.jpg"
+        out = node(r'''const S = require(process.argv[1]); let input = '';
+          process.stdin.on('data', d => input += d).on('end', () => {
+            const m = JSON.parse(input), good = S.libraryClips(m);
+            m.clips[0].thumbnail = '../bad.jpg';
+            process.stdout.write(JSON.stringify({good, bad: S.libraryClips(m)}));
+          });''', manifest)
+        self.assertEqual(out['good'][0]['thumbnail'], clip['thumbnail'])
+        self.assertIsNone(out['bad'])
+
     def test_manifest_gate_accepts_only_a_well_formed_library(self):
         manifest = fake_manifest(4)
         clip = manifest['clips'][0]
@@ -2676,6 +2689,16 @@ class RuntimeHookTests(unittest.TestCase):
         }''', plan)
         self.assertEqual(errors, ['Error: Invalid compiled plan: media metadata', 'Error: Media integrity: source-1',
                                   'Error: Invalid compiled plan: media metadata', None])
+
+
+class PosterBindingTests(unittest.TestCase):
+    def test_library_poster_boxes_use_the_layout_binding_compile_uses(self):
+        source = (Path(__file__).resolve().parent / 'browser.studio.js').read_text(encoding='utf-8')
+        start = source.index('function renderPreview()')
+        body = source[start:source.index('dataset.posterId = cell.loop', start)]
+        self.assertIn('bindLayouts(entry.layouts, previewIds)', body)
+        self.assertNotIn('const orientation = orientationNow(), cells = entry.layouts', body)
+        self.assertIn('previewIds = items.map((_, index) => `loop-${index + 1}`)', body)
 
 
 if __name__ == '__main__':

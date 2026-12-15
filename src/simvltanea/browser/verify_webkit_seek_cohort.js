@@ -28,8 +28,8 @@ const ORIGIN = Object.freeze({run: '42444130199', artifact: '13602957458',
   head: '373e3870a82421ff99a1a3add283ddbece785697', sample: 'fresh.json',
   lastDecodedWall: 95119, attemptWall: 95754, nextDecodedWall: 98340, recoveredWall: 99080,
   cohortObservationWall: 95733, maxCriticalSampleGapMs: 335,
-  sourceManifestSha256: '030d6446b3a57ea003ec056fdb7ed3e553c10f184b477346822eec5b4f9ca401',
-  libraryUrl: 'https://75cafe28.loop-compositor-studio.pages.dev/library/'});
+  sourceManifestSha256: '1f609598f0d7e6d84fe3ee53f9cbef1e17723aa4f833240ad4135905afdf6f89',
+  libraryUrl: 'https://158c6ce9.loop-compositor-studio.pages.dev/library/'});
 const ROLES = ['peer-1', 'peer-2', 'sibling-resident', 'target', 'predecessor', 'sibling-incoming'];
 const SLOTS = ['loop-1', 'loop-2', 'loop-3', 'loop-4', 'loop-4', 'loop-3'];
 const RAW_CHECKS = ['completed', 'noFailure', 'fullDuration', 'enoughSamples', 'observationCoverage',
@@ -188,10 +188,12 @@ function rescueAudit(result, targets) {
       fail('rescue lifecycle incomplete or duplicated'); continue;
     }
     const target = targets.find(target => target.id === first.item && target.slot === first.id && target.sha256 === first.sha256);
+    // The guard may share the queue's millisecond: overlapped preparation
+    // starts the rescue with the seek attempt itself (issue 698).
     const guard = [...guards.values()].find(event => event.type === 'native-loop-seek-recovery' &&
       event.id === first.id && event.url === first.url && event.sourceEpoch === first.sourceEpoch &&
       timestamp(event.time) && timestamp(first.attemptedAt) && event.time === first.attemptedAt &&
-      event.strategy === strategy && event.wall >= assignedAt && event.wall < first.wall);
+      event.strategy === strategy && event.wall >= assignedAt && event.wall <= first.wall);
     const owner = rows.filter(row => row.wall <= first.wall).at(-1)?.nodes?.find(node => ownedNode(first, node));
     if (!target || !guard || !owner || group.some(event => event.strategy !== strategy ||
         !['id', 'url', 'sourceEpoch', 'deck', 'attemptedAt', 'item', 'sha256', 'birth']

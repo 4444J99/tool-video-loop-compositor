@@ -63,7 +63,8 @@ const beginReplacement=async({isRescue=true,frozen=true,duration=.2}={})=>{
     gate:{async acquire(){assert.equal(leases++,0);return()=>{leases--}}},
     applyLayout(){},applyDeckEffects(){},notifyDeckAudio(){},notifyAudio(){},updateAudio(){},updateNodeAudio(){}});
   const rescue=isRescue?{outgoing,detail:{url:outgoing.url,sourceEpoch:1},
-    assert(){assert.equal(node.active,outgoing);assert.equal(session.generation,1)}}:null;
+    assert(){assert.equal(node.active,outgoing);assert.equal(session.generation,1)},
+    awaitGrace(){return Promise.resolve()}}:null;
   node.nativeRescue=rescue;
   let outcome;
   const pending=session.replacePrepared(node,item,source,controller.signal,duration,false,rescue,{urgent:isRescue})
@@ -228,10 +229,19 @@ state.visible=true;state.phase='promotion';media.play=()=>Promise.reject(new DOM
 const result=await session.playPromoted(incoming,controller.signal,state).catch(error=>error);
 assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,0);''')
 
-    def test_initial_promotion_timeout_without_outgoing_is_a_hard_error(self):
+    def test_initial_promotion_timeout_without_outgoing_defers_for_retry(self):
+        # No resident is displaced, so the stall is transient: it defers like a
+        # handoff timeout and the studio may re-attempt the admission (#769).
         self.run_js('''state.stop();media.play=()=>new Promise(()=>{});
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);advance(1200);
-assert.equal((await result).name,'Error');assert.equal(jobs.size,0);''')
+assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_not_allowed_defers_after_muted_retry(self):
+        self.run_js('''state.stop();incoming.media.muted=false;let calls=0;
+media.play=()=>Promise.reject(new DOMException('Refused','NotAllowedError'));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal((await result).name,'DeferredHandoffError');
+assert.equal((await result).detail.notAllowed,true);assert.equal(jobs.size,0);''')
 
     def test_promotion_requires_two_consecutive_valid_playing_frames_and_allows_wrap(self):
         for invalid in ('seeking', 'paused', 'nonfinite'):

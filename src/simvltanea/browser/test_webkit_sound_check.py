@@ -48,6 +48,7 @@ MIN_ADVANCES = 8          # of about twenty 100 ms reads; a boomerang clip runs 
 MIN_LATE_ADVANCES = 3     # of the last ten reads: a panel that freezes before the window ends fails
 MIN_TONE_AMPLITUDE = 0.0003
 MIN_TONE_RATIO = 4.0      # own tone against the loudest of the other three
+SEEK_RECOVERY_MS = 3000   # the runtime may take this long to recover a loop-wrap seek (verify_webkit_sustained.js)
 
 TAP = r'''(() => {
   const goertzel = (samples, hz, rate) => {
@@ -82,6 +83,12 @@ def moved(before: dict, after: dict) -> bool:
     at 1.34 while the frame counter went 29 to 68), so the clock alone would fail a playing panel. A frozen panel
     changes neither."""
     return before['time'] != after['time'] or before['callbacks'] != after['callbacks']
+
+
+def stalled_in_wrap_seek(panels: dict) -> list[str]:
+    """Panels whose window ended stopped inside a seek: WebKit's loop restart, still waiting to be recovered."""
+    return sorted(loop for loop, panel in panels.items()
+                  if panel['late'] < MIN_LATE_ADVANCES and panel['trace'][-1]['seeking'])
 
 
 def judge(observed: dict, tones: dict[str, int]) -> list[str]:
@@ -201,6 +208,23 @@ class WebKitSoundCheck(unittest.TestCase):
                                        'sound: SimvltaneaStudio.snapshot().sound})')}
 
     def observe(self, page) -> dict:
+        """One window of reads, taken again once if a panel ended it stuck in its loop-restart seek.
+
+        The second window is judged in full, so a panel that does not recover, or recovers silent, still fails."""
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+        first = self.read_window(page)
+        stalled = stalled_in_wrap_seek(first['panels'])
+        if not stalled:
+            return first
+        try:
+            page.wait_for_function('ids => ids.every(id => !compositionRuntime.nodes.get(id).media.seeking)',
+                                   arg=stalled, timeout=SEEK_RECOVERY_MS)
+        except PlaywrightTimeoutError:
+            # Persistent stall: keep the window's traces so judge and record still produce the failure evidence.
+            return dict(first, seek_recovery_timed_out={'panels': stalled, 'timeout_ms': SEEK_RECOVERY_MS})
+        return dict(self.read_window(page), retried_after_wrap_seek={'panels': stalled, 'first_window': first})
+
+    def read_window(self, page) -> dict:
         """Two seconds of reads: element state, currentTime steps and the strongest tone energy at each panel."""
         reads, energy = [], {}
         for _ in range(int(ADVANCE_SECONDS * 10) + 1):
@@ -234,6 +258,25 @@ class WebKitSoundCheck(unittest.TestCase):
         self.assertTrue(moved(row, {'time': 1.34, 'callbacks': 36}))   # WebKit: clock held, frames decoding
         self.assertTrue(moved(row, {'time': 1.2, 'callbacks': 29}))    # clock changed (boomerang return pass)
         self.assertFalse(moved(row, dict(row)))                        # frozen: neither changes
+
+    def test_a_panel_that_never_leaves_its_seek_keeps_the_first_window_as_evidence(self):
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+        first = {'panels': {'loop-1': {'late': 0, 'trace': [{'seeking': True}]}}}
+
+        class Page:
+            def wait_for_function(self, *args, **kwargs):
+                raise PlaywrightTimeoutError('stuck seeking')
+
+        case = self.__class__.__new__(self.__class__)
+        case.read_window = lambda page: first
+        observed = case.observe(Page())
+        self.assertEqual(observed['panels'], first['panels'])
+        self.assertEqual(observed['seek_recovery_timed_out']['panels'], ['loop-1'])
+
+    def test_only_a_panel_stopped_inside_a_seek_earns_a_second_window(self):
+        panel = lambda late, seeking: {'late': late, 'trace': [{'seeking': seeking}]}
+        self.assertEqual(stalled_in_wrap_seek({'loop-1': panel(0, True), 'loop-2': panel(9, True),
+                                               'loop-3': panel(0, False), 'loop-4': panel(10, False)}), ['loop-1'])
 
     def test_judge_names_every_failure(self):
         good = {'context': 'running', 'hz': [440, 520, 600, 680], 'panels': {

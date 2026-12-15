@@ -50,13 +50,16 @@ async function precache() {
 self.addEventListener('install', event => {
   // A failed install leaves no partial cache under this build's name.
   event.waitUntil(precache().catch(async error => { await caches.delete(BUILD.cache); throw error; })
+    .then(() => caches.keys().then(names => Promise.all(names
+      .filter(name => name.startsWith(BUILD.prefix) && name !== BUILD.cache)
+      .map(name => caches.delete(name)))))
     .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(names => Promise.all(names
     .filter(name => name.startsWith(BUILD.prefix) && name !== BUILD.cache)
-    .map(name => caches.delete(name)))));
+    .map(name => caches.delete(name)))).then(() => self.clients.claim()));
 });
 
 function siteName(url) {

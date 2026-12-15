@@ -198,7 +198,7 @@ def _draw_text(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], text: 
     tmp_h = max(1, text_height)
     tmp = Image.new('RGB', (tmp_w, tmp_h), BACKGROUND)
     tdraw = ImageDraw.Draw(tmp)
-    tdraw.text((0, ascent), text, font=font, fill=INK)
+    tdraw.text((0, 0), text, font=font, fill=INK)
     scale = (right - left) / width
     tmp = tmp.resize((right - left, max(1, int(text_height * scale))), Image.LANCZOS)
     ty = top + (bottom - top - tmp.height) // 2
@@ -273,8 +273,8 @@ def write_png(sheet: Image.Image, output: Path) -> None:
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.png', delete=False) as handle:
-            sheet.save(handle, 'PNG')
             temporary = Path(handle.name)
+            sheet.save(handle, 'PNG')
         os.replace(temporary, output)
     finally:
         if temporary is not None:
@@ -312,9 +312,14 @@ def run(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int]
     except RuntimeError as error:
         print(f'frame_sheet: {error}', file=sys.stderr)
         return 1
-    write_png(sheet, output)
-    digest = hashlib.sha256(output.read_bytes()).hexdigest()[:16]
-    print(f'{output}  {output.stat().st_size} bytes  sha256 {digest}')
+    try:
+        write_png(sheet, output)
+        data = output.read_bytes()
+    except OSError as error:
+        print(f'frame_sheet: cannot write {output}: {error}', file=sys.stderr)
+        return 1
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    print(f'{output}  {len(data)} bytes  sha256 {digest}')
     return 0
 
 

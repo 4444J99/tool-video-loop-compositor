@@ -15,7 +15,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import tools.paths  # noqa: F401 - puts src/ on sys.path for a checkout without an install
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 from simvltanea import subprocess_retry as retry
 from tools.publishing import frame_sheet as fs
 
@@ -275,6 +275,46 @@ class NumberedFrameClipTests(unittest.TestCase):
         fs._draw_text(draw, (0, 0, WIDTH, fs.LABEL_HEIGHT), 'frame 27', FONT)
         inner = (3, 3, WIDTH - 3, fs.LABEL_HEIGHT - 3)
         self.assertEqual(label.crop(inner).tobytes(), expected.crop(inner).tobytes())
+
+    def test_output_that_is_a_directory_returns_exit_code_one(self):
+        target = FOLDER / 'output_is_a_directory'
+        target.mkdir(exist_ok=True)
+        code, _, err = self.run_command(self.clip, '--restarts', '5', '--crop',
+                                        f'0,0,{WIDTH},{HEIGHT}', '--output', target)
+        self.assertEqual(code, 1, err)
+        self.assertIn('cannot write', err)
+        self.assertEqual([p for p in target.iterdir() if p.suffix == '.png'], [])
+
+    def test_failed_png_save_removes_the_partial_temporary_file(self):
+        folder = Path(tempfile.mkdtemp(dir=FOLDER))
+        sheet = Image.new('RGB', (4, 4))
+
+        def failing_save(handle, *_args, **_kwargs):
+            handle.write(b'partial')
+            raise OSError('disk full')
+
+        sheet.save = failing_save  # type: ignore[method-assign]
+        with self.assertRaises(OSError):
+            fs.write_png(sheet, folder / 'out.png')
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_wide_label_in_a_short_slot_keeps_all_its_glyph_rows(self):
+        draw = ImageDraw.Draw(Image.new('RGB', (4, 4)))
+        ascent, descent = FONT.getmetrics()
+        width = int(draw.textlength('frame 27', font=FONT))
+        canvas = Image.new('RGB', (width + 20, ascent + descent + 10), fs.BACKGROUND)
+        slot = (10, 5, 10 + width // 2, 5 + ascent + descent)
+        fs._draw_text(ImageDraw.Draw(canvas), slot, 'frame 27', FONT, image=canvas)
+        background = ImageColor.getrgb(fs.BACKGROUND) if isinstance(fs.BACKGROUND, str) else fs.BACKGROUND
+
+        def strong(pixel):
+            return max(abs(pixel[i] - background[i]) for i in range(3)) > 60
+
+        rows = {y for y in range(canvas.height) for x in range(canvas.width)
+                if strong(canvas.getpixel((x, y)))}
+        # The full label spans about nine glyph rows; halved it still needs more than the
+        # two descender-free rows left when the text was drawn at the wrong anchor.
+        self.assertGreaterEqual(len(rows), 4)
 
     def test_module_cli_invocation_writes_a_sheet(self):
         output = FOLDER / 'module.png'

@@ -225,6 +225,14 @@ class ReviewFixTests(Fixture):
         self.assertIsNone(pi.note_title('~~~\n# only an example\n~~~\n'))
         self.assertIsNone(pi.note_title('```\n# unclosed example\n'))
 
+    def test_build_writes_lf_bytes_that_check_accepts(self):
+        self.entry('2026-12-14-a', sheet=SHEET)
+        pi.build(self.folder)
+        data = (self.folder / 'index.html').read_bytes()
+        self.assertNotIn(b'\r\n', data)
+        code, _, _ = pi.check(self.folder)
+        self.assertEqual(code, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

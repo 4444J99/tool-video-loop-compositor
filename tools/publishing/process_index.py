@@ -176,7 +176,7 @@ def build(folder: Path, out: Path | None = None) -> tuple[list[dict], list[str]]
     """Scan ``folder`` and write its index; returns ``(entries, skipped)``."""
     page, entries, skipped = render_index(folder, out)
     target = out if out is not None else folder / 'index.html'
-    target.write_text(page, encoding='utf-8')
+    target.write_bytes(page.encode('utf-8'))
     return entries, skipped
 
 

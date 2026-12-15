@@ -113,13 +113,18 @@ def render_page(browser, origin: str, page_name: str) -> dict:
             page.wait_for_load_state("networkidle", timeout=IDLE_TIMEOUT_MS)
         except Exception:  # noqa: BLE001 - a page that never goes idle (streaming) is measured at the timeout
             pass
-        page.wait_for_timeout(SETTLE_MS)
-        # A request a script made late may still be on the wire or be measured by now: close the context only once
-        # every local request is counted (or failed), not after a fixed quiet time alone.
+        # Wait until there has been SETTLE_MS with no local request still in flight (a script may start one
+        # after load/networkidle). Cap total wait so a page that never goes quiet cannot stall the gate.
+        quiet_ms = 0
         waited = 0
-        while inflight and waited < DRAIN_TIMEOUT_MS:
+        max_wait_ms = SETTLE_MS + DRAIN_TIMEOUT_MS
+        while quiet_ms < SETTLE_MS and waited < max_wait_ms:
             page.wait_for_timeout(DRAIN_STEP_MS)
             waited += DRAIN_STEP_MS
+            if inflight:
+                quiet_ms = 0
+            else:
+                quiet_ms += DRAIN_STEP_MS
     finally:
         context.close()
     return {"bytes": sum(requests.values()), "media_bytes": sum(media.values()), "requests": requests, "foreign": sorted(set(foreign)), "failed": sorted(set(failed))}

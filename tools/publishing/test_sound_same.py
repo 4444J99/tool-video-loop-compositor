@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import unittest
 from pathlib import Path
 
@@ -102,7 +101,7 @@ class SoundSameTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
 
     def test_missing_folder_json_still_prints_report(self):
-        result = subprocess.run(
+        result = retry.run(
             ['python3', '-m', 'tools.publishing.sound_same', '--json',
              str(self.old), str(FOLDER / 'absent')],
             capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2])
@@ -142,7 +141,7 @@ class SoundSameTests(unittest.TestCase):
         self.assertEqual({row['slug']: row['status'] for row in rows}['broken'], 'error')
 
     def test_json_output(self):
-        result = subprocess.run(
+        result = retry.run(
             ['python3', '-m', 'tools.publishing.sound_same', '--json',
              str(self.old), str(self.new)],
             capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2])
@@ -163,12 +162,12 @@ class SoundSameTests(unittest.TestCase):
         same_only_new = FOLDER / 'same-only-new'
         put(same_only, 'one', self.clip_a)
         put(same_only_new, 'one', self.clip_a_video_only)
-        ok = subprocess.run(
+        ok = retry.run(
             ['python3', '-m', 'tools.publishing.sound_same', str(same_only), str(same_only_new)],
             capture_output=True, text=True, cwd=repo)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertIn('1 posts compared, 0 with different sound', ok.stdout)
-        bad = subprocess.run(
+        bad = retry.run(
             ['python3', '-m', 'tools.publishing.sound_same', str(FOLDER / 'absent'), str(self.new)],
             capture_output=True, text=True, cwd=repo)
         self.assertEqual(bad.returncode, 2)

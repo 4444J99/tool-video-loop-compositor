@@ -350,6 +350,68 @@ class NumberedFrameClipTests(unittest.TestCase):
         # two descender-free rows left when the text was drawn at the wrong anchor.
         self.assertGreaterEqual(len(rows), 4)
 
+    def every_cell_rect(self, position: int, cols: int,
+                        cell_w: int = WIDTH, cell_h: int = HEIGHT) -> tuple[int, int, int, int]:
+        """The thumbnail rectangle of grid cell ``position`` in an --every sheet."""
+        cell_total = cell_h + fs.LABEL_HEIGHT
+        row, col = divmod(position, cols)
+        x = fs.PAD + col * (cell_w + fs.PAD)
+        y = fs.PAD + row * (cell_total + fs.PAD)
+        return x, y, x + cell_w, y + cell_h
+
+    def test_every_tiles_every_nth_frame_of_the_whole_clip(self):
+        output = FOLDER / 'every.png'
+        code, out, err = self.run_command(self.clip, '--every', '10', '--output', output)
+        self.assertEqual(code, 0, out + err)
+        sheet = Image.open(output)
+        indexes = list(range(0, TOTAL_FRAMES, 10))
+        self.assertEqual(len(indexes), 10)
+        cols = 4  # ceil(sqrt(10))
+        self.assertEqual(sheet.size,
+                         (2 * fs.PAD + cols * WIDTH + (cols - 1) * fs.PAD,
+                          2 * fs.PAD + 3 * (HEIGHT + fs.LABEL_HEIGHT) + 2 * fs.PAD))
+        for position, index in enumerate(indexes):
+            self.assertEqual(sheet.crop(self.every_cell_rect(position, cols)).tobytes(),
+                             numbered_frame(index).tobytes(), f'cell {position} must be frame {index}')
+
+    def test_every_honours_crop_and_is_optional(self):
+        output = FOLDER / 'every-crop.png'
+        code, _, err = self.run_command(self.clip, '--every', '30', '--crop', '8,8,16,16',
+                                        '--output', output)
+        self.assertEqual(code, 0, err)
+        sheet = Image.open(output)
+        indexes = list(range(0, TOTAL_FRAMES, 30))
+        cols = 2  # ceil(sqrt(3))
+        self.assertEqual(sheet.size,
+                         (2 * fs.PAD + cols * 16 + (cols - 1) * fs.PAD,
+                          2 * fs.PAD + 2 * (16 + fs.LABEL_HEIGHT) + fs.PAD))
+        for position, index in enumerate(indexes):
+            box = self.every_cell_rect(position, cols, 16, 16)
+            self.assertEqual(sheet.crop(box).tobytes(),
+                             numbered_frame(index).crop((8, 8, 24, 24)).tobytes())
+
+    def test_every_rejects_restarts_two_videos_and_bad_steps(self):
+        for extra in (('--every', '10', '--restarts', '5'),
+                      ('--every', '0'),
+                      ('--every', '-4')):
+            code, _, err = self.run_command(self.clip, *extra, '--crop', '0,0,1,1',
+                                            '--output', FOLDER / 'bad.png')
+            self.assertEqual(code, 2, (extra, err))
+        code, _, err = self.run_command(self.clip, self.clip_new, '--every', '10',
+                                        '--output', FOLDER / 'bad.png')
+        self.assertEqual(code, 2, err)
+        self.assertIn('one video', err)
+        code, _, err = self.run_command(self.clip, '--output', FOLDER / 'bad.png')
+        self.assertEqual(code, 2, err)
+        code, _, err = self.run_command(self.clip, '--restarts', '5', '--output', FOLDER / 'bad.png')
+        self.assertEqual(code, 2, err)
+        self.assertIn('--crop', err)
+
+    def test_decoder_keeps_every_nth_frame(self):
+        total, kept = fs.decode_frames(self.clip, None, [], every=25)
+        self.assertEqual(total, TOTAL_FRAMES)
+        self.assertEqual(sorted(kept), list(range(0, TOTAL_FRAMES, 25)))
+
     def test_module_cli_invocation_writes_a_sheet(self):
         output = FOLDER / 'module.png'
         repo_root = Path(__file__).resolve().parents[2]

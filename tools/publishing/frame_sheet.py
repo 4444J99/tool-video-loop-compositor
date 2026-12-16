@@ -1,4 +1,4 @@
-"""Make a frame sheet for the loop restarts of one video (or two).
+"""Make a frame sheet for the loop restarts of one video (or two), or for a whole clip.
 
 Given a video and the frame numbers where it restarts, the command writes one
 PNG holding the three frames before and three frames after every restart, one
@@ -6,11 +6,18 @@ restart row per restart, each thumbnail labelled by its frame number. With two
 videos (old, new) the old sheet is stacked above the new so a changed post can
 be compared at a glance.
 
+``--every N`` tiles every Nth frame of one video instead, each cell labelled
+with its frame number, so a whole source clip can be surveyed for where
+something enters. It cannot be combined with ``--restarts`` or a second video,
+and ``--crop`` is optional in this mode.
+
 A crop ``x,y,width,height`` is applied to every frame before it is placed, so
 the sheet can study just the region around the action.
 
     python3 -m tools.publishing.frame_sheet OLD.mp4 [NEW.mp4] \
         --restarts 120,240 --crop 0,0,480,270 --output sheet.png
+    python3 -m tools.publishing.frame_sheet CLIP.mp4 --every 30 \
+        --crop 0,0,480,270 --output sheet.png
 
 Requires FFmpeg on PATH.
 """
@@ -19,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import queue
 import shutil
@@ -91,11 +99,13 @@ def video_size(path: Path, ffprobe: str | None = None) -> tuple[int, int]:
 
 
 def decode_frames(path: Path, crop: tuple[int, int, int, int] | None, restarts: list[int],
-                  ffmpeg: str | None = None) -> tuple[int, dict[int, Image.Image]]:
+                  ffmpeg: str | None = None, every: int | None = None
+                  ) -> tuple[int, dict[int, Image.Image]]:
     """Stream-decode ``path`` and keep only the frames the sheet needs.
 
     Returns the total frame count and a map of frame index to RGB image holding
-    just the frames around each of ``restarts``. The crop ``(x, y, w, h)`` is
+    the frames around each of ``restarts`` plus, when ``every`` is given, every
+    ``every``-th frame (indexes 0, N, 2N, ...). The crop ``(x, y, w, h)`` is
     applied after conversion to RGB so odd sizes and offsets are exact.
     """
     ffmpeg = ffmpeg or shutil.which('ffmpeg')
@@ -162,7 +172,7 @@ def decode_frames(path: Path, crop: tuple[int, int, int, int] | None, restarts: 
                     raise RuntimeError(f'ffmpeg timed out decoding {path.name}') from None
                 if chunk is None:
                     break
-                if total in wanted:
+                if total in wanted or (every is not None and total % every == 0):
                     kept[total] = Image.frombytes('RGB', (crop_w, crop_h), chunk)
                 total += 1
         except BaseException:
@@ -288,6 +298,36 @@ def compose(video_frames: list[tuple[str, int, dict[int, Image.Image]]],
     return sheet
 
 
+def compose_every(frames: dict[int, Image.Image], step: int) -> Image.Image:
+    """Tile the kept frames of one video into a labelled grid, ``step`` frames apart.
+
+    Cells run left to right in frame order, each labelled ``frame N``; the grid
+    is as close to square as the frame count allows.
+    """
+    font = ImageFont.load_default()
+    labels = sorted(frames)
+    if not labels:
+        raise RuntimeError(f'frame_sheet: --every {step} kept no frames')
+    cell_w, cell_h = frames[labels[0]].size
+    cell_total = cell_h + LABEL_HEIGHT
+    cols = max(1, math.ceil(math.sqrt(len(labels))))
+    rows = (len(labels) + cols - 1) // cols
+    sheet_width = 2 * PAD + cols * cell_w + (cols - 1) * PAD
+    sheet_height = 2 * PAD + rows * cell_total + (rows - 1) * PAD
+    sheet = Image.new('RGB', (sheet_width, sheet_height), BACKGROUND)
+    draw = ImageDraw.Draw(sheet)
+    for position, index in enumerate(labels):
+        row, col = divmod(position, cols)
+        x = PAD + col * (cell_w + PAD)
+        y = PAD + row * (cell_total + PAD)
+        draw.rectangle((x - 2, y - 2, x + cell_w + 2, y + cell_h + 2), outline=BORDER)
+        sheet.paste(frames[index], (x, y))
+        label_box = (x, y + cell_h, x + cell_w, y + cell_total)
+        draw.rectangle(label_box, fill=BACKGROUND, outline=BORDER)
+        _draw_text(draw, label_box, f'frame {index}', font, image=sheet)
+    return sheet
+
+
 def write_png(sheet: Image.Image, output: Path) -> None:
     """Write ``sheet`` to ``output`` atomically, removing the temp file on any failure."""
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -306,18 +346,20 @@ def write_png(sheet: Image.Image, output: Path) -> None:
 
 
 def build(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int] | None,
-          ffmpeg: str | None = None) -> Image.Image:
-    """Decode every video and compose its restart frame sheet."""
+          ffmpeg: str | None = None, every: int | None = None) -> Image.Image:
+    """Decode every video and compose its restart or every-Nth frame sheet."""
     video_frames: list[tuple[str, int, dict[int, Image.Image]]] = []
     for path in videos:
-        total, frames = decode_frames(path, crop, restarts, ffmpeg)
+        total, frames = decode_frames(path, crop, restarts, ffmpeg, every)
         video_frames.append((path.stem, total, frames))
+    if every is not None:
+        return compose_every(video_frames[0][2], every)
     banners: list[str | None] = [None] if len(videos) == 1 else ['old', 'new']
     return compose(video_frames, restarts, banners)
 
 
 def run(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int] | None,
-        output: Path) -> int:
+        output: Path, every: int | None = None) -> int:
     """Build the sheet and write it to ``output``; return a process exit code."""
     for path in videos:
         if not path.is_file():
@@ -329,7 +371,7 @@ def run(videos: list[Path], restarts: list[int], crop: tuple[int, int, int, int]
             print(f'frame_sheet: output {output} would overwrite input {path}', file=sys.stderr)
             return 2
     try:
-        sheet = build(videos, restarts, crop)
+        sheet = build(videos, restarts, crop, every=every)
     except RuntimeError as error:
         print(f'frame_sheet: {error}', file=sys.stderr)
         return 1
@@ -351,22 +393,37 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument('videos', type=Path, nargs='+',
                         help='one video, or the old video then the new video')
-    parser.add_argument('--restarts', required=True, metavar='N[,N...]',
+    parser.add_argument('--restarts', metavar='N[,N...]',
                         help='restart frame numbers, comma or space separated')
-    parser.add_argument('--crop', required=True, metavar='X,Y,W,H',
-                        help='crop applied to every frame before it is placed')
+    parser.add_argument('--every', type=int, metavar='N',
+                        help='tile every Nth frame of one video instead of restart rows')
+    parser.add_argument('--crop', metavar='X,Y,W,H',
+                        help='crop applied to every frame before it is placed '
+                             '(required with --restarts, optional with --every)')
     parser.add_argument('--output', type=Path, required=True, help='sheet PNG to write')
     args = parser.parse_args(argv)
     if len(args.videos) > 2:
         print('frame_sheet: give one video, or an old video then a new video', file=sys.stderr)
         return 2
+    if (args.restarts is None) == (args.every is None):
+        print('frame_sheet: give exactly one of --restarts or --every', file=sys.stderr)
+        return 2
+    if args.every is not None and args.every < 1:
+        print(f'frame_sheet: --every must be at least 1, got {args.every}', file=sys.stderr)
+        return 2
+    if args.every is not None and len(args.videos) != 1:
+        print('frame_sheet: --every takes one video', file=sys.stderr)
+        return 2
+    if args.crop is None and args.restarts is not None:
+        print('frame_sheet: --crop is required with --restarts', file=sys.stderr)
+        return 2
     try:
-        restarts = parse_restarts(args.restarts)
-        crop = parse_crop(args.crop)
+        restarts = parse_restarts(args.restarts) if args.restarts is not None else []
+        crop = parse_crop(args.crop) if args.crop is not None else None
     except ValueError as error:
         print(f'frame_sheet: {error}', file=sys.stderr)
         return 2
-    return run(args.videos, restarts, crop, args.output)
+    return run(args.videos, restarts, crop, args.output, every=args.every)
 
 
 if __name__ == '__main__':

@@ -1323,6 +1323,201 @@ result.samples.slice(800, 830).forEach(row => {
 result.samples.slice(800, 830).forEach(row => {row.nodes[0].decoded = .5;});
 ''', 'decodedProgress')
 
+    def test_unavailable_backend_is_distinct_from_a_stalled_player(self):
+        program = FIXTURE + r'''
+const assert = require('node:assert/strict');
+const {
+  collectInitializationSnapshot,
+  playbackAvailability,
+  unavailableInfrastructure,
+  applyUnavailableInfrastructure,
+} = require(process.argv[1]);
+result.samples.forEach(row => row.nodes.forEach(node => {
+  node.current = node.decoded = 0; node.callbacks = 0;
+  node.nativeError = {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'};
+}));
+result.mediaCapability = {canPlayMp4: '', mediaCapabilitiesSupported: false};
+const unavailable = playbackAvailability(result);
+assert.equal(unavailable.status, 'UNAVAILABLE');
+assert.match(unavailable.message, /media backend unavailable/);
+result.samples.forEach(row => row.nodes.forEach(node => {node.nativeError = null;}));
+result.mediaCapability = {canPlayMp4: 'probably', mediaCapabilitiesSupported: false};
+const stalled = playbackAvailability(result);
+assert.equal(stalled.status, 'STALLED');
+assert.equal(stalled.available, true);
+result.samples = [];
+result.completed = false;
+result.failure = 'page.waitForFunction: Timeout 60000ms exceeded at ready';
+const unknown = playbackAvailability(result);
+assert.equal(unknown.status, 'UNKNOWN');
+assert.equal(unknown.available, null);
+assert.match(unknown.message, /not established/);
+const verdict = analyse(result);
+assert.equal(verdict.pass, false);
+assert.equal(verdict.checks.noFailure, false);
+
+// 1. All-code-4 runtime across active nodes and proofRetired -> UNAVAILABLE + infrastructureUnavailable=true.
+const allRejectedRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  // Production unloads rejected incoming decks, leaving empty runtime slots;
+  // proofRetired is the evidence for the actual attempts.
+  nodes: new Map([
+    ['loop-1', {id: 'loop-1', phase: 'IDLE', active: null, media: null}],
+    ['loop-2', {id: 'loop-2', phase: 'IDLE', active: null, media: null}],
+  ]),
+  proofRetired: [
+    {id: 'loop-1', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}},
+    {id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}},
+  ],
+};
+result.initialization = collectInitializationSnapshot(allRejectedRuntime);
+assert.equal(result.initialization.nativeAttempts.length, 2);
+assert.equal(playbackAvailability(result).status, 'UNAVAILABLE');
+assert.equal(unavailableInfrastructure(result), true);
+// Playwright puts the timeout message and ready() frame on separate lines.
+result.failure = 'page.waitForFunction: Timeout 60000ms exceeded.\n    at ready (/tmp/verify_webkit_sustained.js:900:14)';
+assert.equal(unavailableInfrastructure(result), true);
+result.errors.push('an unrelated page error');
+assert.equal(unavailableInfrastructure(result), false);
+result.errors.pop();
+
+// 2. Mixed runtime (1 admitted active node with error: null + 1 retired code 4) -> STALLED, NOT UNAVAILABLE.
+const mixedAdmittedRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', active: {}, media: {error: null}}]]),
+  proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
+};
+result.initialization = collectInitializationSnapshot(mixedAdmittedRuntime);
+assert.equal(result.initialization.nativeAttempts.length, 2);
+assert.equal(result.initialization.nativeAttempts[0].nativeError, null);
+assert.equal(unavailableInfrastructure(result), false);
+assert.equal(playbackAvailability(result).status, 'STALLED');
+
+// 3. Mixed native errors (code 2 + code 4) -> NOT UNAVAILABLE.
+const mixedErrorRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  nodes: new Map([['loop-1', {id: 'loop-1', phase: 'ACTIVE', active: {}, media: {error: {code: 2, message: 'MEDIA_ERR_NETWORK'}}}]].map(x => x)),
+  proofRetired: [{id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}}],
+};
+result.initialization = collectInitializationSnapshot(mixedErrorRuntime);
+assert.equal(result.initialization.nativeAttempts.length, 2);
+assert.equal(unavailableInfrastructure(result), false);
+assert.notEqual(playbackAvailability(result).status, 'UNAVAILABLE');
+
+// 4. Zero-argument call reads globalThis.compositionRuntime (matching page.evaluate(collectInitializationSnapshot)).
+globalThis.compositionRuntime = mixedAdmittedRuntime;
+try {
+  const zeroArg = collectInitializationSnapshot();
+  assert.equal(zeroArg.nativeAttempts.length, 2);
+  assert.equal(zeroArg.nativeAttempts[0].nativeError, null);
+  assert.equal(zeroArg.nativeAttempts[1].nativeError.code, 4);
+} finally {
+  delete globalThis.compositionRuntime;
+}
+
+// 5. applyUnavailableInfrastructure keeps receipt.pass === false even when audio passes.
+const receipt = {};
+applyUnavailableInfrastructure(receipt, {pass: true}, {heldDiagnostic: true, seekDiagnostic: true});
+assert.equal(receipt.pass, false);
+assert.equal(receipt.infrastructure.status, 'UNAVAILABLE');
+assert.equal(receipt.infrastructure.pass, false);
+assert.equal(receipt.infrastructure.audioPass, true);
+for (const key of ['controls', 'regimeCoverage', 'heldSources', 'seekCohort']) {
+  assert.equal(receipt[key].pass, null);
+  assert.equal(typeof receipt[key].notApplicable, 'string');
+  assert.ok(receipt[key].notApplicable.length > 0);
+}
+'''
+        retry.run(['node', '-e', program, str(VERIFIER)], check=True,
+                  capture_output=True, text=True, timeout=15)
+
+    def test_capability_probe_precedes_media_dependent_ready_wait(self):
+        source = VERIFIER.read_text()
+        navigation = source.index("await page.goto(result.requestedUrl")
+        probe = source.index("result.mediaCapability = await page.evaluate", navigation)
+        ready = source.index("await ready(page)", navigation)
+        self.assertLess(probe, ready)
+
+    def test_promoting_resident_and_observed_stalls_stay_red(self):
+        program = FIXTURE + NATIVE_PROGRESS + r'''
+const assert = require('node:assert/strict');
+const {
+  collectInitializationSnapshot,
+  playbackAvailability,
+  unavailableInfrastructure,
+} = require(process.argv[1]);
+
+// 1. In-flight promoting resident (active: null, promoting: {media: {error: null}}) next to a code-4 retired deck
+// must stay STALLED and must never be misclassified as UNAVAILABLE.
+const promotingRuntime = {
+  lastFailure: 'Incoming clip could not be decoded',
+  ready: false,
+  nodes: new Map([
+    ['loop-1', {id: 'loop-1', phase: 'PROMOTING', active: null, promoting: {media: {error: null}}, media: null}],
+    ['loop-2', {id: 'loop-2', phase: 'IDLE', active: null, promoting: null, media: null}],
+  ]),
+  proofRetired: [
+    {id: 'loop-2', phase: 'RETIRED', nativeError: {code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED'}},
+  ],
+};
+const promotingResult = {
+  completed: false, samples: [], errors: [], httpErrors: [],
+  requestFailures: [{url: 'blob:http://127.0.0.1/a'}],
+  consoleErrors: [{url: 'blob:http://127.0.0.1/a'}],
+  failure: 'page.waitForFunction: Timeout 60000ms exceeded.\n    at ready (verify_webkit_sustained.js:100:1)',
+  mediaCapability: {canPlayMp4: 'probably', mediaCapabilitiesSupported: true},
+  initialization: collectInitializationSnapshot(promotingRuntime),
+};
+assert.equal(promotingResult.initialization.nativeAttempts.length, 2);
+assert.equal(promotingResult.initialization.nativeAttempts[0].nativeError, null);
+assert.equal(unavailableInfrastructure(promotingResult), false);
+assert.equal(playbackAvailability(promotingResult).status, 'STALLED');
+
+// 2. Observed #368 ready() timeout with failed blob: requests and no native attempts -> UNKNOWN, not UNAVAILABLE.
+const readyTimeoutResult = {
+  completed: false, samples: [], coarse: [], events: [], errors: [], httpErrors: [],
+  requestFailures: [{url: 'blob:http://127.0.0.1/b'}],
+  consoleErrors: [],
+  failure: 'page.waitForFunction: Timeout 60000ms exceeded.\n    at ready (verify_webkit_sustained.js:100:1)',
+  mediaCapability: {canPlayMp4: 'probably', mediaCapabilitiesSupported: true},
+  initialization: collectInitializationSnapshot({lastFailure: null, ready: false, nodes: new Map(), proofRetired: []}),
+};
+assert.equal(playbackAvailability(readyTimeoutResult).status, 'UNKNOWN');
+assert.equal(unavailableInfrastructure(readyTimeoutResult), false);
+assert.equal(analyse(readyTimeoutResult).pass, false);
+
+// 3. Observed #368 seeded multi-second decoded hold (>4.2s) fails decodedProgress while availability is AVAILABLE.
+const frozenWall = result.samples[800].wall;
+const frozenTime = result.samples[800].nodes[0].decoded;
+const frozenChanges = result.samples[800].nodes[0].progress.changes;
+const frozenSourceChanges = result.samples[800].nodes[0].progress.sourceChanges;
+result.samples.slice(800, 835).forEach((row, offset) => {
+  const node = row.nodes[0];
+  const gap = offset * 140;
+  node.decoded = frozenTime;
+  node.progress.mediaTime = frozenTime;
+  node.progress.changes = frozenChanges;
+  node.progress.sourceChanges = frozenSourceChanges;
+  node.progress.lastChangeWall = frozenWall;
+  node.progress.lastForegroundChangeWall = frozenWall;
+  node.progress.currentGapMs = gap;
+  node.progress.maxGapMs = Math.max(node.progress.maxGapMs, gap);
+  node.progress.lifetimeMaxGapMs = Math.max(node.progress.lifetimeMaxGapMs, gap);
+  row.progressSummary.maxGapMs = Math.max(row.progressSummary.maxGapMs, gap);
+});
+const stalledVerdict = analyse(result);
+assert.equal(stalledVerdict.pass, false);
+assert.equal(stalledVerdict.verdict, 'FAIL');
+assert.equal(stalledVerdict.checks.decodedProgress, false);
+assert.equal(stalledVerdict.availability.status, 'AVAILABLE');
+assert.equal(unavailableInfrastructure(result), false);
+'''
+        retry.run(['node', '-e', program, str(VERIFIER)], check=True,
+                  capture_output=True, text=True, timeout=15)
+
     def test_rest_boundary_does_not_reset_a_continuous_frame_hold(self):
         summary = self.assert_refused('''
 result.samples.slice(800, 830).forEach((row, index) => {

@@ -445,6 +445,18 @@
       this.traceFor = typeof traceFor === 'function' ? traceFor : null; this.liveReads = Boolean(liveReads);
       // Per <video>: the trace drawn for it, the frame index on its small canvas, and that canvas.
       this.traceTiles = new WeakMap(); this.tracedShown = 0; this.untracedShown = 0; this.traceFramesDrawn = 0;
+      // Before the first sample nothing has counted the unread videos: assume every <video> in the layers is
+      // on show, so cuts are softened from the start and not only once a tick has run.
+      this.untracedShown = this.liveReads ? 0 : this.countVideos();
+    }
+    countVideos() {
+      let count = 0;
+      for (const layer of this.layers) {
+        for (const box of layer.querySelectorAll('.loop')) {
+          for (const media of box.querySelectorAll('video')) if (media.tagName === 'VIDEO') count++;
+        }
+      }
+      return count;
     }
     start() {
       if (this.running || !this.measurable) return;
@@ -463,6 +475,7 @@
     }
     stop() {
       this.running = false; if (this.frame !== null) cancelAnimationFrame(this.frame); this.frame = null;
+      this.untracedShown = 0;
       for (const media of [...this.frames.keys()]) this.forget(media);
     }
     setCalm(calm) { this.limiter.setCalm(calm); this.onChange?.(this.state()); }
@@ -470,7 +483,7 @@
       const {context, canvas} = this, bounds = this.target.getBoundingClientRect();
       context.globalAlpha = 1; context.filter = 'none'; context.fillStyle = '#000';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      if (!(bounds.width > 0 && bounds.height > 0)) { this.keepFrames(new Set()); return false; }
+      if (!(bounds.width > 0 && bounds.height > 0)) { this.untracedShown = 0; this.keepFrames(new Set()); return false; }
       const sx = canvas.width / bounds.width, sy = canvas.height / bounds.height;
       const parts = [];
       for (const layer of this.layers) {

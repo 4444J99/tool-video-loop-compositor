@@ -24,6 +24,8 @@ const FRAME_FIELDS = ['callbackNow','readWall','registeredSource','currentSource
   'presentedFrames','presentationTime','expectedDisplayTime','processingDuration','currentTime',
   'seeking','paused','readyState','active','resting'];
 const RAF_FIELDS = ['timestamp','readWall','simTime','audioTime'];
+const RUNTIME_PARTS = Object.freeze(['browser.audio.js','browser.mix.js','browser.clocking.js',
+  'browser.presence.js','browser.ecosystem.js','browser.safety.js','browser.touch.js','browser.live.js']);
 
 // The studio lives at watch.html; the shell landing page (index.html) has no
 // top-level compositionRuntime, so ready() can never pass there. arm() must
@@ -252,7 +254,7 @@ async function main(argv=process.argv.slice(2)) {
     durationPerArmMs:config.durationMs,baselineCommit:BASE,baselineLiveSha256:BASE_LIVE_SHA,
     frameFields:FRAME_FIELDS,rafFields:RAF_FIELDS,startedAt:new Date().toISOString()};
   try{
-    const fixtureData=fixture(config.site), parts=['browser.audio.js','browser.presence.js','browser.ecosystem.js','browser.live.js'];
+    const fixtureData=fixture(config.site), parts=RUNTIME_PARTS;
     // simvltanea #124 pre-flight: a closed declarative shadow root would hide media no page script can reach,
     // so the served check pages are refused here, before any browser launches, instead of going audible.
     for (const name of ['index.html', 'watch.html', 'lab.html']) {
@@ -268,13 +270,13 @@ async function main(argv=process.argv.slice(2)) {
       'https://raw.githubusercontent.com/4444J99/tool-video-loop-compositor/'+BASE+'/src/simvltanea/browser/browser.live.js'],
     {timeout:20000,maxBuffer:256*1024});
     assert(sha(baseline)===BASE_LIVE_SHA,'Immutable control source hash mismatch');
-    const control=Buffer.concat([bytes[0],Buffer.from('\n'),bytes[1],Buffer.from('\n'),bytes[2],Buffer.from('\n'),baseline]);
+    const control=Buffer.concat(bytes.slice(0,-1).flatMap(b=>[b,Buffer.from('\n')]).concat(baseline));
     receipt.sourceHashes=Object.fromEntries(parts.map((n,i)=>[n,sha(bytes[i])]));
     receipt.candidateRuntimeSha256=sha(candidate);receipt.controlRuntimeSha256=sha(control);
     receipt.harnessSha256=sha(fs.readFileSync(__filename));
     receipt.workflowSha256=sha(fs.readFileSync('.github/workflows/macos-webkit.yml'));
     receipt.originalManifestSha256=MANIFEST_SHA;
-    receipt.sharedComponents=parts.slice(0,3);receipt.assets=fixtureData.assets;
+    receipt.sharedComponents=parts.slice(0,-1);receipt.assets=fixtureData.assets;
     receipt.head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
     receipt.sourceStatus=execFileSync('git',['status','--short'],{encoding:'utf8'});
     receipt.workflowSha=process.env.GITHUB_SHA||null;
@@ -310,4 +312,4 @@ async function main(argv=process.argv.slice(2)) {
   if(!receipt.completed)process.exitCode=1;
 }
 if(require.main===module)main().catch(error=>{console.error(error);process.exitCode=1;});
-module.exports={options,fixture,analyseFrames,classify,installObservers,diagnosticPageUrl,TARGETS,BASE_LIVE_SHA,FRAME_FIELDS,RAF_FIELDS};
+module.exports={options,fixture,analyseFrames,classify,installObservers,diagnosticPageUrl,TARGETS,BASE_LIVE_SHA,FRAME_FIELDS,RAF_FIELDS,RUNTIME_PARTS};

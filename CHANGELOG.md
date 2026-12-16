@@ -223,6 +223,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - The post kit writes one self-contained index page over a folder of dated process entries, newest first (`python3 -m tools.publishing.process_index`) ([#802](https://github.com/4444J99/tool-video-loop-compositor/pull/802))
 - The post kit can mix the sound of the library clips on a preserved workspace's panels into its recorded clip (`version_clips --workspace-sound`); workspaces whose clips have no audio stay silent.
 - `repeat_sound_check --season DIR` checks every `posts/NN-*/post.mp4` in a season folder and prints one line per post with its strongest repeat period and correlation, exiting 1 when any post exceeds the threshold; `--json` emits one season report ([#832](https://github.com/4444J99/tool-video-loop-compositor/pull/849))
+- `python3 -m tools.publishing.season_diff` gains ``--json`` (one structured object with the old and new manifest digests, the changed/added/removed/unchanged lists and counts) and ``--only-posts`` (report filtered to rendered post videos, while every manifest entry is still verified) ([#813](https://github.com/4444J99/tool-video-loop-compositor/issues/813))
 
 ## 0.1.0
 

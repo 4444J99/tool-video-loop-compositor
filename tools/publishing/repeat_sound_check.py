@@ -242,7 +242,10 @@ def post_entry(season: Path, path: Path, results: list[dict] | None,
 
 
 def season_line(entry: dict[str, Any]) -> str:
-    """One text line: the post's strongest repeat period and correlation."""
+    """One text line: the post's strongest repeat period and correlation, or why it could not be measured."""
+    if entry.get('error'):
+        reason = str(entry['error']).strip().splitlines()[0]
+        return f"{entry['post']}: ERROR {reason}  FAIL"
     period = 'n/a' if entry['period_seconds'] is None else f"{entry['period_seconds']:.3f} s"
     correlation = 'n/a' if entry['correlation'] is None else f"{entry['correlation']:.4f}"
     return f"{entry['post']}: period {period}, correlation {correlation}  " \

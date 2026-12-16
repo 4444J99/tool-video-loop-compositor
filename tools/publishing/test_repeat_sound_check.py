@@ -373,6 +373,18 @@ class SeasonTests(unittest.TestCase):
         self.assertTrue(plain['pass'])
         self.assertGreater(len(plain['lags']), 0)
 
+    def test_season_text_shows_why_a_post_could_not_be_measured(self):
+        broken = Path(tempfile.mkdtemp(prefix='repeat-sound-broken-'))
+        self.addCleanup(shutil.rmtree, broken, ignore_errors=True)
+        post = broken / 'posts' / '01-bad' / 'post.mp4'
+        post.parent.mkdir(parents=True)
+        post.write_bytes(b'not a video')
+        code, out, err = run_cli('--season', broken)
+        self.assertEqual(code, 1)
+        self.assertIn('posts/01-bad/post.mp4: ERROR ffmpeg failed to decode', out)
+        self.assertNotIn('period n/a', out)
+        self.assertEqual(len(out.strip().splitlines()), 1)
+
     def test_season_missing_folder(self):
         code, _, err = run_cli('--season', self.season / 'does-not-exist')
         self.assertEqual(code, 2)

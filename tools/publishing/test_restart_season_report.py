@@ -118,6 +118,14 @@ class RestartSeasonReportTests(unittest.TestCase):
         self.assertEqual(run(self.old, self.new, '--pane', '0,0,999,999')[0], 2)
         self.assertEqual(run(self.old, self.new, '--pane', 'nope')[0], 2)
         self.assertEqual(run(self.old, self.new, '--tolerance', -1)[0], 2)
+        for bad in ('nan', 'inf'):
+            self.assertEqual(run(self.old, self.new, '--tolerance', bad)[0], 2)
+        broken = FOLDER / 'broken'
+        broken.mkdir()
+        (broken / 'manifest.sha256').write_bytes(b'\xff\xfe\x00bad')
+        code, _, err = run(broken, self.new)
+        self.assertEqual(code, 1)
+        self.assertIn('not valid UTF-8', err)
         (self.new / 'same.mp4').write_bytes(b'tampered')
         self.addCleanup(lambda: encode(self.new / 'same.mp4', climb(1)))
         code, _, err = run(self.old, self.new)

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -56,7 +57,10 @@ def build_report(old: Path, new: Path, panes: list[tuple[int, int, int, int]], t
     loaded = {}
     problems: list[str] = []
     for label, folder in (('old', old), ('new', new)):
-        entries, digest, found = season_diff.read_manifest(folder)
+        try:
+            entries, digest, found = season_diff.read_manifest(folder)
+        except UnicodeDecodeError:
+            raise OSError(f'{folder / season_diff.MANIFEST}: manifest is not valid UTF-8') from None
         problems.extend(found)
         problems.extend(season_diff.verify(folder, entries))
         loaded[label] = (entries, digest)
@@ -108,8 +112,8 @@ def main(argv: list[str] | None = None) -> int:
                         help=f'luma levels a restart step may rise before it is flagged (default {DEFAULT_TOLERANCE})')
     parser.add_argument('--json', action='store_true', help='print one JSON object instead of text')
     args = parser.parse_args(argv)
-    if not args.tolerance >= 0:
-        print('error: --tolerance must be zero or more', file=sys.stderr)
+    if not math.isfinite(args.tolerance) or args.tolerance < 0:
+        print('error: --tolerance must be a finite number, zero or more', file=sys.stderr)
         return 2
     try:
         panes = []

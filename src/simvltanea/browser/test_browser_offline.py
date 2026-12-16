@@ -306,6 +306,7 @@ const names = () => [...stores.keys()].sort();
   assert.ok(names().includes(firstCache[0]), 'the old cache is still there before activation');
 
   await next.activate();
+  held.ready = offline.ready;
   assert.deepStrictEqual(names().filter(name => firstCache.includes(name)), [], 'the old cache is deleted on activation');
   assert.strictEqual(names().length, 1);
   assert.strictEqual(await next.answer('watch.html'), secondPage, 'offline after activation: the new build answers');

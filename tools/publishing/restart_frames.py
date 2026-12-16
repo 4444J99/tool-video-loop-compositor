@@ -40,7 +40,7 @@ SCHEMA = 'simvltanea.restart-frames/1'
 
 def read_json(path: Path):
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        return json.loads(path.read_text(encoding='utf-8'), parse_float=str)
     except OSError as error:
         raise ValueError(f'{path}: {error.strerror or error}') from None
     except ValueError as error:
@@ -51,10 +51,10 @@ def to_fraction(value, name: str, default: Fraction) -> Fraction:
     """A whole number, decimal, or ``"a/b"`` text as an exact fraction."""
     if value is None:
         return default
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise ValueError(f'{name} must be a number or text like "3/2", not {value!r}')
     try:
-        return Fraction(str(value)) if not isinstance(value, float) else Fraction(repr(value))
+        return Fraction(str(value))
     except (ValueError, ZeroDivisionError):
         raise ValueError(f'{name} must be a number or text like "3/2", not {value!r}') from None
 
@@ -85,9 +85,10 @@ def restart_frames(span: int, offset: Fraction, rate: Fraction, output_frames: i
             return frames
         if t >= 1:
             frames.append(t)
-        wrap += span
-        while frames and math.ceil((wrap - offset) / rate) == frames[-1]:
-            wrap += span  # a fast pane can wrap twice inside one output frame: still one restart
+        # Next threshold above where the pane stands at frame t: a fast pane that wraps several
+        # times inside one output frame restarts once, and the work does not grow with the rate.
+        position = offset + rate * t
+        wrap = (int(position // span) + 1) * span
 
 
 def count_frames(video: Path) -> int:

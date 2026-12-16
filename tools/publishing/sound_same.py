@@ -73,25 +73,49 @@ def stream_start(path: Path, select: str, ffprobe: str | None = None) -> float:
         return 0.0
 
 
-def audio_onset(path: Path, ffprobe: str | None = None) -> float:
-    """Seconds the sound starts after the picture does (never negative).
+def audio_offset(path: Path, ffprobe: str | None = None) -> float:
+    """Seconds the sound starts after the picture does (negative when it starts before).
 
     Measured against the file's own playback origin, so shifting every timestamp equally changes nothing.
     """
-    return max(0.0, stream_start(path, 'a:0', ffprobe) - stream_start(path, 'v:0', ffprobe))
+    return stream_start(path, 'a:0', ffprobe) - stream_start(path, 'v:0', ffprobe)
 
 
-def with_onset(left, right, onset: float):
-    """Delay both channels by ``onset`` seconds of silence, keeping the length (what plays inside the picture)."""
-    lead = round(onset * seam_sound_check.SAMPLE_RATE) if onset > 0 else 0
-    if lead <= 0:
-        return left, right
-    length = len(left)
-    pad = array('f', bytes(4 * min(lead, length)))
-    return (pad + left)[:length], (pad + right)[:length]
+def decode_raw(path: Path, ffmpeg: str | None = None) -> tuple[array, array]:
+    """The first audio stream as 48 kHz stereo float, not yet fitted to the picture."""
+    ffmpeg = ffmpeg or shutil.which('ffmpeg')
+    if not ffmpeg:
+        raise RuntimeError('ffmpeg must be on PATH to check post sound')
+    rate, channels = seam_sound_check.SAMPLE_RATE, seam_sound_check.CHANNELS
+    done = subprocess.run(
+        [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2', '-i', str(path),
+         '-map', '0:a:0', '-ac', str(channels), '-ar', str(rate), '-f', 'f32le', '-'],
+        capture_output=True, timeout=120)
+    if done.returncode != 0:
+        tail = '\n'.join(done.stderr.decode('utf-8', 'replace').strip().splitlines()[-12:])
+        raise RuntimeError(f'ffmpeg failed to decode {path.name} (exit {done.returncode}):\n{tail}')
+    usable = len(done.stdout) - (len(done.stdout) % (4 * channels))
+    samples = array('f')
+    samples.frombytes(memoryview(done.stdout)[:usable])
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    return samples[0::2], samples[1::2]
 
 
-START_TOLERANCE = 0.0005
+def playback_pcm(path: Path, ffmpeg: str | None = None, ffprobe: str | None = None) -> tuple[array, array]:
+    """The sound that plays inside the picture's span: leading silence for a late onset, pre-picture samples
+    dropped for an early one, then padded or trimmed to the picture's length."""
+    left, right = decode_raw(path, ffmpeg)
+    shift = round(audio_offset(path, ffprobe) * seam_sound_check.SAMPLE_RATE)
+    if shift > 0:
+        pad = array('f', bytes(4 * shift))
+        left, right = pad + left, pad + right
+    elif shift < 0:
+        left, right = left[-shift:], right[-shift:]
+    length = seam_sound_check.video_length(path)
+    if length and length > 0:
+        left, right = seam_sound_check.fit_to_playback(left, right, length)
+    return left, right
 
 
 def sound_verdict(old: Path, new: Path, ffmpeg: str | None = None,
@@ -103,11 +127,8 @@ def sound_verdict(old: Path, new: Path, ffmpeg: str | None = None,
         return 'different'
     if not old_audio:
         return 'same'
-    old_onset, new_onset = audio_onset(old, ffprobe), audio_onset(new, ffprobe)
-    if abs(old_onset - new_onset) > START_TOLERANCE:
-        return 'different'
-    old_left, old_right = with_onset(*seam_sound_check.decode_stereo_float(old, ffmpeg), old_onset)
-    new_left, new_right = with_onset(*seam_sound_check.decode_stereo_float(new, ffmpeg), new_onset)
+    old_left, old_right = playback_pcm(old, ffmpeg, ffprobe)
+    new_left, new_right = playback_pcm(new, ffmpeg, ffprobe)
     if len(old_left) != len(new_left) or old_left != new_left or old_right != new_right:
         return 'different'
     return 'same'

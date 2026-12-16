@@ -130,16 +130,54 @@ class SoundSameTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(rows[0]['status'], 'different')
 
-    def test_onset_is_measured_from_the_pictures_own_start(self):
+    def test_offset_is_measured_from_the_pictures_own_start(self):
         from unittest import mock
         path = Path('post.mp4')
         for origin in (0.0, 10.0):
             starts = {'v:0': origin, 'a:0': origin + 0.5}
             with mock.patch.object(sound_same, 'stream_start', lambda p, select, ffprobe=None: starts[select]):
-                self.assertAlmostEqual(sound_same.audio_onset(path), 0.5)
+                self.assertAlmostEqual(sound_same.audio_offset(path), 0.5)
         starts = {'v:0': 1.0, 'a:0': 0.5}
         with mock.patch.object(sound_same, 'stream_start', lambda p, select, ffprobe=None: starts[select]):
-            self.assertEqual(sound_same.audio_onset(path), 0.0)
+            self.assertAlmostEqual(sound_same.audio_offset(path), -0.5)
+
+    def test_pre_picture_audio_is_trimmed_not_clamped(self):
+        from array import array
+        from unittest import mock
+        rate = sound_same.seam_sound_check.SAMPLE_RATE
+        ramp = array('f', (i / (4 * rate) for i in range(4 * rate)))
+        with mock.patch.object(sound_same, 'decode_raw', return_value=(ramp, ramp)), \
+                mock.patch.object(sound_same, 'audio_offset', return_value=-0.5), \
+                mock.patch.object(sound_same.seam_sound_check, 'video_length', return_value=2.0):
+            left, _ = sound_same.playback_pcm(Path('post.mp4'))
+        self.assertEqual(len(left), 2 * rate)
+        self.assertEqual(left[0], ramp[rate // 2])
+
+    def test_late_onset_is_leading_silence_inside_the_window(self):
+        from array import array
+        from unittest import mock
+        rate = sound_same.seam_sound_check.SAMPLE_RATE
+        tone = array('f', [0.5] * (2 * rate))
+        with mock.patch.object(sound_same, 'decode_raw', return_value=(tone, tone)), \
+                mock.patch.object(sound_same, 'audio_offset', return_value=0.5), \
+                mock.patch.object(sound_same.seam_sound_check, 'video_length', return_value=2.0):
+            left, _ = sound_same.playback_pcm(Path('post.mp4'))
+        self.assertEqual(len(left), 2 * rate)
+        self.assertEqual(left[rate // 2 - 1], 0.0)
+        self.assertEqual(left[rate // 2], 0.5)
+
+    def test_onsets_past_the_picture_both_play_silence(self):
+        from array import array
+        from unittest import mock
+        rate = sound_same.seam_sound_check.SAMPLE_RATE
+        tone = array('f', [0.5] * rate)
+        results = []
+        for offset in (3.0, 4.0):
+            with mock.patch.object(sound_same, 'decode_raw', return_value=(tone, tone)), \
+                    mock.patch.object(sound_same, 'audio_offset', return_value=offset), \
+                    mock.patch.object(sound_same.seam_sound_check, 'video_length', return_value=2.0):
+                results.append(sound_same.playback_pcm(Path('post.mp4')))
+        self.assertEqual(results[0], results[1])
 
     def test_difference_after_the_picture_ends_is_same(self):
         clips = []

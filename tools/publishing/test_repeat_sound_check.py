@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from array import array
 import io
+import json
 import math
 from pathlib import Path
 import random
@@ -227,6 +228,47 @@ class RepeatSoundClipTests(unittest.TestCase):
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn('lag', done.stdout)
+
+    def test_json_mode_on_a_clean_clip(self):
+        text_code, text_out, text_err = run_cli(self.repeated_plain)
+        json_code, json_out, json_err = run_cli('--json', self.repeated_plain)
+        self.assertEqual((text_code, json_code), (0, 0))
+        self.assertEqual(json_err, '')
+        self.assertNotIn('lag ', json_out)
+        self.assertNotIn('FAIL', json_out)
+        report = json.loads(json_out)
+        self.assertEqual(report['schema'], rsc.SCHEMA)
+        self.assertEqual(report['checked_files'], 1)
+        self.assertTrue(report['pass'])
+        self.assertEqual(len(report['files']), 1)
+        entry = report['files'][0]
+        self.assertEqual(entry['file'], self.repeated_plain.name)
+        self.assertTrue(entry['pass'])
+        self.assertEqual(entry['findings'], [])
+        self.assertEqual(len(entry['lags']), len(rsc.LAGS_SECONDS))
+
+    def test_json_mode_on_a_failing_clip_matches_text_exit_code(self):
+        text_code, text_out, text_err = run_cli(self.repeated_click)
+        json_code, json_out, json_err = run_cli('--json', self.repeated_click)
+        self.assertEqual(text_code, json_code)
+        self.assertEqual(text_code, 1)
+        self.assertEqual(json_err, '')
+        self.assertNotIn('lag ', json_out)
+        report = json.loads(json_out)
+        self.assertFalse(report['pass'])
+        entry = report['files'][0]
+        self.assertFalse(entry['pass'])
+        self.assertGreater(len(entry['findings']), 0)
+        failed_lags = {lag['lag_seconds'] for lag in entry['lags'] if lag['failed']}
+        self.assertIn(2.0, failed_lags)
+        results, _ = rsc.inspect(self.repeated_click)
+        text_lines = text_out.strip().splitlines()
+        self.assertEqual([rsc.format_line(result) for result in results], text_lines)
+
+    def test_json_missing_file_exit_matches_text_mode(self):
+        missing = FOLDER / 'json-missing.mp4'
+        self.assertEqual(run_cli(missing)[0], 2)
+        self.assertEqual(run_cli('--json', missing)[0], 2)
 
 
 if __name__ == '__main__':

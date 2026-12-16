@@ -8,8 +8,8 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
-from simvltanea import subprocess_retry as retry
 import tools.paths  # noqa: F401 - puts src/ on sys.path for a checkout without an install
+from simvltanea import subprocess_retry as retry
 from tools.publishing import restart_frames as rf
 
 

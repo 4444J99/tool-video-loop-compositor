@@ -15,6 +15,7 @@ instead of the text report. Requires FFmpeg and ffprobe on PATH.
 from __future__ import annotations
 
 import argparse
+from array import array
 import json
 import shutil
 import subprocess
@@ -52,13 +53,13 @@ def has_audio(path: Path, ffprobe: str | None = None) -> bool:
     return done.stdout.strip() == 'audio'
 
 
-def audio_start(path: Path, ffprobe: str | None = None) -> float:
-    """Start time in seconds of the first audio stream (a delayed onset is not kept by the decoder)."""
+def stream_start(path: Path, select: str, ffprobe: str | None = None) -> float:
+    """Start time in seconds of stream ``select`` (``a:0`` or ``v:0``); 0 when it is not reported."""
     ffprobe = ffprobe or shutil.which('ffprobe')
     if not ffprobe:
         raise RuntimeError('ffprobe must be on PATH to check post sound')
     done = subprocess.run(
-        [ffprobe, '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time',
+        [ffprobe, '-v', 'error', '-select_streams', select, '-show_entries', 'stream=start_time',
          '-of', 'csv=p=0', str(path)],
         capture_output=True, text=True, timeout=60,
     )
@@ -70,6 +71,24 @@ def audio_start(path: Path, ffprobe: str | None = None) -> float:
         return float(text) if text and text != 'N/A' else 0.0
     except ValueError:
         return 0.0
+
+
+def audio_onset(path: Path, ffprobe: str | None = None) -> float:
+    """Seconds the sound starts after the picture does (never negative).
+
+    Measured against the file's own playback origin, so shifting every timestamp equally changes nothing.
+    """
+    return max(0.0, stream_start(path, 'a:0', ffprobe) - stream_start(path, 'v:0', ffprobe))
+
+
+def with_onset(left, right, onset: float):
+    """Delay both channels by ``onset`` seconds of silence, keeping the length (what plays inside the picture)."""
+    lead = round(onset * seam_sound_check.SAMPLE_RATE) if onset > 0 else 0
+    if lead <= 0:
+        return left, right
+    length = len(left)
+    pad = array('f', bytes(4 * min(lead, length)))
+    return (pad + left)[:length], (pad + right)[:length]
 
 
 START_TOLERANCE = 0.0005
@@ -84,10 +103,11 @@ def sound_verdict(old: Path, new: Path, ffmpeg: str | None = None,
         return 'different'
     if not old_audio:
         return 'same'
-    if abs(audio_start(old, ffprobe) - audio_start(new, ffprobe)) > START_TOLERANCE:
+    old_onset, new_onset = audio_onset(old, ffprobe), audio_onset(new, ffprobe)
+    if abs(old_onset - new_onset) > START_TOLERANCE:
         return 'different'
-    old_left, old_right = seam_sound_check.decode_stereo_float(old, ffmpeg)
-    new_left, new_right = seam_sound_check.decode_stereo_float(new, ffmpeg)
+    old_left, old_right = with_onset(*seam_sound_check.decode_stereo_float(old, ffmpeg), old_onset)
+    new_left, new_right = with_onset(*seam_sound_check.decode_stereo_float(new, ffmpeg), new_onset)
     if len(old_left) != len(new_left) or old_left != new_left or old_right != new_right:
         return 'different'
     return 'same'

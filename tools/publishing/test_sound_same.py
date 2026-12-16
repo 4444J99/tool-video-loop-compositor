@@ -130,6 +130,36 @@ class SoundSameTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(rows[0]['status'], 'different')
 
+    def test_onset_is_measured_from_the_pictures_own_start(self):
+        from unittest import mock
+        path = Path('post.mp4')
+        for origin in (0.0, 10.0):
+            starts = {'v:0': origin, 'a:0': origin + 0.5}
+            with mock.patch.object(sound_same, 'stream_start', lambda p, select, ffprobe=None: starts[select]):
+                self.assertAlmostEqual(sound_same.audio_onset(path), 0.5)
+        starts = {'v:0': 1.0, 'a:0': 0.5}
+        with mock.patch.object(sound_same, 'stream_start', lambda p, select, ffprobe=None: starts[select]):
+            self.assertEqual(sound_same.audio_onset(path), 0.0)
+
+    def test_difference_after_the_picture_ends_is_same(self):
+        clips = []
+        for name, tail in (('tail-a', 880), ('tail-b', 1320)):
+            audio = FOLDER / 'clips' / f'{name}.m4a'
+            expr = f'aevalsrc=if(lt(t\\,0.7)\\,sin(2*PI*440*t)\\,sin(2*PI*{tail}*t)):s=48000:d=3'
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', expr, '-c:a', 'aac', str(audio)],
+                      check=True, capture_output=True)
+            out = FOLDER / 'clips' / f'{name}.mp4'
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-i', str(self.clip_a), '-itsoffset', '1.5',
+                       '-i', str(audio), '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', '2', str(out)],
+                      check=True, capture_output=True)
+            clips.append(out)
+        old, new = FOLDER / 'tail-old', FOLDER / 'tail-new'
+        put(old, 'tail', clips[0])
+        put(new, 'tail', clips[1])
+        rows, errors = sound_same.compare(old, new)
+        self.assertEqual(errors, [])
+        self.assertEqual(rows[0]['status'], 'same')
+
     def test_undecodable_file_is_an_error(self):
         bad = FOLDER / 'bad-old' / 'posts' / 'broken' / 'post.mp4'
         bad.parent.mkdir(parents=True)

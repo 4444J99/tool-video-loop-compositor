@@ -108,6 +108,10 @@ class WrapCheckTests(unittest.TestCase):
         self.assertFalse(wrap_check.check(clip, box=(0, 0, 16, 32)))
         self.assertEqual(run_cli_module(clip), 0)
         self.assertEqual(run_cli_module(clip, '--box', '24,0,8,32'), 1)
+        # odd coordinates and a one-pixel-wide box are cropped exactly, not rounded down to even values
+        self.assertTrue(wrap_check.check(clip, box=(25, 1, 7, 31)))
+        self.assertFalse(wrap_check.check(clip, box=(23, 0, 1, 32)))
+        self.assertTrue(wrap_check.check(clip, box=(31, 0, 1, 32)))
 
     def test_box_is_validated_like_interior_step_check(self):
         for bad in ('nonsense', '-1,0,8,8', '0,0,0,8', '30,0,8,32', '0,0,999,999'):

@@ -69,9 +69,9 @@ def gray_frames(path: Path, ffmpeg: str | None = None,
         full_w, full_h = picture_size(path)
         if x + w > full_w or y + h > full_h:
             raise ValueError(f'--box {x},{y},{w},{h} is outside the {full_w}x{full_h} picture')
-        crop = f'crop={w}:{h}:{x}:{y},'
+        crop = f'crop={w}:{h}:{x}:{y}:exact=1,'
     done = subprocess.run(
-        [ffmpeg, '-hide_banner', '-v', 'error', '-i', str(path),
+        [ffmpeg, '-hide_banner', '-v', 'error', '-noautorotate', '-i', str(path),
          '-vf', f'{crop}scale={width}:{height},format=gray',
          '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
         capture_output=True)

@@ -52,6 +52,29 @@ def has_audio(path: Path, ffprobe: str | None = None) -> bool:
     return done.stdout.strip() == 'audio'
 
 
+def audio_start(path: Path, ffprobe: str | None = None) -> float:
+    """Start time in seconds of the first audio stream (a delayed onset is not kept by the decoder)."""
+    ffprobe = ffprobe or shutil.which('ffprobe')
+    if not ffprobe:
+        raise RuntimeError('ffprobe must be on PATH to check post sound')
+    done = subprocess.run(
+        [ffprobe, '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time',
+         '-of', 'csv=p=0', str(path)],
+        capture_output=True, text=True, timeout=60,
+    )
+    if done.returncode != 0:
+        tail = '\n'.join(done.stderr.strip().splitlines()[-12:])
+        raise RuntimeError(f'ffprobe failed on {path.name} (exit {done.returncode}):\n{tail}')
+    text = done.stdout.strip()
+    try:
+        return float(text) if text and text != 'N/A' else 0.0
+    except ValueError:
+        return 0.0
+
+
+START_TOLERANCE = 0.0005
+
+
 def sound_verdict(old: Path, new: Path, ffmpeg: str | None = None,
                   ffprobe: str | None = None) -> str:
     """``same`` or ``different`` for the decoded audio of two post files."""
@@ -61,6 +84,8 @@ def sound_verdict(old: Path, new: Path, ffmpeg: str | None = None,
         return 'different'
     if not old_audio:
         return 'same'
+    if abs(audio_start(old, ffprobe) - audio_start(new, ffprobe)) > START_TOLERANCE:
+        return 'different'
     old_left, old_right = seam_sound_check.decode_stereo_float(old, ffmpeg)
     new_left, new_right = seam_sound_check.decode_stereo_float(new, ffmpeg)
     if len(old_left) != len(new_left) or old_left != new_left or old_right != new_right:
@@ -86,10 +111,10 @@ def compare(old_dir: Path, new_dir: Path, ffmpeg: str | None = None,
             rows.append({'slug': slug, 'status': 'added'})
             continue
         old_path, new_path = old_posts[slug], new_posts[slug]
-        if sha256_file(old_path) == sha256_file(new_path):
-            rows.append({'slug': slug, 'status': 'same', 'bytes': 'identical'})
-            continue
         try:
+            if sha256_file(old_path) == sha256_file(new_path):
+                rows.append({'slug': slug, 'status': 'same', 'bytes': 'identical'})
+                continue
             verdict = sound_verdict(old_path, new_path, ffmpeg, ffprobe)
         except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as error:
             errors.append(f'{slug}: {error}')
@@ -140,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
     for error in errors:
         print(f'sound_same: {error}', file=sys.stderr)
     if not rows and errors:
+        if args.json:
+            print(json_report(args.old, args.new, rows, errors))
         return 2
     if args.json:
         print(json_report(args.old, args.new, rows, errors))

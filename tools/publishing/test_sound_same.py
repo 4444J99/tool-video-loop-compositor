@@ -101,6 +101,36 @@ class SoundSameTests(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(len(errors), 1)
 
+    def test_missing_folder_json_still_prints_report(self):
+        result = subprocess.run(
+            ['python3', '-m', 'tools.publishing.sound_same', '--json',
+             str(self.old), str(FOLDER / 'absent')],
+            capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2])
+        self.assertEqual(result.returncode, 2)
+        report = json.loads(result.stdout)
+        self.assertFalse(report['pass'])
+        self.assertEqual(len(report['errors']), 1)
+
+    def test_unreadable_post_is_an_error_not_a_crash(self):
+        old, new = FOLDER / 'dir-old', FOLDER / 'dir-new'
+        (old / 'posts' / 'odd' / 'post.mp4').mkdir(parents=True)
+        put(new, 'odd', self.clip_a)
+        rows, errors = sound_same.compare(old, new)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(rows[0]['status'], 'error')
+
+    def test_delayed_audio_onset_is_different(self):
+        delayed = self.clip_a.parent / 'delayed.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-i', str(self.clip_a), '-itsoffset', '0.5',
+                   '-i', str(self.clip_a), '-map', '0:v', '-map', '1:a', '-c', 'copy', str(delayed)],
+                  check=True, capture_output=True)
+        old, new = FOLDER / 'delay-old', FOLDER / 'delay-new'
+        put(old, 'late', self.clip_a)
+        put(new, 'late', delayed)
+        rows, errors = sound_same.compare(old, new)
+        self.assertEqual(errors, [])
+        self.assertEqual(rows[0]['status'], 'different')
+
     def test_undecodable_file_is_an_error(self):
         bad = FOLDER / 'bad-old' / 'posts' / 'broken' / 'post.mp4'
         bad.parent.mkdir(parents=True)

@@ -147,7 +147,7 @@ class SeasonTests(unittest.TestCase):
         loops = (self.season / 'loops.json').read_text()
         self.addCleanup((folder / 'composition-01.json').write_text, original)
         self.addCleanup((self.season / 'loops.json').write_text, loops)
-        for text in ('{"panes": 3}', '[]'):
+        for text in ('{"panes": 3}', '[]', '{"panes": null}', '{"panes": []}'):
             (folder / 'composition-01.json').write_text(text)
             code, _, err = run(self.season, '--only-posts', '01')
             self.assertEqual(code, 2, text)

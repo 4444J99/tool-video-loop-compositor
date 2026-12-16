@@ -166,10 +166,13 @@ def measure_post(number: str, folder: Path, loops) -> list[dict]:
     composition = read_json(folder / f'composition-{number}.json')
     if not isinstance(composition, dict):
         raise ValueError(f'{folder.name}/composition-{number}.json: must be a JSON object')
-    raw = composition.get('panes')
-    if raw is not None and not isinstance(raw, list):
-        raise ValueError(f'{folder.name}/composition-{number}.json: panes must be a list')
-    boxes = [parse_pane(p, i, width, height) for i, p in enumerate(raw)] if raw else [(0, 0, width, height)]
+    if 'panes' in composition:
+        raw = composition['panes']
+        if not isinstance(raw, list) or not raw:
+            raise ValueError(f'{folder.name}/composition-{number}.json: panes must be a non-empty list')
+        boxes = [parse_pane(p, i, width, height) for i, p in enumerate(raw)]
+    else:
+        boxes = [(0, 0, width, height)]
     entry = loops.get(number, loops.get(number.lstrip('0') or '0', [0]))
     restarts = parse_restarts(entry, len(boxes), f'loops.json post {number}')
     steps = pane_steps(gray_frames(clip), boxes)

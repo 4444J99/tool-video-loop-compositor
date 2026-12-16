@@ -15,7 +15,11 @@
           "url": "https://www.youtube.com/watch?v=PHP7mOJT60I"
         }
       ],
-      "slug": "p-tripticks-lineage"
+      "slug": "p-tripticks-lineage",
+      "era": {
+        "slug": "tripticks",
+        "name": "TripTicks"
+      }
     },
     {
       "date": "2026-09-05",
@@ -39,7 +43,11 @@
           "url": "https://github.com/organvm/portvs/pull/9"
         }
       ],
-      "slug": "p-portvs-n-loop-engine"
+      "slug": "p-portvs-n-loop-engine",
+      "era": {
+        "slug": "portvs",
+        "name": "Portvs"
+      }
     },
     {
       "date": "2026-09-06",
@@ -79,7 +87,11 @@
           "url": "archive/PROJECT_MANIFEST.md"
         }
       ],
-      "slug": "p-simvltanea-canonical-home"
+      "slug": "p-simvltanea-canonical-home",
+      "era": {
+        "slug": "simvltanea",
+        "name": "SIMVLTANEA"
+      }
     },
     {
       "date": "2026-10-10",

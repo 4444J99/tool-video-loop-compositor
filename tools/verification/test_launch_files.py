@@ -362,7 +362,7 @@ class StagedLaunchFilesTests(unittest.TestCase):
             for path in lf.request_paths(name):
                 sent = lf.headers_for(self.rules, path).get('content-security-policy')
                 with self.subTest(path=path):
-                    if name.startswith('iterations/'):
+                    if name.startswith('iterations/') and not name.startswith('iterations/era/'):
                         # Replays and their originals share compact route rules that carry only the
                         # framing directive; their own meta policy stays in force.
                         self.assertEqual(sent, 'frame-ancestors *')

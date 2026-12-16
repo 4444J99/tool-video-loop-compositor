@@ -492,7 +492,10 @@ class PublicSiteAuditTests(unittest.TestCase):
         self.assertTrue(report['passed'])
         self.assertEqual(report['schema'], 'simvltanea.public-pages-accessibility/1')
         self.assertIn('iterations.html', report['pages'])
-        self.assertEqual(len([name for name in report['pages'] if name.startswith('iterations/')]), 12)
+        self.assertEqual(len([name for name in report['pages']
+                              if name.startswith('iterations/') and not name.startswith('iterations/era/')]), 12)
+        self.assertEqual(sorted(name for name in report['pages'] if name.startswith('iterations/era/')),
+                         [f'iterations/era/{era}/index.html' for era in ('portvs', 'simvltanea', 'tripticks')])
         for name in report['pages']:
             for size in ('1280x720', '390x844'):
                 for scheme in ('light', 'dark'):

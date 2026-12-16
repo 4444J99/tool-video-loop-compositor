@@ -1,0 +1,71 @@
+{
+  "patterns": {
+    "sound": "AudioContext|createMediaElementSource|\\.muted\\s*=\\s*false",
+    "touch": "pointerdown|touchstart",
+    "keyboard": "keydown|keyup",
+    "offline": "serviceWorker"
+  },
+  "note": "Each value is the first line of the pinned archived source that implements the capability. A capability with no entry is not claimed. Preserved deployments keep no source in this repository, so they claim nothing.",
+  "versions": {
+    "authored-loops": {
+      "keyboard": "archive/engineered-iterations/early/authored-loops/browser_runtime.js:272"
+    },
+    "seamed-slices": {
+      "keyboard": "archive/engineered-iterations/early/seamed-slices/browser_runtime.js:350"
+    },
+    "spatial-audio": {
+      "sound": "archive/engineered-iterations/early/spatial-audio/browser_runtime.js:56",
+      "keyboard": "archive/engineered-iterations/early/spatial-audio/browser_runtime.js:593"
+    },
+    "viewport-composition": {
+      "sound": "archive/engineered-iterations/early/viewport-composition/browser_runtime.js:67",
+      "keyboard": "archive/engineered-iterations/early/viewport-composition/browser_runtime.js:982"
+    },
+    "studio-authored": {
+      "sound": "archive/engineered-iterations/studio-authored/source/src/simvltanea/browser/browser.runtime.js:79",
+      "keyboard": "archive/engineered-iterations/studio-authored/source/src/simvltanea/browser/browser.runtime.js:1182"
+    },
+    "studio-strips": {
+      "sound": "archive/engineered-iterations/studio-strips/source/src/simvltanea/browser/browser.runtime.js:79",
+      "keyboard": "archive/engineered-iterations/studio-strips/source/src/simvltanea/browser/browser.runtime.js:1478"
+    },
+    "studio-instant": {
+      "sound": "archive/engineered-iterations/studio-instant/source/src/simvltanea/browser/browser.runtime.js:79",
+      "touch": "archive/engineered-iterations/studio-instant/source/src/simvltanea/browser/browser.studio.js:596",
+      "keyboard": "archive/engineered-iterations/studio-instant/source/src/simvltanea/browser/browser.runtime.js:1517"
+    },
+    "studio-library": {
+      "sound": "archive/engineered-iterations/studio-library/source/src/simvltanea/browser/browser.runtime.js:79",
+      "touch": "archive/engineered-iterations/studio-library/source/src/simvltanea/browser/browser.studio.js:703",
+      "keyboard": "archive/engineered-iterations/studio-library/source/src/simvltanea/browser/browser.runtime.js:1517"
+    },
+    "modular-lab": {
+      "sound": "archive/engineered-iterations/modular-lab/source/src/simvltanea/lab/app/player.js:335",
+      "touch": "archive/engineered-iterations/modular-lab/source/src/simvltanea/lab/app/ui.js:69",
+      "keyboard": "archive/engineered-iterations/modular-lab/source/src/simvltanea/lab/app/main.js:36"
+    },
+    "continuous-studio": {},
+    "modular-continuous": {
+      "sound": "archive/engineered-iterations/modular-continuous/source/src/simvltanea/lab/app/player.js:337",
+      "touch": "archive/engineered-iterations/modular-continuous/source/src/simvltanea/lab/app/ui.js:69",
+      "keyboard": "archive/engineered-iterations/modular-continuous/source/src/simvltanea/lab/app/main.js:36"
+    },
+    "presence-filters": {},
+    "adjustable-filters": {},
+    "modular-preload": {
+      "sound": "archive/engineered-iterations/modular-preload/source/src/simvltanea/lab/app/player.js:338",
+      "touch": "archive/engineered-iterations/modular-preload/source/src/simvltanea/lab/app/ui.js:69",
+      "keyboard": "archive/engineered-iterations/modular-preload/source/src/simvltanea/lab/app/main.js:36"
+    },
+    "effects-lab": {},
+    "arrangement-editor": {},
+    "integrated-filters": {},
+    "panel-workspace": {},
+    "parallel-workspace": {},
+    "modular-integrated": {
+      "sound": "archive/engineered-iterations/modular-integrated/source/src/simvltanea/lab/app/player.js:337",
+      "touch": "archive/engineered-iterations/modular-integrated/source/src/simvltanea/lab/app/ui.js:69",
+      "keyboard": "archive/engineered-iterations/modular-integrated/source/src/simvltanea/lab/app/main.js:36"
+    }
+  }
+}

@@ -254,7 +254,7 @@ class StudioOfflineTests(unittest.TestCase):
         settled = ('async () => { const r = await navigator.serviceWorker.ready;'
                    ' const c = navigator.serviceWorker.controller;'
                    " return Boolean(c && c.state === 'activated' && !r.installing && !r.waiting && r.active === c); }")
-        page.wait_for_function(settled, timeout=SETTLE_MS)
+        self.assertTrue(self.until(page, settled, True), 'the new worker took control and nothing is waiting')
         self.assertEqual(self.until(page, STUDIO_CACHES, [second]), [second], 'the old cache is deleted')
         context.set_offline(True)
         text = page.evaluate("async () => (await fetch('watch.html')).text()")

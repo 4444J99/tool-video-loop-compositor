@@ -3,7 +3,8 @@
     python3 -m tools.publishing.season_diff OLD NEW
 
 Each folder holds a ``manifest.sha256`` in ``sha256sum`` format (``HASH  name``, one post per
-line). Every listed file's hash is verified against its manifest first. Then the posts are
+line). Every listed file's hash is verified against its manifest first. ``./name`` and ``name``
+are the same entry: it is reported without the prefix, and listing both is an error. Then the posts are
 listed as changed, added, removed and unchanged, followed by each manifest's own sha256.
 
 Exit 0 when both folders verify, 1 on a hash mismatch, a missing file or an unreadable or
@@ -25,10 +26,9 @@ import hashlib
 import json
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-# Season manifests are written with ``sha256sum``-style ``./`` prefixes; bare names are accepted too.
-POST_VIDEO = re.compile(r'^(?:\./)?posts/[^/]+/post\.mp4$')
+POST_VIDEO = re.compile(r'^posts/[^/]+/post\.mp4$')
 
 MANIFEST = 'manifest.sha256'
 LINE = re.compile(r'^([0-9a-fA-F]{64}) [ *](.+)$')
@@ -56,7 +56,8 @@ def read_manifest(folder: Path) -> tuple[dict[str, str], str, list[str]]:
         if not match:
             problems.append(f'{path}:{number}: not a sha256sum line')
             continue
-        name = match.group(2)
+        # Season manifests use ``./`` prefixes and others do not; one spelling is one entry.
+        name = PurePosixPath(match.group(2)).as_posix()
         if name in entries:
             problems.append(f'{path}:{number}: {name} is listed twice')
             continue

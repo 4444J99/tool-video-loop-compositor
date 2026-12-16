@@ -140,8 +140,28 @@ class SeasonDiffTest(unittest.TestCase):
         code, out, err = run(old, new, '--json', '--only-posts')
         self.assertEqual((code, err), (0, ''))
         payload = json.loads(out)
-        self.assertEqual(payload['changed'], ['./posts/p1/post.mp4'])
+        self.assertEqual(payload['changed'], ['posts/p1/post.mp4'])
         self.assertEqual(payload['counts'], {'changed': 1, 'added': 0, 'removed': 0, 'unchanged': 0})
+
+    def test_dot_slash_and_bare_names_are_the_same_post(self):
+        old = make_season(self.root / 'old', {'./posts/demo/post.mp4': b'same'})
+        new = make_season(self.root / 'new', {'posts/demo/post.mp4': b'same'})
+        code, out, err = run(old, new, '--json', '--only-posts')
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(payload['unchanged'], ['posts/demo/post.mp4'])
+        self.assertEqual(payload['added'] + payload['removed'] + payload['changed'], [])
+
+    def test_one_post_listed_under_both_spellings_fails(self):
+        old = make_season(self.root / 'old', {'posts/demo/post.mp4': b'a'})
+        digest = hashlib.sha256(b'a').hexdigest()
+        with (old / 'manifest.sha256').open('a') as handle:
+            handle.write(f'{digest}  ./posts/demo/post.mp4\n')
+        new = make_season(self.root / 'new', {'posts/demo/post.mp4': b'a'})
+        code, out, err = run(old, new, '--json')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, '')
+        self.assertIn('posts/demo/post.mp4 is listed twice', err)
 
     def test_only_posts_still_verifies_every_entry(self):
         old = make_season(self.root / 'old', {

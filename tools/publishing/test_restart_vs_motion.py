@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import io
 import json
-import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -14,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from simvltanea import subprocess_retry as retry
 from tools.publishing import restart_vs_motion as rvm
 
 WIDTH, HEIGHT, FRAMES = 64, 32, 20
@@ -27,7 +27,7 @@ def write_clip(path: Path, left_levels, right_levels) -> None:
         frame[:, :32] = left
         frame[:, 32:] = right
         data += frame.tobytes()
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{WIDTH}x{HEIGHT}',
+    retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{WIDTH}x{HEIGHT}',
                     '-r', '25', '-i', '-', '-c:v', 'libx264', '-qp', '0', '-pix_fmt', 'yuv444p', str(path)],
                    input=bytes(data), check=True, capture_output=True)
 

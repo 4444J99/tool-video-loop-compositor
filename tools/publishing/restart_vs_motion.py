@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         rows = []
         for number, folder in season_posts(args.season, only):
             rows.extend(measure_post(number, folder, loops))
-    except (RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         print(f'error: {error}', file=sys.stderr)
         return 2
     failed = sum(row['over'] for row in rows)

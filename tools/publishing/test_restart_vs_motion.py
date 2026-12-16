@@ -8,6 +8,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -157,6 +158,12 @@ class SeasonTests(unittest.TestCase):
         code, _, err = run(self.season, '--only-posts', '01')
         self.assertEqual(code, 2)
         self.assertIn('restart frame 999 is outside the 20 frames', err)
+
+    def test_a_filesystem_error_exits_two(self):
+        with mock.patch.object(rvm, 'measure_post', side_effect=PermissionError(13, 'Permission denied')):
+            code, _, err = run(self.season, '--only-posts', '02')
+        self.assertEqual(code, 2)
+        self.assertIn('error: [Errno 13] Permission denied', err)
 
     def test_unusable_input_exits_two(self):
         with tempfile.TemporaryDirectory() as empty:

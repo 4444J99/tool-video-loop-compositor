@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 FFMPEG_TIMEOUT = 300
@@ -66,14 +67,33 @@ def frame_count(path: Path, ffmpeg: str | None = None, ffprobe: str | None = Non
     command = [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2',
                '-i', str(path), '-map', '0:v:0', '-fps_mode', 'passthrough',
                '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
+    total = 0
     with tempfile.TemporaryFile() as errors:
-        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=errors,
-                              timeout=FFMPEG_TIMEOUT)
-    if done.returncode != 0:
-        errors.seek(0)
-        tail = '\n'.join(errors.read().decode('utf-8', 'replace').strip().splitlines()[-12:])
-        raise RuntimeError(f'ffmpeg failed to count frames of {path.name} (exit {done.returncode}):\n{tail}')
-    return len(done.stdout) // stride
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors)
+        deadline = time.monotonic() + FFMPEG_TIMEOUT
+        pending = 0
+        try:
+            while True:
+                if time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(command, FFMPEG_TIMEOUT)
+                chunk = proc.stdout.read(1 << 20)
+                if not chunk:
+                    break
+                pending += len(chunk)
+                total += pending // stride
+                pending %= stride
+            returncode = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        finally:
+            proc.stdout.close()
+        if returncode != 0:
+            errors.seek(0)
+            tail = '\n'.join(errors.read().decode('utf-8', 'replace').strip().splitlines()[-12:])
+            raise RuntimeError(f'ffmpeg failed to count frames of {path.name} (exit {returncode}):\n{tail}')
+    return total
 
 
 def even(n: int) -> int:
@@ -111,7 +131,7 @@ def run(old: Path, new: Path, output: Path) -> int:
     try:
         old_count = frame_count(old)
         new_count = frame_count(new)
-    except RuntimeError as error:
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
         print(f'before_after: {error}', file=sys.stderr)
         return 1
     if old_count != new_count:
@@ -131,7 +151,7 @@ def run(old: Path, new: Path, output: Path) -> int:
             except OSError:
                 pass
             return 1
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f'before_after: {error}', file=sys.stderr)
         try:
             output.unlink(missing_ok=True)

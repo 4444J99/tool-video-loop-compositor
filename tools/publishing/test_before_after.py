@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -252,6 +253,59 @@ class SideBySideTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(output.is_file())
         self.assertIn('sha256', done.stdout)
+
+
+class FallbackCountTests(unittest.TestCase):
+    """The decoded-frame fallback streams its count and reports every failure plainly."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix='before-after-fallback-'))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.clip = self.folder / 'clip.mp4'
+        self.clip.write_bytes(b'x')
+        self.ffprobe = self.folder / 'ffprobe'
+        # ffprobe: size query works, exact frame counting yields nothing.
+        self.ffprobe.write_text(
+            '#!/bin/sh\n'
+            'case "$*" in *nb_read_frames*) echo \'{"streams": [{}]}\';; '
+            '*) echo \'{"streams": [{"width": 4, "height": 2}]}\';; esac\n')
+        self.ffprobe.chmod(0o755)
+
+    def fake_ffmpeg(self, body: str) -> str:
+        path = self.folder / 'ffmpeg'
+        path.write_text('#!/bin/sh\n' + body)
+        path.chmod(0o755)
+        return str(path)
+
+    def test_fallback_counts_frames_from_the_stream(self):
+        ffmpeg = self.fake_ffmpeg('head -c 72 /dev/zero\n')  # 3 frames of 4x2 rgb24
+        self.assertEqual(ba.frame_count(self.clip, ffmpeg, str(self.ffprobe)), 3)
+
+    def test_fallback_failure_keeps_the_decoder_message(self):
+        ffmpeg = self.fake_ffmpeg('echo decoder exploded >&2\nexit 3\n')
+        with self.assertRaises(RuntimeError) as caught:
+            ba.frame_count(self.clip, ffmpeg, str(self.ffprobe))
+        self.assertIn('decoder exploded', str(caught.exception))
+        self.assertIn('exit 3', str(caught.exception))
+
+    def test_encoding_timeout_is_reported_and_leaves_no_output(self):
+        self.old = self.folder / 'old.mp4'
+        self.new = self.folder / 'new.mp4'
+        self.old.write_bytes(b'x')
+        self.new.write_bytes(b'x')
+        output = self.folder / 'out.mp4'
+        output.write_bytes(b'partial')
+        with mock.patch.object(ba, 'frame_count', return_value=1), \
+                mock.patch.object(ba, 'build_command', return_value=['ffmpeg']), \
+                mock.patch.object(ba, 'tool', return_value='ffmpeg'), \
+                mock.patch.object(ba.subprocess, 'run',
+                                  side_effect=subprocess.TimeoutExpired(['ffmpeg'], 300)):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                code = ba.run(self.old, self.new, output)
+        self.assertEqual(code, 1)
+        self.assertIn('timed out', err.getvalue())
+        self.assertFalse(output.exists())
 
 
 if __name__ == '__main__':

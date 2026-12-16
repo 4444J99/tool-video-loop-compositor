@@ -53,13 +53,13 @@ def new_frames() -> list[Image.Image]:
 
 def encode_clip(name: str, frames: list[Image.Image], audio: bool = False,
                 size: tuple[int, int] = (WIDTH, HEIGHT),
-                duration: float = AUDIO_SECONDS) -> Path:
+                duration: float = AUDIO_SECONDS, directory: Path | None = None) -> Path:
     """Mux RGB frames into a lossless MP4, with one sine tone when ``audio``.
 
     ``duration`` seconds of tone is muxed; it should match the clip length so
     ffmpeg's "shortest stream ends" rule does not cut the video short.
     """
-    target = Path(tempfile.gettempdir()) / name
+    target = (directory or Path(tempfile.gettempdir())) / name
     width, height = size
     raw = b''.join(frame.tobytes() for frame in frames)
     command = ['ffmpeg', '-v', 'error', '-y', '-threads', '2',
@@ -110,6 +110,7 @@ class FakeFFmpegTests(unittest.TestCase):
 
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp(prefix='before-after-fake-'))
+        self.addCleanup(shutil.rmtree, self.folder, True)
         self.old = self.folder / 'old.mp4'
         self.new = self.folder / 'new.mp4'
         self.output = self.folder / 'out.mp4'
@@ -135,9 +136,9 @@ class FakeFFmpegTests(unittest.TestCase):
         self.old_path = str(self.old)
         self.new_path = str(self.new)
         self.old = encode_clip(self.old.name, [colored_frame(0, (200, 40, 40))] * TOTAL_FRAMES,
-                               audio=False)
+                               audio=False, directory=self.folder)
         self.new = encode_clip(self.new.name, [colored_frame(0, (40, 40, 200))] * TOTAL_FRAMES,
-                               audio=False)
+                               audio=False, directory=self.folder)
         self.old_path = str(self.old)
         self.new_path = str(self.new)
 
@@ -157,8 +158,14 @@ class FakeFFmpegTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertTrue(self.output.is_file())
         args = self.captured_args()
-        self.assertIn('-threads', args)
-        self.assertEqual(args[args.index('-threads') + 1], '2')
+        threads = [i for i, a in enumerate(args) if a == '-threads']
+        self.assertEqual(len(threads), 3, 'both inputs and the output encoder are limited')
+        self.assertTrue(all(args[i + 1] == '2' for i in threads))
+        inputs = [i for i, a in enumerate(args) if a == '-i']
+        self.assertEqual(threads[0] + 2, inputs[0])
+        self.assertEqual(threads[1] + 2, inputs[1])
+        self.assertGreater(threads[2], inputs[1])
+        self.assertEqual(args[args.index('-filter_complex_threads') + 1], '2')
         self.assertIn('-movflags', args)
         self.assertEqual(args[args.index('-movflags') + 1], '+faststart')
         first_i = args.index('-i')
@@ -174,8 +181,8 @@ class SideBySideTests(unittest.TestCase):
     def setUpClass(cls):
         cls.folder = Path(tempfile.mkdtemp(prefix='before-after-'))
         cls.addClassCleanup(lambda: __import__('shutil').rmtree(cls.folder, ignore_errors=True))
-        cls.old = encode_clip('old.mp4', old_frames(), audio=False)
-        cls.new = encode_clip('new.mp4', new_frames(), audio=True)
+        cls.old = encode_clip('old.mp4', old_frames(), audio=False, directory=cls.folder)
+        cls.new = encode_clip('new.mp4', new_frames(), audio=True, directory=cls.folder)
         cls.decoded_old = decode_frames(cls.old)
         cls.decoded_new = decode_frames(cls.new)
         assert len(cls.decoded_old) == TOTAL_FRAMES
@@ -210,7 +217,7 @@ class SideBySideTests(unittest.TestCase):
 
     def test_inputs_with_different_frame_counts_are_refused(self):
         long_new = encode_clip('long-new.mp4', new_frames() + [new_frames()[-1]] * 30, audio=True,
-                               duration=9)
+                               duration=9, directory=self.folder)
         output = self.folder / 'refused.mp4'
         code, _, err = self.run_command(self.old, long_new, '--output', output)
         self.assertEqual(code, 1)
@@ -219,9 +226,9 @@ class SideBySideTests(unittest.TestCase):
 
     def test_odd_inputs_give_even_output_dimensions(self):
         odd_old = encode_clip('odd-old.mp4', [colored_frame(0, (200, 40, 40))] * TOTAL_FRAMES,
-                              size=(65, 65))
+                              size=(65, 65), directory=self.folder)
         odd_new = encode_clip('odd-new.mp4', [colored_frame(0, (40, 40, 200))] * TOTAL_FRAMES,
-                              size=(65, 65), audio=True)
+                              size=(65, 65), audio=True, directory=self.folder)
         output = self.folder / 'odd.mp4'
         code, out, err = self.run_command(odd_old, odd_new, '--output', output)
         self.assertEqual(code, 0, out + err)
@@ -288,7 +295,13 @@ class FallbackCountTests(unittest.TestCase):
         self.assertIn('decoder exploded', str(caught.exception))
         self.assertIn('exit 3', str(caught.exception))
 
-    def test_encoding_timeout_is_reported_and_leaves_no_output(self):
+    def test_fallback_deadline_is_enforced_during_a_stalled_read(self):
+        ffmpeg = self.fake_ffmpeg('sleep 5\n')
+        with mock.patch.object(ba, 'FFMPEG_TIMEOUT', 0.3):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                ba.frame_count(self.clip, ffmpeg, str(self.ffprobe))
+
+    def test_encoding_timeout_is_reported_and_keeps_an_existing_output(self):
         self.old = self.folder / 'old.mp4'
         self.new = self.folder / 'new.mp4'
         self.old.write_bytes(b'x')
@@ -305,7 +318,8 @@ class FallbackCountTests(unittest.TestCase):
                 code = ba.run(self.old, self.new, output)
         self.assertEqual(code, 1)
         self.assertIn('timed out', err.getvalue())
-        self.assertFalse(output.exists())
+        self.assertEqual(output.read_bytes(), b'partial')
+        self.assertEqual(sorted(p.name for p in self.folder.glob('.before-after-*')), [])
 
 
 if __name__ == '__main__':

@@ -3,8 +3,9 @@
     python3 -m tools.publishing.before_after OLD.mp4 NEW.mp4 --output out.mp4
 
 Writes one clip: the old file on the left, the new file on the right, with the
-new file's audio. Output dimensions are even, the write uses faststart, and ffmpeg
-runs on at most 2 threads. Inputs whose frame counts differ are refused.
+new file's audio. Output dimensions are even, the write uses faststart, and every ffmpeg
+stage runs on at most 2 threads. The clip is encoded to a temporary file and moved into place only
+when ffmpeg succeeds, so a failure never touches an existing output. Inputs whose frame counts differ are refused.
 
 Requires FFmpeg and ffprobe on PATH.
 """
@@ -14,10 +15,12 @@ import argparse
 import hashlib
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -71,12 +74,30 @@ def frame_count(path: Path, ffmpeg: str | None = None, ffprobe: str | None = Non
     with tempfile.TemporaryFile() as errors:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors)
         deadline = time.monotonic() + FFMPEG_TIMEOUT
+        chunks: queue.Queue = queue.Queue(maxsize=8)
+
+        def pump() -> None:
+            try:
+                while True:
+                    chunk = proc.stdout.read(1 << 20)
+                    chunks.put(chunk)
+                    if not chunk:
+                        return
+            except (OSError, ValueError):
+                chunks.put(b'')
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
         pending = 0
         try:
             while True:
-                if time.monotonic() > deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise subprocess.TimeoutExpired(command, FFMPEG_TIMEOUT)
-                chunk = proc.stdout.read(1 << 20)
+                try:
+                    chunk = chunks.get(timeout=min(remaining, 1.0))
+                except queue.Empty:
+                    continue
                 if not chunk:
                     break
                 pending += len(chunk)
@@ -88,6 +109,7 @@ def frame_count(path: Path, ffmpeg: str | None = None, ffprobe: str | None = Non
             proc.wait()
             raise
         finally:
+            reader.join(timeout=5)
             proc.stdout.close()
         if returncode != 0:
             errors.seek(0)
@@ -114,11 +136,12 @@ def build_command(old: Path, new: Path, output: Path, ffmpeg: str) -> list[str]:
         f'[1:v]scale={new_w}:{even(new_h)},pad={new_w}:{common_h}:0:{new_y},format=yuv420p[v1];'
         f'[v0][v1]hstack=inputs=2[v]'
     )
-    return [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-threads', '2', '-y',
-            '-i', str(old), '-i', str(new), '-filter_complex', filter_complex,
+    return [ffmpeg, '-hide_banner', '-v', 'error', '-nostdin', '-y',
+            '-threads', '2', '-i', str(old), '-threads', '2', '-i', str(new),
+            '-filter_complex_threads', '2', '-filter_complex', filter_complex,
             '-map', '[v]', '-map', '1:a?', '-c:v', 'libx264', '-preset', 'veryfast',
             '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k',
-            '-movflags', '+faststart', str(output)]
+            '-threads', '2', '-movflags', '+faststart', str(output)]
 
 
 def run(old: Path, new: Path, output: Path) -> int:
@@ -138,26 +161,28 @@ def run(old: Path, new: Path, output: Path) -> int:
         print(f'before_after: frame counts differ: old {old_count} vs new {new_count}',
               file=sys.stderr)
         return 1
+    handle, temp_name = tempfile.mkstemp(prefix='.before-after-', suffix='.mp4',
+                                         dir=output.parent)
+    os.close(handle)
+    temp = Path(temp_name)
     try:
-        command = build_command(old, new, output, tool('ffmpeg'))
+        command = build_command(old, new, temp, tool('ffmpeg'))
         done = subprocess.run(command, capture_output=True, text=True,
                               timeout=FFMPEG_TIMEOUT)
         if done.returncode != 0:
             tail = '\n'.join(done.stderr.strip().splitlines()[-12:])
             print(f'before_after: ffmpeg failed (exit {done.returncode}):\n{tail}',
                   file=sys.stderr)
-            try:
-                output.unlink(missing_ok=True)
-            except OSError:
-                pass
             return 1
+        os.replace(temp, output)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f'before_after: {error}', file=sys.stderr)
+        return 1
+    finally:
         try:
-            output.unlink(missing_ok=True)
+            temp.unlink(missing_ok=True)
         except OSError:
             pass
-        return 1
     data = output.read_bytes()
     digest = hashlib.sha256(data).hexdigest()[:16]
     print(f'{output}  {len(data)} bytes  sha256 {digest}')

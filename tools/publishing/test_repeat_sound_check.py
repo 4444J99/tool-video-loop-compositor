@@ -210,6 +210,26 @@ class UnitTests(unittest.TestCase):
         self.assertFalse(by_lag[2.0]['failed'])
 
 
+    def test_repeating_low_swell_over_fresh_noise_convicts(self):
+        # Independent noise defeats the differenced correlation, but the same
+        # 60 Hz swell returns every 2 s, so the low branch convicts on its own
+        # low-band correlation.
+        clip = array('f', (0.01 * v for v in noise(SAMPLE_RATE * 8, 91)))
+        for start in range(0, SAMPLE_RATE * 8, SAMPLE_RATE * 2):
+            for i in range(SAMPLE_RATE // 2):
+                envelope = math.sin(math.pi * i / (SAMPLE_RATE // 2))
+                clip[start + i] += 0.5 * envelope * math.sin(
+                    2.0 * math.pi * 60.0 * i / SAMPLE_RATE)
+        low = rsc.lowpass(clip)
+        # Pair the low band with an unrelated differenced signal so the
+        # differenced correlation is low, as with a quiet nonrepeating bed.
+        diff = rsc.first_difference(noise(SAMPLE_RATE * 8, 92))
+        results = rsc.analyze(diff, low_peak_db=rsc.accent_peak_db(low), low=low)
+        by_lag = {r['lag']: r for r in results}
+        self.assertLess(by_lag[2.0]['correlation'], rsc.CORRELATION_LIMIT)
+        self.assertGreaterEqual(by_lag[2.0]['low_count'], rsc.MIN_ACCENTS)
+        self.assertTrue(by_lag[2.0]['failed'])
+
     def test_low_swell_landing_fewer_than_four_times_does_not_convict(self):
         # A 60 Hz swell inside two looped blocks lands only twice at the 4 s
         # lag, below MIN_ACCENTS, so the low band must not convict on its own.

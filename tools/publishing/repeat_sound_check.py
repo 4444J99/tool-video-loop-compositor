@@ -189,13 +189,13 @@ def analyze(diff: array, peak_db: float | None = None,
             low: array | None = None) -> list[dict]:
     """One result per lag: correlation, accent peaks, accent counts and whether they convict.
 
-    A lag fails when its correlation is at least ``CORRELATION_LIMIT`` and
-    either the differenced accent or the undifferenced low-band accent reaches
-    ``PEAK_LIMIT_DB`` and lands at least ``MIN_ACCENTS`` times in the clip at
-    that lag. The low-band accent only counts when the low band itself repeats
-    at that lag (``low``, the lowpassed signal, correlates at least
-    ``CORRELATION_LIMIT``), so a single bass swell cannot be convicted on the
-    correlation of unrelated looped noise.
+    A lag fails when the differenced signal correlates at least
+    ``CORRELATION_LIMIT`` and its accent reaches ``PEAK_LIMIT_DB`` and lands at
+    least ``MIN_ACCENTS`` times at that lag, or when the undifferenced low-band
+    accent does the same and the low band itself (``low``, the lowpassed
+    signal) correlates at least ``CORRELATION_LIMIT`` at that lag. Each branch
+    rests on its own correlation, so a single bass swell is not convicted on
+    unrelated looped noise and a repeating bass swell over fresh noise is.
     """
     levels = window_levels(diff)
     if peak_db is None:
@@ -228,8 +228,8 @@ def analyze(diff: array, peak_db: float | None = None,
             'low_correlation': low_correlation,
             'count': count,
             'low_count': low_count,
-            'failed': correlation is not None and correlation >= CORRELATION_LIMIT
-                      and (count >= MIN_ACCENTS or low_count >= MIN_ACCENTS),
+            'failed': (correlation is not None and correlation >= CORRELATION_LIMIT
+                       and count >= MIN_ACCENTS) or low_count >= MIN_ACCENTS,
         })
     return results
 

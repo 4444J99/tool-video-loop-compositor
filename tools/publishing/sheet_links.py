@@ -5,10 +5,15 @@ Reports each relative ``href``, ``src`` and ``poster`` whose target is missing o
 ``https:``, ``//host``), ``mailto:``, ``data:``, ``tel:``, ``javascript:`` and in-page ``#anchors`` are left alone.
 
 Exit 0 clean, 1 findings, 2 unusable input. Standard library only.
+
+``--json`` prints one JSON object on stdout instead of the text report (schema ``simvltanea.sheet-links/1``:
+``checked_sheets``, ``pass`` and ``sheets`` sorted by input path, each with ``sheet``, ``findings`` and
+``error``); the exit codes are unchanged.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import posixpath
 import re
 import sys
@@ -23,6 +28,7 @@ _EXTERNAL = ('http:', 'https:', 'mailto:', 'data:', 'tel:', 'javascript:', 'blob
 _ROOT_FOLDER = '/' + '_/' * 40
 _ROOT_FOLDER = _ROOT_FOLDER.rstrip('/')
 _DRIVE = re.compile(r'^[A-Za-z]:[\\/]')
+SCHEMA = 'simvltanea.sheet-links/1'
 
 
 class _Collector(HTMLParser):
@@ -131,21 +137,38 @@ def check_sheet(sheet: Path) -> list[str]:
     return findings
 
 
+def json_report(reports: list[dict], unusable: bool) -> str:
+    """The ``--json`` document: one deterministic object, sheets sorted by input path."""
+    ordered = sorted(reports, key=lambda report: report['sheet'])
+    passed = not unusable and all(not report['findings'] for report in ordered)
+    return json.dumps(dict(schema=SCHEMA, checked_sheets=len(ordered), **{'pass': passed}, sheets=ordered),
+                      sort_keys=True, separators=(',', ':'))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--json', action='store_true', help='print one JSON object instead of the text report')
     parser.add_argument('sheets', nargs='+', type=Path, help='one or more sheet.html files')
     args = parser.parse_args(argv)
-    findings, unusable = [], False
+    reports, findings, unusable = [], [], False
     for sheet in args.sheets:
         try:
             if not sheet.is_file():
                 raise OSError('not a file')
-            findings.extend(check_sheet(sheet))
+            sheet_findings = check_sheet(sheet)
         except (OSError, UnicodeDecodeError) as error:
             print(f'{sheet}: unusable: {error}', file=sys.stderr)
+            reports.append(dict(sheet=str(sheet), findings=[], error=str(error)))
             unusable = True
+            continue
+        reports.append(dict(sheet=str(sheet), findings=sheet_findings, error=None))
+        findings.extend(sheet_findings)
+    if args.json:
+        print(json_report(reports, unusable))
     if unusable:
         return 2
+    if args.json:
+        return 1 if findings else 0
     for finding in findings:
         print(finding)
     if findings:

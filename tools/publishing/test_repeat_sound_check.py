@@ -271,5 +271,124 @@ class RepeatSoundClipTests(unittest.TestCase):
         self.assertEqual(run_cli('--json', missing)[0], 2)
 
 
+class SeasonTests(unittest.TestCase):
+    """Checks across every posts/NN-*/post.mp4 under one season folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        global FOLDER
+        cls.old_folder = FOLDER
+        cls.season = Path(tempfile.mkdtemp(prefix='repeat-sound-season-'))
+        cls.addClassCleanup(shutil.rmtree, cls.season, ignore_errors=True)
+        cls.addClassCleanup(cls._restore_folder)
+        FOLDER = cls.season
+
+        # A season of four posts: two clean, two with a repeating sound bed.
+        block = make_block(21, clicks=(BLOCK_FRAMES // 3,))   # one click per 2 s block
+        for target in ('posts/01-morning/post.mp4', 'posts/02-noon/post.mp4',
+                       'posts/03-evening/post.mp4', 'posts/04-night/post.mp4'):
+            (cls.season / target).parent.mkdir(parents=True)
+        cls.post_repeat = encode_mp4('posts/01-morning/post.mp4', make_clip([block] * 4))
+        cls.post_plain = encode_mp4('posts/02-noon/post.mp4', make_clip([make_block(21)] * 4))
+        fast_block = make_block(31, clicks=(BLOCK_FRAMES // 2,))  # one click per 1 s block
+        cls.post_fast = encode_mp4('posts/03-evening/post.mp4', make_clip([fast_block] * 8))
+        rng = random.Random(51)
+        free = array('f', (rng.uniform(-NOISE_LEVEL, NOISE_LEVEL) for _ in range(FRAMES)))
+        for at in (SAMPLE_RATE * 5 // 4, SAMPLE_RATE * 79 // 10):
+            add_click(free, at)
+        cls.post_free = encode_mp4('posts/04-night/post.mp4', free)
+
+        cls.clean_season = Path(tempfile.mkdtemp(prefix='repeat-sound-clean-'))
+        cls.addClassCleanup(shutil.rmtree, cls.clean_season, ignore_errors=True)
+        FOLDER = cls.clean_season
+        (cls.clean_season / 'posts' / '01-alpha').mkdir(parents=True)
+        (cls.clean_season / 'posts' / '02-beta').mkdir(parents=True)
+        encode_mp4('posts/01-alpha/post.mp4', make_clip([make_block(21)] * 4))
+        encode_mp4('posts/02-beta/post.mp4', free)
+
+    @classmethod
+    def _restore_folder(cls):
+        global FOLDER
+        FOLDER = cls.old_folder
+
+    def test_strongest_lag_prefers_a_failing_lag(self):
+        results = [
+            {'lag': 1.0, 'correlation': 0.99, 'failed': False},
+            {'lag': 2.0, 'correlation': 0.91, 'failed': True},
+            {'lag': 4.0 / 3.0, 'correlation': 0.5, 'failed': False},
+        ]
+        self.assertEqual(rsc.strongest_lag(results)['lag'], 2.0)
+
+    def test_season_text_reports_one_line_per_post_and_fails(self):
+        code, out, err = run_cli('--season', self.season)
+        self.assertEqual(code, 1, out + err)
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), 4)
+        by_post = {line.split(': ', 1)[0]: line for line in lines}
+        self.assertEqual(set(by_post), {
+            'posts/01-morning/post.mp4', 'posts/02-noon/post.mp4',
+            'posts/03-evening/post.mp4', 'posts/04-night/post.mp4'})
+        self.assertIn('period 2.000 s', by_post['posts/01-morning/post.mp4'])
+        self.assertIn('FAIL', by_post['posts/01-morning/post.mp4'])
+        self.assertIn('period 2.000 s', by_post['posts/03-evening/post.mp4'])
+        self.assertIn('FAIL', by_post['posts/03-evening/post.mp4'])
+        self.assertIn('OK', by_post['posts/02-noon/post.mp4'])
+        self.assertIn('OK', by_post['posts/04-night/post.mp4'])
+        self.assertIn('FAIL: 2 post(s) exceed the sound-repetition threshold', err)
+
+    def test_season_text_all_clear(self):
+        code, out, err = run_cli('--season', self.clean_season)
+        self.assertEqual(code, 0, out + err)
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all('OK' in line for line in lines[:2]))
+        self.assertEqual(lines[2], 'All clear: 2 post(s) pass the repeat-sound check')
+        self.assertEqual(err, '')
+
+    def test_season_json_matches_text_exit_code(self):
+        text_code, text_out, text_err = run_cli('--season', self.season)
+        json_code, json_out, json_err = run_cli('--season', self.season, '--json')
+        self.assertEqual((text_code, json_code), (1, 1))
+        self.assertEqual(json_err, '')
+        self.assertNotIn('FAIL', json_out)
+        report = json.loads(json_out)
+        self.assertEqual(report['schema'], rsc.SCHEMA)
+        self.assertEqual(report['season'], str(self.season))
+        self.assertEqual(report['checked_posts'], 4)
+        self.assertFalse(report['pass'])
+        self.assertEqual(len(report['posts']), 4)
+        by_post = {entry['post']: entry for entry in report['posts']}
+        for entry in report['posts']:
+            self.assertIn('post', entry)
+            self.assertIsInstance(entry['pass'], bool)
+            self.assertEqual(len(entry['lags']), len(rsc.LAGS_SECONDS))
+        repeat = by_post['posts/01-morning/post.mp4']
+        self.assertFalse(repeat['pass'])
+        self.assertEqual(repeat['period_seconds'], 2.0)
+        self.assertGreaterEqual(repeat['correlation'], rsc.CORRELATION_LIMIT)
+        fast = by_post['posts/03-evening/post.mp4']
+        self.assertFalse(fast['pass'])
+        self.assertEqual(fast['period_seconds'], 2.0)
+        plain = by_post['posts/02-noon/post.mp4']
+        self.assertTrue(plain['pass'])
+        self.assertGreater(len(plain['lags']), 0)
+
+    def test_season_missing_folder(self):
+        code, _, err = run_cli('--season', self.season / 'does-not-exist')
+        self.assertEqual(code, 2)
+        self.assertIn('not a season folder', err)
+
+    def test_season_folder_without_posts(self):
+        empty = self.season / 'empty'
+        empty.mkdir()
+        code, _, err = run_cli('--season', empty)
+        self.assertEqual(code, 2)
+        self.assertIn('no posts/NN-*/post.mp4', err)
+
+    def test_season_and_clip_are_mutually_exclusive(self):
+        with self.assertRaises(SystemExit):
+            run_cli(self.post_plain, '--season', self.season)
+
+
 if __name__ == '__main__':
     unittest.main()

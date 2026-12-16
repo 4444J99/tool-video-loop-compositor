@@ -15,21 +15,33 @@ height; exits 1 on any failure.
 
     python3 -m tools.publishing.repeat_sound_check clip.mp4
     python3 -m tools.publishing.repeat_sound_check --json clip.mp4
+    python3 -m tools.publishing.repeat_sound_check --season season-dir
+    python3 -m tools.publishing.repeat_sound_check --season season-dir --json
+
+With ``--season DIR`` every ``posts/NN-*/post.mp4`` under ``DIR`` (post folders
+named ``NN-slug``) is decoded and checked. One line is printed per post with the
+strongest repeat period and correlation, and the command exits 1 when any post
+exceeds the threshold.
 
 Requires FFmpeg on PATH.
 """
+
 from __future__ import annotations
 
 from array import array
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import sys
 from typing import Any
+
+POST_GLOB = 'posts/*/post.mp4'
+POST_FOLDER = re.compile(r'^\d+-')
 
 SCHEMA = 'simvltanea.repeat-sound/1'
 
@@ -186,6 +198,106 @@ def inspect(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
     return results, any(result['failed'] for result in results)
 
 
+def season_posts(season: Path) -> list[Path]:
+    """Every ``posts/NN-*/post.mp4`` under ``season``, sorted by post folder."""
+    if not season.is_dir():
+        raise RuntimeError(f'not a season folder: {season}')
+    posts = [path for path in season.glob(POST_GLOB)
+             if path.is_file() and POST_FOLDER.match(path.parent.name)]
+    if not posts:
+        raise RuntimeError(f'no posts/NN-*/post.mp4 under {season}')
+    return sorted(posts)
+
+
+def strongest_lag(results: list[dict]) -> dict | None:
+    """The lag with the strongest correlation: a failing lag when any fails."""
+    pool = [result for result in results if result['failed']] or results
+    best: dict | None = None
+    for result in pool:
+        correlation = result['correlation']
+        if correlation is None:
+            continue
+        if best is None or correlation > best['correlation']:
+            best = result
+    return best
+
+
+def post_entry(season: Path, path: Path, results: list[dict] | None,
+               failed: bool | None = None, error: str | None = None) -> dict[str, Any]:
+    """One post's repeat-sound measurements for text or JSON output."""
+    relative = path.relative_to(season)
+    if results is None:
+        return {'post': str(relative), 'pass': False, 'period_seconds': None,
+                'correlation': None, 'error': error, 'lags': []}
+    post_failed = any(result['failed'] for result in results) if failed is None else failed
+    best = strongest_lag(results)
+    return {
+        'post': str(relative),
+        'pass': not post_failed,
+        'period_seconds': None if best is None else best['lag'],
+        'correlation': None if best is None else round(best['correlation'], 4),
+        'failed': post_failed,
+        'lags': [lag_entry(result) for result in results],
+    }
+
+
+def season_line(entry: dict[str, Any]) -> str:
+    """One text line: the post's strongest repeat period and correlation."""
+    period = 'n/a' if entry['period_seconds'] is None else f"{entry['period_seconds']:.3f} s"
+    correlation = 'n/a' if entry['correlation'] is None else f"{entry['correlation']:.4f}"
+    return f"{entry['post']}: period {period}, correlation {correlation}  " \
+        f"{'FAIL' if not entry['pass'] else 'OK'}"
+
+
+def season_report(season: Path, entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """One deterministic JSON object for ``--season --json`` output."""
+    return {
+        'schema': SCHEMA,
+        'season': str(season),
+        'checked_posts': len(entries),
+        'pass': all(entry['pass'] for entry in entries),
+        'posts': entries,
+    }
+
+
+def run_season(season: Path, json_mode: bool) -> int:
+    """Check every ``posts/NN-*/post.mp4`` under ``season``.
+
+    Prints one line per post (text) or one season report (JSON) and returns
+    1 when any post exceeds the sound-repetition threshold, 0 when all pass,
+    2 when the season folder cannot be read.
+    """
+    try:
+        posts = season_posts(season)
+    except (RuntimeError, ValueError) as error:
+        print(f'repeat_sound_check: {error}', file=sys.stderr)
+        return 2
+    entries: list[dict[str, Any]] = []
+    failed = 0
+    for path in posts:
+        try:
+            results, _ = inspect(path)
+        except (RuntimeError, ValueError) as error:
+            entries.append(post_entry(season, path, None, error=str(error)))
+            failed += 1
+            continue
+        post_failed = any(result['failed'] for result in results)
+        entries.append(post_entry(season, path, results, failed=post_failed))
+        failed += 1 if post_failed else 0
+    if json_mode:
+        emit_json_report(season_report(season, entries))
+        return 1 if failed else 0
+    for entry in entries:
+        print(season_line(entry))
+    if entries:
+        if failed:
+            print(f'FAIL: {failed} post(s) exceed the sound-repetition threshold',
+                  file=sys.stderr)
+        else:
+            print(f'All clear: {len(entries)} post(s) pass the repeat-sound check')
+    return 1 if failed else 0
+
+
 def lag_entry(result: dict) -> dict[str, Any]:
     """One lag's measurements for JSON output."""
     correlation = result['correlation']
@@ -246,14 +358,20 @@ def main(argv: list[str] | None = None) -> int:
                     f'(correlation >= {CORRELATION_LIMIT:g} at a fixed lag with an accent '
                     f'>= {PEAK_LIMIT_DB:g} dB over the median window that lands {MIN_ACCENTS} or more times).',
     )
-    parser.add_argument('clip', type=Path, help='video or audio clip to check')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('clip', type=Path, nargs='?',
+                      help='video or audio clip to check')
+    mode.add_argument('--season', type=Path, metavar='DIR',
+                      help='check every posts/NN-*/post.mp4 under DIR')
     parser.add_argument('--json', action='store_true',
                         help='print one deterministic JSON report on stdout instead of text lines')
     args = parser.parse_args(argv)
-    if not args.clip.is_file():
-        print(f'repeat_sound_check: file not found: {args.clip}', file=sys.stderr)
-        return 2
     try:
+        if args.season is not None:
+            return run_season(args.season, args.json)
+        if not args.clip.is_file():
+            print(f'repeat_sound_check: file not found: {args.clip}', file=sys.stderr)
+            return 2
         results, failed = inspect(args.clip) if args.json else check(args.clip)
     except ValueError as error:
         print(f'repeat_sound_check: {error}', file=sys.stderr)

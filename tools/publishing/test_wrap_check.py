@@ -95,6 +95,26 @@ class WrapCheckTests(unittest.TestCase):
         cls.bar_jumps = make_frames(
             'bar-jumps.mp4', [bar_frame(i) for i in range(WIDTH - 8 + 1)])
 
+    def test_a_wrap_in_one_rectangle_is_refused_only_with_the_box(self):
+        # A quarter of the picture (columns 24-31) drifts up one gray level per frame: the last frame
+        # is 30 levels above the first inside the box, 7.5 over the whole frame (under the 12 limit).
+        pictures = []
+        for i in range(31):
+            row = bytes([100] * 24 + [100 + i] * 8)
+            pictures.append(row * HEIGHT)
+        clip = make_frames('box-wrap.mp4', pictures)
+        self.assertFalse(wrap_check.check(clip))
+        self.assertTrue(wrap_check.check(clip, box=(24, 0, 8, 32)))
+        self.assertFalse(wrap_check.check(clip, box=(0, 0, 16, 32)))
+        self.assertEqual(run_cli_module(clip), 0)
+        self.assertEqual(run_cli_module(clip, '--box', '24,0,8,32'), 1)
+
+    def test_box_is_validated_like_interior_step_check(self):
+        for bad in ('nonsense', '-1,0,8,8', '0,0,0,8', '30,0,8,32', '0,0,999,999'):
+            with self.subTest(box=bad):
+                self.assertEqual(run_cli_module(self.smooth, '--box', bad), 2)
+        self.assertEqual(run_cli_module(self.smooth, '--box'), 2)
+
     def test_a_wrapping_clip_is_refused(self):
         self.assertTrue(wrap_check.check(self.wraps))
 
@@ -143,10 +163,10 @@ class WrapCheckTests(unittest.TestCase):
             self.assertIn(token, output)
 
 
-def run_cli_module(target):
+def run_cli_module(target, *extra):
     buffer = StringIO()
-    with mock.patch('sys.stdout', buffer), \
-            mock.patch('sys.argv', ['wrap_check.py', str(target)]):
+    with mock.patch('sys.stdout', buffer), mock.patch('sys.stderr', StringIO()), \
+            mock.patch('sys.argv', ['wrap_check.py', str(target), *extra]):
         return wrap_check.main()
 
 

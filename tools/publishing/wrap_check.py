@@ -7,6 +7,10 @@ gray levels, over ``WRAP_VS_P95`` times the 95th percentile step and over
 ``WRAP_VS_MAX`` times the largest step: it jumps more than the clip's own
 motion. Prints the numbers and exits 1 on a jump.
 
+``--box x,y,w,h`` (whole source pixels, same format and validation as ``interior_step_check``) measures only
+that rectangle, so a wrap that is invisible over the whole picture but obvious in one part of it (a car or a
+wiper appearing on a road) is still caught. A box outside the picture exits 2.
+
 Not wired into any existing command; call it directly on a rendered clip.
 """
 from __future__ import annotations
@@ -17,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools.publishing.interior_step_check import periodic_steps
+from tools.publishing.interior_step_check import parse_box, periodic_steps
 
 FRAME_SIZE = (32, 32)
 MAX_WRAP = 12.0       # gray levels: an outright jump at the loop point
@@ -32,19 +36,43 @@ def percentile(sorted_values: list[float], fraction: float) -> float:
     return sorted_values[max(0, min(count - 1, rank - 1))]
 
 
-def gray_frames(path: Path, ffmpeg: str | None = None) -> list[bytes]:
+def picture_size(path: Path) -> tuple[int, int]:
+    """Width and height in pixels of the first video stream, from ffprobe."""
+    ffprobe = shutil.which('ffprobe')
+    if not ffprobe:
+        raise RuntimeError('ffprobe must be on PATH to check a --box against the picture')
+    done = subprocess.run(
+        [ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
+         '-of', 'csv=p=0:s=x', str(path)],
+        capture_output=True, text=True)
+    try:
+        width, height = (int(part) for part in done.stdout.strip().split('x'))
+    except ValueError:
+        raise RuntimeError(f'ffprobe could not read the picture size of {path.name}') from None
+    return width, height
+
+
+def gray_frames(path: Path, ffmpeg: str | None = None,
+                box: tuple[int, int, int, int] | None = None) -> list[bytes]:
     """Decode ``path`` with FFmpeg and return each frame's gray pixels.
 
-    Frames are scaled to ``FRAME_SIZE`` and converted to gray, so every frame is
-    ``FRAME_SIZE[0] * FRAME_SIZE[1]`` bytes in the range 0-255.
+    Frames (or, with ``box`` = x,y,w,h in source pixels, only that rectangle) are scaled to ``FRAME_SIZE``
+    and converted to gray, so every frame is ``FRAME_SIZE[0] * FRAME_SIZE[1]`` bytes in the range 0-255.
     """
     ffmpeg = ffmpeg or shutil.which('ffmpeg')
     if not ffmpeg:
         raise RuntimeError('ffmpeg must be on PATH to check a clip loop point')
     width, height = FRAME_SIZE
+    crop = ''
+    if box is not None:
+        x, y, w, h = box
+        full_w, full_h = picture_size(path)
+        if x + w > full_w or y + h > full_h:
+            raise ValueError(f'--box {x},{y},{w},{h} is outside the {full_w}x{full_h} picture')
+        crop = f'crop={w}:{h}:{x}:{y},'
     done = subprocess.run(
         [ffmpeg, '-hide_banner', '-v', 'error', '-i', str(path),
-         '-vf', f'scale={width}:{height},format=gray',
+         '-vf', f'{crop}scale={width}:{height},format=gray',
          '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
         capture_output=True)
     if done.returncode != 0:
@@ -82,12 +110,13 @@ def assess(wrap_step: float, steps: list[float]) -> bool:
             and wrap_step > WRAP_VS_MAX * largest)
 
 
-def check(path: Path, ffmpeg: str | None = None) -> bool:
-    """Return True when ``path`` jumps from its last frame back to its first.
+def check(path: Path, ffmpeg: str | None = None,
+          box: tuple[int, int, int, int] | None = None) -> bool:
+    """Return True when ``path`` (or its ``box`` rectangle) jumps from its last frame back to its first.
 
     Prints the wrap step, the 95th percentile step and the largest step.
     """
-    frames = gray_frames(path, ffmpeg)
+    frames = gray_frames(path, ffmpeg, box)
     if len(frames) < 2:
         print(f'wrap_check: {path.name} has {len(frames)} decodable frame; need at least two to check the loop point')
         return True
@@ -103,7 +132,8 @@ def check(path: Path, ffmpeg: str | None = None) -> bool:
     p95 = percentile(ordered, 0.95) if ordered else 0.0
     largest = ordered[-1] if ordered else 0.0
     jumped = assess(wrap_step, ordinary)
-    print(f'wrap_check: {path.name} ({len(frames)} frames, {width}x{height} gray)')
+    where = f', box {",".join(str(v) for v in box)}' if box else ''
+    print(f'wrap_check: {path.name} ({len(frames)} frames, {width}x{height} gray{where})')
     print(f'  last-to-first step: {wrap_step:.2f} gray levels')
     print(f'  95th percentile step: {p95:.2f}; largest step: {largest:.2f}')
     print(f'  limits: >{MAX_WRAP:g} gray levels, >{WRAP_VS_P95:g}x p95, >{WRAP_VS_MAX:g}x max')
@@ -116,12 +146,25 @@ def check(path: Path, ffmpeg: str | None = None) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    path = Path(argv[0]) if argv else None
+    usage = 'usage: python3 -m tools.publishing.wrap_check CLIP.mp4 [--box x,y,w,h]'
+    box_text = None
+    if '--box' in argv:
+        at = argv.index('--box')
+        if at + 1 >= len(argv):
+            print(usage, file=sys.stderr)
+            return 2
+        box_text = argv[at + 1]
+        del argv[at:at + 2]
+    path = Path(argv[0]) if len(argv) == 1 else None
     if not path or not path.is_file():
-        print('usage: python3 -m tools.publishing.wrap_check CLIP.mp4', file=sys.stderr)
+        print(usage, file=sys.stderr)
         return 2
     try:
-        return 1 if check(path) else 0
+        box = parse_box(box_text) if box_text is not None else None
+        return 1 if check(path, box=box) else 0
+    except ValueError as error:
+        print(f'wrap_check: {error}', file=sys.stderr)
+        return 2
     except RuntimeError as error:
         print(f'wrap_check: {error}', file=sys.stderr)
         return 1

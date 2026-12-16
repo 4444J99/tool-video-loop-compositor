@@ -225,6 +225,98 @@ Function('self', 'caches', 'fetch', 'crypto', source)(self, caches, fetch, crypt
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(completed.stdout.strip(), 'ok')
 
+    def test_an_old_worker_answers_offline_while_the_next_build_installs_and_the_old_cache_goes_on_activation(self):
+        """The handoff between two builds (#827): while the second worker is still installing, the first one
+        answers an offline fetch from its own cache; once the second activates, the first build's cache is gone
+        and an offline fetch is answered by the second build. browser.offline.js deletes old caches on activate only."""
+        if shutil.which('node') is None:
+            self.skipTest('node is not installed')
+        second_files = {name: body for name, body in studio_files().items() if name not in OFFLINE_FILES}
+        second_files['watch.html'] = second_files['watch.html'].replace(b'</body>', b'<!-- second build -->\n</body>')
+        second = Path(self.temp.name) / 'second'
+        second.mkdir()
+        for name, body in {**second_files, **offline_files(second_files)}.items():
+            target = second / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+        script = r"""
+const fs = require('fs'), assert = require('assert'), crypto = require('crypto'), path = require('path');
+const [oldSite, newSite] = process.argv.slice(1);
+const BASE = 'https://studio.example/app/';
+const stores = new Map();
+const key = request => (typeof request === 'string' ? request : request.url);
+const openCache = name => {
+  if (!stores.has(name)) stores.set(name, new Map());
+  const store = stores.get(name);
+  return {put: async (request, response) => { store.set(key(request), response); },
+    match: async request => store.get(key(request)), keys: async () => [...store.keys()].map(url => ({url})),
+    delete: async request => store.delete(key(request))};
+};
+const caches = {open: async name => openCache(name), keys: async () => [...stores.keys()],
+  delete: async name => stores.delete(name),
+  match: async (request, options) => (stores.get(options.cacheName) || new Map()).get(key(request))};
+// One worker: its own listeners and its own network, sharing the browser's cache storage.
+function worker(site, network) {
+  const listeners = {};
+  const self = {location: {href: BASE + 'sw.js'}, skipWaiting: () => {}, addEventListener: (type, fn) => { listeners[type] = fn; }};
+  const fetch = async request => {
+    await network.ready();
+    const name = new URL(key(request)).pathname.slice('/app/'.length) || 'index.html';
+    const response = new Response(fs.readFileSync(path.join(site, name)), {headers: {'content-type': 'text/html'}});
+    Object.defineProperty(response, 'url', {value: BASE + name});
+    return response;
+  };
+  Function('self', 'caches', 'fetch', 'crypto', fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))(self, caches, fetch, crypto.webcrypto);
+  const run = async type => { let done; listeners[type]({waitUntil: promise => { done = promise; }}); await done; };
+  const answer = url => {
+    let reply;
+    listeners.fetch({request: {method: 'GET', url: BASE + url, headers: new Map()}, respondWith: promise => { reply = promise; }});
+    assert.ok(reply, url + ' is answered by the worker');
+    return reply.then(async response => Buffer.from(await response.arrayBuffer()).toString('utf8'));
+  };
+  return {install: () => run('install'), activate: () => run('activate'), answer};
+}
+const network = {ready: async () => {}};
+let release;
+const gate = new Promise(resolve => { release = resolve; });
+const held = {ready: () => gate};
+const offline = {ready: async () => { throw new TypeError('offline'); }};
+const names = () => [...stores.keys()].sort();
+(async () => {
+  const first = worker(oldSite, network);
+  await first.install();
+  await first.activate();
+  const firstCache = names();
+  assert.strictEqual(firstCache.length, 1);
+  const firstPage = fs.readFileSync(path.join(oldSite, 'watch.html'), 'utf8');
+  const secondPage = fs.readFileSync(path.join(newSite, 'watch.html'), 'utf8');
+  assert.notStrictEqual(firstPage, secondPage);
+
+  // The second worker is installing: its files are still on the way. The first worker is the one that answers,
+  // and the network it would fall back to is down.
+  const next = worker(newSite, held);
+  const installing = next.install();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  network.ready = offline.ready;
+  assert.strictEqual(await first.answer('watch.html'), firstPage, 'offline during the install: the old build answers');
+  assert.ok(names().includes(firstCache[0]), 'the old cache survives the install');
+  release();
+  await installing;
+  assert.strictEqual(names().length, 2, 'both builds are cached once the second has installed');
+  assert.ok(names().includes(firstCache[0]), 'the old cache is still there before activation');
+
+  await next.activate();
+  assert.deepStrictEqual(names().filter(name => firstCache.includes(name)), [], 'the old cache is deleted on activation');
+  assert.strictEqual(names().length, 1);
+  assert.strictEqual(await next.answer('watch.html'), secondPage, 'offline after activation: the new build answers');
+  console.log('ok');
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+        completed = retry.run(['node', '-e', script, str(self.site), str(second)],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip(), 'ok')
+
 def png_chunks_offset(data: bytes) -> int:
     """Byte offset of the first IDAT chunk's payload."""
     return data.index(b'IDAT') + 4

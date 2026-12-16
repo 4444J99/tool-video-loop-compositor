@@ -43,11 +43,12 @@ def picture_size(path: Path) -> tuple[int, int]:
         raise RuntimeError('ffprobe must be on PATH to check a --box against the picture')
     done = subprocess.run(
         [ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
-         '-of', 'csv=p=0:s=x', str(path)],
+         '-of', 'default=noprint_wrappers=1', str(path)],
         capture_output=True, text=True)
     try:
-        width, height = (int(part) for part in done.stdout.strip().split('x'))
-    except ValueError:
+        fields = dict(line.split('=', 1) for line in done.stdout.split() if '=' in line)
+        width, height = int(fields['width']), int(fields['height'])
+    except (KeyError, ValueError):
         raise RuntimeError(f'ffprobe could not read the picture size of {path.name}') from None
     return width, height
 
@@ -71,7 +72,7 @@ def gray_frames(path: Path, ffmpeg: str | None = None,
             raise ValueError(f'--box {x},{y},{w},{h} is outside the {full_w}x{full_h} picture')
         crop = f'crop={w}:{h}:{x}:{y}:exact=1,'
     done = subprocess.run(
-        [ffmpeg, '-hide_banner', '-v', 'error', '-noautorotate', '-i', str(path),
+        [ffmpeg, '-hide_banner', '-v', 'error', '-noautorotate', '-i', str(path), '-map', '0:v:0',
          '-vf', f'{crop}scale={width}:{height},format=gray',
          '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
         capture_output=True)

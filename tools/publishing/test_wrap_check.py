@@ -113,6 +113,15 @@ class WrapCheckTests(unittest.TestCase):
         self.assertFalse(wrap_check.check(clip, box=(23, 0, 1, 32)))
         self.assertTrue(wrap_check.check(clip, box=(31, 0, 1, 32)))
 
+    def test_box_follows_the_coded_picture_of_a_rotation_tagged_clip(self):
+        pictures = [bytes([100] * 24 + [100 + i] * 8) * HEIGHT for i in range(31)]
+        clip = make_frames('box-plain.mp4', pictures)
+        rotated = FOLDER / 'box-rotated.mp4'
+        retry.run(['ffmpeg', '-v', 'error', '-y', '-display_rotation', '90', '-i', str(clip),
+                   '-c', 'copy', str(rotated)], check=True, capture_output=True)
+        self.assertTrue(wrap_check.check(rotated, box=(24, 0, 8, 32)))
+        self.assertFalse(wrap_check.check(rotated, box=(0, 0, 16, 32)))
+
     def test_box_is_validated_like_interior_step_check(self):
         for bad in ('nonsense', '-1,0,8,8', '0,0,0,8', '30,0,8,32', '0,0,999,999'):
             with self.subTest(box=bad):

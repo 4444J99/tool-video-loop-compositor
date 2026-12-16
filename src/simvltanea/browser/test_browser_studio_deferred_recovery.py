@@ -103,7 +103,27 @@ class StudioDeferredRecoveryTests(unittest.TestCase):
     open = settlement.StudioSettlementTests.open
     snapshot = settlement.StudioSettlementTests.snapshot
     playing = settlement.StudioSettlementTests.playing
-    unlock = settlement.StudioSettlementTests.unlock
+
+    def unlock(self, page):
+        settlement.StudioSettlementTests.unlock(self, page)
+        # A headless browser on a host with no audio output keeps
+        # AudioContext.state 'running' while its clock never advances; an
+        # unmuted element captured into that context then stops presenting
+        # frames entirely (currentTime and totalVideoFrames freeze with
+        # paused false), so every frame-proof handoff defers and the bounded
+        # re-attempts exhaust. Where the context cannot render, turn the sound
+        # back off: the elements stay muted and the same deferral paths run.
+        dead = page.evaluate('''async () => {
+          const context = compositionRuntime.audio.context, began = context.currentTime;
+          await new Promise(resolve => setTimeout(resolve, 500));
+          return context.currentTime - began < 0.25;
+        }''')
+        if dead:
+            self.tap(page, '#speaker')
+            page.wait_for_function(
+                "() => SimvltaneaStudio.snapshot().sound === 'off' && "
+                "[...compositionRuntime.nodes.values()].every(n => !n.media || n.media.muted)",
+                timeout=15000)
     tap = settlement.StudioSettlementTests.tap
     ready = settlement.StudioSettlementTests.ready
     settled = settlement.StudioSettlementTests.settled

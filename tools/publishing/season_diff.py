@@ -27,7 +27,8 @@ import re
 import sys
 from pathlib import Path
 
-POST_VIDEO = re.compile(r'^posts/.+/post\.mp4$')
+# Season manifests are written with ``sha256sum``-style ``./`` prefixes; bare names are accepted too.
+POST_VIDEO = re.compile(r'^(?:\./)?posts/[^/]+/post\.mp4$')
 
 MANIFEST = 'manifest.sha256'
 LINE = re.compile(r'^([0-9a-fA-F]{64}) [ *](.+)$')

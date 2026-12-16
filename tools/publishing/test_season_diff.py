@@ -133,6 +133,16 @@ class SeasonDiffTest(unittest.TestCase):
         self.assertNotIn('thumb.jpg', out)
         self.assertNotIn('notes.txt', out)
 
+    def test_only_posts_matches_dot_slash_manifest_paths(self):
+        # Real season manifests list every file as ./posts/<name>/post.mp4.
+        old = make_season(self.root / 'old', {'./posts/p1/post.mp4': b'one', './notes.txt': b'n'})
+        new = make_season(self.root / 'new', {'./posts/p1/post.mp4': b'ONE', './notes.txt': b'N'})
+        code, out, err = run(old, new, '--json', '--only-posts')
+        self.assertEqual((code, err), (0, ''))
+        payload = json.loads(out)
+        self.assertEqual(payload['changed'], ['./posts/p1/post.mp4'])
+        self.assertEqual(payload['counts'], {'changed': 1, 'added': 0, 'removed': 0, 'unchanged': 0})
+
     def test_only_posts_still_verifies_every_entry(self):
         old = make_season(self.root / 'old', {
             'posts/p1/post.mp4': b'one',

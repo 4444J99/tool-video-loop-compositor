@@ -108,9 +108,10 @@ def pane_steps(frames, boxes: list[tuple[int, int, int, int]]) -> list[list[floa
 def pane_report(steps: list[float], restarts: list[int]) -> dict:
     """Restart and ordinary maxima of one pane's ``steps`` (the step into each frame)."""
     total = len(steps)
-    inside = [r for r in restarts if r < total]
-    if not inside:
-        raise ValueError(f'no restart frame falls inside the {total} frames')
+    outside = [r for r in restarts if r >= total]
+    if outside:
+        raise ValueError(f'restart frame {outside[0]} is outside the {total} frames')
+    inside = restarts
     skipped = {f % total for r in inside for f in range(r - GUARD, r + GUARD + 1)}
     ordinary = [f for f in range(total) if f not in skipped]
     if not ordinary:
@@ -163,7 +164,11 @@ def measure_post(number: str, folder: Path, loops) -> list[dict]:
         raise ValueError(f'{clip}: missing')
     width, height = dimensions(clip)
     composition = read_json(folder / f'composition-{number}.json')
-    raw = composition.get('panes') if isinstance(composition, dict) else None
+    if not isinstance(composition, dict):
+        raise ValueError(f'{folder.name}/composition-{number}.json: must be a JSON object')
+    raw = composition.get('panes')
+    if raw is not None and not isinstance(raw, list):
+        raise ValueError(f'{folder.name}/composition-{number}.json: panes must be a list')
     boxes = [parse_pane(p, i, width, height) for i, p in enumerate(raw)] if raw else [(0, 0, width, height)]
     entry = loops.get(number, loops.get(number.lstrip('0') or '0', [0]))
     restarts = parse_restarts(entry, len(boxes), f'loops.json post {number}')

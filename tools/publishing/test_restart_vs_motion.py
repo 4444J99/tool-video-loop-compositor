@@ -85,7 +85,7 @@ class StepMathTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rvm.parse_restarts([[1], [2], [3]], 2, 'x')
         with self.assertRaises(ValueError):
-            rvm.pane_report([1.0, 2.0], [9])
+            rvm.pane_report([1.0, 2.0], [0, 9])
         self.assertEqual(rvm.parse_restarts([[10, 4], [7]], 2, 'x'), [[0, 4, 10], [0, 7]])
         self.assertEqual(rvm.parse_pane({'x': 1, 'y': 2, 'width': 3, 'height': 4}, 0, 64, 32), (1, 2, 3, 4))
 
@@ -140,6 +140,23 @@ class SeasonTests(unittest.TestCase):
         self.assertTrue(left['over'])
         self.assertFalse(right['over'])
         self.assertEqual(right['box'], [32, 0, 32, 32])
+
+    def test_malformed_composition_and_out_of_range_restart_exit_two(self):
+        folder = self.season / 'posts' / '01-bad'
+        original = (folder / 'composition-01.json').read_text()
+        loops = (self.season / 'loops.json').read_text()
+        self.addCleanup((folder / 'composition-01.json').write_text, original)
+        self.addCleanup((self.season / 'loops.json').write_text, loops)
+        for text in ('{"panes": 3}', '[]'):
+            (folder / 'composition-01.json').write_text(text)
+            code, _, err = run(self.season, '--only-posts', '01')
+            self.assertEqual(code, 2, text)
+            self.assertIn('error:', err)
+        (folder / 'composition-01.json').write_text(original)
+        (self.season / 'loops.json').write_text(json.dumps({'01': [999]}))
+        code, _, err = run(self.season, '--only-posts', '01')
+        self.assertEqual(code, 2)
+        self.assertIn('restart frame 999 is outside the 20 frames', err)
 
     def test_unusable_input_exits_two(self):
         with tempfile.TemporaryDirectory() as empty:

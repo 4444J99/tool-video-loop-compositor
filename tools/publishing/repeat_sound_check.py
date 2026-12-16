@@ -16,6 +16,7 @@ either accent measure reaches the limit. One line per lag with lag,
 correlation and both peak heights; exits 1 on any failure.
 
     python3 -m tools.publishing.repeat_sound_check clip.mp4
+    python3 -m tools.publishing.repeat_sound_check --json clip.mp4
 
 Requires FFmpeg on PATH.
 """
@@ -23,12 +24,16 @@ from __future__ import annotations
 
 from array import array
 import argparse
+import json
 import math
 from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import sys
+from typing import Any
+
+SCHEMA = 'simvltanea.repeat-sound/1'
 
 SAMPLE_RATE = 48000
 LAGS_SECONDS = (1.0, 4.0 / 3.0, 2.0)
@@ -239,15 +244,71 @@ def format_line(result: dict) -> str:
             f"{max(result['count'], result['low_count'])} accents  {status}")
 
 
-def check(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
-    """Decode ``path``, check every lag, print one line per lag, return ``(results, failed)``."""
+def inspect(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
+    """Decode ``path``, check every lag, return ``(results, failed)`` without printing."""
     samples = decode_mono_float(path, ffmpeg)
     diff = first_difference(samples)
     low = lowpass(samples)
     results = analyze(diff, accent_peak_db(diff), accent_peak_db(low), low)
+    return results, any(result['failed'] for result in results)
+
+
+def lag_entry(result: dict) -> dict[str, Any]:
+    """One lag's measurements for JSON output."""
+    correlation = result['correlation']
+    return {
+        'lag_seconds': result['lag'],
+        'lag_samples': result['lag_samples'],
+        'correlation': None if correlation is None else round(correlation, 4),
+        'accent_peak_db': round(result['peak_db'], 1),
+        'accent': result['accent'],
+        'accent_count': result['count'],
+        'low_peak_db': None if result['low_peak_db'] is None else round(result['low_peak_db'], 1),
+        'low_accent': result['low_accent'],
+        'low_correlation': (None if result['low_correlation'] is None
+                            else round(result['low_correlation'], 4)),
+        'low_accent_count': result['low_count'],
+        'failed': result['failed'],
+    }
+
+
+def file_entry(path: Path, results: list[dict]) -> dict[str, Any]:
+    """One file's lag measurements and repeating-bed findings for JSON output."""
+    findings = [
+        {'lag_seconds': result['lag'], 'message': format_line(result).split(': ', 1)[1]}
+        for result in results if result['failed']
+    ]
+    findings.sort(key=lambda item: item['lag_seconds'])
+    return {
+        'file': path.name,
+        'pass': not findings,
+        'lags': [lag_entry(result) for result in results],
+        'findings': findings,
+    }
+
+
+def repeat_sound_report(path: Path, results: list[dict]) -> dict[str, Any]:
+    """One deterministic JSON object for ``--json`` output."""
+    entry = file_entry(path, results)
+    entries = sorted([entry], key=lambda item: item['file'])
+    return {
+        'schema': SCHEMA,
+        'checked_files': len(entries),
+        'pass': entry['pass'],
+        'files': entries,
+    }
+
+
+def emit_json_report(report: dict[str, Any]) -> None:
+    print(json.dumps(report, sort_keys=True, separators=(',', ':'), ensure_ascii=False))
+
+
+def check(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
+    """Decode ``path``, check every lag, print one line per lag, return ``(results, failed)``."""
+    results, failed = inspect(path, ffmpeg)
     for result in results:
         print(format_line(result))
-    return results, any(result['failed'] for result in results)
+    return results, failed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -260,18 +321,22 @@ def main(argv: list[str] | None = None) -> int:
                     f'signal and on the undifferenced low band below {LOW_BAND_HZ:g} Hz).',
     )
     parser.add_argument('clip', type=Path, help='video or audio clip to check')
+    parser.add_argument('--json', action='store_true',
+                        help='print one deterministic JSON report on stdout instead of text lines')
     args = parser.parse_args(argv)
     if not args.clip.is_file():
         print(f'repeat_sound_check: file not found: {args.clip}', file=sys.stderr)
         return 2
     try:
-        _, failed = check(args.clip)
+        results, failed = inspect(args.clip) if args.json else check(args.clip)
     except ValueError as error:
         print(f'repeat_sound_check: {error}', file=sys.stderr)
         return 2
     except RuntimeError as error:
         print(f'repeat_sound_check: {error}', file=sys.stderr)
         return 1
+    if args.json:
+        emit_json_report(repeat_sound_report(args.clip, results))
     return 1 if failed else 0
 
 

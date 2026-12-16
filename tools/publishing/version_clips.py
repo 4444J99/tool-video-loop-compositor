@@ -18,6 +18,7 @@ records them; a replay-only run without ``--library`` leaves them out as before.
     python3 -m tools.publishing.version_clips                       # every replay
     python3 -m tools.publishing.version_clips spatial-audio         # named versions
     python3 -m tools.publishing.version_clips panel-workspace --library path/to/library
+    python3 -m tools.publishing.version_clips panel-workspace --library path/to/library --workspace-sound   # mixed source sound
     python3 -m tools.publishing.version_clips --output var/work/version-clips/check
     python3 -m tools.publishing.version_clips --library path/to/library     # the replays play, and sound comes from, that folder
 
@@ -339,9 +340,8 @@ def lengthen_clip(source: Path, target: Path) -> Path:
     return target
 
 
-def panel_sources(library: Path, work: Path,
-                  allowlist: dict[str, str] | None = None) -> dict[str, list[Path]]:
-    """Three ``CLIP_SECONDS`` clips per workspace, in manifest order, written under ``work``.
+def panel_choice(library: Path, allowlist: dict[str, str] | None = None) -> dict[str, list[dict]]:
+    """The three library clips each preserved workspace shows, in manifest order.
 
     Each workspace gets its own three so the two clips do not show the same footage; a library with only
     three usable clips gives both the same set. With ``allowlist`` only listed clip ids are used, the same
@@ -355,11 +355,27 @@ def panel_sources(library: Path, work: Path,
         raise CaptureError(f'--library {library}: the preserved workspaces need at least three video clips '
                            f'(found {len(clips)})')
     second = clips[3:6] if len(clips) >= 6 else clips[:3]
-    found = {}
-    for slug, chosen in zip(PANEL_DEPLOYMENTS, (clips[:3], second)):
-        found[slug] = [lengthen_clip(library / clip['file'], work / slug / f'{number}.mp4')
-                       for number, clip in enumerate(chosen, 1)]
-    return found
+    return dict(zip(PANEL_DEPLOYMENTS, (clips[:3], second)))
+
+
+def panel_sources(library: Path, work: Path,
+                  allowlist: dict[str, str] | None = None) -> dict[str, list[Path]]:
+    """Three ``CLIP_SECONDS`` clips per workspace, in manifest order, written under ``work`` (see ``panel_choice``)."""
+    return {slug: [lengthen_clip(library / clip['file'], work / slug / f'{number}.mp4')
+                   for number, clip in enumerate(chosen, 1)]
+            for slug, chosen in panel_choice(library, allowlist).items()}
+
+
+def panel_sound(library: Path, allowlist: dict[str, str] | None = None) -> dict[str, list[Path]]:
+    """The tracks each workspace's mix takes: the source clips its panels show that carry audio.
+
+    A workspace whose three clips are all silent maps to an empty list, so its recording stays silent.
+    """
+    try:
+        return {slug: clip_sound.with_audio([Path(library) / clip['file'] for clip in chosen])
+                for slug, chosen in panel_choice(library, allowlist).items()}
+    except clip_sound.SoundError as error:
+        raise CaptureError(str(error)) from None
 
 
 def prepare_workspace(page, clips: list[Path]) -> None:
@@ -410,12 +426,13 @@ def workspace_playing(page, seconds: float = 60) -> int:
 
 
 def record_deployed(browser, slug: str, url: str, library: Path, clips: list[Path],
-                    shots: Path, output: Path) -> Path:
+                    shots: Path, output: Path, sound: list[Path] | None = None) -> Path:
     """Open one preserved deployment read-only and record ``SECONDS`` of its playing panels.
 
     ``**/library/**`` requests are answered from ``library``; ``clips`` (about ``CLIP_SECONDS`` seconds
     each) go onto the panels through the page's own file input, the transport loop is switched off and
-    Play pressed. The clip is encoded exactly like a replay's and the same freeze check applies.
+    Play pressed. The clip is encoded exactly like a replay's and the same freeze check applies. ``sound``
+    (library clips with a track) is mixed into the clip like a sound replay's; empty or ``None`` keeps it silent.
     """
     context = browser.new_context(viewport={'width': SIZE[0], 'height': SIZE[1]},
                                   locale='en-GB', timezone_id='UTC', color_scheme='dark')
@@ -429,15 +446,16 @@ def record_deployed(browser, slug: str, url: str, library: Path, clips: list[Pat
     finally:
         context.close()
     target = output / clip_name(slug)
-    encode(shots / slug, stamps, target, None)
+    encode(shots / slug, stamps, target, sound or None)
     return target
 
 
 def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
                library: Path | None = None,
-               allowlist: dict[str, str] | None = None) -> list[Path]:
+               allowlist: dict[str, str] | None = None, workspace_sound: bool = False) -> list[Path]:
     """Record the named versions (all by default) into ``output``; ``library`` replaces the generated library.
-    With ``allowlist`` a library whose replays would show an unlisted clip is refused.
+    With ``allowlist`` a library whose replays would show an unlisted clip is refused. With ``workspace_sound`` the
+    preserved workspaces carry the mixed sound of the library clips on their panels (silent when none has a track).
 
     The preserved workspaces join the run when they are named or when ``slugs`` is empty and ``library``
     is given (it is their fixture media); without ``library`` they cannot be recorded and a run that
@@ -475,6 +493,7 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
             generated = library_audio(site)
             sounds = {'early': generated, 'archived': generated}
     panels = panel_sources(library, work / 'panel-clips', allowlist) if deployed else {}
+    workspace_tracks = panel_sound(library, allowlist) if deployed and workspace_sound else {}
     shots = work / 'frames'
     shutil.rmtree(shots, ignore_errors=True)
     shots.mkdir(parents=True)
@@ -510,7 +529,7 @@ def make_clips(output: Path, slugs: list[str] | None = None, work: Path = WORK,
                         print(f'wrote {target}', flush=True)
             for slug in deployed:
                 target = record_deployed(browser, slug, DEPLOYMENT_URLS[slug], library, panels[slug],
-                                         shots, output)
+                                         shots, output, workspace_tracks.get(slug))
                 written.append(target)
                 print(f'wrote {target}', flush=True)
         finally:
@@ -530,13 +549,17 @@ def main(argv=None) -> int:
                              'library); also the fixture media the preserved workspaces are recorded with.')
     parser.add_argument('--allowlist', type=Path, default=None,
                         help='checked-in id-to-description allowlist (default: config/post-kit-allowlist.json).')
+    parser.add_argument('--workspace-sound', action='store_true',
+                        help='mix the sound of the library clips on the preserved workspaces\' panels into their '
+                             'clips (default: silent); a workspace whose clips have no audio stays silent.')
     args = parser.parse_args(argv)
     try:
         allowlist = None
         if args.library is not None:
             allowlist_path = args.allowlist or Path(__file__).resolve().parents[2] / 'config' / 'post-kit-allowlist.json'
             allowlist = load_allowlist(allowlist_path)
-        make_clips(args.output, args.slugs or None, library=args.library, allowlist=allowlist)
+        make_clips(args.output, args.slugs or None, library=args.library, allowlist=allowlist,
+                    workspace_sound=args.workspace_sound)
     except (CaptureError, Unprepared, AllowlistError) as error:
         print(f'version_clips: error: {error}', file=sys.stderr)
         return 1

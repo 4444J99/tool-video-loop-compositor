@@ -29,6 +29,10 @@ BLOCK_FRAMES = SAMPLE_RATE * BLOCK_SECONDS
 NOISE_LEVEL = 0.03
 CLICK_LEVEL = 0.8
 CLICK_FRAMES = SAMPLE_RATE // 250  # 4 ms
+# A swell that returns every 4/3 s, six times across an 8 s clip.
+PERIOD_SECONDS = 4.0 / 3.0
+PERIOD_FRAMES = round(SAMPLE_RATE * PERIOD_SECONDS)
+SWELL_FRAMES = round(PERIOD_FRAMES / 3)
 FOLDER = Path(tempfile.gettempdir())
 
 
@@ -137,6 +141,111 @@ class UnitTests(unittest.TestCase):
         self.assertFalse(by_lag[1.0]['failed'])
         self.assertFalse(by_lag[4.0 / 3.0]['failed'])
 
+    def test_low_band_peak_db_flags_a_recurring_low_swell(self):
+        # A loud sub-500 Hz swell standing out over quiet reads well above
+        # the limit on the undifferenced low band.
+        tone = array('f', (0.4 * math.sin(2.0 * math.pi * 150.0 * i / SAMPLE_RATE)
+                           for i in range(SAMPLE_RATE)))
+        hush = array('f', (0.002 * v for v in noise(SAMPLE_RATE, 5)))
+        self.assertGreaterEqual(
+            rsc.low_band_peak_db(hush + tone + hush), rsc.PEAK_LIMIT_DB)
+
+    def test_low_band_peak_db_passes_steady_noise(self):
+        # Steady noise is flat in the low band: no swell, no conviction.
+        self.assertLess(
+            rsc.low_band_peak_db(noise(SAMPLE_RATE * 4, 6)), rsc.PEAK_LIMIT_DB)
+
+    def test_analyze_convicts_on_low_band_accent_alone(self):
+        # A low 60 Hz swell returns every 2 s: differencing suppresses the
+        # slow swell so the differenced accent reads below the limit, while
+        # the undifferenced low band stands out, so only the low-band measure
+        # convicts at the 2 s lag.
+        ramp = 2400
+        swell = 40800
+        quiet_end = BLOCK_FRAMES - 48000 - ramp - swell - ramp
+        tone = array('f', (math.sin(2.0 * math.pi * 60.0 * i / SAMPLE_RATE)
+                           for i in range(BLOCK_FRAMES)))
+        noise_signal = noise(BLOCK_FRAMES, 31)
+        block = array('f', (0.05 * noise_signal[i] for i in range(48000)))
+        for i in range(ramp):
+            t = (i + 0.5) / ramp
+            g = (1.0 - math.cos(math.pi * t)) / 2.0
+            block.append((0.0005 + (0.5 - 0.0005) * g) * tone[48000 + i])
+        block.extend(array('f', (0.5 * tone[50400 + i] for i in range(swell))))
+        for i in range(ramp - 1, -1, -1):
+            t = (i + 0.5) / ramp
+            g = (1.0 - math.cos(math.pi * t)) / 2.0
+            block.append((0.5 * g + 0.0005 * (1.0 - g)) * tone[91200 + i])
+        block.extend(array('f', (0.05 * noise_signal[91200 + i] for i in range(quiet_end))))
+        self.assertEqual(len(block), BLOCK_FRAMES)
+        clip = make_clip([block] * 4)
+        low_peak = rsc.low_band_peak_db(clip)
+        results = rsc.analyze(rsc.first_difference(clip), low_peak_db=low_peak,
+                              low=rsc.lowpass(clip))
+        diff_only = {r['lag']: r for r in rsc.analyze(rsc.first_difference(clip))}
+        by_lag = {r['lag']: r for r in results}
+        # The differenced measure alone misses the slow swell: no failure at 2 s.
+        self.assertFalse(diff_only[2.0]['failed'])
+        self.assertGreaterEqual(by_lag[2.0]['low_peak_db'], rsc.PEAK_LIMIT_DB)
+        self.assertTrue(by_lag[2.0]['failed'])
+        self.assertFalse(by_lag[1.0]['failed'])
+        self.assertFalse(by_lag[4.0 / 3.0]['failed'])
+
+    def test_single_low_swell_over_looped_noise_does_not_convict(self):
+        # Looped noise correlates strongly in the differenced signal, and one
+        # nonrepeating 60 Hz swell gives a large low-band accent. The low band
+        # itself does not repeat at the lag, so the clip must pass.
+        block = noise(BLOCK_FRAMES, 77)
+        clip = make_clip([block] * 4)
+        start = SAMPLE_RATE * 3
+        for i in range(SAMPLE_RATE // 2):
+            envelope = math.sin(math.pi * i / (SAMPLE_RATE // 2))
+            clip[start + i] += 0.5 * envelope * math.sin(2.0 * math.pi * 60.0 * i / SAMPLE_RATE)
+        low = rsc.lowpass(clip)
+        results = rsc.analyze(rsc.first_difference(clip), low_peak_db=rsc.accent_peak_db(low),
+                              low=low)
+        by_lag = {r['lag']: r for r in results}
+        self.assertGreaterEqual(by_lag[2.0]['low_peak_db'], rsc.PEAK_LIMIT_DB)
+        self.assertGreaterEqual(by_lag[2.0]['correlation'], rsc.CORRELATION_LIMIT)
+        self.assertFalse(by_lag[2.0]['failed'])
+
+
+    def test_repeating_low_swell_over_fresh_noise_convicts(self):
+        # Independent noise defeats the differenced correlation, but the same
+        # 60 Hz swell returns every 2 s, so the low branch convicts on its own
+        # low-band correlation.
+        clip = array('f', (0.01 * v for v in noise(SAMPLE_RATE * 8, 91)))
+        for start in range(0, SAMPLE_RATE * 8, SAMPLE_RATE * 2):
+            for i in range(SAMPLE_RATE // 2):
+                envelope = math.sin(math.pi * i / (SAMPLE_RATE // 2))
+                clip[start + i] += 0.5 * envelope * math.sin(
+                    2.0 * math.pi * 60.0 * i / SAMPLE_RATE)
+        low = rsc.lowpass(clip)
+        # Pair the low band with an unrelated differenced signal so the
+        # differenced correlation is low, as with a quiet nonrepeating bed.
+        diff = rsc.first_difference(noise(SAMPLE_RATE * 8, 92))
+        results = rsc.analyze(diff, low_peak_db=rsc.accent_peak_db(low), low=low)
+        by_lag = {r['lag']: r for r in results}
+        self.assertLess(by_lag[2.0]['correlation'], rsc.CORRELATION_LIMIT)
+        self.assertGreaterEqual(by_lag[2.0]['low_count'], rsc.MIN_ACCENTS)
+        self.assertTrue(by_lag[2.0]['failed'])
+
+    def test_low_swell_landing_fewer_than_four_times_does_not_convict(self):
+        # A 60 Hz swell inside two looped blocks lands only twice at the 4 s
+        # lag, below MIN_ACCENTS, so the low band must not convict on its own.
+        block = array('f', [0.0]) * BLOCK_FRAMES
+        for i in range(SAMPLE_RATE // 2):
+            envelope = math.sin(math.pi * i / (SAMPLE_RATE // 2))
+            block[SAMPLE_RATE + i] = 0.5 * envelope * math.sin(
+                2.0 * math.pi * 60.0 * i / SAMPLE_RATE)
+        clip = make_clip([block] * 2)
+        low = rsc.lowpass(clip)
+        results = rsc.analyze(rsc.first_difference(clip), low_peak_db=rsc.accent_peak_db(low),
+                              low=low)
+        for result in results:
+            if result['low_count']:
+                self.assertLess(result['low_count'], rsc.MIN_ACCENTS)
+            self.assertFalse(result['failed'])
 
     def test_clicks_in_digital_silence_fail(self):
         block = array('f', [0.0]) * BLOCK_FRAMES
@@ -156,6 +265,19 @@ class UnitTests(unittest.TestCase):
             diff[second * SAMPLE_RATE + SAMPLE_RATE // 1000] = 0.8
         by_lag = {r['lag']: r for r in rsc.analyze(diff)}
         self.assertEqual(by_lag[2.0]['count'], 4)
+        self.assertTrue(by_lag[2.0]['failed'])
+
+    def test_low_band_landing_on_the_last_sample_of_each_block_counts(self):
+        # ``low`` is one sample longer than ``diff``. A swell peaking on the last
+        # sample of each 2 s block lands four times, the last on the clip's edge.
+        low = array('f', [0.0]) * FRAMES
+        for end in range(BLOCK_FRAMES, FRAMES + 1, BLOCK_FRAMES):
+            low[end - 1] = 0.8
+        diff = array('f', [0.0]) * (FRAMES - 1)
+        results = rsc.analyze(diff, peak_db=0.0,
+                              low_peak_db=rsc.PEAK_LIMIT_DB, low=low)
+        by_lag = {r['lag']: r for r in results}
+        self.assertEqual(by_lag[2.0]['low_count'], 4)
         self.assertTrue(by_lag[2.0]['failed'])
 
     def test_fewer_than_four_accents_pass(self):
@@ -211,6 +333,31 @@ class RepeatSoundClipTests(unittest.TestCase):
         code, out, err = run_cli(self.free_clicks)
         self.assertEqual(code, 0, out + err)
         self.assertNotIn('FAIL', out)
+
+    def test_low_swell_every_four_thirds_seconds_fails(self):
+        # A low-frequency swell (below 500 Hz) returning every 4/3 s across
+        # 8 s: the old differenced-accent measure misses the slow swell, but
+        # the undifferenced low band stands out, so the clip fails at the
+        # 4/3 s lag and is clean at the 1 s and 2 s lags.
+        rng = random.Random(77)
+        swell = rsc.lowpass(
+            array('f', (rng.uniform(-1.0, 1.0) for _ in range(SWELL_FRAMES))),
+            rsc.LOW_BAND_HZ,
+        )
+        scale = 0.5 / max((abs(v) for v in swell), default=1.0)
+        swell = array('f', (v * scale for v in swell))
+        quiet = array('f', (0.003 * v for v in noise(PERIOD_FRAMES - SWELL_FRAMES, 78)))
+        period = swell + quiet
+        clip = make_clip([period] * 6)
+        target = encode_mp4('low-swell-every-four-thirds.mp4', clip)
+        code, out, err = run_cli(target)
+        self.assertEqual(code, 1, out + err)
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), len(rsc.LAGS_SECONDS))
+        self.assertIn('lag 1.333 s', lines[1])
+        self.assertIn('FAIL', lines[1])
+        self.assertIn('OK', lines[0])
+        self.assertIn('OK', lines[2])
 
     def test_cli_validation_and_missing_file(self):
         code, _, err = run_cli(FOLDER / 'missing.mp4')

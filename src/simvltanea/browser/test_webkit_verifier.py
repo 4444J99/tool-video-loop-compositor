@@ -1024,6 +1024,32 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(summary['checks']['noErrors'], False, summary)
         self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1)
 
+    def test_self_seek_cancel_resolves_by_decoded_frames_that_wrap_the_loop(self):
+        # Decoded time is a media position: 9.7 s before the cancel, 0.1 s and 0.2 s after a loop wrap is progress.
+        wrap = ('result.samples[118].decks[0].decoded = 9.7; result.samples[119].decks[0].decoded = 0.1;'
+                ' result.samples[120].decks[0].decoded = 0.2;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + wrap)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_self_seek_cancel_resolves_by_a_recovery_receipt_kept_in_the_prelude(self):
+        move = ('result.prelude = {samples: result.samples.slice(115, 121)};'
+                ' result.samples = result.samples.filter((_, i) => i < 115 || i > 120);'
+                ' result.prelude.samples[2].progressSummary.nativeLoopSeek.receipts.push('
+                '{type: "native-loop-seek-recovered", id: "loop-1", url: seekUrl, sourceEpoch: 7,'
+                ' attemptedAt: 9.7, wall: 165500});')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_completed_rescue_keeps_the_cancel_when_the_stalled_deck_reports_an_epoch(self):
+        epoch = 'for (const i of [29, 30, 32]) result.samples[i].decks[0].progress = {epoch: 1};'
+        summary = classify(RESCUE_RETIRED_BLOB + epoch)
+        errors = summary['resourceErrors']
+        self.assertEqual(errors['expectedSelfSeekCancels'], [], errors)
+        self.assertEqual(len(errors['expectedRetirements']), 1, errors)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
     def test_self_seek_cancel_is_refused_when_the_recovery_attempt_was_interrupted(self):
         # An attempt the player interrupted (native-loop-seek-interrupted at or
         # before the cancel) is not active at the cancel, so the read stays unexpected.

@@ -816,18 +816,24 @@ function classifySelfSeekCancellation(result, error, index, expectedRetirements)
 // passing, even when the stall checks tolerate the freeze.
 function selfSeekOwnerResolved(result, cancel) {
   const {url, wall, id, deck, epoch} = cancel;
-  const receipts = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-');
+  // Prelude observations belong to the same native source lifetime, as in classifyResourceErrors.
+  const evidence = {...result, samples: [...(result.prelude?.samples || []), ...(result.samples || [])]};
+  const receipts = playbackReceipts(evidence, 'nativeLoopSeek', 'native-loop-seek-');
   const recovered = receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' &&
     receipt.id === id && receipt.url === url && receipt.sourceEpoch === epoch &&
     Number.isFinite(receipt.wall) && receipt.wall > wall);
   if (recovered) return true;
-  // Progress: the owner deck presented decoded frames after the cancel.
-  const decodedAtCancel = Math.max(0, ...(result.samples || []).filter(row => Number.isFinite(row.wall) && row.wall <= wall)
-    .flatMap(row => (row.decks || []).filter(d => d.id === id && d.deck === deck && d.src === url)
-      .map(d => d.decoded).filter(Number.isFinite)));
-  return (result.samples || []).some(row => Number.isFinite(row.wall) && row.wall > wall &&
-    (row.decks || []).some(d => d.id === id && d.deck === deck && d.src === url &&
-      Number.isFinite(d.decoded) && d.decoded > decodedAtCancel));
+  // Progress: the owner deck, on the same source and epoch, presents frames whose decoded time changes between
+  // successive observations after the cancel. Decoded time is a media position, not a counter, so a loop wrap
+  // (9.7 s back to 0.1 s) is progress too; a frozen deck repeats one value.
+  const series = evidence.samples.filter(row => Number.isFinite(row.wall))
+    .sort((left, right) => left.wall - right.wall)
+    .map(row => ({wall: row.wall, deck: (row.decks || []).find(d => d.id === id && d.deck === deck && d.src === url &&
+      (epoch == null || d.progress?.epoch === epoch) && Number.isFinite(d.decoded))}))
+    .filter(entry => entry.deck);
+  const before = series.filter(entry => entry.wall <= wall).slice(-1);
+  const frames = [...before, ...series.filter(entry => entry.wall > wall)].map(entry => entry.deck.decoded);
+  return frames.some((value, position) => position > 0 && value !== frames[position - 1]);
 }
 
 function classifyResourceErrors(result) {
@@ -971,7 +977,10 @@ function classifyResourceErrors(result) {
         // not completed within LOOP_SEEK_RECOVERY_MS) and the deck is still active and seeking on it, the cancel is
         // the player's own doing, not an unattributed failure. Run 48521816188 attempt 2 (seeded): blob 9a32bc57...
         // on live deck loop-1, cancelled at wall 164218 mid-recovery started at 162929, never retired.
-        const selfSeek = classifySelfSeekCancellation(evidence, error, index, classified.expectedRetirements);
+        // A cancel that a committed standby rescue owns is attributed to that rescue below: its retired deck can never
+        // recover or decode, so it must not be claimed as a self-seek that then has to resolve.
+        const selfSeek = !(blob && cancelled && rescueOwnedCancellation(evidence, error, classified.expectedRetirements)) &&
+          classifySelfSeekCancellation(evidence, error, index, classified.expectedRetirements);
         if (selfSeek) {
           classified.expectedSelfSeekCancels.push({...reference, ...selfSeek});
           continue;

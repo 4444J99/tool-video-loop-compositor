@@ -862,15 +862,38 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertGreater(errors['recoveredReads'][0]['frames'][0]['wall'], 13100)
 
     def test_cancelled_read_at_the_controls_speaker_gesture_is_cleared_like_sound_unlock(self):
-        # The controls probe starts with the same #speaker click, but records the cancel under phase 'controls'.
-        errors = classify_resources(UNLOCK_CANCELLED_BLOB +
-            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];")['resourceErrors']
+        # The controls probe records the same #speaker click, then other controls. The cancel is cleared only when the
+        # latest noted gesture at or before it is that speaker click, and the cancel falls inside the gesture's own window.
+        noted = (
+            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+            "result.controlGestures = [{selector: '#shuffle', wall: 5000}, {selector: '#speaker', wall: 12050}];"
+        )
+        errors = classify_resources(UNLOCK_CANCELLED_BLOB + noted)['resourceErrors']
         self.assertEqual(errors['unexpected'], [], errors)
         self.assertEqual(len(errors['recoveredReads']), 1)
         self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
 
+    def test_controls_phase_cancel_without_the_speaker_gesture_stays_unexpected(self):
+        phase = "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+        for mutation in (
+            phase,
+            phase + "result.controlGestures = [{selector: '#shuffle', wall: 12050}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 12050}, {selector: '#shuffle', wall: 12080}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 11099}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 12150}];",
+            phase + "result.controlGestures = [{selector: '#speaker'}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: null}];",
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(UNLOCK_CANCELLED_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+
     def test_controls_speaker_cancel_still_needs_the_same_source_to_play_cleanly(self):
-        controls = UNLOCK_CANCELLED_BLOB + "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+        controls = UNLOCK_CANCELLED_BLOB + (
+            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+            "result.controlGestures = [{selector: '#speaker', wall: 12050}];"
+        )
         for mutation in (
             # never plays
             'for (let index = 100; index <= 101; index++) { result.samples[index].decks[0].decoded = 2; result.samples[index].decks[0].callbacks = 57; }',
@@ -884,9 +907,17 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
                 self.assertEqual(errors['recoveredReads'], [], errors)
                 self.assertEqual(len(errors['unexpected']), 1, errors)
 
+    def test_controls_probe_notes_each_gesture_before_the_click(self):
+        source = VERIFIER.read_text(encoding='utf-8')
+        controls = source[source.index('async function controls('):source.index('async function main(')]
+        self.assertNotIn('await click(page,', controls)
+        self.assertNotIn('.click()', controls)
+        self.assertEqual(controls.count("clickControl(page, result, '#speaker')"), 4)
+
     def test_sound_unlock_window_is_not_a_general_extension_of_the_recovery_deadline(self):
-        # The same late recovery in any other phase is refused: only the unlock gesture's own cancel gets the long window.
-        for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock'):
+        # The same late recovery in any other phase is refused. A controls-phase cancel with no noted speaker gesture
+        # is refused too: only the unlock phase, or that recorded gesture, gets the long window.
+        for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock', 'controls'):
             with self.subTest(phase=phase):
                 errors = classify_resources(UNLOCK_CANCELLED_BLOB +
                     f"result.requestFailures = [{{...result.requestFailures[0], phase: '{phase}'}}];")['resourceErrors']

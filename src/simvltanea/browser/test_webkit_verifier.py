@@ -1034,6 +1034,15 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
         self.assertTrue(summary['checks']['noErrors'], summary)
 
+    def test_self_seek_cancel_is_unresolved_when_only_a_pre_cancel_frame_differs_from_the_later_value(self):
+        # A frame that arrived just before the cancel, then one frozen value after it, is not a resumed read.
+        late = ('result.samples[118].decks[0].decoded = 0.1; result.samples[119].decks[0].decoded = 0.2;'
+                ' result.samples[120].decks[0].decoded = 0.2;'
+                ' result.samples[119].wall = 165600; result.samples[120].wall = 166000;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + late)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertFalse(summary['checks']['noErrors'], summary)
+
     def test_self_seek_cancel_resolves_by_a_recovery_receipt_kept_in_the_prelude(self):
         move = ('result.prelude = {samples: result.samples.slice(115, 121)};'
                 ' result.samples = result.samples.filter((_, i) => i < 115 || i > 120);'

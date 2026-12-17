@@ -831,8 +831,9 @@ function selfSeekOwnerResolved(result, cancel) {
     .map(row => ({wall: row.wall, deck: (row.decks || []).find(d => d.id === id && d.deck === deck && d.src === url &&
       (epoch == null || d.progress?.epoch === epoch) && Number.isFinite(d.decoded))}))
     .filter(entry => entry.deck);
-  const before = series.filter(entry => entry.wall <= wall).slice(-1);
-  const frames = [...before, ...series.filter(entry => entry.wall > wall)].map(entry => entry.deck.decoded);
+  // Only observations after the cancel count: a frame delivered between the last earlier sample and the cancel is
+  // not evidence that the read resumed, so the earlier value is never a baseline.
+  const frames = series.filter(entry => entry.wall > wall).map(entry => entry.deck.decoded);
   return frames.some((value, position) => position > 0 && value !== frames[position - 1]);
 }
 

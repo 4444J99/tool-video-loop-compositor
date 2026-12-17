@@ -12,6 +12,7 @@ import math
 import shutil
 import unittest
 from array import array
+from unittest import mock
 
 import numpy as np
 
@@ -57,6 +58,11 @@ def _shake_positions():
 def shaky_pan_wrap_snap(n):
     """Handheld pan, with a snap at the loop restart that the median limit alone would allow."""
     return np.roll(_SHAKE_WAVE, _shake_positions()[n] % SIZE, axis=1)
+
+
+def shaky_pan_clean_wrap(n):
+    """The same uneven pan, closing on an ordinary step: nothing to fail, only something to mention."""
+    return np.roll(_SHAKE_WAVE, (_shake_positions()[:-1] + [-3])[n] % SIZE, axis=1)
 
 
 def tone(hz=400.0, amplitude=0.5, silence=None, also=None, seconds=SECONDS):
@@ -115,6 +121,7 @@ class SeasonGateTests(unittest.TestCase):
                                                               for n in range(FRAMES)]),
             'static-flicker': make('quiet-static-flicker.mp4', [np.full((SIZE, SIZE), 90.0 + (n // 6) % 2)
                                                                 for n in range(FRAMES)]),
+            'shaky-clean': make('uneven-clean-wrap.mp4', [shaky_pan_clean_wrap(n) for n in range(FRAMES)]),
             'shaky-wrap': make('bad-shaky-wrap.mp4', [shaky_pan_wrap_snap(n) for n in range(FRAMES)]),
         }
 
@@ -159,6 +166,25 @@ class SeasonGateTests(unittest.TestCase):
         # Only the p95 rule fails here, so the printed limit must be that one, not the looser median limit.
         self.assertLess(panel['p95_limit'], panel['limit'], panel)
         self.assertTrue(any(f"(limit {panel['p95_limit']:.2f}, the lower of" in line for line in lines), lines)
+
+    def test_uneven_movement_alone_is_a_note_and_never_fails_a_post(self):
+        panel = season_gate.picture_wrap(self.bad['shaky-clean'])[0]
+        self.assertTrue(panel['lurch'], panel)
+        self.assertFalse(panel['over'], panel)
+        path = self.bad['shaky-clean']
+        findings = season_gate.check_post(path)
+        failing, notes = season_gate.split_notes(findings)
+        self.assertEqual([entry['check'] for entry in notes], ['picture_framing_lurch'], findings)
+        self.assertNotIn('picture_framing_lurch', [entry['check'] for entry in failing])
+        report = season_gate.gate_report(1, notes)
+        self.assertEqual((report['pass'], report['finding_count'], report['findings']), (True, 0, []))
+        self.assertEqual(report['notes'], notes)
+        with mock.patch.object(season_gate, 'check_folder', return_value=notes):
+            for args in ((), ('--json',)):
+                code, out, err = run(self.folder('note-only', path), *args)
+                self.assertEqual((code, err), (0, ''), out)
+                self.assertIn('picture framing lurches', out)
+                self.assertNotIn('FAIL', out)
 
     def test_one_gray_level_of_drift_is_under_the_noise_floor(self):
         for key in ('static-halves', 'static-flicker'):

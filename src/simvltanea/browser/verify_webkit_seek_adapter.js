@@ -231,46 +231,78 @@ async function prepare(page, {sample, pause, journal}, targets, result = {}, opt
   const byRole = role => targets.find(target => target.role === role);
   await waitForSources(['peer-1', 'peer-2', 'sibling-resident', 'predecessor'].map(byRole));
   result.before = await capture();
+  // Correlate page sample walls with runner-side stages without adding browser
+  // calls or journal writes on the observation path. The clocks have different origins.
+  const markSibling = stage => {
+    result.siblingTiming.stages[stage] = performance.now();
+  };
   const transition = async (target, overlap) => {
+    if (overlap) markSibling('rememberStartedMs');
     await page.evaluate(rememberSlots);
     let done = false, succeeded = false, failure;
     const began = performance.now();
-    if (overlap) await page.evaluate(installOverlapRecorder(), target);
+    if (overlap) {
+      markSibling('installStartedMs');
+      await page.evaluate(installOverlapRecorder(), target);
+      markSibling('replaceStartedMs');
+    }
     const pending = page.evaluate(replacePinned, target).then(value => {succeeded = value;}, error => {failure = error;})
-      .finally(() => {done = true;});
+      .finally(() => {
+        done = true;
+        if (overlap) markSibling('replaceSettledMs');
+      });
     const qualifies = row => qualifiesAsOverlap(row, target, byRole('sibling-resident').id, byRole('target').id);
     let loopError, recorded = {rows: [], dropped: 0};
     try {
       while (!done && performance.now() - began < 30000) {
         if (overlap) {
+          const timing = {evaluateStartedMs: performance.now()};
+          result.siblingTiming.polls.push(timing);
           const captured = await page.evaluate(sampleWithOverlap);
+          timing.evaluateReturnedMs = performance.now();
+          timing.pageWall = captured.row.wall;
           await recordSample(captured.row);
+          timing.sampleWrittenMs = performance.now();
           const row = captured.overlap;
           if (row) {
             result.incomingObservations.push(row); await journal.append('diagnostic-sibling-incoming', row);
+            timing.overlapWrittenMs = performance.now();
             if (qualifies(row)) result.siblingOverlap.push(row);
           }
-        } else await capture();
-        await pause(137);
+          timing.pauseStartedMs = performance.now();
+          await pause(137);
+          timing.pauseReturnedMs = performance.now();
+        } else {
+          await capture();
+          await pause(137);
+        }
       }
     } catch (error) { loopError = error; }
     // A recorder that cannot be read is a harness fault and must say so, never an empty evidence set.
     if (overlap) {
-      try { recorded = await page.evaluate(collectOverlapRecorder); }
+      markSibling('recorderCollectStartedMs');
+      try {
+        recorded = await page.evaluate(collectOverlapRecorder);
+        markSibling('recorderCollectReturnedMs');
+      }
       catch (error) { if (!loopError) loopError = new Error('Overlap recorder could not be collected: ' + (error?.message || error)); }
     }
     if (loopError) throw loopError;
     if (overlap) {
       result.overlapRecorder = {intervalMs: OVERLAP_RECORDER_MS, maxRows: OVERLAP_RECORDER_MAX_ROWS,
         rows: recorded.rows.length, dropped: recorded.dropped};
+      markSibling('backfillStartedMs');
       for (const row of recorded.rows) await journal.append('diagnostic-sibling-incoming', row);
+      markSibling('backfillWrittenMs');
       // Qualification is recomputed over the merged observations so every qualified row is also an observation.
       result.incomingObservations = mergeRows(result.incomingObservations, recorded.rows);
       result.siblingOverlap = result.incomingObservations.filter(qualifies);
+      markSibling('overlapQualifiedMs');
     }
     assert(done, 'Controlled reconciliation exceeded setup deadline');
     await pending; if (failure) throw failure;
     assert(succeeded, 'Controlled native reconciliation did not admit its replacement');
+    if (overlap) markSibling('isolationStartedMs');
     return page.evaluate(isolation, target.slot);
   };
   result.targetIsolation = await transition(byRole('target'), false);
@@ -286,8 +318,14 @@ async function prepare(page, {sample, pause, journal}, targets, result = {}, opt
     await pause(137);
   }
   assert(nearStart, 'Controlled sibling did not naturally reach its next phrase');
+  result.siblingTiming = {clock: 'runner-performance-now-ms', polls: [], stages: {}};
   result.siblingIsolation = await transition(byRole('sibling-incoming'), true);
-  result.afterSibling = await capture();
+  markSibling('afterSiblingEvaluateStartedMs');
+  const row = await page.evaluate(sample, true);
+  markSibling('afterSiblingEvaluateReturnedMs');
+  result.siblingTiming.afterSiblingPageWall = row.wall;
+  result.afterSibling = await recordSample(row);
+  markSibling('afterSiblingWrittenMs');
   await waitForSources([byRole('sibling-incoming')]);
   return result;
 }

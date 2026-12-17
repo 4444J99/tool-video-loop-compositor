@@ -177,6 +177,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - Process-page publishing, the public-record allowlist and frame probing were repaired after the timeline landed ([#402](https://github.com/4444J99/tool-video-loop-compositor/pull/402))
 - The post kit refuses footage not on a checked-in clip allowlist: `config/post-kit-allowlist.json` pairs each pinned public-library clip id with what it shows, `post_kit_allowlist.py` raises on any unlisted identifier, and `layout_clips --library` / `version_clips --library` select only allowlisted clips ([#713](https://github.com/4444J99/tool-video-loop-compositor/pull/713))
 - The repeat-sound post-kit check also measures the undifferenced low band below 500 Hz: a recurring low swell that correlates with itself at a fixed lag now fails even when the first-differenced accent stays below the limit ([#778](https://github.com/4444J99/tool-video-loop-compositor/pull/778))
+- `python3 -m tools.publishing.before_after OLD NEW --output OUT` writes a side-by-side clip: the old post on the left, the new post on the right, the new file's audio, even dimensions, faststart, at most two ffmpeg threads; inputs whose frame counts differ are refused ([#829](https://github.com/4444J99/tool-video-loop-compositor/pull/829))
 
 ### Tooling
 
@@ -223,6 +224,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - The post kit labels clip sound with Apple's SoundAnalysis classifier and fails on speech or music above stated limits, skipping cleanly off macOS (`python3 -m tools.publishing.sound_classify`) ([#801](https://github.com/4444J99/tool-video-loop-compositor/pull/801))
 - The post kit writes one self-contained index page over a folder of dated process entries, newest first (`python3 -m tools.publishing.process_index`) ([#802](https://github.com/4444J99/tool-video-loop-compositor/pull/802))
 - The post kit can mix the sound of the library clips on a preserved workspace's panels into its recorded clip (`version_clips --workspace-sound`); workspaces whose clips have no audio stay silent.
+- `python3 -m tools.publishing.season_diff` gains ``--json`` (one structured object with the old and new manifest digests, the changed/added/removed/unchanged lists and counts) and ``--only-posts`` (report filtered to rendered post videos, while every manifest entry is still verified) ([#813](https://github.com/4444J99/tool-video-loop-compositor/issues/813))
 
 ## 0.1.0
 

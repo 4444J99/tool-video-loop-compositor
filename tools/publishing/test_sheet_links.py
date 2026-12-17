@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,10 +11,11 @@ from pathlib import Path
 from tools.publishing import sheet_links
 
 
-def run(*paths):
+def run(*paths, json_mode=False):
+    argv = (['--json'] if json_mode else []) + [str(p) for p in paths]
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = sheet_links.main([str(p) for p in paths])
+        code = sheet_links.main(argv)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -188,6 +190,73 @@ class SheetLinkTests(unittest.TestCase):
     def test_unusable_input_wins_over_findings(self):
         bad = self.sheet('<img src="nope.png">')
         self.assertEqual(run(bad, self.root / 'absent.html')[0], 2)
+
+
+class SheetLinkJsonTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+
+    def sheet(self, body, name='sheet.html'):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'<html><body>\n{body}\n</body></html>', encoding='utf-8')
+        return path
+
+    def test_json_on_a_clean_sheet(self):
+        (self.root / 'a.mp4').write_bytes(b'x')
+        sheet = self.sheet('<video src="a.mp4"></video>')
+        code, out, _ = run(sheet, json_mode=True)
+        self.assertEqual(code, 0)
+        report = json.loads(out)
+        self.assertEqual(report['schema'], 'simvltanea.sheet-links/1')
+        self.assertEqual(report['checked_sheets'], 1)
+        self.assertIs(report['pass'], True)
+        self.assertEqual(report['sheets'],
+                         [dict(sheet=str(sheet), findings=[], error=None)])
+
+    def test_json_reports_missing_and_absolute_findings(self):
+        sheet = self.sheet('<a href="gone.html">a</a><img src="/abs/x.png">')
+        code, out, _ = run(sheet, json_mode=True)
+        self.assertEqual(code, 1)
+        report = json.loads(out)
+        self.assertIs(report['pass'], False)
+        self.assertEqual(len(report['sheets']), 1)
+        findings = report['sheets'][0]['findings']
+        self.assertEqual(len(findings), 2)
+        self.assertTrue(any('gone.html' in f and 'does not exist' in f for f in findings))
+        self.assertTrue(any('/abs/x.png' in f and 'absolute path' in f for f in findings))
+        self.assertIsNone(report['sheets'][0]['error'])
+
+    def test_json_on_unusable_input_exits_two_with_the_error_field(self):
+        code, out, err = run(self.root / 'absent.html', json_mode=True)
+        self.assertEqual(code, 2)
+        report = json.loads(out)
+        self.assertIs(report['pass'], False)
+        self.assertEqual(report['checked_sheets'], 1)
+        self.assertEqual(report['sheets'][0]['sheet'], str(self.root / 'absent.html'))
+        self.assertEqual(report['sheets'][0]['findings'], [])
+        self.assertEqual(report['sheets'][0]['error'], 'not a file')
+        self.assertIn('unusable', err)
+
+    def test_json_sheets_are_sorted_by_input_path_and_keys_are_deterministic(self):
+        (self.root / 'b').mkdir()
+        (self.root / 'a').mkdir()
+        bad = self.sheet('<img src="nope.png">', 'b/sheet.html')
+        good = self.sheet('<p>ok</p>', 'a/sheet.html')
+        code, out, _ = run(bad, good, json_mode=True)
+        self.assertEqual(code, 1)
+        first = out
+        code, out2, _ = run(good, bad, json_mode=True)
+        self.assertEqual(code, 1)
+        report = json.loads(out)
+        self.assertEqual(report, json.loads(out2))
+        self.assertEqual([s['sheet'] for s in report['sheets']],
+                         sorted([str(bad), str(good)]))
+        self.assertEqual(out, first)
+        self.assertEqual(list(json.loads(out)),
+                         ['checked_sheets', 'pass', 'schema', 'sheets'])
 
 
 if __name__ == '__main__':

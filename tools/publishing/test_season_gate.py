@@ -156,6 +156,9 @@ class SeasonGateTests(unittest.TestCase):
         lines = self.failing('shaky-wrap')
         self.assertTrue(any('handheld shake' in line for line in lines), lines)
         self.assertTrue(any('picture wrap' in line for line in lines), lines)
+        # Only the p95 rule fails here, so the printed limit must be that one, not the looser median limit.
+        self.assertLess(panel['p95_limit'], panel['limit'], panel)
+        self.assertTrue(any(f"(limit {panel['p95_limit']:.2f}, the lower of" in line for line in lines), lines)
 
     def test_one_gray_level_of_drift_is_under_the_noise_floor(self):
         for key in ('static-halves', 'static-flicker'):

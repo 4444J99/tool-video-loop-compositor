@@ -109,10 +109,11 @@ def picture_wrap(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict]:
         median = ordinary['median']
         p95 = ordinary['p95']
         over_median_limit = wrap > ordinary['limit']
-        over_p95_limit = wrap > max(isc.FLOOR, WRAP_P95_FACTOR * p95)
+        p95_limit = max(isc.FLOOR, WRAP_P95_FACTOR * p95)
+        over_p95_limit = wrap > p95_limit
         lurch = p95 > max(isc.FLOOR, LURCH_MEDIAN_FACTOR * median)
         results.append({'panel': index + 1, 'wrap': wrap, 'limit': ordinary['limit'], 'median': median,
-                        'p95': p95, 'lurch': lurch, 'over': over_median_limit or over_p95_limit,
+                        'p95': p95, 'p95_limit': p95_limit, 'lurch': lurch, 'over': over_median_limit or over_p95_limit,
                         'frames': len(values) + 1})
     return results
 
@@ -226,7 +227,9 @@ def check_post(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict[str, A
                 findings.append(_finding(
                     name, 'picture_wrap',
                     f"picture wrap{label} steps {wrap['wrap']:.2f} at the restart "
-                    f"(limit {wrap['limit']:.2f}, p95 {wrap['p95']:.2f}, median {wrap['median']:.2f})"))
+                    f"(limit {min(wrap['limit'], wrap['p95_limit']):.2f}, the lower of "
+                    f"{wrap['limit']:.2f} from the median {wrap['median']:.2f} and "
+                    f"{wrap['p95_limit']:.2f} from the p95 {wrap['p95']:.2f})"))
     except (RuntimeError, ValueError) as error:
         findings.append(_finding(name, 'picture_error', f"picture check failed: {str(error).splitlines()[0]}"))
     try:

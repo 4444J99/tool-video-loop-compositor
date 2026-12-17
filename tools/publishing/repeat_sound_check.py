@@ -294,8 +294,14 @@ def run_season(season: Path, json_mode: bool) -> int:
         print(season_line(entry))
     if entries:
         if failed:
-            print(f'FAIL: {failed} post(s) exceed the sound-repetition threshold',
-                  file=sys.stderr)
+            unmeasured = sum(1 for entry in entries if entry.get('error'))
+            exceeded = failed - unmeasured
+            parts = []
+            if exceeded:
+                parts.append(f'{exceeded} post(s) exceed the sound-repetition threshold')
+            if unmeasured:
+                parts.append(f'{unmeasured} post(s) could not be measured')
+            print('FAIL: ' + '; '.join(parts), file=sys.stderr)
         else:
             print(f'All clear: {len(entries)} post(s) pass the repeat-sound check')
     return 1 if failed else 0

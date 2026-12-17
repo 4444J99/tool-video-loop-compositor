@@ -384,6 +384,9 @@ class SeasonTests(unittest.TestCase):
         self.assertIn('posts/01-bad/post.mp4: ERROR ffmpeg failed to decode', out)
         self.assertNotIn('period n/a', out)
         self.assertEqual(len(out.strip().splitlines()), 1)
+        # The summary must not call an unmeasured post a threshold failure.
+        self.assertIn('FAIL: 1 post(s) could not be measured', err)
+        self.assertNotIn('exceed the sound-repetition threshold', err)
 
     def test_season_missing_folder(self):
         code, _, err = run_cli('--season', self.season / 'does-not-exist')

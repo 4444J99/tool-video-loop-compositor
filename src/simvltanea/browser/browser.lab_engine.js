@@ -224,23 +224,7 @@
         c.capabilities.preservePitch = 'preservesPitch' in c.audioElement || 'webkitPreservesPitch' in c.audioElement;
         c._audioEnded = () => this._nativeEnded(c, 'audio');
         c._videoEnded = () => this._nativeEnded(c, 'video');
-        c._pictureReady = () => {
-          if (c.removed) return;
-          this._draw();
-          const video = c.videoElement;
-          if (!video) return;
-          // seeked can fire before the decoded frame is paintable. Draw again
-          // when that frame is presented, or on the next animation frame.
-          if (c._cancelPictureRedraw) { c._cancelPictureRedraw(); c._cancelPictureRedraw = null; }
-          const redraw = () => { c._cancelPictureRedraw = null; if (!c.removed) this._draw(); };
-          if (typeof video.requestVideoFrameCallback === 'function') {
-            const id = video.requestVideoFrameCallback(redraw);
-            c._cancelPictureRedraw = () => { try { video.cancelVideoFrameCallback(id); } catch (_) {} };
-          } else if (root.requestAnimationFrame) {
-            const id = root.requestAnimationFrame(redraw);
-            c._cancelPictureRedraw = () => root.cancelAnimationFrame(id);
-          }
-        };
+        c._pictureReady = () => { if (!c.removed) this._draw(); };
         c.audioElement.addEventListener('ended', c._audioEnded);
         if (c.videoElement) {
           c.videoElement.addEventListener('ended', c._videoEnded);
@@ -749,7 +733,6 @@
     }
     _release(c) {
       if (c.removed) return; c.removed = true; c.generation++; this._stopBuffer(c);
-      if (c._cancelPictureRedraw) { c._cancelPictureRedraw(); c._cancelPictureRedraw = null; }
       [[c.videoElement, c._videoEnded], [c.audioElement, c._audioEnded]].forEach(([media, ended]) => {
         if (!media) return; safePause(media); if (ended) media.removeEventListener('ended', ended); media.removeAttribute('src'); try { media.load(); } catch (_) {}
       });

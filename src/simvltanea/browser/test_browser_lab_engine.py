@@ -367,41 +367,6 @@ const canvas = {{width:640,height:360,getContext:()=>null}};
 })();
 """)
 
-    def test_seeked_picture_draws_again_when_the_frame_is_presented(self):
-        self.run_js("""
-(async()=>{
- function media(){
-  const listeners={};
-  return {preload:'',loop:false,muted:false,defaultMuted:false,playsInline:false,src:'',readyState:1,duration:2,
-    videoWidth:64,videoHeight:48,currentTime:0,paused:true,ended:false,playbackRate:1,seeking:false,_frame:null,
-    setAttribute(){},removeAttribute(){},load(){},pause(){this.paused=true;},
-    addEventListener(type,fn){(listeners[type]||(listeners[type]=[])).push(fn);},
-    removeEventListener(type,fn){listeners[type]=(listeners[type]||[]).filter(item=>item!==fn);},
-    requestVideoFrameCallback(fn){this._frame=fn;return 7;},
-    cancelVideoFrameCallback(){this._frame=null;},
-    emit(type){(listeners[type]||[]).slice().forEach(fn=>fn());}};
- }
- const video=media(), audio=media();
- global.document={hidden:false,addEventListener(){},removeEventListener(){},createElement(tag){
-  if(tag==='video')return video; if(tag==='audio')return audio;
-  return {width:0,height:0,style:{},setAttribute(){},remove(){},getContext(){return null;}};
- }};
- try {
-  const e=new Engine(canvas); let draws=0; const draw=e._draw.bind(e); e._draw=()=>{draws++;return draw();};
-  await e.addClip({kind:'video',name:'field',url:'blob:field'});
-  draws=0; video.emit('seeked');
-  assert.equal(draws,1,'a seek paints immediately');
-  assert.equal(typeof video._frame,'function');
-  video._frame();
-  assert.equal(draws,2,'the presented frame is painted');
-  video.emit('seeked');
-  assert.equal(typeof video._frame,'function');
-  e.dispose();
-  assert.equal(video._frame,null,'a closed clip cancels the pending frame paint');
- } finally { delete global.document; }
-})();
-""")
-
 
 class LabEngineSignalTests(unittest.TestCase):
     @classmethod
@@ -595,20 +560,11 @@ class LabEngineSignalTests(unittest.TestCase):
   const id=await e.addClip({kind:'video',name:'Native arrangement',url,ownedURL:true},
     {timelineStart:2,videoLife:10,audioLife:12,hold:true,videoRate:1.5,audioRate:.5,videoWander:.3,audioWander:.2,filterMode:'off',combMix:0});
   const c=e.clips[0],video=c.videoElement,audio=c.audioElement;
-  const armFrame=()=>new Promise(resolve=>{
-    let done=false; const finish=()=>{if(done)return;done=true;resolve();};
-    const timer=setTimeout(finish,500);
-    if(typeof video.requestVideoFrameCallback==='function') video.requestVideoFrameCallback(()=>{clearTimeout(timer);finish();});
-    else requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);finish();}));
-  });
-  const settle=async(frame)=>{
-    await Promise.all([video,audio].map(m=>m.seeking?new Promise(r=>m.addEventListener('seeked',r,{once:true})):Promise.resolve()));
-    await frame; e._draw();
-  };
+  const settle=async()=>{await Promise.all([video,audio].map(m=>m.seeking?new Promise(r=>m.addEventListener('seeked',r,{once:true})):Promise.resolve()));await new Promise(r=>requestAnimationFrame(r));};
   const pixels=()=>Array.from(canvas.getContext('2d').getImageData(0,0,64,48).data).reduce((sum,x,i)=>(sum+x*(i+1))%2147483647,0);
-  let frame=armFrame(); e.seek(2.5);await settle(frame);const first={pixel:pixels(),v:video.currentTime,a:audio.currentTime,state:e.snapshot().clips[0]};
-  frame=armFrame(); e.seek(5.1);await settle(frame);const later={pixel:pixels(),v:video.currentTime,a:audio.currentTime,state:e.snapshot().clips[0]};
-  frame=armFrame(); e.seek(2.5);await settle(frame);const again={pixel:pixels(),v:video.currentTime,a:audio.currentTime};
+  e.seek(2.5);await settle();const first={pixel:pixels(),v:video.currentTime,a:audio.currentTime,state:e.snapshot().clips[0]};
+  e.seek(5.1);await settle();const later={pixel:pixels(),v:video.currentTime,a:audio.currentTime,state:e.snapshot().clips[0]};
+  e.seek(2.5);await settle();const again={pixel:pixels(),v:video.currentTime,a:audio.currentTime};
   const withoutContext=e.context===null;
   e.set(id,{videoLife:.25,audioLife:2});await e.launch(id);
   const launched={time:e.time,playing:e.playing};

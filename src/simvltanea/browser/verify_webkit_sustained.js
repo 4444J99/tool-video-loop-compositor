@@ -798,13 +798,36 @@ function classifySelfSeekCancellation(result, error, index, expectedRetirements)
   const receipts = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-')
     .filter(receipt => receipt?.url === url && receipt.id === id && receipt.sourceEpoch === epoch);
   // An attempt is active at the cancel when it started no more than LOOP_SEEK_RECOVERY_MS before it and
-  // no recovery of that attempt had completed by then.
+  // no recovery of that attempt had completed by then. An attempt the player already interrupted
+  // (native-loop-seek-interrupted at or before the cancel) is not active at the cancel.
   const activeIncomplete = receipts.some(started => started.type === 'native-loop-seek-recovery' &&
     Number.isFinite(started.wall) && started.wall <= wall && wall - started.wall <= LOOP_SEEK_RECOVERY_MS &&
     !receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' && receipt.attemptedAt === started.time &&
-      Number.isFinite(receipt.wall) && receipt.wall >= started.wall && receipt.wall <= wall));
+      Number.isFinite(receipt.wall) && receipt.wall >= started.wall && receipt.wall <= wall) &&
+    !receipts.some(receipt => receipt.type === 'native-loop-seek-interrupted' && receipt.attemptedAt === started.time &&
+      Number.isFinite(receipt.wall) && receipt.wall <= wall));
   if (!activeIncomplete) return null;
   return {id, deck, epoch};
+}
+
+// A cancelled read excused as a live deck's own self-seek must still resolve:
+// the owner must later recover (a native-loop-seek-recovered receipt) or present
+// decoded frames after the cancel. An unresolved self-seek keeps the run from
+// passing, even when the stall checks tolerate the freeze.
+function selfSeekOwnerResolved(result, cancel) {
+  const {url, wall, id, deck, epoch} = cancel;
+  const receipts = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-');
+  const recovered = receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' &&
+    receipt.id === id && receipt.url === url && receipt.sourceEpoch === epoch &&
+    Number.isFinite(receipt.wall) && receipt.wall > wall);
+  if (recovered) return true;
+  // Progress: the owner deck presented decoded frames after the cancel.
+  const decodedAtCancel = Math.max(0, ...(result.samples || []).filter(row => Number.isFinite(row.wall) && row.wall <= wall)
+    .flatMap(row => (row.decks || []).filter(d => d.id === id && d.deck === deck && d.src === url)
+      .map(d => d.decoded).filter(Number.isFinite)));
+  return (result.samples || []).some(row => Number.isFinite(row.wall) && row.wall > wall &&
+    (row.decks || []).some(d => d.id === id && d.deck === deck && d.src === url &&
+      Number.isFinite(d.decoded) && d.decoded > decodedAtCancel));
 }
 
 function classifyResourceErrors(result) {
@@ -1198,7 +1221,8 @@ function analyse(result, options = {}) {
     succession: initialCount === 4 && births.size >= initialCount * 2 && changedSlots.size === initialCount,
     nativeWraps: wraps > 0,
     noErrors: result.errors.length === 0 && result.httpErrors.length === 0 && resourceErrors.unexpected.length === 0 &&
-      runtimeFailures.size === 0 && !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type)),
+      runtimeFailures.size === 0 && !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type)) &&
+      resourceErrors.expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel)),
   };
   // Succession gates the original phases only; a fixed cohort is exempt by
   // design (see above), so it is excluded from the pass computation there

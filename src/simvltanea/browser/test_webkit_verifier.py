@@ -861,6 +861,29 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
         self.assertGreater(errors['recoveredReads'][0]['frames'][0]['wall'], 13100)
 
+    def test_cancelled_read_at_the_controls_speaker_gesture_is_cleared_like_sound_unlock(self):
+        # The controls probe starts with the same #speaker click, but records the cancel under phase 'controls'.
+        errors = classify_resources(UNLOCK_CANCELLED_BLOB +
+            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];")['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
+
+    def test_controls_speaker_cancel_still_needs_the_same_source_to_play_cleanly(self):
+        controls = UNLOCK_CANCELLED_BLOB + "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+        for mutation in (
+            # never plays
+            'for (let index = 100; index <= 101; index++) { result.samples[index].decks[0].decoded = 2; result.samples[index].decks[0].callbacks = 57; }',
+            # retired before it played on
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: unlockUrl, wall: 13500, readyState: 0, paused: true});",
+            # not a cancel
+            "result.requestFailures = [{...result.requestFailures[0], failure: {errorText: 'network failed'}}];",
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(controls + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+
     def test_sound_unlock_window_is_not_a_general_extension_of_the_recovery_deadline(self):
         # The same late recovery in any other phase is refused: only the unlock gesture's own cancel gets the long window.
         for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock'):

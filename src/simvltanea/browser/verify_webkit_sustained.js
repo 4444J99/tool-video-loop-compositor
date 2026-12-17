@@ -887,7 +887,10 @@ function classifyResourceErrors(result) {
         // same evidence as any recovered read (same deck, url and epoch, no native error, valid progress, advancing decoded
         // frames) and, in addition, no retirement of the url before the proof frames. A read that never plays, a retirement,
         // another phase or any error other than a cancel stays unexpected.
-        if (!proof && error.phase === 'sound-unlock' && error.method === 'GET' && error.resourceType === 'other') {
+        // The controls phase opens with the same speaker gesture (see the controls probe below), recorded under
+        // phase 'controls'. Its cancel has the same shape and the same late recovery (#790 at 3114bd77 attempt 2 and
+        // main 69e3726b attempt 3: the deck froze about 1.1-1.3 s, past the 1 s window, then played on cleanly).
+        if (!proof && ['sound-unlock', 'controls'].includes(error.phase) && error.method === 'GET' && error.resourceType === 'other') {
           const later = collect(wall, wall + SOUND_UNLOCK_RECOVERY_MS);
           if (later && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
               (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;

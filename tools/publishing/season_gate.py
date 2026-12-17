@@ -6,9 +6,9 @@ Per post it runs the repository's own checks, reusing their modules rather than 
 * ``interior_step_check``: no frame-to-frame step in the middle of the loop stands out;
 * the whole-post picture wrap: the step from the last frame to the first, per panel
   (``--panels COLSxROWS``, default 1x1), must stay under ``max(3, 4 x median step)`` of that panel
-  and under ``1.5 x`` that panel's 95th-percentile ordinary step, so handheld shake cannot
+  and under ``max(3, 1.5 x)`` that panel's 95th-percentile ordinary step, so handheld shake cannot
   widen the limit past a real snap;
-* framing lurch: a panel whose 95th-percentile ordinary step is over twice its median is
+* framing lurch: a panel whose 95th-percentile ordinary step is over ``max(3, 2 x median)`` is
   reported on its own, as shaky framing;
 * ``seam_sound_check``: no click or dip in the sound where the post wraps (sample jump at the wrap);
 * sound dropout: no stretch of ``DROPOUT_SECONDS`` or more more than ``DROPOUT_DB`` below the post's
@@ -109,8 +109,8 @@ def picture_wrap(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict]:
         median = ordinary['median']
         p95 = ordinary['p95']
         over_median_limit = wrap > ordinary['limit']
-        over_p95_limit = wrap > WRAP_P95_FACTOR * p95
-        lurch = p95 > LURCH_MEDIAN_FACTOR * median
+        over_p95_limit = wrap > max(isc.FLOOR, WRAP_P95_FACTOR * p95)
+        lurch = p95 > max(isc.FLOOR, LURCH_MEDIAN_FACTOR * median)
         results.append({'panel': index + 1, 'wrap': wrap, 'limit': ordinary['limit'], 'median': median,
                         'p95': p95, 'lurch': lurch, 'over': over_median_limit or over_p95_limit,
                         'frames': len(values) + 1})

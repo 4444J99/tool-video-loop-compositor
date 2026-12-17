@@ -111,6 +111,10 @@ class SeasonGateTests(unittest.TestCase):
             'quiet': make('bad-quiet.mp4', [breathing(n) for n in range(FRAMES)], amplitude=0.02),
             'panel': make('bad-panel.mp4', [np.concatenate(
                 [breathing(n)[:, :SIZE // 2] * 0 + 90 + n, breathing(n)[:, SIZE // 2:]], axis=1) for n in range(FRAMES)]),
+            'static-halves': make('quiet-static-halves.mp4', [np.full((SIZE, SIZE), 90.0 if n < FRAMES // 2 else 91.0)
+                                                              for n in range(FRAMES)]),
+            'static-flicker': make('quiet-static-flicker.mp4', [np.full((SIZE, SIZE), 90.0 + (n // 6) % 2)
+                                                                for n in range(FRAMES)]),
             'shaky-wrap': make('bad-shaky-wrap.mp4', [shaky_pan_wrap_snap(n) for n in range(FRAMES)]),
         }
 
@@ -152,6 +156,12 @@ class SeasonGateTests(unittest.TestCase):
         lines = self.failing('shaky-wrap')
         self.assertTrue(any('handheld shake' in line for line in lines), lines)
         self.assertTrue(any('picture wrap' in line for line in lines), lines)
+
+    def test_one_gray_level_of_drift_is_under_the_noise_floor(self):
+        for key in ('static-halves', 'static-flicker'):
+            panel = season_gate.picture_wrap(self.bad[key])[0]
+            self.assertFalse(panel['lurch'], (key, panel))
+            self.assertFalse(panel['over'], (key, panel))
 
     def test_steady_pan_with_matching_wrap_still_passes(self):
         code, out, err = run(self.folder('steady-pan', self.good[1]))

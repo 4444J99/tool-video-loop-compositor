@@ -170,6 +170,38 @@ class AtomicSeekCaptureTests(unittest.TestCase):
           })().catch(error=>{console.error(error);process.exitCode=1});
         """)
 
+    def test_sibling_timing_separates_browser_evaluation_from_journal_delay(self):
+        self.run_node(r"""
+          const evaluate=fixture.page.evaluate;
+          fixture.page.evaluate=(fn,arg)=>{
+            if(fn===api.collectOverlapRecorder)fixture.wall+=4000;
+            if(fn===api.isolation&&arg==='loop-3')fixture.wall+=900;
+            return evaluate(fn,arg);
+          };
+          const append=fixture.journal.append;
+          fixture.journal.append=async(type,row)=>{
+            if(type==='diagnostic-prelude-sample'&&fixture.sibling)fixture.wall+=330;
+            await append(type,row);
+          };
+          (async()=>{
+            const result=await fixture.prepare();
+            const {clock,polls,stages,afterSiblingPageWall}=result.siblingTiming;
+            assert.equal(clock,'runner-performance-now-ms');
+            assert.equal(polls.length,3);
+            for(const poll of polls){
+              assert.equal(poll.evaluateReturnedMs-poll.evaluateStartedMs,137);
+              assert.equal(poll.sampleWrittenMs-poll.evaluateReturnedMs,330);
+              assert.equal(poll.pauseReturnedMs-poll.pauseStartedMs,137);
+              assert.ok(result.samples.some(row=>row.wall===poll.pageWall));
+            }
+            assert.equal(stages.recorderCollectReturnedMs-stages.recorderCollectStartedMs,4000);
+            assert.equal(stages.afterSiblingEvaluateStartedMs-stages.isolationStartedMs,900);
+            assert.ok(stages.replaceSettledMs <= stages.recorderCollectStartedMs);
+            assert.equal(afterSiblingPageWall,result.afterSibling.wall);
+            assert.ok(cohort.coverage({prelude:result,samples:[]},targets).overlap.pass);
+          })().catch(error=>{console.error(error);process.exitCode=1});
+        """)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -979,7 +979,7 @@ function classifyResourceErrors(result) {
         // on live deck loop-1, cancelled at wall 164218 mid-recovery started at 162929, never retired.
         // A cancel that a committed standby rescue owns is attributed to that rescue below: its retired deck can never
         // recover or decode, so it must not be claimed as a self-seek that then has to resolve.
-        const selfSeek = !(blob && cancelled && rescueOwnedCancellation(evidence, error, classified.expectedRetirements)) &&
+        const selfSeek = !proof && !(blob && cancelled && rescueOwnedCancellation(evidence, error, classified.expectedRetirements)) &&
           classifySelfSeekCancellation(evidence, error, index, classified.expectedRetirements);
         if (selfSeek) {
           classified.expectedSelfSeekCancels.push({...reference, ...selfSeek});
@@ -1735,6 +1735,7 @@ async function controls(webkit, device, base, out) {
   result.checks.noErrors = result.droppedRuntimeEvents === 0 &&
     !result.errors.length && !result.httpErrors.length && !result.resourceErrors.unexpected.length &&
     !result.final?.lastFailure && result.final?.nodes.every(node => !node.nativeError) &&
+    result.resourceErrors.expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel)) &&
     result.samples.every(row => !row.lastFailure && row.decks.every(deck => !deck.nativeError)) &&
     !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type));
   result.pass = !result.failure && Object.values(result.checks).every(Boolean);

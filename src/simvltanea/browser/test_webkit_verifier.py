@@ -1026,8 +1026,10 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
 
     def test_self_seek_cancel_resolves_by_decoded_frames_that_wrap_the_loop(self):
         # Decoded time is a media position: 9.7 s before the cancel, 0.1 s and 0.2 s after a loop wrap is progress.
+        # The frames land more than one second after the cancel, so no recovered-read proof applies.
         wrap = ('result.samples[118].decks[0].decoded = 9.7; result.samples[119].decks[0].decoded = 0.1;'
-                ' result.samples[120].decks[0].decoded = 0.2;')
+                ' result.samples[120].decks[0].decoded = 0.2;'
+                ' result.samples[119].wall = 165600; result.samples[120].wall = 166000;')
         summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + wrap)
         self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
         self.assertTrue(summary['checks']['noErrors'], summary)
@@ -1049,6 +1051,21 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(errors['expectedSelfSeekCancels'], [], errors)
         self.assertEqual(len(errors['expectedRetirements']), 1, errors)
         self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_decoded_frame_proof_of_a_cancelled_read_wins_over_the_self_seek_attribution(self):
+        # The cancel is followed within a second by frames that advance on the same deck: the existing recovered-read
+        # proof stands and no self-seek resolution is demanded of it.
+        advance = ('result.samples[118].decks[0].decoded = 9.7; result.samples[119].decks[0].decoded = 0.1;'
+                   ' result.samples[120].decks[0].decoded = 0.2;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + advance)
+        errors = summary['resourceErrors']
+        self.assertEqual(errors['expectedSelfSeekCancels'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1, errors)
+
+    def test_controls_verdict_requires_self_seek_cancels_to_resolve(self):
+        source = VERIFIER.read_text()
+        controls = source[source.index('async function controls('):source.index('async function main(')]
+        self.assertIn('expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel))', controls)
 
     def test_self_seek_cancel_is_refused_when_the_recovery_attempt_was_interrupted(self):
         # An attempt the player interrupted (native-loop-seek-interrupted at or

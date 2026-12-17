@@ -7,6 +7,12 @@ spread is more than 6 LU, unless ``--report-only``. Clips are only read, never c
 
     python3 -m tools.publishing.check_loudness season/*.mp4
     python3 -m tools.publishing.check_loudness --report-only season/*.mp4
+    python3 -m tools.publishing.check_loudness --json season/*.mp4
+
+``--json`` prints one JSON object on stdout instead of the text report (schema ``simvltanea.loudness/1``:
+``checked_files``, ``spread_lu``, ``max_spread_lu``, ``max_true_peak_dbtp``, ``pass`` and ``files`` sorted by
+name, each with ``file``, ``integrated_lufs``, ``true_peak_dbtp``, ``peak_over`` and, when a clip could not be
+measured, ``error``). Thresholds and exit codes are the same as the text report.
 
 Requires FFmpeg on PATH.
 """
@@ -22,6 +28,7 @@ from simvltanea import subprocess_retry as retry
 
 MAX_TRUE_PEAK = -1.0
 MAX_SPREAD = 6.0
+SCHEMA = 'simvltanea.loudness/1'
 LOUDNORM = 'loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json'
 
 
@@ -62,43 +69,62 @@ def summarize(levels: dict[str, float]) -> dict:
     return dict(lowest=(low, levels[low]), highest=(high, levels[high]), spread=levels[high] - levels[low])
 
 
+def json_report(entries: list[dict], spread: float, passed: bool) -> str:
+    """The ``--json`` document: one deterministic object, files sorted by name."""
+    return json.dumps(dict(
+        schema=SCHEMA, checked_files=len(entries), spread_lu=spread, max_spread_lu=MAX_SPREAD,
+        max_true_peak_dbtp=MAX_TRUE_PEAK, **{'pass': passed},
+        files=sorted(entries, key=lambda entry: entry['file'])), sort_keys=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='python3 -m tools.publishing.check_loudness',
         description='Report integrated loudness and true peak per clip and the spread across clips.')
     parser.add_argument('--report-only', action='store_true', help='print the report but always exit 0 on a measured set')
+    parser.add_argument('--json', action='store_true', help='print one JSON object instead of the text report')
     parser.add_argument('clips', nargs='+', help='clips to measure')
     args = parser.parse_args(argv)
     levels: dict[str, float] = {}
     problems: list[str] = []
     errors = 0
+    entries: list[dict] = []
+    say = (lambda *a, **k: None) if args.json else print
     for clip in args.clips:
         try:
             result = measure(Path(clip))
         except RuntimeError as error:
             errors += 1
-            print(f'{clip}: FAIL {str(error).splitlines()[0]}')
+            say(f'{clip}: FAIL {str(error).splitlines()[0]}')
+            entries.append(dict(file=clip, integrated_lufs=None, true_peak_dbtp=None, peak_over=None,
+                                error=str(error).splitlines()[0]))
             continue
         levels[clip] = result['integrated']
         note = ''
-        if result['peak'] > MAX_TRUE_PEAK:
+        over = result['peak'] > MAX_TRUE_PEAK
+        entries.append(dict(file=clip, integrated_lufs=result['integrated'], true_peak_dbtp=result['peak'],
+                            peak_over=over))
+        if over:
             note = f' FAIL true peak above {MAX_TRUE_PEAK:g} dBTP'
             problems.append(f'{clip}: true peak {result["peak"]:.1f} dBTP')
-        print(f"{clip}: {result['integrated']:.1f} LUFS, true peak {result['peak']:.1f} dBTP{note}")
+        say(f"{clip}: {result['integrated']:.1f} LUFS, true peak {result['peak']:.1f} dBTP{note}")
     summary = summarize(levels)
     if summary['lowest']:
-        print(f"lowest {summary['lowest'][1]:.1f} LUFS ({summary['lowest'][0]}), "
-              f"highest {summary['highest'][1]:.1f} LUFS ({summary['highest'][0]}), "
-              f"spread {summary['spread']:.1f} LU")
+        say(f"lowest {summary['lowest'][1]:.1f} LUFS ({summary['lowest'][0]}), "
+            f"highest {summary['highest'][1]:.1f} LUFS ({summary['highest'][0]}), "
+            f"spread {summary['spread']:.1f} LU")
     if summary['spread'] > MAX_SPREAD:
         problems.append(f"spread {summary['spread']:.1f} LU is more than {MAX_SPREAD:g} LU")
+    if args.json:
+        print(json_report(entries, summary['spread'], not errors and not problems))
     if errors:
         print(f'FAIL: {errors} of {len(args.clips)} clips could not be measured', file=sys.stderr)
         return 1
     if problems and not args.report_only:
         print('FAIL: ' + '; '.join(problems), file=sys.stderr)
         return 1
-    print('Report only' if args.report_only and problems else 'All clear: loudness is even and peaks are safe')
+    if not args.json:
+        print('Report only' if args.report_only and problems else 'All clear: loudness is even and peaks are safe')
     return 0
 
 

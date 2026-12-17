@@ -5,7 +5,11 @@ Per post it runs the repository's own checks, reusing their modules rather than 
 * ``restart_shift``: the picture must not snap at the loop restart;
 * ``interior_step_check``: no frame-to-frame step in the middle of the loop stands out;
 * the whole-post picture wrap: the step from the last frame to the first, per panel
-  (``--panels COLSxROWS``, default 1x1), must stay under ``max(3, 4 x median step)`` of that panel;
+  (``--panels COLSxROWS``, default 1x1), must stay under ``max(3, 4 x median step)`` of that panel
+  and under ``1.5 x`` that panel's 95th-percentile ordinary step, so handheld shake cannot
+  widen the limit past a real snap;
+* framing lurch: a panel whose 95th-percentile ordinary step is over twice its median is
+  reported on its own, as shaky framing;
 * ``seam_sound_check``: no click or dip in the sound where the post wraps (sample jump at the wrap);
 * sound dropout: no stretch of ``DROPOUT_SECONDS`` or more more than ``DROPOUT_DB`` below the post's
   median level, anywhere in the post;
@@ -39,6 +43,8 @@ DROPOUT_EDGE_SECONDS = 0.002    # peak blocks that then pin each stretch's edges
 DROPOUT_SECONDS = 0.3
 DROPOUT_DB = 30.0       # below the post's median window level
 SILENT_DB = -70.0       # a post whose median window level is under this has no sound at all
+WRAP_P95_FACTOR = 1.5   # wrap step must also stay under this times the panel's p95 ordinary step
+LURCH_MEDIAN_FACTOR = 2.0  # p95 ordinary step over this times the median is shaky framing
 
 
 def posts(folder: Path) -> list[Path]:
@@ -79,7 +85,7 @@ def parse_panels(text: str) -> tuple[int, int]:
 
 
 def picture_wrap(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict]:
-    """Per panel: the last-to-first step against ``max(FLOOR, FACTOR x median ordinary step)``."""
+    """Per panel: wrap step against the median limit and ``WRAP_P95_FACTOR x p95``; flag shaky framing."""
     cols, rows = panels
     steps: list[list[float]] | None = None
     previous = first = None
@@ -100,8 +106,14 @@ def picture_wrap(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict]:
     for index, values in enumerate(steps):
         ordinary = isc.analyse(values)
         wrap = _panel_step(previous, first, index, panels)
-        results.append({'panel': index + 1, 'wrap': wrap, 'limit': ordinary['limit'], 'median': ordinary['median'],
-                        'over': wrap > ordinary['limit'], 'frames': len(values) + 1})
+        median = ordinary['median']
+        p95 = ordinary['p95']
+        over_median_limit = wrap > ordinary['limit']
+        over_p95_limit = wrap > WRAP_P95_FACTOR * p95
+        lurch = p95 > LURCH_MEDIAN_FACTOR * median
+        results.append({'panel': index + 1, 'wrap': wrap, 'limit': ordinary['limit'], 'median': median,
+                        'p95': p95, 'lurch': lurch, 'over': over_median_limit or over_p95_limit,
+                        'frames': len(values) + 1})
     return results
 
 
@@ -204,12 +216,17 @@ def check_post(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict[str, A
                 f"picture step repeats inside the loop at frames {frames} "
                 f"every {entry['period']} frames (up to {typical:.2f} gray levels)"))
         for wrap in picture_wrap(path, panels):
+            label = f" panel {wrap['panel']}" if panels != (1, 1) else ''
+            if wrap['lurch']:
+                findings.append(_finding(
+                    name, 'picture_framing_lurch',
+                    f"picture framing lurches{label} (handheld shake: p95 step {wrap['p95']:.2f} "
+                    f"is over twice the median {wrap['median']:.2f})"))
             if wrap['over']:
-                label = f" panel {wrap['panel']}" if panels != (1, 1) else ''
                 findings.append(_finding(
                     name, 'picture_wrap',
                     f"picture wrap{label} steps {wrap['wrap']:.2f} at the restart "
-                    f"(limit {wrap['limit']:.2f}, median {wrap['median']:.2f})"))
+                    f"(limit {wrap['limit']:.2f}, p95 {wrap['p95']:.2f}, median {wrap['median']:.2f})"))
     except (RuntimeError, ValueError) as error:
         findings.append(_finding(name, 'picture_error', f"picture check failed: {str(error).splitlines()[0]}"))
     try:

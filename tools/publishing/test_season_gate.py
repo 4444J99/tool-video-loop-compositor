@@ -12,6 +12,7 @@ import math
 import shutil
 import unittest
 from array import array
+from unittest import mock
 
 import numpy as np
 
@@ -37,6 +38,31 @@ def panning(n, total=SIZE):
     """A noise texture panning ``total`` pixels over the loop (a whole width is a perfect join)."""
     texture = np.random.default_rng(7).integers(30, 220, (SIZE, SIZE)).astype(np.float64)
     return np.roll(texture, round(n * total / FRAMES), axis=1)
+
+
+# Irregular handheld kicks (not a repeating period) so they stay in the ordinary baseline.
+# A 3 px pan with four 7 px kicks keeps p95 just over twice the median; the 12 px wrap
+# then clears 1.5 x p95 while staying inside the older 4 x median limit.
+_SHAKE_LARGE = {2, 7, 16, 33}
+_SHAKE_WAVE = np.tile(128 + 120 * np.sin(np.linspace(0, 2 * np.pi, SIZE, endpoint=False)), (SIZE, 1))
+
+
+def _shake_positions():
+    positions = [0]
+    for index in range(FRAMES - 2):
+        positions.append(positions[-1] + (7 if index in _SHAKE_LARGE else 3))
+    positions.append(12)
+    return positions
+
+
+def shaky_pan_wrap_snap(n):
+    """Handheld pan, with a snap at the loop restart that the median limit alone would allow."""
+    return np.roll(_SHAKE_WAVE, _shake_positions()[n] % SIZE, axis=1)
+
+
+def shaky_pan_clean_wrap(n):
+    """The same uneven pan, closing on an ordinary step: nothing to fail, only something to mention."""
+    return np.roll(_SHAKE_WAVE, (_shake_positions()[:-1] + [-3])[n] % SIZE, axis=1)
 
 
 def tone(hz=400.0, amplitude=0.5, silence=None, also=None, seconds=SECONDS):
@@ -91,6 +117,12 @@ class SeasonGateTests(unittest.TestCase):
             'quiet': make('bad-quiet.mp4', [breathing(n) for n in range(FRAMES)], amplitude=0.02),
             'panel': make('bad-panel.mp4', [np.concatenate(
                 [breathing(n)[:, :SIZE // 2] * 0 + 90 + n, breathing(n)[:, SIZE // 2:]], axis=1) for n in range(FRAMES)]),
+            'static-halves': make('quiet-static-halves.mp4', [np.full((SIZE, SIZE), 90.0 if n < FRAMES // 2 else 91.0)
+                                                              for n in range(FRAMES)]),
+            'static-flicker': make('quiet-static-flicker.mp4', [np.full((SIZE, SIZE), 90.0 + (n // 6) % 2)
+                                                                for n in range(FRAMES)]),
+            'shaky-clean': make('uneven-clean-wrap.mp4', [shaky_pan_clean_wrap(n) for n in range(FRAMES)]),
+            'shaky-wrap': make('bad-shaky-wrap.mp4', [shaky_pan_wrap_snap(n) for n in range(FRAMES)]),
         }
 
     def folder(self, name, *posts):
@@ -120,6 +152,50 @@ class SeasonGateTests(unittest.TestCase):
     def test_picture_wrap_names_file(self):
         lines = self.failing('wrap')
         self.assertTrue(any('picture wrap' in line for line in lines), lines)
+
+    def test_shaky_pan_with_wrap_snap_fails_and_names_shake(self):
+        measured = season_gate.picture_wrap(self.bad['shaky-wrap'])
+        self.assertEqual(len(measured), 1)
+        panel = measured[0]
+        self.assertGreater(panel['wrap'], season_gate.WRAP_P95_FACTOR * panel['p95'], panel)
+        self.assertLessEqual(panel['wrap'], panel['limit'], panel)
+        self.assertTrue(panel['lurch'], panel)
+        lines = self.failing('shaky-wrap')
+        self.assertTrue(any('handheld shake' in line for line in lines), lines)
+        self.assertTrue(any('picture wrap' in line for line in lines), lines)
+        # Only the p95 rule fails here, so the printed limit must be that one, not the looser median limit.
+        self.assertLess(panel['p95_limit'], panel['limit'], panel)
+        self.assertTrue(any(f"(limit {panel['p95_limit']:.2f}, the lower of" in line for line in lines), lines)
+
+    def test_uneven_movement_alone_is_a_note_and_never_fails_a_post(self):
+        panel = season_gate.picture_wrap(self.bad['shaky-clean'])[0]
+        self.assertTrue(panel['lurch'], panel)
+        self.assertFalse(panel['over'], panel)
+        path = self.bad['shaky-clean']
+        findings = season_gate.check_post(path)
+        failing, notes = season_gate.split_notes(findings)
+        self.assertEqual([entry['check'] for entry in notes], ['picture_framing_lurch'], findings)
+        self.assertNotIn('picture_framing_lurch', [entry['check'] for entry in failing])
+        report = season_gate.gate_report(1, notes)
+        self.assertEqual((report['pass'], report['finding_count'], report['findings']), (True, 0, []))
+        self.assertEqual(report['notes'], notes)
+        with mock.patch.object(season_gate, 'check_folder', return_value=notes):
+            for args in ((), ('--json',)):
+                code, out, err = run(self.folder('note-only', path), *args)
+                self.assertEqual((code, err), (0, ''), out)
+                self.assertIn('picture framing lurches', out)
+                self.assertNotIn('FAIL', out)
+
+    def test_one_gray_level_of_drift_is_under_the_noise_floor(self):
+        for key in ('static-halves', 'static-flicker'):
+            panel = season_gate.picture_wrap(self.bad[key])[0]
+            self.assertFalse(panel['lurch'], (key, panel))
+            self.assertFalse(panel['over'], (key, panel))
+
+    def test_steady_pan_with_matching_wrap_still_passes(self):
+        code, out, err = run(self.folder('steady-pan', self.good[1]))
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertNotIn('shake', out)
 
     def test_interior_step_names_file_and_time(self):
         lines = self.failing('step')

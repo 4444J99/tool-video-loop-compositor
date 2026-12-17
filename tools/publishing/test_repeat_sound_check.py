@@ -267,6 +267,19 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(by_lag[2.0]['count'], 4)
         self.assertTrue(by_lag[2.0]['failed'])
 
+    def test_low_band_landing_on_the_last_sample_of_each_block_counts(self):
+        # ``low`` is one sample longer than ``diff``. A swell peaking on the last
+        # sample of each 2 s block lands four times, the last on the clip's edge.
+        low = array('f', [0.0]) * FRAMES
+        for end in range(BLOCK_FRAMES, FRAMES + 1, BLOCK_FRAMES):
+            low[end - 1] = 0.8
+        diff = array('f', [0.0]) * (FRAMES - 1)
+        results = rsc.analyze(diff, peak_db=0.0,
+                              low_peak_db=rsc.PEAK_LIMIT_DB, low=low)
+        by_lag = {r['lag']: r for r in results}
+        self.assertEqual(by_lag[2.0]['low_count'], 4)
+        self.assertTrue(by_lag[2.0]['failed'])
+
     def test_fewer_than_four_accents_pass(self):
         block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
         results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))

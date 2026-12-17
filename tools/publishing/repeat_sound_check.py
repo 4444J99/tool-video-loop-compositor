@@ -216,7 +216,8 @@ def analyze(diff: array, peak_db: float | None = None,
         low_repeats = low_accent and (low is None or (
             low_correlation is not None and low_correlation >= CORRELATION_LIMIT))
         count = accent_count(peak_at, lag, len(diff)) if accent else 0
-        low_count = accent_count(low_at, lag, len(diff)) if low_repeats else 0
+        low_length = len(low) if low is not None else len(diff)
+        low_count = accent_count(low_at, lag, low_length) if low_repeats else 0
         results.append({
             'lag': lag_seconds,
             'lag_samples': lag,

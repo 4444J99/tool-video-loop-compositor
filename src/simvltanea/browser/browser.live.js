@@ -984,6 +984,25 @@ function applySlice(node) {
       }, 0);
       return state;
     }
+    // What an empty panel's promotion looked like when it gave up. The two
+    // causes behind the same message need different repairs: an unfulfilled
+    // play() with a still clock, or a playing element whose frames never
+    // reach the page. Reading it must never change the outcome.
+    promotionStall(deck, {fulfilled, frames, mediaTimeAtStart, callbacksAtStart}) {
+      try {
+        const media = deck.media, buffered = media.buffered;
+        const rect = media.getBoundingClientRect?.();
+        return {played: fulfilled, frames, callbacks: deck.callbacks - callbacksAtStart,
+          advanced: media.currentTime - mediaTimeAtStart, time: media.currentTime, duration: media.duration,
+          bufferedEnd: buffered?.length ? buffered.end(buffered.length - 1) : null,
+          paused: media.paused, seeking: media.seeking, ready: media.readyState, network: media.networkState,
+          muted: media.muted, bound: Boolean(deck.binding), audio: this.audio?.context?.state ?? null,
+          fileBytes: deck.item?.file?.size ?? null, size: [media.videoWidth, media.videoHeight],
+          box: rect ? [rect.width, rect.height] : null,
+          visibility: media.isConnected ? root.getComputedStyle?.(media).visibility ?? null : 'detached',
+          playing: [...(root.document?.querySelectorAll?.('video') ?? [])].filter(video => !video.paused).length};
+      } catch (error) { return {unread: String(error)}; }
+    }
     playPromoted(deck, signal, handoff = null) {
       // Some WebKit media pipelines present their primed frame but do not
       // advance after becoming visible until play() is requested again. Keep
@@ -1033,13 +1052,15 @@ function applySlice(node) {
           if (!done) frame = media.requestVideoFrameCallback(decoded);
         };
         const fallback = () => { if (media.readyState >= 2) progress(media.currentTime); };
+        const mediaTimeAtStart = media.currentTime, callbacksAtStart = deck.callbacks;
         // Without a handoff there is no outgoing resident to protect, so a
         // promotion stall is a retryable deferral; a decode error stays fatal.
         const timer = setTimeout(() => finish(handoff
           ? handoff.timeout('Promoted clip did not present new frames in time')
           : media.error ? new Error('Promoted clip could not be decoded')
           : new DeferredHandoffError('Promoted clip did not present new frames in time',
-              {url, sourceEpoch: epoch, phase: 'promotion', visible: true})),
+              {url, sourceEpoch: epoch, phase: 'promotion', visible: true,
+                stall: this.promotionStall(deck, {fulfilled, frames, mediaTimeAtStart, callbacksAtStart})})),
           Math.min(this.primeTimeoutMs, this.progressTimeoutMs));
         const promotion = this.promotion = {deck, finish, handoff};
         signal.addEventListener('abort', abort, {once: true});

@@ -116,6 +116,21 @@ class FreezeCommandTests(unittest.TestCase):
             self.assertEqual((code, out), (2, ''))
             self.assertIn('nope.mp4: not a file', err)
 
+    def test_ffmpeg_that_cannot_launch_is_a_per_file_failure_and_json_still_prints(self):
+        def fake(path, ffmpeg=None):
+            if Path(path).name == 'broken.mp4':
+                raise OSError(8, 'Exec format error')
+            return self.REPORTS[Path(path).name]
+        out, err = io.StringIO(), io.StringIO()
+        names = [str(self.folder / n) for n in ('broken.mp4', 'moving.mp4')]
+        with redirect_stdout(out), redirect_stderr(err):
+            code = fc.main(['--json', *names], measure=fake)
+        doc = json.loads(out.getvalue())
+        self.assertEqual(code, 1)
+        self.assertEqual({Path(f['file']).name: f['pass'] for f in doc['files']},
+                         {'broken.mp4': False, 'moving.mp4': True})
+        self.assertIn('Exec format error', doc['files'][0]['error'])
+
     def test_a_directory_is_invalid_input(self):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):

@@ -99,7 +99,7 @@ def inspect(path: Path, measure=measure) -> dict:
     entry = dict(file=str(path), max_frozen_seconds=MAX_FROZEN)
     try:
         report = measure(path)
-    except RuntimeError as error:
+    except (RuntimeError, OSError) as error:
         entry.update({'pass': False, 'frozen_seconds': None, 'spans': [], 'error': str(error).splitlines()[0]})
         return entry
     spans = [dict(start=start, end=end, duration=end - start) for start, end in freezes(report)]

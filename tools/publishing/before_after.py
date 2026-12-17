@@ -174,6 +174,9 @@ def run(old: Path, new: Path, output: Path) -> int:
             print(f'before_after: ffmpeg failed (exit {done.returncode}):\n{tail}',
                   file=sys.stderr)
             return 1
+        # Describe our own file: after publication ``output`` may already be another run's.
+        data = temp.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()[:16]
         os.replace(temp, output)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f'before_after: {error}', file=sys.stderr)
@@ -183,8 +186,6 @@ def run(old: Path, new: Path, output: Path) -> int:
             temp.unlink(missing_ok=True)
         except OSError:
             pass
-    data = output.read_bytes()
-    digest = hashlib.sha256(data).hexdigest()[:16]
     print(f'{output}  {len(data)} bytes  sha256 {digest}')
     return 0
 

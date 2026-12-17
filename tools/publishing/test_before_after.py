@@ -5,6 +5,7 @@ losslessly so every frame decodes exactly as generated.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -320,6 +321,35 @@ class FallbackCountTests(unittest.TestCase):
         self.assertIn('timed out', err.getvalue())
         self.assertEqual(output.read_bytes(), b'partial')
         self.assertEqual(sorted(p.name for p in self.folder.glob('.before-after-*')), [])
+
+    def test_report_describes_own_clip_when_another_run_publishes_after_us(self):
+        old = self.folder / 'old.mp4'
+        new = self.folder / 'new.mp4'
+        old.write_bytes(b'x')
+        new.write_bytes(b'x')
+        output = self.folder / 'out.mp4'
+        real_replace = os.replace
+
+        def encode(command, **kwargs):
+            Path(command[-1]).write_bytes(b'our clip')
+            return subprocess.CompletedProcess(command, 0, '', '')
+
+        def replace_then_lose_the_race(source, target):
+            real_replace(source, target)
+            Path(target).write_bytes(b'the other run published this')
+
+        with mock.patch.object(ba, 'frame_count', return_value=1), \
+                mock.patch.object(ba, 'build_command',
+                                  side_effect=lambda o, n, temp, ffmpeg: [ffmpeg, str(temp)]), \
+                mock.patch.object(ba, 'tool', return_value='ffmpeg'), \
+                mock.patch.object(ba.subprocess, 'run', side_effect=encode), \
+                mock.patch.object(ba.os, 'replace', side_effect=replace_then_lose_the_race):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = ba.run(old, new, output)
+        self.assertEqual(code, 0)
+        digest = hashlib.sha256(b'our clip').hexdigest()[:16]
+        self.assertEqual(out.getvalue(), f'{output}  8 bytes  sha256 {digest}\n')
 
 
 if __name__ == '__main__':

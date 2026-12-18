@@ -281,6 +281,18 @@ const error=await result;
 assert.equal(plays,interruption==='repeat'?2:1);
 assert.equal(error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
 
+    def test_initial_promotion_retry_aborted_by_native_pause_stays_a_deferral(self):
+        self.run_js('''state.stop();let pending;
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal(plays,1);
+media.play=function(){plays++;this.paused=false;return new Promise((resolve,reject)=>{pending=reject})};
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();assert.equal(plays,2);
+media.paused=true;pending(new DOMException('Interrupted by pause','AbortError'));
+await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
     def test_initial_promotion_not_allowed_defers_after_muted_retry(self):
         self.run_js('''state.stop();incoming.media.muted=false;let calls=0;
 media.play=()=>Promise.reject(new DOMException('Refused','NotAllowedError'));

@@ -1103,6 +1103,10 @@ function applySlice(node) {
             return new DeferredHandoffError('Native playback refused',
               {url, sourceEpoch: epoch, phase: 'promotion', visible: true, notAllowed: true});
           }
+          // The retried play() is rejected with AbortError when another native
+          // pause lands while it is pending; keep that on the deferral path so
+          // the timer reports the retryable stall instead of a playback failure.
+          if (!handoff && pauseRetries && error?.name === 'AbortError' && !media.error) return;
           return nativePlayFailure(error);
         };
         const rejected = error => {

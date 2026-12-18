@@ -281,6 +281,18 @@ feed(wall,1);await Promise.resolve();assert.equal(verified,false);
 feed(wall,1.1);await Promise.resolve();assert.equal(verified,false);
 feed(wall,1.2);await result;assert.equal(verified,true);''')
 
+    def test_promotion_counts_one_advance_once_across_clock_feed_and_decoded_callback(self):
+        # With frame callbacks the clock feed and decoded callbacks keep separate baselines
+        # but share one frame count: the same new time seen by both is one advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+feed(wall,1.1);const first=callback;callback=null;first(wall,{mediaTime:1.1});
+await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

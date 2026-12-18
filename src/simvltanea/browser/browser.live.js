@@ -1042,18 +1042,28 @@ function applySlice(node) {
         // Without them every observation is the clock, so one baseline serves both.
         const split = !!media.requestVideoFrameCallback;
         let previousClock = media.currentTime;
+        // Both sources feed one frame count, so one real advance reported by the
+        // clock feed and again by a decoded callback must count once: with split
+        // baselines an observation counts only when it differs from the last
+        // time already counted (any other change, a loop wrap included, counts).
+        const highest = () => Math.max(...[previous, previousClock].filter(Number.isFinite), -Infinity);
+        let counted = split ? highest() : -Infinity;
         const progress = (current, wall = performance.now(), clock = false) => {
           if (done) return;
           if (!owned()) { abort(); return; }
           const own = clock && split;
           if (!Number.isFinite(current) || media.seeking || media.paused) {
             frames = 0;
-            if (Number.isFinite(current)) { if (own) previousClock = current; else previous = current; }
+            if (Number.isFinite(current)) {
+              if (own) previousClock = current; else previous = current;
+              if (split) counted = current;
+            }
             verify(); return;
           }
           if (current !== (own ? previousClock : previous)) {
-            frames++; if (own) previousClock = current; else previous = current;
-            promotionLastWall = wall;
+            const advanced = !split || current !== counted;
+            if (own) previousClock = current; else previous = current;
+            if (advanced) { frames++; promotionLastWall = wall; if (split) counted = current; }
           }
           verify();
         };
@@ -1090,6 +1100,7 @@ function applySlice(node) {
           fulfilled = false; frames = 0;
           previous = split ? deck.decoded?.mediaTime : media.currentTime;
           previousClock = media.currentTime;
+          if (split) counted = highest();
           requestPlay();
         }
         const playSucceeded = () => {

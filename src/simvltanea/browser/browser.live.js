@@ -1017,6 +1017,7 @@ function applySlice(node) {
           if (done) return; done = true; clearTimeout(timer); unwatch();
           signal.removeEventListener('abort', abort);
           media.removeEventListener('timeupdate', fallback);
+          media.removeEventListener('pause', resumeUnexpectedPause);
           if (frame !== null) media.cancelVideoFrameCallback?.(frame);
           if (this.promotion === promotion) this.promotion = null;
           error ? reject(error) : resolve(verified);
@@ -1068,7 +1069,23 @@ function applySlice(node) {
         if (media.requestVideoFrameCallback) frame = media.requestVideoFrameCallback(decoded);
         else { previous = media.currentTime; media.addEventListener('timeupdate', fallback); }
         unwatch = this.watchStarvedProgress(media, (wall, current) => progress(current, wall));
-        let playNotAllowedRetries = 0;
+        const session = this;
+        let playNotAllowedRetries = 0, pauseRetries = 0;
+        function resumeUnexpectedPause() {
+          // A native pause can follow a fulfilled play on an initially empty
+          // WebKit panel. Reassert once inside the existing promotion deadline;
+          // user suspension or a superseded source may never restart here.
+          if (done || handoff || !fulfilled || !owned() || !session.running ||
+              root.document?.hidden || !media.paused || media.error || pauseRetries) return;
+          pauseRetries++;
+          fulfilled = false; frames = 0; previous = deck.decoded?.mediaTime;
+          requestPlay();
+        }
+        const playSucceeded = () => {
+          fulfilled = true;
+          verify();
+          resumeUnexpectedPause();
+        };
         const playFailure = error => {
           if (signal.aborted || this.disposed || this.generation !== generation ||
               deck.url !== url || deck.sourceEpoch !== epoch) return cancelled();
@@ -1078,7 +1095,7 @@ function applySlice(node) {
             if (!media.muted && playNotAllowedRetries === 0) {
               playNotAllowedRetries += 1;
               media.muted = true;
-              try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
+              try { media.play().then(playSucceeded, rejected); }
               catch (retryError) { return playFailure(retryError); }
               return;
             }
@@ -1091,8 +1108,12 @@ function applySlice(node) {
           const outcome = playFailure(error);
           if (outcome !== undefined) finish(outcome);
         };
-        try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
-        catch (error) { rejected(error); }
+        function requestPlay() {
+          try { media.play().then(playSucceeded, rejected); }
+          catch (error) { rejected(error); }
+        }
+        if (!handoff) media.addEventListener('pause', resumeUnexpectedPause);
+        requestPlay();
       });
     }
     async replace(node, item, source, signal, duration, atLoopBoundary = false, rescue = null) {

@@ -240,6 +240,35 @@ const stall=(await result).detail.stall;assert.equal(stall.unread,undefined);
 assert.equal(stall.played,false);assert.equal(stall.frames,0);assert.equal(stall.advanced,0);
 assert.equal(stall.paused,false);assert.equal(stall.ready,4);''')
 
+    def test_initial_promotion_reasserts_play_once_after_native_pause(self):
+        self.run_js('''state.stop();let callback,verified=false;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};
+media.cancelVideoFrameCallback=()=>{callback=null};
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+present(.1);await Promise.resolve();assert.equal(verified,false);
+present(.2);await result;assert.equal(verified,true);assert.equal(jobs.size,0);
+media.paused=true;media.dispatchEvent(new Event('pause'));assert.equal(plays,2);''')
+
+    def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
+        for interruption in ('repeat', 'suspended', 'superseded'):
+            with self.subTest(interruption=interruption):
+                self.run_js(f'''state.stop();const interruption='{interruption}';
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();
+const pause=()=>{{media.paused=true;media.dispatchEvent(new Event('pause'))}};
+if(interruption==='repeat'){{pause();await Promise.resolve();}}
+if(interruption==='suspended')session.running=false;
+if(interruption==='superseded')session.generation++;
+pause();await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(plays,interruption==='repeat'?2:1);
+assert.equal(error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
     def test_initial_promotion_not_allowed_defers_after_muted_retry(self):
         self.run_js('''state.stop();incoming.media.muted=false;let calls=0;
 media.play=()=>Promise.reject(new DOMException('Refused','NotAllowedError'));

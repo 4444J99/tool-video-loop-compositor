@@ -1078,7 +1078,8 @@ function applySlice(node) {
           if (done || handoff || !fulfilled || !owned() || !session.running ||
               root.document?.hidden || !media.paused || media.error || pauseRetries) return;
           pauseRetries++;
-          fulfilled = false; frames = 0; previous = deck.decoded?.mediaTime;
+          fulfilled = false; frames = 0;
+          previous = media.requestVideoFrameCallback ? deck.decoded?.mediaTime : media.currentTime;
           requestPlay();
         }
         const playSucceeded = () => {

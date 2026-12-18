@@ -140,8 +140,8 @@ def periodic_steps(values: list[float], min_turns: int = 3, excluded=()) -> list
 
 
 def analyse(values: list[float], restarts: list[int] = ()) -> dict:
-    """Largest ordinary step, its frame (the later frame of the pair), the limit
-    and the periodically recurring steps.
+    """Largest ordinary step, its frame (the later frame of the pair), the limit,
+    the 95th percentile of those ordinary steps, and the periodically recurring steps.
 
     ``values[i]`` is the step from frame ``i`` to ``i + 1``. A step is left out when either of its frames is
     the last frame or lies within ``GUARD`` frames of a restart (frames ``f - GUARD`` to ``f + GUARD - 1``),
@@ -158,11 +158,13 @@ def analyse(values: list[float], restarts: list[int] = ()) -> dict:
     ordinary = [(value, i + 1) for i, value in enumerate(values) if i not in skipped]
     if not ordinary:
         raise RuntimeError('no ordinary steps remain after excluding the restarts and the last frame')
-    median = float(np.median([value for value, _ in ordinary]))
+    samples = [value for value, _ in ordinary]
+    median = float(np.median(samples))
     largest, frame = max(ordinary)
     limit = max(FLOOR, FACTOR * median)
+    p95 = float(np.percentile(samples, 95))
     return dict(frames=count, ordinary=len(ordinary), largest=largest, frame=frame, median=median,
-                limit=limit, over=largest > limit, periodic=periodic)
+                p95=p95, limit=limit, over=largest > limit, periodic=periodic)
 
 
 def main(argv: list[str] | None = None) -> int:

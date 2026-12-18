@@ -234,7 +234,11 @@ assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,
         # handoff timeout and the studio may re-attempt the admission (#769).
         self.run_js('''state.stop();media.play=()=>new Promise(()=>{});
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);advance(1200);
-assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);
+// The deferral says which stall this was: play() never fulfilled and the clock stood still (#791).
+const stall=(await result).detail.stall;assert.equal(stall.unread,undefined);
+assert.equal(stall.played,false);assert.equal(stall.frames,0);assert.equal(stall.advanced,0);
+assert.equal(stall.paused,false);assert.equal(stall.ready,4);''')
 
     def test_initial_promotion_not_allowed_defers_after_muted_retry(self):
         self.run_js('''state.stop();incoming.media.muted=false;let calls=0;

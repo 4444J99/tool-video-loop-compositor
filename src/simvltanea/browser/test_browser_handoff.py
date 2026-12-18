@@ -293,6 +293,17 @@ feed(wall,1.1);const first=callback;callback=null;first(wall,{mediaTime:1.1});
 await Promise.resolve();assert.equal(verified,false);
 feed(wall,1.2);await result;assert.equal(verified,true);''')
 
+    def test_promotion_ignores_stale_decoded_callback_behind_the_clock_feed(self):
+        # The clock feed ran ahead to 1.1; a late decoded callback for 1.0 is not a second advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+feed(wall,1.1);const stale=callback;callback=null;stale(wall,{mediaTime:1.0});
+await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

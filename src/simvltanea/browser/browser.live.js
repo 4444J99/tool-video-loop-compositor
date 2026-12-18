@@ -1037,15 +1037,24 @@ function applySlice(node) {
             finish(null, true);
           }
         };
-        const progress = (current, wall = performance.now()) => {
+        // With frame callbacks, decoded media times and the starved-page clock feed
+        // are separate observations; each is compared with its own previous value.
+        // Without them every observation is the clock, so one baseline serves both.
+        const split = !!media.requestVideoFrameCallback;
+        let previousClock = media.currentTime;
+        const progress = (current, wall = performance.now(), clock = false) => {
           if (done) return;
           if (!owned()) { abort(); return; }
+          const own = clock && split;
           if (!Number.isFinite(current) || media.seeking || media.paused) {
             frames = 0;
-            if (Number.isFinite(current)) previous = current;
+            if (Number.isFinite(current)) { if (own) previousClock = current; else previous = current; }
             verify(); return;
           }
-          if (current !== previous) { frames++; previous = current; promotionLastWall = wall; }
+          if (current !== (own ? previousClock : previous)) {
+            frames++; if (own) previousClock = current; else previous = current;
+            promotionLastWall = wall;
+          }
           verify();
         };
         const decoded = (wall, metadata) => {
@@ -1068,7 +1077,7 @@ function applySlice(node) {
         if (signal.aborted) { abort(); return; }
         if (media.requestVideoFrameCallback) frame = media.requestVideoFrameCallback(decoded);
         else { previous = media.currentTime; media.addEventListener('timeupdate', fallback); }
-        unwatch = this.watchStarvedProgress(media, (wall, current) => progress(current, wall));
+        unwatch = this.watchStarvedProgress(media, (wall, current) => progress(current, wall, true));
         const session = this;
         let playNotAllowedRetries = 0, pauseRetries = 0;
         function resumeUnexpectedPause() {
@@ -1079,7 +1088,8 @@ function applySlice(node) {
               root.document?.hidden || !media.paused || media.error || pauseRetries) return;
           pauseRetries++;
           fulfilled = false; frames = 0;
-          previous = media.requestVideoFrameCallback ? deck.decoded?.mediaTime : media.currentTime;
+          previous = split ? deck.decoded?.mediaTime : media.currentTime;
+          previousClock = media.currentTime;
           requestPlay();
         }
         const playSucceeded = () => {

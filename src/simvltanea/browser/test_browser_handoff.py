@@ -266,6 +266,21 @@ media.dispatchEvent(new Event('timeupdate'));await Promise.resolve();assert.equa
 media.currentTime=1.1;media.dispatchEvent(new Event('timeupdate'));await Promise.resolve();assert.equal(verified,false);
 media.currentTime=1.2;media.dispatchEvent(new Event('timeupdate'));await result;assert.equal(verified,true);''')
 
+    def test_initial_promotion_pause_retry_keeps_clock_feed_baseline_with_frame_callbacks(self):
+        # A starved page feeds the media clock even when frame callbacks exist. The retry
+        # resets the decoded baseline but must not make an unchanged clock sample count.
+        self.run_js('''state.stop();let verified=false,feed;
+media.requestVideoFrameCallback=()=>1;media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+feed(wall,1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

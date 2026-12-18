@@ -773,13 +773,77 @@ function rescueOwnedCancellation(result, error, expectedRetirements) {
   return null;
 }
 
+// A live deck re-seeking at its own loop seam cancels its own in-flight blob read: WebKit cancels reads on the
+// media element whose currentTime the player sets. The deck keeps the same source (no deck swap), so there is no
+// resource-retired event for the url. Positive evidence that the cancel is the player's own doing: the deck is still
+// active and seeking on this exact url, and the player's own receipts show an active, incomplete wrap-seek recovery
+// for it - a native-loop-seek-recovery started before the cancel with no matching native-loop-seek-recovered
+// completing within LOOP_SEEK_RECOVERY_MS. A deck that never recovers still fails the stall checks independently,
+// so this only attributes the cancel; it never excuses a freeze. Run 48521816188 attempt 2 (seeded): blob
+// 9a32bc57-a0ea-4501-8b9d-787be8564601 on live deck loop-1 (sourceEpoch 7), cancelled at wall 164218 mid-recovery
+// started at 162929, never retired.
+function classifySelfSeekCancellation(result, error, index, expectedRetirements) {
+  const {url, wall} = error;
+  if (!url || !Number.isFinite(wall) || !url.startsWith('blob:') || error.method !== 'GET' ||
+      error.resourceType !== 'other') return null;
+  if (!cleanMediaRequest(result, error, expectedRetirements)) return null;
+  // The seeking evidence must be contemporaneous with the cancel: an observation within LOOP_SEEK_RECOVERY_MS of it.
+  const nearCancel = (result.samples || []).filter(row => Number.isFinite(row.wall) &&
+    Math.abs(row.wall - wall) <= LOOP_SEEK_RECOVERY_MS);
+  const activeSeekDeck = nearCancel.flatMap(row => row.decks || []).find(deck =>
+    deck.src === url && deck.currentSrc === url && deck.active === true && deck.seeking === true);
+  if (!activeSeekDeck || !Number.isFinite(activeSeekDeck.deck)) return null;
+  const id = activeSeekDeck.id, deck = activeSeekDeck.deck, epoch = activeSeekDeck.progress?.epoch;
+  // Sampled summaries hold only the 16 newest receipts; the page's own event list is read as well.
+  const receipts = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-')
+    .filter(receipt => receipt?.url === url && receipt.id === id && receipt.sourceEpoch === epoch);
+  // An attempt is active at the cancel when it started no more than LOOP_SEEK_RECOVERY_MS before it and
+  // no recovery of that attempt had completed by then. An attempt the player already interrupted
+  // (native-loop-seek-interrupted at or before the cancel) is not active at the cancel.
+  const activeIncomplete = receipts.some(started => started.type === 'native-loop-seek-recovery' &&
+    Number.isFinite(started.wall) && started.wall <= wall && wall - started.wall <= LOOP_SEEK_RECOVERY_MS &&
+    !receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' && receipt.attemptedAt === started.time &&
+      Number.isFinite(receipt.wall) && receipt.wall >= started.wall && receipt.wall <= wall) &&
+    !receipts.some(receipt => receipt.type === 'native-loop-seek-interrupted' && receipt.attemptedAt === started.time &&
+      Number.isFinite(receipt.wall) && receipt.wall <= wall));
+  if (!activeIncomplete) return null;
+  return {id, deck, epoch};
+}
+
+// A cancelled read excused as a live deck's own self-seek must still resolve:
+// the owner must later recover (a native-loop-seek-recovered receipt) or present
+// decoded frames after the cancel. An unresolved self-seek keeps the run from
+// passing, even when the stall checks tolerate the freeze.
+function selfSeekOwnerResolved(result, cancel) {
+  const {url, wall, id, deck, epoch} = cancel;
+  // Prelude observations belong to the same native source lifetime, as in classifyResourceErrors.
+  const evidence = {...result, samples: [...(result.prelude?.samples || []), ...(result.samples || [])]};
+  const receipts = playbackReceipts(evidence, 'nativeLoopSeek', 'native-loop-seek-');
+  const recovered = receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' &&
+    receipt.id === id && receipt.url === url && receipt.sourceEpoch === epoch &&
+    Number.isFinite(receipt.wall) && receipt.wall > wall);
+  if (recovered) return true;
+  // Progress: the owner deck, on the same source and epoch, presents frames whose decoded time changes between
+  // successive observations after the cancel. Decoded time is a media position, not a counter, so a loop wrap
+  // (9.7 s back to 0.1 s) is progress too; a frozen deck repeats one value.
+  const series = evidence.samples.filter(row => Number.isFinite(row.wall))
+    .sort((left, right) => left.wall - right.wall)
+    .map(row => ({wall: row.wall, deck: (row.decks || []).find(d => d.id === id && d.deck === deck && d.src === url &&
+      (epoch == null || d.progress?.epoch === epoch) && Number.isFinite(d.decoded))}))
+    .filter(entry => entry.deck);
+  // Only observations after the cancel count: a frame delivered between the last earlier sample and the cancel is
+  // not evidence that the read resumed, so the earlier value is never a baseline.
+  const frames = series.filter(entry => entry.wall > wall).map(entry => entry.deck.decoded);
+  return frames.some((value, position) => position > 0 && value !== frames[position - 1]);
+}
+
 function classifyResourceErrors(result) {
   // Prelude reads belong to the same document and native source lifetimes.
   // Include them only in resource evidence, never in sustained timing/progress.
   const observations = [...(result.prelude?.samples || []), ...(result.samples || [])];
   const evidence = {...result, samples: observations};
   const classified = {expectedRetirements: [], expectedAborts: [], expectedTeardown: [], recoveredReads: [],
-    admittedPreparations: [], unexpected: []};
+    admittedPreparations: [], expectedSelfSeekCancels: [], unexpected: []};
   const nativeBlobError = /^The operation couldn[’']t be completed\. \(WebKitBlobResource error 1\.\)$/;
   for (const kind of ['consoleErrors', 'requestFailures']) {
     for (const [index, error] of (result[kind] || []).entries()) {
@@ -907,6 +971,20 @@ function classifyResourceErrors(result) {
           if (later && later[1].decoded > later[0].decoded && later[1].epoch === seek.started.sourceEpoch &&
               !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
                 (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
+        }
+        // A live deck re-seeking at its own loop seam cancels its own in-flight blob read without retiring the
+        // source: it is not swapping decks, so there is no resource-retired event for the url. When the player's
+        // own receipts show an active, incomplete wrap-seek recovery for this exact url (started before the cancel,
+        // not completed within LOOP_SEEK_RECOVERY_MS) and the deck is still active and seeking on it, the cancel is
+        // the player's own doing, not an unattributed failure. Run 48521816188 attempt 2 (seeded): blob 9a32bc57...
+        // on live deck loop-1, cancelled at wall 164218 mid-recovery started at 162929, never retired.
+        // A cancel that a committed standby rescue owns is attributed to that rescue below: its retired deck can never
+        // recover or decode, so it must not be claimed as a self-seek that then has to resolve.
+        const selfSeek = !proof && !(blob && cancelled && rescueOwnedCancellation(evidence, error, classified.expectedRetirements)) &&
+          classifySelfSeekCancellation(evidence, error, index, classified.expectedRetirements);
+        if (selfSeek) {
+          classified.expectedSelfSeekCancels.push({...reference, ...selfSeek});
+          continue;
         }
         // A hidden standby whose read had already completed (ready 4, no native error) is not decoding, so a read
         // cancelled after load cannot show frames inside the sampling window. It is cleared only by the SAME deck,
@@ -1153,7 +1231,8 @@ function analyse(result, options = {}) {
     succession: initialCount === 4 && births.size >= initialCount * 2 && changedSlots.size === initialCount,
     nativeWraps: wraps > 0,
     noErrors: result.errors.length === 0 && result.httpErrors.length === 0 && resourceErrors.unexpected.length === 0 &&
-      runtimeFailures.size === 0 && !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type)),
+      runtimeFailures.size === 0 && !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type)) &&
+      resourceErrors.expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel)),
   };
   // Succession gates the original phases only; a fixed cohort is exempt by
   // design (see above), so it is excluded from the pass computation there
@@ -1657,6 +1736,7 @@ async function controls(webkit, device, base, out) {
   result.checks.noErrors = result.droppedRuntimeEvents === 0 &&
     !result.errors.length && !result.httpErrors.length && !result.resourceErrors.unexpected.length &&
     !result.final?.lastFailure && result.final?.nodes.every(node => !node.nativeError) &&
+    result.resourceErrors.expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel)) &&
     result.samples.every(row => !row.lastFailure && row.decks.every(deck => !deck.nativeError)) &&
     !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type));
   result.pass = !result.failure && Object.values(result.checks).every(Boolean);

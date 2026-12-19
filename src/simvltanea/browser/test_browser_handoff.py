@@ -337,6 +337,17 @@ const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 present(0.08);await Promise.resolve();assert.equal(verified,false);
 present(0.09);await result;assert.equal(verified,true);''')
 
+    def test_promotion_counts_a_wrap_that_skips_the_start_of_the_loop(self):
+        # A 0.12 s clip delivering 0.08 then 0.04 (the frame at 0 skipped): the backward step is a wrap.
+        self.run_js('''state.stop();let verified=false,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0.04;media.duration=0.12;
+session.watchStarvedProgress=()=>()=>{};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.08);await Promise.resolve();assert.equal(verified,false);
+present(0.04);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

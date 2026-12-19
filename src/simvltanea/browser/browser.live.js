@@ -1044,16 +1044,14 @@ function applySlice(node) {
         const split = !!media.requestVideoFrameCallback;
         let previousClock = media.currentTime;
         // Both sources feed one frame count, so one real advance reported by the
-        // clock feed and again by a decoded callback must count once: with split
-        // baselines an observation counts only when it differs from the last
-        // time already counted and moves forward past it. A backward jump of at
-        // least half the clip (0.5 s when the duration is unknown) is a loop wrap and
-        // counts; a smaller backward step is a stale callback and does not. Just after
-        // a counted wrap, a late callback from before it reads as a big forward jump
-        // that stays at or below the pre-wrap value; that is stale too.
+        // clock feed and again by a decoded callback must count once. Each source is
+        // in order, so a backward step in its own sequence is a loop wrap, whatever
+        // its size. Positions from the two sources are compared as (loop, time):
+        // an observation counts only when it is ahead of the last one counted, so a
+        // late callback from before a wrap (an earlier loop) or one the clock feed
+        // already covered never counts a second time.
         const highest = () => Math.max(...[previous, previousClock].filter(Number.isFinite), -Infinity);
-        let counted = split ? highest() : -Infinity;
-        let wrapPeak = -Infinity;
+        let counted = split ? highest() : -Infinity, countedLoop = 0, decodedLoop = 0, clockLoop = 0;
         const progress = (current, wall = performance.now(), clock = false) => {
           if (done) return;
           if (!owned()) { abort(); return; }
@@ -1061,27 +1059,23 @@ function applySlice(node) {
           if (!Number.isFinite(current) || media.seeking || media.paused) {
             frames = 0;
             if (Number.isFinite(current)) {
-              if (own) previousClock = current; else previous = current;
-              if (split) { counted = current; wrapPeak = -Infinity; }
+              if (split) {
+                previous = previousClock = counted = current;
+                countedLoop = decodedLoop = clockLoop = 0;
+              } else previous = current;
             }
             verify(); return;
           }
           if (current !== (own ? previousClock : previous)) {
-            const wrap = Number.isFinite(media.duration) && media.duration > 0 ? media.duration / 2 : 0.5;
-            let advanced = !split;
+            let advanced = true;
             if (split) {
-              if (current > counted) {
-                // Only just after a counted wrap can a late pre-wrap callback look like a
-                // forward jump: it is then a big step that stays at or below the
-                // value seen before the wrap. Any other forward step is genuine.
-                advanced = !(current - counted > wrap && current <= wrapPeak);
-                if (advanced) wrapPeak = -Infinity;
-              } else if (counted - current >= wrap) {
-                advanced = true; wrapPeak = counted;
-              }
+              const loop = own ? (current < previousClock ? ++clockLoop : clockLoop)
+                : (current < previous ? ++decodedLoop : decodedLoop);
+              advanced = loop > countedLoop || (loop === countedLoop && current > counted);
+              if (advanced) { countedLoop = loop; counted = current; }
             }
             if (own) previousClock = current; else previous = current;
-            if (advanced) { frames++; promotionLastWall = wall; if (split) counted = current; }
+            if (advanced) { frames++; promotionLastWall = wall; }
           }
           verify();
         };
@@ -1118,7 +1112,7 @@ function applySlice(node) {
           fulfilled = false; frames = 0;
           previous = split ? deck.decoded?.mediaTime : media.currentTime;
           previousClock = media.currentTime;
-          if (split) { counted = highest(); wrapPeak = -Infinity; }
+          if (split) { counted = highest(); countedLoop = decodedLoop = clockLoop = 0; }
           requestPlay();
         }
         const playSucceeded = () => {

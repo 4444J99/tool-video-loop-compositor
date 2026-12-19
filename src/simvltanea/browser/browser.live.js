@@ -1015,6 +1015,7 @@ function applySlice(node) {
         let promotionLastWall = null, unwatch = () => {};
         const finish = (error, verified = false) => {
           if (done) return; done = true; clearTimeout(timer); unwatch();
+          deck.promotionMuted = false;
           signal.removeEventListener('abort', abort);
           media.removeEventListener('timeupdate', fallback);
           media.removeEventListener('pause', resumeUnexpectedPause);
@@ -1116,6 +1117,9 @@ function applySlice(node) {
             // even after sound unlock; once muted is also refused, defer for repair.
             if (!media.muted && playNotAllowedRetries === 0) {
               playNotAllowedRetries += 1;
+              // Keep audio updates from unmuting this pending fallback play: WebKit
+              // checks autoplay permission when it settles, not only when play() is called.
+              deck.promotionMuted = true;
               media.muted = true;
               try { media.play().then(playSucceeded, rejected); }
               catch (retryError) { return playFailure(retryError); }
@@ -1124,10 +1128,10 @@ function applySlice(node) {
             return new DeferredHandoffError('Native playback refused',
               {url, sourceEpoch: epoch, phase: 'promotion', visible: true, notAllowed: true});
           }
-          // The retried play() is rejected with AbortError when another native
-          // pause lands while it is pending; keep that on the deferral path so
-          // the timer reports the retryable stall instead of a playback failure.
-          if (!handoff && pauseRetries && error?.name === 'AbortError' && !media.error) return;
+          // A native pause while play() is pending rejects it with AbortError,
+          // on the first attempt or the pause retry; keep that on the deferral
+          // path so the timer reports the retryable stall instead of a failure.
+          if (!handoff && error?.name === 'AbortError' && !media.error) return;
           return nativePlayFailure(error);
         };
         const rejected = error => {
@@ -1569,7 +1573,8 @@ function applySlice(node) {
       const gain = node.resting || node.muted || !this.running ? 0
         : (node.targetGain ?? 1 / Math.sqrt(Math.max(1, this.nodes.size))) * level;
       for (const deck of node.decks) {
-        const audible = Boolean(deck.binding) && this.audio.enabled && this.sound.enabled && !node.muted &&
+        const audible = !deck.promotionMuted && Boolean(deck.binding) && this.audio.enabled &&
+          this.sound.enabled && !node.muted &&
           (deck === node.active || deck === this.fade?.incoming || deck === node.promoting);
         if (deck.media.muted === audible) deck.media.muted = !audible;
         if (!deck.binding || this.audio.context.state !== 'running') continue;

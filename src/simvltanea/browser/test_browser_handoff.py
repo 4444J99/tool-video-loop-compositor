@@ -327,6 +327,28 @@ const result=session.playPromoted(incoming,controller.signal).catch(error=>error
 await Promise.resolve();assert.equal((await result).name,'DeferredHandoffError');
 assert.equal((await result).detail.notAllowed,true);assert.equal(jobs.size,0);''')
 
+    def test_initial_promotion_muted_retry_stays_muted_through_audio_updates(self):
+        self.run_js('''state.stop();incoming.media.muted=false;Object.assign(incoming,{binding:{}});
+const node={id:'one',decks:[incoming],promoting:incoming,active:null};
+Object.assign(session,{nodes:new Map([['one',node]]),audio:{enabled:true,context:{state:'suspended'}},sound:{enabled:true}});
+const plays=[];media.play=()=>new Promise((resolve,reject)=>plays.push({resolve,reject}));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal(plays.length,1);
+plays[0].reject(new DOMException('Refused','NotAllowedError'));
+await Promise.resolve();await Promise.resolve();assert.equal(plays.length,2);
+assert.equal(media.muted,true);assert.equal(incoming.promotionMuted,true);
+session.updateNodeAudio(node);assert.equal(media.muted,true,'audio updates must not unmute the pending fallback play');
+controller.abort();assert.equal((await result).name,'AbortError');
+assert.equal(incoming.promotionMuted,false);assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_first_attempt_abort_stays_a_deferral(self):
+        self.run_js('''state.stop();
+media.play=()=>Promise.reject(new DOMException('Interrupted by pause','AbortError'));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(error.name,'DeferredHandoffError');assert.equal(error.detail.phase,'promotion');assert.equal(jobs.size,0);''')
+
     def test_promotion_requires_two_consecutive_valid_playing_frames_and_allows_wrap(self):
         for invalid in ('seeking', 'paused', 'nonfinite'):
             with self.subTest(invalid=invalid):

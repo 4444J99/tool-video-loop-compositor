@@ -1046,8 +1046,8 @@ function applySlice(node) {
         // Both sources feed one frame count, so one real advance reported by the
         // clock feed and again by a decoded callback must count once: with split
         // baselines an observation counts only when it differs from the last
-        // time already counted and moves forward past it. A backward jump of more
-        // than half the clip (0.5 s when the duration is unknown) is a loop wrap and
+        // time already counted and moves forward past it. A backward jump of at
+        // least half the clip (0.5 s when the duration is unknown) is a loop wrap and
         // counts; a smaller backward step is a stale callback and does not. After a
         // wrap, a late callback from before it reads as a forward jump of that same
         // size, so it is stale too and does not count.
@@ -1067,7 +1067,7 @@ function applySlice(node) {
           }
           if (current !== (own ? previousClock : previous)) {
             const wrap = Number.isFinite(media.duration) && media.duration > 0 ? media.duration / 2 : 0.5;
-            const advanced = !split || (current > counted ? current - counted <= wrap : counted - current > wrap);
+            const advanced = !split || (current > counted ? current - counted <= wrap : counted - current >= wrap);
             if (own) previousClock = current; else previous = current;
             if (advanced) { frames++; promotionLastWall = wall; if (split) counted = current; }
           }

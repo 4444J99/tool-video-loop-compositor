@@ -315,6 +315,17 @@ feed(wall,0.1);const stale=callback;callback=null;stale(wall,{mediaTime:9.9});
 await Promise.resolve();assert.equal(verified,false);
 feed(wall,0.2);await result;assert.equal(verified,true);''')
 
+    def test_promotion_counts_a_wrap_of_exactly_half_the_clip(self):
+        # A two-frame clip (80 ms) alternates 0 and 0.04; the wrap back to 0 spans exactly half the clip.
+        self.run_js('''state.stop();let verified=false,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0;media.duration=0.08;
+session.watchStarvedProgress=()=>()=>{};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.04);await Promise.resolve();assert.equal(verified,false);
+present(0);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

@@ -1,8 +1,10 @@
 """Owned, bounded freshness/progress monitoring across one incoming handoff."""
 from pathlib import Path
+import subprocess
 from simvltanea import subprocess_retry as retry
 import unittest
 
+RUN_JS_TIMEOUT_SECONDS = 120
 LIVE = Path(__file__).with_name('browser.live.js')
 FIXTURE = r'''
 const assert=require('node:assert/strict');
@@ -98,11 +100,31 @@ const beginReplacement=async({isRescue=true,frozen=true,duration=.2}={})=>{
 
 class HandoffMonitorTests(unittest.TestCase):
     def run_js(self, body):
-        result = retry.run(['node', '-e', FIXTURE + '\n(async()=>{' + body +
-                                 "\nconsole.log('complete')})().catch(error=>{console.error(error);process.exitCode=1});", str(LIVE)],
-                                capture_output=True, text=True)
+        # A failed assertion must end the process at once: promotion timers and pending play() promises
+        # otherwise keep node alive and the test hangs instead of failing.
+        try:
+            result = retry.run(['node', '-e', FIXTURE + '\n(async()=>{' + body +
+                                     "\nconsole.log('complete')})().catch(error=>{console.error(error);process.exit(1)});", str(LIVE)],
+                                    capture_output=True, text=True, timeout=RUN_JS_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            self.fail(f'node script did not finish within {RUN_JS_TIMEOUT_SECONDS}s: {error.stderr or ""}')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('complete', result.stdout)
+
+    def test_run_js_fails_fast_when_an_assertion_throws_with_live_handles(self):
+        with self.assertRaises(AssertionError) as raised:
+            self.run_js("setInterval(()=>{},1000);new Promise(()=>{});assert.equal(1,2,'boom');")
+        self.assertIn('boom', str(raised.exception))
+
+    def test_run_js_reports_a_hung_script_as_a_failure(self):
+        global RUN_JS_TIMEOUT_SECONDS
+        saved, RUN_JS_TIMEOUT_SECONDS = RUN_JS_TIMEOUT_SECONDS, 2
+        try:
+            with self.assertRaises(AssertionError) as raised:
+                self.run_js("setInterval(()=>{},1000);await new Promise(()=>{});")
+        finally:
+            RUN_JS_TIMEOUT_SECONDS = saved
+        self.assertIn('did not finish', str(raised.exception))
 
     def test_delayed_frozen_rescue_uses_short_fade_and_still_proves_promoted_frames(self):
         self.run_js(REPLACEMENT + '''const r=await beginReplacement();await r.fresh();

@@ -25,6 +25,19 @@ const state=session.watchHandoff(node,incoming,outgoing,controller.signal);
 const frame=(t,ms=50)=>{wall+=ms;state.observe(wall,t)};
 '''
 
+# A short clip (duration .5) with decoded .05 and clock .45: the clock wraps to .10 (one counted
+# advance, `wrap` is its wall time) and `present` is the pending decoded callback for the next frame.
+SHORT_CLIP = r'''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};
+media.currentTime=0.45;media.duration=0.5;incoming.decoded={mediaTime:0.05};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+wall+=500;const wrap=wall;media.currentTime=0.10;feed(wrap,0.10);
+await Promise.resolve();assert.equal(verified,false);
+const present=callback;callback=null;
+'''
+
 REPLACEMENT = r'''
 // Native media delivery is controlled; the production prime, freshness, fade,
 // promotion and rollback methods run unchanged. This tests scheduling, not a
@@ -362,15 +375,38 @@ feed(wall,0.3);await result;assert.equal(verified,true);''')
 
     def test_promotion_reconciles_a_source_that_missed_the_wrap_the_other_counted(self):
         # The clock feed wrapped (9.9 -> 0.2); decoded callbacks resume at 0.3 without ever seeing the wrap.
+        # The callback reports it was presented after the wrap was counted, so it belongs to the new loop.
         self.run_js('''state.stop();let verified=false,feed,callback;
 media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=9.9;media.duration=10;
 incoming.decoded={mediaTime:0.1};
 session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
 const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
 await Promise.resolve();assert.equal(plays,1);
-const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+const present=(t,at)=>{const fn=callback;callback=null;fn(wall,{mediaTime:t,presentationTime:at,expectedDisplayTime:at+5})};
 feed(wall,0.2);await Promise.resolve();assert.equal(verified,false);
-present(0.3);await result;assert.equal(verified,true);''')
+present(0.3,wall+20);await result;assert.equal(verified,true);''')
+
+    def test_promotion_ignores_a_delayed_pre_wrap_decoded_callback_on_a_short_clip(self):
+        # The .15 frame was presented 400 ms before the clock was seen at .10 (after the wrap): it
+        # belongs to the previous loop, so it is no second progress observation. The next real clock
+        # observation then verifies.
+        self.run_js(SHORT_CLIP + '''
+media.currentTime=0.10;present(wrap+50,{mediaTime:0.15,presentationTime:wrap-400,expectedDisplayTime:wrap-390});
+await Promise.resolve();assert.equal(verified,false);
+media.currentTime=0.20;feed(wrap+100,0.20);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_a_genuine_current_loop_decoded_callback_on_a_short_clip(self):
+        # The same .15 frame presented after the wrap was counted is the second observation.
+        self.run_js(SHORT_CLIP + '''
+media.currentTime=0.15;present(wrap+50,{mediaTime:0.15,presentationTime:wrap+45,expectedDisplayTime:wrap+50});
+await result;assert.equal(verified,true);''')
+
+    def test_promotion_does_not_reconcile_a_decoded_callback_that_reports_no_presentation_time(self):
+        # Without ordering evidence a callback ahead of the counted loop is not proof of a missed wrap.
+        self.run_js(SHORT_CLIP + '''
+media.currentTime=0.10;present(wrap+50,{mediaTime:0.15});
+await Promise.resolve();assert.equal(verified,false);
+media.currentTime=0.20;feed(wrap+100,0.20);await result;assert.equal(verified,true);''')
 
     def test_seeking_decoded_observation_does_not_overwrite_the_clock_baseline(self):
         # A decoded 0 while seeking must not copy 0 into the clock baseline: an unchanged clock sample is no advance.

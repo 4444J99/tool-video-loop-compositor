@@ -305,13 +305,13 @@ await Promise.resolve();assert.equal(verified,false);
 feed(wall,1.2);await result;assert.equal(verified,true);''')
 
     def test_promotion_ignores_pre_wrap_decoded_callback_after_the_clock_feed_wraps(self):
-        # The clock feed wrapped to 0.1; a late decoded callback for 9.9 (before the wrap) is not an advance.
+        # The clock feed wrapped to 0.1; a late decoded callback for 9.8 (before the wrap) is not an advance.
         self.run_js('''state.stop();let verified=false,feed,callback;
-media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=9.8;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=9.9;
 session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
 const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
 await Promise.resolve();assert.equal(plays,1);
-feed(wall,0.1);const stale=callback;callback=null;stale(wall,{mediaTime:9.9});
+feed(wall,0.1);const stale=callback;callback=null;stale(wall,{mediaTime:9.8});
 await Promise.resolve();assert.equal(verified,false);
 feed(wall,0.2);await result;assert.equal(verified,true);''')
 
@@ -325,6 +325,17 @@ await Promise.resolve();assert.equal(plays,1);
 const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 present(0.04);await Promise.resolve();assert.equal(verified,false);
 present(0);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_sparse_forward_steps_beyond_half_a_short_clip(self):
+        # A 0.1 s clip delivering 0.08 then 0.09: genuine forward steps larger than half the clip count.
+        self.run_js('''state.stop();let verified=false,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0;media.duration=0.1;
+session.watchStarvedProgress=()=>()=>{};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.08);await Promise.resolve();assert.equal(verified,false);
+present(0.09);await result;assert.equal(verified,true);''')
 
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):

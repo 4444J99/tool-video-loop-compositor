@@ -1048,11 +1048,12 @@ function applySlice(node) {
         // baselines an observation counts only when it differs from the last
         // time already counted and moves forward past it. A backward jump of at
         // least half the clip (0.5 s when the duration is unknown) is a loop wrap and
-        // counts; a smaller backward step is a stale callback and does not. After a
-        // wrap, a late callback from before it reads as a forward jump of that same
-        // size, so it is stale too and does not count.
+        // counts; a smaller backward step is a stale callback and does not. Just after
+        // a counted wrap, a late callback from before it reads as a big forward jump
+        // that stays at or below the pre-wrap value; that is stale too.
         const highest = () => Math.max(...[previous, previousClock].filter(Number.isFinite), -Infinity);
         let counted = split ? highest() : -Infinity;
+        let wrapPeak = -Infinity;
         const progress = (current, wall = performance.now(), clock = false) => {
           if (done) return;
           if (!owned()) { abort(); return; }
@@ -1061,13 +1062,24 @@ function applySlice(node) {
             frames = 0;
             if (Number.isFinite(current)) {
               if (own) previousClock = current; else previous = current;
-              if (split) counted = current;
+              if (split) { counted = current; wrapPeak = -Infinity; }
             }
             verify(); return;
           }
           if (current !== (own ? previousClock : previous)) {
             const wrap = Number.isFinite(media.duration) && media.duration > 0 ? media.duration / 2 : 0.5;
-            const advanced = !split || (current > counted ? current - counted <= wrap : counted - current >= wrap);
+            let advanced = !split;
+            if (split) {
+              if (current > counted) {
+                // Only just after a counted wrap can a late pre-wrap callback look like a
+                // forward jump: it is then a big step that stays at or below the
+                // value seen before the wrap. Any other forward step is genuine.
+                advanced = !(current - counted > wrap && current <= wrapPeak);
+                if (advanced) wrapPeak = -Infinity;
+              } else if (counted - current >= wrap) {
+                advanced = true; wrapPeak = counted;
+              }
+            }
             if (own) previousClock = current; else previous = current;
             if (advanced) { frames++; promotionLastWall = wall; if (split) counted = current; }
           }
@@ -1106,7 +1118,7 @@ function applySlice(node) {
           fulfilled = false; frames = 0;
           previous = split ? deck.decoded?.mediaTime : media.currentTime;
           previousClock = media.currentTime;
-          if (split) counted = highest();
+          if (split) { counted = highest(); wrapPeak = -Infinity; }
           requestPlay();
         }
         const playSucceeded = () => {

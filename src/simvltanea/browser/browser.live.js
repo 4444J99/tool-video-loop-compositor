@@ -1051,7 +1051,17 @@ function applySlice(node) {
         // late callback from before a wrap (an earlier loop) or one the clock feed
         // already covered never counts a second time.
         const highest = () => Math.max(...[previous, previousClock].filter(Number.isFinite), -Infinity);
-        let counted = split ? highest() : -Infinity, countedLoop = 0, decodedLoop = 0, clockLoop = 0;
+        let counted = -Infinity, countedLoop = 0, decodedLoop = 0, clockLoop = 0;
+        // The sources can start on either side of a wrap: the last decoded time still
+        // from before it while the clock has already looped. The decoded source is then
+        // one loop behind, and counting starts from the clock's position. Only a gap of
+        // over half a known duration is read as a wrap, not a decoded time just ahead.
+        const alignSources = () => {
+          countedLoop = clockLoop = decodedLoop = 0; counted = highest();
+          const half = Number.isFinite(media.duration) && media.duration > 0 ? media.duration / 2 : Infinity;
+          if (previous - previousClock > half) { decodedLoop = -1; counted = previousClock; }
+        };
+        if (split) alignSources();
         const progress = (current, wall = performance.now(), clock = false) => {
           if (done) return;
           if (!owned()) { abort(); return; }
@@ -1112,7 +1122,7 @@ function applySlice(node) {
           fulfilled = false; frames = 0;
           previous = split ? deck.decoded?.mediaTime : media.currentTime;
           previousClock = media.currentTime;
-          if (split) { counted = highest(); countedLoop = decodedLoop = clockLoop = 0; }
+          if (split) alignSources();
           requestPlay();
         }
         const playSucceeded = () => {

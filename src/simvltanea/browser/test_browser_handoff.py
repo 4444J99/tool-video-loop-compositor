@@ -348,6 +348,18 @@ const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 present(0.08);await Promise.resolve();assert.equal(verified,false);
 present(0.04);await result;assert.equal(verified,true);''')
 
+    def test_promotion_aligns_sources_that_start_on_either_side_of_a_wrap(self):
+        # Decoded time is still pre-wrap (9.9) while the clock already looped (0.1): both sources must count.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0.1;media.duration=10;
+incoming.decoded={mediaTime:9.9};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.2);await Promise.resolve();assert.equal(verified,false);
+feed(wall,0.3);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

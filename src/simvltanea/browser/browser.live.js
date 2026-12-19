@@ -1044,32 +1044,79 @@ function applySlice(node) {
         const split = !!media.requestVideoFrameCallback;
         let previousClock = media.currentTime;
         // Both sources feed one frame count, so one real advance reported by the
-        // clock feed and again by a decoded callback must count once: with split
-        // baselines an observation counts only when it differs from the last
-        // time already counted (any other change, a loop wrap included, counts).
+        // clock feed and again by a decoded callback must count once. Each source is
+        // in order, so a backward step in its own sequence is a loop wrap, whatever
+        // its size. Positions from the two sources are compared as (loop, time):
+        // an observation counts only when it is ahead of the last one counted, so a
+        // late callback from before a wrap (an earlier loop) or one the clock feed
+        // already covered never counts a second time.
         const highest = () => Math.max(...[previous, previousClock].filter(Number.isFinite), -Infinity);
-        let counted = split ? highest() : -Infinity;
-        const progress = (current, wall = performance.now(), clock = false) => {
+        let counted = -Infinity, countedLoop = 0, decodedLoop = 0, clockLoop = 0;
+        // When the counted loop began being counted. A decoded callback may fill in a
+        // wrap only the clock saw if it was presented after this moment; one presented
+        // before it is a delayed frame of the previous loop, however close its time
+        // looks to the new loop's. Distance in media time alone cannot tell them apart.
+        let countedWall = -Infinity;
+        // The sources can start on either side of a wrap: the last decoded time still
+        // from before it while the clock has already looped. The decoded source is then
+        // one loop behind, and counting starts from the clock's position. Only a gap of
+        // over half a known duration is read as a wrap, not a decoded time just ahead.
+        const alignSources = () => {
+          countedLoop = clockLoop = decodedLoop = 0; counted = highest();
+          countedWall = performance.now();
+          const half = Number.isFinite(media.duration) && media.duration > 0 ? media.duration / 2 : Infinity;
+          if (previous - previousClock > half) { decodedLoop = -1; counted = previousClock; }
+        };
+        if (split) alignSources();
+        // Earliest presentation time the callback reports, or undefined when it reports none.
+        const shownAt = metadata => {
+          const times = [metadata?.presentationTime, metadata?.expectedDisplayTime].filter(Number.isFinite);
+          return times.length ? Math.min(...times) : undefined;
+        };
+        const progress = (current, wall = performance.now(), clock = false, shown = undefined) => {
           if (done) return;
           if (!owned()) { abort(); return; }
           const own = clock && split;
           if (!Number.isFinite(current) || media.seeking || media.paused) {
             frames = 0;
             if (Number.isFinite(current)) {
+              // Only the observing source's baseline moves; the other keeps its own.
               if (own) previousClock = current; else previous = current;
-              if (split) counted = current;
+              if (split) alignSources();
             }
             verify(); return;
           }
           if (current !== (own ? previousClock : previous)) {
-            const advanced = !split || current !== counted;
+            let advanced = true;
+            if (split) {
+              let loop = own ? (current < previousClock ? ++clockLoop : clockLoop)
+                : (current < previous ? ++decodedLoop : decodedLoop);
+              // A source that missed the wrap another source counted is still a loop
+              // behind. With a known duration, a time just ahead of the counted one
+              // (within half the clip) may belong to the counted loop, but only with
+              // ordering evidence: the decoded callback must report being presented
+              // after the counted loop began. A callback that reports no presentation
+              // time, or one before it, is not proof and stays in the earlier loop. The
+              // clock feed reads the live clock, so its own reading needs no such proof.
+              if (loop < countedLoop && current > counted && Number.isFinite(media.duration) &&
+                  media.duration > 0 && current - counted <= media.duration / 2 &&
+                  (own || shown > countedWall)) {
+                loop = countedLoop;
+                if (own) clockLoop = loop; else decodedLoop = loop;
+              }
+              advanced = loop > countedLoop || (loop === countedLoop && current > counted);
+              if (advanced) {
+                if (loop > countedLoop) countedWall = own ? wall : shown ?? wall;
+                countedLoop = loop; counted = current;
+              }
+            }
             if (own) previousClock = current; else previous = current;
-            if (advanced) { frames++; promotionLastWall = wall; if (split) counted = current; }
+            if (advanced) { frames++; promotionLastWall = wall; }
           }
           verify();
         };
         const decoded = (wall, metadata) => {
-          frame = null; progress(metadata.mediaTime, wall);
+          frame = null; progress(metadata.mediaTime, wall, false, shownAt(metadata));
           if (!done) frame = media.requestVideoFrameCallback(decoded);
         };
         const fallback = () => { if (media.readyState >= 2) progress(media.currentTime); };
@@ -1101,7 +1148,7 @@ function applySlice(node) {
           fulfilled = false; frames = 0;
           previous = split ? deck.decoded?.mediaTime : media.currentTime;
           previousClock = media.currentTime;
-          if (split) counted = highest();
+          if (split) alignSources();
           requestPlay();
         }
         const playSucceeded = () => {

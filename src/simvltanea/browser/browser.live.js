@@ -984,6 +984,25 @@ function applySlice(node) {
       }, 0);
       return state;
     }
+    // What an empty panel's promotion looked like when it gave up. The two
+    // causes behind the same message need different repairs: an unfulfilled
+    // play() with a still clock, or a playing element whose frames never
+    // reach the page. Reading it must never change the outcome.
+    promotionStall(deck, {fulfilled, frames, mediaTimeAtStart, callbacksAtStart}) {
+      try {
+        const media = deck.media, buffered = media.buffered;
+        const rect = media.getBoundingClientRect?.();
+        return {played: fulfilled, frames, callbacks: deck.callbacks - callbacksAtStart,
+          advanced: media.currentTime - mediaTimeAtStart, time: media.currentTime, duration: media.duration,
+          bufferedEnd: buffered?.length ? buffered.end(buffered.length - 1) : null,
+          paused: media.paused, seeking: media.seeking, ready: media.readyState, network: media.networkState,
+          muted: media.muted, bound: Boolean(deck.binding), audio: this.audio?.context?.state ?? null,
+          fileBytes: deck.item?.file?.size ?? null, size: [media.videoWidth, media.videoHeight],
+          box: rect ? [rect.width, rect.height] : null,
+          visibility: media.isConnected ? root.getComputedStyle?.(media).visibility ?? null : 'detached',
+          playing: [...(root.document?.querySelectorAll?.('video') ?? [])].filter(video => !video.paused).length};
+      } catch (error) { return {unread: String(error)}; }
+    }
     playPromoted(deck, signal, handoff = null) {
       // Some WebKit media pipelines present their primed frame but do not
       // advance after becoming visible until play() is requested again. Keep
@@ -996,8 +1015,10 @@ function applySlice(node) {
         let promotionLastWall = null, unwatch = () => {};
         const finish = (error, verified = false) => {
           if (done) return; done = true; clearTimeout(timer); unwatch();
+          deck.promotionMuted = false;
           signal.removeEventListener('abort', abort);
           media.removeEventListener('timeupdate', fallback);
+          media.removeEventListener('pause', resumeUnexpectedPause);
           if (frame !== null) media.cancelVideoFrameCallback?.(frame);
           if (this.promotion === promotion) this.promotion = null;
           error ? reject(error) : resolve(verified);
@@ -1017,15 +1038,34 @@ function applySlice(node) {
             finish(null, true);
           }
         };
-        const progress = (current, wall = performance.now()) => {
+        // With frame callbacks, decoded media times and the starved-page clock feed
+        // are separate observations; each is compared with its own previous value.
+        // Without them every observation is the clock, so one baseline serves both.
+        const split = !!media.requestVideoFrameCallback;
+        let previousClock = media.currentTime;
+        // Both sources feed one frame count, so one real advance reported by the
+        // clock feed and again by a decoded callback must count once: with split
+        // baselines an observation counts only when it differs from the last
+        // time already counted (any other change, a loop wrap included, counts).
+        const highest = () => Math.max(...[previous, previousClock].filter(Number.isFinite), -Infinity);
+        let counted = split ? highest() : -Infinity;
+        const progress = (current, wall = performance.now(), clock = false) => {
           if (done) return;
           if (!owned()) { abort(); return; }
+          const own = clock && split;
           if (!Number.isFinite(current) || media.seeking || media.paused) {
             frames = 0;
-            if (Number.isFinite(current)) previous = current;
+            if (Number.isFinite(current)) {
+              if (own) previousClock = current; else previous = current;
+              if (split) counted = current;
+            }
             verify(); return;
           }
-          if (current !== previous) { frames++; previous = current; promotionLastWall = wall; }
+          if (current !== (own ? previousClock : previous)) {
+            const advanced = !split || current !== counted;
+            if (own) previousClock = current; else previous = current;
+            if (advanced) { frames++; promotionLastWall = wall; if (split) counted = current; }
+          }
           verify();
         };
         const decoded = (wall, metadata) => {
@@ -1033,21 +1073,42 @@ function applySlice(node) {
           if (!done) frame = media.requestVideoFrameCallback(decoded);
         };
         const fallback = () => { if (media.readyState >= 2) progress(media.currentTime); };
+        const mediaTimeAtStart = media.currentTime, callbacksAtStart = deck.callbacks;
         // Without a handoff there is no outgoing resident to protect, so a
         // promotion stall is a retryable deferral; a decode error stays fatal.
         const timer = setTimeout(() => finish(handoff
           ? handoff.timeout('Promoted clip did not present new frames in time')
           : media.error ? new Error('Promoted clip could not be decoded')
           : new DeferredHandoffError('Promoted clip did not present new frames in time',
-              {url, sourceEpoch: epoch, phase: 'promotion', visible: true})),
+              {url, sourceEpoch: epoch, phase: 'promotion', visible: true,
+                stall: this.promotionStall(deck, {fulfilled, frames, mediaTimeAtStart, callbacksAtStart})})),
           Math.min(this.primeTimeoutMs, this.progressTimeoutMs));
         const promotion = this.promotion = {deck, finish, handoff};
         signal.addEventListener('abort', abort, {once: true});
         if (signal.aborted) { abort(); return; }
         if (media.requestVideoFrameCallback) frame = media.requestVideoFrameCallback(decoded);
         else { previous = media.currentTime; media.addEventListener('timeupdate', fallback); }
-        unwatch = this.watchStarvedProgress(media, (wall, current) => progress(current, wall));
-        let playNotAllowedRetries = 0;
+        unwatch = this.watchStarvedProgress(media, (wall, current) => progress(current, wall, true));
+        const session = this;
+        let playNotAllowedRetries = 0, pauseRetries = 0;
+        function resumeUnexpectedPause() {
+          // A native pause can follow a fulfilled play on an initially empty
+          // WebKit panel. Reassert once inside the existing promotion deadline;
+          // user suspension or a superseded source may never restart here.
+          if (done || handoff || !fulfilled || !owned() || !session.running ||
+              root.document?.hidden || !media.paused || media.error || pauseRetries) return;
+          pauseRetries++;
+          fulfilled = false; frames = 0;
+          previous = split ? deck.decoded?.mediaTime : media.currentTime;
+          previousClock = media.currentTime;
+          if (split) counted = highest();
+          requestPlay();
+        }
+        const playSucceeded = () => {
+          fulfilled = true;
+          verify();
+          resumeUnexpectedPause();
+        };
         const playFailure = error => {
           if (signal.aborted || this.disposed || this.generation !== generation ||
               deck.url !== url || deck.sourceEpoch !== epoch) return cancelled();
@@ -1056,22 +1117,33 @@ function applySlice(node) {
             // even after sound unlock; once muted is also refused, defer for repair.
             if (!media.muted && playNotAllowedRetries === 0) {
               playNotAllowedRetries += 1;
+              // Keep audio updates from unmuting this pending fallback play: WebKit
+              // checks autoplay permission when it settles, not only when play() is called.
+              deck.promotionMuted = true;
               media.muted = true;
-              try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
+              try { media.play().then(playSucceeded, rejected); }
               catch (retryError) { return playFailure(retryError); }
               return;
             }
             return new DeferredHandoffError('Native playback refused',
               {url, sourceEpoch: epoch, phase: 'promotion', visible: true, notAllowed: true});
           }
+          // A native pause while play() is pending rejects it with AbortError,
+          // on the first attempt or the pause retry; keep that on the deferral
+          // path so the timer reports the retryable stall instead of a failure.
+          if (!handoff && error?.name === 'AbortError' && !media.error) return;
           return nativePlayFailure(error);
         };
         const rejected = error => {
           const outcome = playFailure(error);
           if (outcome !== undefined) finish(outcome);
         };
-        try { media.play().then(() => { fulfilled = true; verify(); }, rejected); }
-        catch (error) { rejected(error); }
+        function requestPlay() {
+          try { media.play().then(playSucceeded, rejected); }
+          catch (error) { rejected(error); }
+        }
+        if (!handoff) media.addEventListener('pause', resumeUnexpectedPause);
+        requestPlay();
       });
     }
     async replace(node, item, source, signal, duration, atLoopBoundary = false, rescue = null) {
@@ -1501,7 +1573,8 @@ function applySlice(node) {
       const gain = node.resting || node.muted || !this.running ? 0
         : (node.targetGain ?? 1 / Math.sqrt(Math.max(1, this.nodes.size))) * level;
       for (const deck of node.decks) {
-        const audible = Boolean(deck.binding) && this.audio.enabled && this.sound.enabled && !node.muted &&
+        const audible = !deck.promotionMuted && Boolean(deck.binding) && this.audio.enabled &&
+          this.sound.enabled && !node.muted &&
           (deck === node.active || deck === this.fade?.incoming || deck === node.promoting);
         if (deck.media.muted === audible) deck.media.muted = !audible;
         if (!deck.binding || this.audio.context.state !== 'running') continue;

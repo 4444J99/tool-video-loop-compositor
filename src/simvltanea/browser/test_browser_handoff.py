@@ -234,7 +234,91 @@ assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,
         # handoff timeout and the studio may re-attempt the admission (#769).
         self.run_js('''state.stop();media.play=()=>new Promise(()=>{});
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);advance(1200);
-assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);
+// The deferral says which stall this was: play() never fulfilled and the clock stood still (#791).
+const stall=(await result).detail.stall;assert.equal(stall.unread,undefined);
+assert.equal(stall.played,false);assert.equal(stall.frames,0);assert.equal(stall.advanced,0);
+assert.equal(stall.paused,false);assert.equal(stall.ready,4);''')
+
+    def test_initial_promotion_reasserts_play_once_after_native_pause(self):
+        self.run_js('''state.stop();let callback,verified=false;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};
+media.cancelVideoFrameCallback=()=>{callback=null};
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+present(.1);await Promise.resolve();assert.equal(verified,false);
+present(.2);await result;assert.equal(verified,true);assert.equal(jobs.size,0);
+media.paused=true;media.dispatchEvent(new Event('pause'));assert.equal(plays,2);''')
+
+    def test_initial_promotion_pause_retry_keeps_clock_baseline_without_frame_callbacks(self):
+        self.run_js('''state.stop();let verified=false;
+media.requestVideoFrameCallback=undefined;media.readyState=4;media.currentTime=1;
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+media.dispatchEvent(new Event('timeupdate'));await Promise.resolve();assert.equal(verified,false);
+media.currentTime=1.1;media.dispatchEvent(new Event('timeupdate'));await Promise.resolve();assert.equal(verified,false);
+media.currentTime=1.2;media.dispatchEvent(new Event('timeupdate'));await result;assert.equal(verified,true);''')
+
+    def test_initial_promotion_pause_retry_keeps_clock_feed_baseline_with_frame_callbacks(self):
+        # A starved page feeds the media clock even when frame callbacks exist. The retry
+        # resets the decoded baseline but must not make an unchanged clock sample count.
+        self.run_js('''state.stop();let verified=false,feed;
+media.requestVideoFrameCallback=()=>1;media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+feed(wall,1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_one_advance_once_across_clock_feed_and_decoded_callback(self):
+        # With frame callbacks the clock feed and decoded callbacks keep separate baselines
+        # but share one frame count: the same new time seen by both is one advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+feed(wall,1.1);const first=callback;callback=null;first(wall,{mediaTime:1.1});
+await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
+    def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
+        for interruption in ('repeat', 'suspended', 'superseded'):
+            with self.subTest(interruption=interruption):
+                self.run_js(f'''state.stop();const interruption='{interruption}';
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();
+const pause=()=>{{media.paused=true;media.dispatchEvent(new Event('pause'))}};
+if(interruption==='repeat'){{pause();await Promise.resolve();}}
+if(interruption==='suspended')session.running=false;
+if(interruption==='superseded')session.generation++;
+pause();await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(plays,interruption==='repeat'?2:1);
+assert.equal(error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_retry_aborted_by_native_pause_stays_a_deferral(self):
+        self.run_js('''state.stop();let pending;
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal(plays,1);
+media.play=function(){plays++;this.paused=false;return new Promise((resolve,reject)=>{pending=reject})};
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();assert.equal(plays,2);
+media.paused=true;pending(new DOMException('Interrupted by pause','AbortError'));
+await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
 
     def test_initial_promotion_not_allowed_defers_after_muted_retry(self):
         self.run_js('''state.stop();incoming.media.muted=false;let calls=0;
@@ -242,6 +326,28 @@ media.play=()=>Promise.reject(new DOMException('Refused','NotAllowedError'));
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
 await Promise.resolve();assert.equal((await result).name,'DeferredHandoffError');
 assert.equal((await result).detail.notAllowed,true);assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_muted_retry_stays_muted_through_audio_updates(self):
+        self.run_js('''state.stop();incoming.media.muted=false;Object.assign(incoming,{binding:{}});
+const node={id:'one',decks:[incoming],promoting:incoming,active:null};
+Object.assign(session,{nodes:new Map([['one',node]]),audio:{enabled:true,context:{state:'suspended'}},sound:{enabled:true}});
+const plays=[];media.play=()=>new Promise((resolve,reject)=>plays.push({resolve,reject}));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal(plays.length,1);
+plays[0].reject(new DOMException('Refused','NotAllowedError'));
+await Promise.resolve();await Promise.resolve();assert.equal(plays.length,2);
+assert.equal(media.muted,true);assert.equal(incoming.promotionMuted,true);
+session.updateNodeAudio(node);assert.equal(media.muted,true,'audio updates must not unmute the pending fallback play');
+controller.abort();assert.equal((await result).name,'AbortError');
+assert.equal(incoming.promotionMuted,false);assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_first_attempt_abort_stays_a_deferral(self):
+        self.run_js('''state.stop();
+media.play=()=>Promise.reject(new DOMException('Interrupted by pause','AbortError'));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(error.name,'DeferredHandoffError');assert.equal(error.detail.phase,'promotion');assert.equal(jobs.size,0);''')
 
     def test_promotion_requires_two_consecutive_valid_playing_frames_and_allows_wrap(self):
         for invalid in ('seeking', 'paused', 'nonfinite'):

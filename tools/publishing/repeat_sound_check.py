@@ -3,15 +3,17 @@
 A loop with a short sound can be heard as a timed pattern when the same accent
 lands four or more times in a clip. Looped steady rain or running water
 correlates with itself just as strongly, so correlation alone cannot convict:
-the clip fails only when the first-differenced 48 kHz mono audio also has an
-accent that stands out (the loudest 20 ms RMS window at least 10 dB above the
-median window) and lands at least four times in the clip at that lag.
+the clip fails only when the audio also has an accent that stands out (the
+loudest 20 ms RMS window at least 10 dB above the median window) and lands at
+least four times in the clip at that lag.
 
-For each lag in ``LAGS_SECONDS`` (1 s, 4/3 s, 2 s) the Pearson correlation of
-the differenced signal with itself shifted by that lag is measured over the
-overlapping samples. A lag fails when its correlation is 0.9 or more and the
-accent peak is 10 dB or more. One line per lag with lag, correlation and peak
-height; exits 1 on any failure.
+Accent is measured twice: on the first-differenced 48 kHz mono audio, and on
+the undifferenced audio limited to a low band (below ``LOW_BAND_HZ``). The
+difference suppresses slow sound, so a recurring low swell can read below the
+limit on the differenced signal while standing out in the low band of the
+undifferenced signal. A lag fails when its correlation is 0.9 or more and
+either accent measure reaches the limit. One line per lag with lag,
+correlation and both peak heights; exits 1 on any failure.
 
     python3 -m tools.publishing.repeat_sound_check clip.mp4
     python3 -m tools.publishing.repeat_sound_check --json clip.mp4
@@ -40,6 +42,7 @@ WINDOW_SECONDS = 0.02
 WINDOW_SAMPLES = round(WINDOW_SECONDS * SAMPLE_RATE)
 WINDOW_HOP = WINDOW_SAMPLES // 2
 PEAK_LIMIT_DB = 10.0
+LOW_BAND_HZ = 500.0
 MIN_OVERLAP_SECONDS = 1.0
 MIN_WINDOWS = 8
 MIN_ACCENTS = 4
@@ -138,51 +141,116 @@ def accent_peak_db(diff: array, levels: list[float] | None = None) -> float:
     return 20.0 * math.log10(max(levels) / statistics.median(levels))
 
 
+def lowpass(samples: array, cutoff_hz: float = LOW_BAND_HZ) -> array:
+    """One-pole IIR lowpass of ``samples``.
+
+    Keeps content below ``cutoff_hz`` and attenuates everything above it, one
+    sample at a time, carrying its state between samples so a recurring swell
+    keeps its shape from period to period.
+    """
+    a = math.exp(-2.0 * math.pi * cutoff_hz / SAMPLE_RATE)
+    out = array('f')
+    previous = 0.0
+    for value in samples:
+        previous = (1.0 - a) * value + a * previous
+        out.append(previous)
+    return out
+
+
+def low_band_peak_db(samples: array, low_hz: float = LOW_BAND_HZ) -> float:
+    """Accent peak of the undifferenced signal limited to the low band.
+
+    The first difference suppresses slow sound, so a held post's recurring low
+    swell can read below the accent limit on the differenced signal while
+    standing out clearly in the low band of the undifferenced audio. This
+    measures that swell directly.
+    """
+    return accent_peak_db(lowpass(samples, low_hz))
+
+
 def accent_count(peak_at: int, lag: int, length: int) -> int:
     """How many times an accent at sample ``peak_at`` lands in the clip when it repeats every ``lag``."""
     return peak_at // lag + (length - 1 - peak_at) // lag + 1
 
 
-def analyze(diff: array) -> list[dict]:
-    """One result per lag: correlation, accent peak, accent count and whether they convict."""
+def loudest_sample(signal: array, levels: list[float]) -> int:
+    """Index of the loudest sample inside the loudest window.
+
+    The sample, not the window's centre: an accent at a clip edge must stay inside the clip.
+    """
+    if not levels:
+        return 0
+    start = levels.index(max(levels)) * WINDOW_HOP
+    return max(range(start, start + WINDOW_SAMPLES), key=lambda i: abs(signal[i]))
+
+
+def analyze(diff: array, peak_db: float | None = None,
+            low_peak_db: float | None = None,
+            low: array | None = None) -> list[dict]:
+    """One result per lag: correlation, accent peaks, accent counts and whether they convict.
+
+    A lag fails when the differenced signal correlates at least
+    ``CORRELATION_LIMIT`` and its accent reaches ``PEAK_LIMIT_DB`` and lands at
+    least ``MIN_ACCENTS`` times at that lag, or when the undifferenced low-band
+    accent does the same and the low band itself (``low``, the lowpassed
+    signal) correlates at least ``CORRELATION_LIMIT`` at that lag. Each branch
+    rests on its own correlation, so a single bass swell is not convicted on
+    unrelated looped noise and a repeating bass swell over fresh noise is.
+    """
     levels = window_levels(diff)
-    peak_db = accent_peak_db(diff, levels)
+    if peak_db is None:
+        peak_db = accent_peak_db(diff, levels)
     accent = peak_db >= PEAK_LIMIT_DB
-    peak_at = 0
-    if levels:
-        # The loudest sample, not the window's centre: an accent at a clip edge must stay inside the clip.
-        start = levels.index(max(levels)) * WINDOW_HOP
-        peak_at = max(range(start, start + WINDOW_SAMPLES), key=lambda i: abs(diff[i]))
+    peak_at = loudest_sample(diff, levels) if accent else 0
+    low_accent = low_peak_db is not None and low_peak_db >= PEAK_LIMIT_DB
+    low_at = 0
+    if low_accent and low is not None:
+        low_at = loudest_sample(low, window_levels(low))
+    elif low_accent:
+        low_at = peak_at
     results = []
     for lag_seconds in LAGS_SECONDS:
         lag = round(lag_seconds * SAMPLE_RATE)
         correlation = pearson_overlap(diff, lag)
+        low_correlation = pearson_overlap(low, lag) if low is not None else None
+        low_repeats = low_accent and (low is None or (
+            low_correlation is not None and low_correlation >= CORRELATION_LIMIT))
         count = accent_count(peak_at, lag, len(diff)) if accent else 0
+        low_length = len(low) if low is not None else len(diff)
+        low_count = accent_count(low_at, lag, low_length) if low_repeats else 0
         results.append({
             'lag': lag_seconds,
             'lag_samples': lag,
             'correlation': correlation,
             'peak_db': peak_db,
+            'low_peak_db': low_peak_db,
             'accent': accent,
+            'low_accent': low_accent,
+            'low_correlation': low_correlation,
             'count': count,
-            'failed': (count >= MIN_ACCENTS and correlation is not None
-                       and correlation >= CORRELATION_LIMIT),
+            'low_count': low_count,
+            'failed': (correlation is not None and correlation >= CORRELATION_LIMIT
+                       and count >= MIN_ACCENTS) or low_count >= MIN_ACCENTS,
         })
     return results
 
 
 def format_line(result: dict) -> str:
-    """One human-readable report line for a lag's correlation and accent peak."""
+    """One human-readable report line for a lag's correlation and accent peaks."""
     corr = 'n/a' if result['correlation'] is None else f"{result['correlation']:.4f}"
+    low = 'n/a' if result['low_peak_db'] is None else f"{result['low_peak_db']:.1f}"
     status = 'FAIL' if result['failed'] else 'OK'
     return (f"lag {result['lag']:.3f} s: correlation {corr}, "
-            f"accent peak +{result['peak_db']:.1f} dB, {result['count']} accents  {status}")
+            f"accent peak +{result['peak_db']:.1f} dB, low band +{low} dB, "
+            f"{max(result['count'], result['low_count'])} accents  {status}")
 
 
 def inspect(path: Path, ffmpeg: str | None = None) -> tuple[list[dict], bool]:
     """Decode ``path``, check every lag, return ``(results, failed)`` without printing."""
     samples = decode_mono_float(path, ffmpeg)
-    results = analyze(first_difference(samples))
+    diff = first_difference(samples)
+    low = lowpass(samples)
+    results = analyze(diff, accent_peak_db(diff), accent_peak_db(low), low)
     return results, any(result['failed'] for result in results)
 
 
@@ -196,6 +264,11 @@ def lag_entry(result: dict) -> dict[str, Any]:
         'accent_peak_db': round(result['peak_db'], 1),
         'accent': result['accent'],
         'accent_count': result['count'],
+        'low_peak_db': None if result['low_peak_db'] is None else round(result['low_peak_db'], 1),
+        'low_accent': result['low_accent'],
+        'low_correlation': (None if result['low_correlation'] is None
+                            else round(result['low_correlation'], 4)),
+        'low_accent_count': result['low_count'],
         'failed': result['failed'],
     }
 
@@ -244,7 +317,9 @@ def main(argv: list[str] | None = None) -> int:
         prog='python3 -m tools.publishing.repeat_sound_check',
         description='Flag clips whose sound accent repeats on a fixed beat '
                     f'(correlation >= {CORRELATION_LIMIT:g} at a fixed lag with an accent '
-                    f'>= {PEAK_LIMIT_DB:g} dB over the median window that lands {MIN_ACCENTS} or more times).',
+                    f'>= {PEAK_LIMIT_DB:g} dB over the median window that lands '
+                    f'{MIN_ACCENTS} or more times, measured on the first-differenced '
+                    f'signal and on the undifferenced low band below {LOW_BAND_HZ:g} Hz).',
     )
     parser.add_argument('clip', type=Path, help='video or audio clip to check')
     parser.add_argument('--json', action='store_true',

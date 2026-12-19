@@ -176,7 +176,9 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - The live-site check verifies the deployed pages, assets, headers and feeds; a separate browser check exercises the deployed Studio end to end ([#335](https://github.com/4444J99/tool-video-loop-compositor/pull/335), [#384](https://github.com/4444J99/tool-video-loop-compositor/pull/384))
 - Process-page publishing, the public-record allowlist and frame probing were repaired after the timeline landed ([#402](https://github.com/4444J99/tool-video-loop-compositor/pull/402))
 - The post kit refuses footage not on a checked-in clip allowlist: `config/post-kit-allowlist.json` pairs each pinned public-library clip id with what it shows, `post_kit_allowlist.py` raises on any unlisted identifier, and `layout_clips --library` / `version_clips --library` select only allowlisted clips ([#713](https://github.com/4444J99/tool-video-loop-compositor/pull/713))
+- The repeat-sound post-kit check also measures the undifferenced low band below 500 Hz: a recurring low swell that correlates with itself at a fixed lag now fails even when the first-differenced accent stays below the limit ([#778](https://github.com/4444J99/tool-video-loop-compositor/pull/778))
 - `python3 -m tools.publishing.before_after OLD NEW --output OUT` writes a side-by-side clip: the old post on the left, the new post on the right, the new file's audio, even dimensions, faststart, at most two ffmpeg threads; inputs whose frame counts differ are refused ([#829](https://github.com/4444J99/tool-video-loop-compositor/pull/829))
+- The season gate's picture wrap also fails when the restart step is over `max(3, 1.5 × p95)` of the panel's ordinary steps (p95 is their 95th percentile), so a shaky median can no longer hide a snap. A panel whose p95 is over `max(3, 2 × median)` gets a note about uneven movement that never fails the post ([#853](https://github.com/4444J99/tool-video-loop-compositor/pull/853))
 
 ### Tooling
 

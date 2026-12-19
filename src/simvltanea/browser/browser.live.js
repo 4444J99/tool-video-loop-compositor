@@ -1079,8 +1079,16 @@ function applySlice(node) {
           if (current !== (own ? previousClock : previous)) {
             let advanced = true;
             if (split) {
-              const loop = own ? (current < previousClock ? ++clockLoop : clockLoop)
+              let loop = own ? (current < previousClock ? ++clockLoop : clockLoop)
                 : (current < previous ? ++decodedLoop : decodedLoop);
+              // A source that missed the wrap another source counted is still a loop
+              // behind. With a known duration, a time just ahead of the counted one
+              // (within half the clip) belongs to the counted loop, not an earlier one.
+              if (loop < countedLoop && current > counted && Number.isFinite(media.duration) &&
+                  media.duration > 0 && current - counted <= media.duration / 2) {
+                loop = countedLoop;
+                if (own) clockLoop = loop; else decodedLoop = loop;
+              }
               advanced = loop > countedLoop || (loop === countedLoop && current > counted);
               if (advanced) { countedLoop = loop; counted = current; }
             }

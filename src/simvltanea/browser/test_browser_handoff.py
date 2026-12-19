@@ -360,6 +360,18 @@ const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 present(0.2);await Promise.resolve();assert.equal(verified,false);
 feed(wall,0.3);await result;assert.equal(verified,true);''')
 
+    def test_promotion_reconciles_a_source_that_missed_the_wrap_the_other_counted(self):
+        # The clock feed wrapped (9.9 -> 0.2); decoded callbacks resume at 0.3 without ever seeing the wrap.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=9.9;media.duration=10;
+incoming.decoded={mediaTime:0.1};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+feed(wall,0.2);await Promise.resolve();assert.equal(verified,false);
+present(0.3);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

@@ -1069,10 +1069,9 @@ function applySlice(node) {
           if (!Number.isFinite(current) || media.seeking || media.paused) {
             frames = 0;
             if (Number.isFinite(current)) {
-              if (split) {
-                previous = previousClock = counted = current;
-                countedLoop = decodedLoop = clockLoop = 0;
-              } else previous = current;
+              // Only the observing source's baseline moves; the other keeps its own.
+              if (own) previousClock = current; else previous = current;
+              if (split) alignSources();
             }
             verify(); return;
           }

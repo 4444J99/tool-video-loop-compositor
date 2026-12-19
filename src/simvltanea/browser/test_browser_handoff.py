@@ -372,6 +372,19 @@ const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 feed(wall,0.2);await Promise.resolve();assert.equal(verified,false);
 present(0.3);await result;assert.equal(verified,true);''')
 
+    def test_seeking_decoded_observation_does_not_overwrite_the_clock_baseline(self):
+        # A decoded 0 while seeking must not copy 0 into the clock baseline: an unchanged clock sample is no advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=1;media.duration=10;
+incoming.decoded={mediaTime:0};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.seeking=true;const seek=callback;callback=null;seek(wall,{mediaTime:0});media.seeking=false;
+feed(wall,1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

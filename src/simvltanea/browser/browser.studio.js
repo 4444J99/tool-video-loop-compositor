@@ -2389,10 +2389,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const EARLY_START_MS = 2500;
   const EARLY = Symbol('early');
   async function launch({atLoopBoundary = false, shareMix, repair = null, provisional = false, exact = false,
-    duplicateRepair = false} = {}) {
+    duplicateRepair = false, panelRepair = null} = {}) {
     // A playback-only relaunch (resume, an evolve replacement) that lands while an
     // earlier launch still owns the retry budget inherits it; edits clear it.
     if (repair) loopRepair = repair; else repair = loopRepair;
+    if (panelRepair) panelRepairBudget = panelRepair; else panelRepair = panelRepairBudget;
     const bounded = boundedSelection(selection);
     if (bounded !== selection) { selection = bounded; renderControls(); }
     const token = ++launches, r = runtime(), requested = selection, sourcePool = pool();
@@ -2414,7 +2415,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const finish = () => {
       if (token !== launches) return;
       // No newer launch can inherit the budget, so it is spent with this one.
-      loopRepair = null;
+      loopRepair = null; panelRepairBudget = null;
       if (!published && !ownsIntent()) return;
       const previousCurrent = session && r.plan === session.plan && r.nodes.size === session.byTrack.size &&
         [...session.byTrack].every(([id, item]) => r.nodes.get(id)?.active && r.nodes.get(id).item === item);
@@ -2512,6 +2513,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       // one late, and a failure of this request must not inherit it.
       const deferredSlots = new Set(r.lastDeferral?.revision === submittedRevision ? r.lastDeferral.slots : []);
       if (!ownsIntent()) return false;
+      // A deferred panel that never had a resident keeps nothing on screen: the
+      // loop-mode repair below only revisits slots holding an old variant, so an
+      // empty panel (a slow first load's full roll can leave its last one empty)
+      // would stay empty forever. Re-attempt its admission a bounded number of
+      // times; this runs before the cohort check, which refuses to publish it.
+      if (!completed && deferredSlots.size) {
+        const attempts = panelRepair?.attempts ?? EMPTY_PANEL_REPAIR_ATTEMPTS;
+        if (attempts > 0) schedulePanelRepair(attempts, admission, deferredSlots);
+      }
       const revision = r.revision;
       const cohort = plan.tracks.map(track => {
         const node = r.nodes.get(track.id), deck = node?.active;
@@ -2633,6 +2643,44 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   let repairTimer = null;
   // The toggle's remaining attempts, carried across a playback-only relaunch.
   let loopRepair = null;
+  /* A readiness deferral on a panel that never had a resident leaves it empty:
+   * deferredHeld only revisits slots that kept an old variant, so nothing else
+   * would retry this admission. Re-attempt the launch a bounded number of times,
+   * only while the panel is still empty and the selection still names its clip.
+   * The clip is matched by identity, not by position: admission keeps residents
+   * in their panels, so an empty panel can owe a clip the selection lists
+   * elsewhere. A user edit cancels it like the loop-mode repair. */
+  const EMPTY_PANEL_REPAIR_ATTEMPTS = 3;
+  let panelRepairTimer = null;
+  // The empty-panel repair's remaining attempts, carried like loopRepair.
+  let panelRepairBudget = null;
+  function schedulePanelRepair(attempts, incoming, deferredSlots) {
+    clearTimeout(panelRepairTimer);
+    const r = runtime(), wanted = new Map();
+    for (const id of deferredSlots) {
+      const slot = Number(id.slice('loop-'.length)) - 1, item = incoming[slot];
+      if (item && selection?.loops[slot] != null && !r?.nodes.get(id)?.item)
+        wanted.set(slot, item.sha256);
+    }
+    if (!wanted.size) return;
+    const delayMs = repairDelayMs([...wanted.keys()].map(slot => incoming[slot]));
+    const attempt = () => {
+      panelRepairTimer = null;
+      const live = runtime();
+      const named = new Set(selection ? selection.loops.map((index, slot) =>
+        (selection.retained?.get(slot) || pool()[index])?.sha256) : []);
+      const stillEmpty = [...wanted].some(([slot, digest]) =>
+        named.has(digest) && !live?.nodes.get(`loop-${slot + 1}`)?.item);
+      if (!stillEmpty) return;
+      // Paused, held or hidden pages cannot present fresh frames: wait, without
+      // spending an attempt, until the studio is running again.
+      if (document.hidden || hold || paused) { panelRepairTimer = setTimeout(attempt, delayMs); return; }
+      live?.record('handoff-reattempt', null,
+        {slots: [...wanted.keys()], empty: true, remaining: attempts - 1});
+      launch({shareMix: true, panelRepair: {attempts: attempts - 1}});
+    };
+    panelRepairTimer = setTimeout(attempt, delayMs);
+  }
   // Slot -> retained old item, for readiness deferrals only.
   const deferredHeld = new Map();
   function dropDeferredRetention() {
@@ -2759,13 +2807,15 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     selection = rolled;
     // A user edit owns the field: a pending repair must not outlive it, even if
     // the edit is refused or reverted and the intent happens to match again.
-    clearTimeout(repairTimer); repairTimer = null; loopRepair = null; deferredHeld.clear();
+    clearTimeout(repairTimer); repairTimer = null; loopRepair = null; panelRepairBudget = null;
+    clearTimeout(panelRepairTimer); panelRepairTimer = null; deferredHeld.clear();
     renderControls();
     launch({shareMix: manualPopulation});
   }
   function edited() {
     userEdits += 1;
     clearTimeout(repairTimer); repairTimer = null; loopRepair = null;
+    clearTimeout(panelRepairTimer); panelRepairTimer = null; panelRepairBudget = null;
     // The edit's own launch replaces a readiness-deferred panel that keeps its slot.
     dropDeferredRetention();
     renderControls();
@@ -4658,7 +4708,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.filterTune.setAttribute('aria-expanded', 'false'); ui.filterTune.focus(); wake();
   });
   ui.loopMode.addEventListener('click', () => {
-    clearTimeout(repairTimer); deferredHeld.clear();
+    clearTimeout(repairTimer); clearTimeout(panelRepairTimer); panelRepairBudget = null; deferredHeld.clear();
     loopMode = loopMode === 'boomerang' ? 'forward' : 'boomerang';
     for (const job of library.inflight.values()) job.controller.abort();
     library.inflight.clear(); library.cache.clear(); library.broken.clear(); library.prefetch = []; library.next = null;

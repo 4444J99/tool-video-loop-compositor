@@ -155,7 +155,8 @@ result.requestFailures = [Object.freeze({wall: 164218, phase: 'sustained', url: 
   method: 'GET', resourceType: 'other', failure: {errorText: 'cancelled'}})];
 // The live deck stays active and seeking on its own url through the cancel.
 for (let index = 115; index <= 120; index++) {
-  const wall = index * 140;
+  result.samples[index].wall = 163000 + (index - 115) * 400;
+  const wall = result.samples[index].wall;
   result.samples[index].decks = [{id: 'loop-1', deck: 0, active: true, populated: true, src: seekUrl,
     currentSrc: seekUrl, ready: 4, weight: 1, seeking: true, decoded: 0, nativeError: null, callbacks: index,
     progress: {schema: 1, supported: true, live: true, url: seekUrl, epoch: 7, changes: index,
@@ -548,6 +549,41 @@ process.stdout.write(JSON.stringify({pass: resourceErrors.unexpected.length === 
 
 
 class WebKitVerifierTests(unittest.TestCase):
+    def test_proof_history_preserves_early_retirement_past_the_studio_ring(self):
+        summary = classify(RETIRED_BLOB + r'''
+const {Session} = require(require('node:path').join(require('node:path').dirname(process.argv[1]), 'browser.live.js'));
+const proof = Object.assign(Object.create(Session.prototype),
+  {events: [], droppedEvents: 0, clock: {simTime: 0}, proof: true});
+const studio = Object.assign(Object.create(Session.prototype),
+  {events: [], droppedEvents: 0, clock: {simTime: 0}, proof: null});
+for (const session of [proof, studio]) {
+  session.record('resource-retired', 'loop-1', result.events[0]);
+  for (let index = 0; index < 256; index++) session.record('resident');
+}
+require('node:assert/strict').equal(studio.events.length, 256);
+require('node:assert/strict').equal(studio.droppedEvents, 1);
+result.events = proof.events;
+result.droppedRuntimeEvents = proof.droppedEvents;
+''')
+        self.assertTrue(summary['pass'])
+        self.assertEqual(summary['progressCoverage']['droppedRuntimeEvents'], 0)
+        self.assertEqual(len(summary['resourceErrors']['expectedRetirements']), 2)
+
+    def test_proof_history_overflow_keeps_an_otherwise_green_receipt_inconclusive(self):
+        summary = classify(r'''
+const {Session} = require(require('node:path').join(require('node:path').dirname(process.argv[1]), 'browser.live.js'));
+const proof = Object.assign(Object.create(Session.prototype),
+  {events: [], droppedEvents: 0, clock: {simTime: 0}, proof: true});
+for (let index = 0; index < 4100; index++) proof.record('resident');
+require('node:assert/strict').equal(proof.events.length, 4096);
+result.events = proof.events;
+result.droppedRuntimeEvents = proof.droppedEvents;
+''')
+        self.assertEqual(summary['verdict'], 'INCONCLUSIVE')
+        self.assertEqual(summary['progressCoverage']['droppedRuntimeEvents'], 4)
+        self.assertFalse(summary['checks']['observationCoverage'])
+        self.assertTrue(summary['checks']['noErrors'])
+
     def test_seek_cohort_retry_is_limited_to_the_recorded_setup_flake(self):
         result = run_node(r'''
 const {seekCohortRetrySignature: classify} = require(process.argv[1]);
@@ -853,9 +889,63 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
         self.assertGreater(errors['recoveredReads'][0]['frames'][0]['wall'], 13100)
 
+    def test_cancelled_read_at_the_controls_speaker_gesture_is_cleared_like_sound_unlock(self):
+        # The controls probe records the same #speaker click, then other controls. The cancel is cleared only when the
+        # latest noted gesture at or before it is that speaker click, and the cancel falls inside the gesture's own window.
+        noted = (
+            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+            "result.controlGestures = [{selector: '#shuffle', wall: 5000}, {selector: '#speaker', wall: 12050}];"
+        )
+        errors = classify_resources(UNLOCK_CANCELLED_BLOB + noted)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
+
+    def test_controls_phase_cancel_without_the_speaker_gesture_stays_unexpected(self):
+        phase = "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+        for mutation in (
+            phase,
+            phase + "result.controlGestures = [{selector: '#shuffle', wall: 12050}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 12050}, {selector: '#shuffle', wall: 12080}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 11099}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 12150}];",
+            phase + "result.controlGestures = [{selector: '#speaker'}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: null}];",
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(UNLOCK_CANCELLED_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+
+    def test_controls_speaker_cancel_still_needs_the_same_source_to_play_cleanly(self):
+        controls = UNLOCK_CANCELLED_BLOB + (
+            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+            "result.controlGestures = [{selector: '#speaker', wall: 12050}];"
+        )
+        for mutation in (
+            # never plays
+            'for (let index = 100; index <= 101; index++) { result.samples[index].decks[0].decoded = 2; result.samples[index].decks[0].callbacks = 57; }',
+            # retired before it played on
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: unlockUrl, wall: 13500, readyState: 0, paused: true});",
+            # not a cancel
+            "result.requestFailures = [{...result.requestFailures[0], failure: {errorText: 'network failed'}}];",
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(controls + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+
+    def test_controls_probe_notes_each_gesture_before_the_click(self):
+        source = VERIFIER.read_text(encoding='utf-8')
+        controls = source[source.index('async function controls('):source.index('async function main(')]
+        self.assertNotIn('await click(page,', controls)
+        self.assertNotIn('.click()', controls)
+        self.assertEqual(controls.count("clickControl(page, result, '#speaker')"), 4)
+
     def test_sound_unlock_window_is_not_a_general_extension_of_the_recovery_deadline(self):
-        # The same late recovery in any other phase is refused: only the unlock gesture's own cancel gets the long window.
-        for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock'):
+        # The same late recovery in any other phase is refused. A controls-phase cancel with no noted speaker gesture
+        # is refused too: only the unlock phase, or that recorded gesture, gets the long window.
+        for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock', 'controls'):
             with self.subTest(phase=phase):
                 errors = classify_resources(UNLOCK_CANCELLED_BLOB +
                     f"result.requestFailures = [{{...result.requestFailures[0], phase: '{phase}'}}];")['resourceErrors']
@@ -951,11 +1041,104 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
              ' wall: 164000});'),
             ('a different deck seeking on the url', 'for (let i = 115; i <= 120; i++) result.samples[i].decks[0].id = "loop-2";'),
             ('another source', 'result.requestFailures[0] = {...result.requestFailures[0], url: "blob:other"};'),
+            ('seeking observed long before the cancel',
+             'for (let i = 115; i <= 120; i++) result.samples[i].wall -= 100000;'),
+            ('cancel after the recovery window', 'result.requestFailures[0] = {...result.requestFailures[0], wall: 166500};'),
+            ('recovery completed before the cancel after an earlier completion window',
+             'result.samples[117].progressSummary.nativeLoopSeek.receipts.push(' +
+             '{type: "native-loop-seek-recovered", id: "loop-1", url: seekUrl, sourceEpoch: 7, attemptedAt: 9.7,' +
+             ' wall: 167000}); result.requestFailures[0] = {...result.requestFailures[0], wall: 180000};'),
         ):
             with self.subTest(label=label):
                 errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + mutation)['resourceErrors']
                 self.assertEqual(len(errors['expectedSelfSeekCancels']), 0, label)
                 self.assertEqual(len(errors['unexpected']), 1, label)
+
+    def test_self_seek_cancel_is_cleared_by_seeking_evidence_recorded_only_in_the_prelude(self):
+        move = ('result.prelude = {samples: result.samples.slice(115, 121)};'
+                ' result.samples = result.samples.filter((_, i) => i < 115 || i > 120);')
+        errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['expectedSelfSeekCancels']), 1, errors)
+
+    def test_self_seek_cancel_is_cleared_by_a_recovery_receipt_recorded_only_in_the_page_events(self):
+        move = ('result.events = result.events || [];'
+                ' for (const row of result.samples) { const s = row.progressSummary?.nativeLoopSeek;'
+                ' if (s?.receipts?.length) { result.events.push(...s.receipts); s.receipts = []; } }')
+        errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['expectedSelfSeekCancels']), 1, errors)
+
+    def test_unresolved_live_deck_self_seek_cannot_pass(self):
+        # A cancelled read excused as a live deck's own self-seek must still
+        # resolve: with no recovery and no decoded progress after the cancel,
+        # the run must not pass even though the stall checks tolerate the freeze.
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB)
+        self.assertFalse(summary['pass'], summary)
+        self.assertEqual(summary['checks']['noErrors'], False, summary)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1)
+
+    def test_self_seek_cancel_resolves_by_decoded_frames_that_wrap_the_loop(self):
+        # Decoded time is a media position: 9.7 s before the cancel, 0.1 s and 0.2 s after a loop wrap is progress.
+        # The frames land more than one second after the cancel, so no recovered-read proof applies.
+        wrap = ('result.samples[118].decks[0].decoded = 9.7; result.samples[119].decks[0].decoded = 0.1;'
+                ' result.samples[120].decks[0].decoded = 0.2;'
+                ' result.samples[119].wall = 165600; result.samples[120].wall = 166000;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + wrap)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_self_seek_cancel_is_unresolved_when_only_a_pre_cancel_frame_differs_from_the_later_value(self):
+        # A frame that arrived just before the cancel, then one frozen value after it, is not a resumed read.
+        late = ('result.samples[118].decks[0].decoded = 0.1; result.samples[119].decks[0].decoded = 0.2;'
+                ' result.samples[120].decks[0].decoded = 0.2;'
+                ' result.samples[119].wall = 165600; result.samples[120].wall = 166000;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + late)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertFalse(summary['checks']['noErrors'], summary)
+
+    def test_self_seek_cancel_resolves_by_a_recovery_receipt_kept_in_the_prelude(self):
+        move = ('result.prelude = {samples: result.samples.slice(115, 121)};'
+                ' result.samples = result.samples.filter((_, i) => i < 115 || i > 120);'
+                ' result.prelude.samples[2].progressSummary.nativeLoopSeek.receipts.push('
+                '{type: "native-loop-seek-recovered", id: "loop-1", url: seekUrl, sourceEpoch: 7,'
+                ' attemptedAt: 9.7, wall: 165500});')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_completed_rescue_keeps_the_cancel_when_the_stalled_deck_reports_an_epoch(self):
+        epoch = 'for (const i of [29, 30, 32]) result.samples[i].decks[0].progress = {epoch: 1};'
+        summary = classify(RESCUE_RETIRED_BLOB + epoch)
+        errors = summary['resourceErrors']
+        self.assertEqual(errors['expectedSelfSeekCancels'], [], errors)
+        self.assertEqual(len(errors['expectedRetirements']), 1, errors)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_decoded_frame_proof_of_a_cancelled_read_wins_over_the_self_seek_attribution(self):
+        # The cancel is followed within a second by frames that advance on the same deck: the existing recovered-read
+        # proof stands and no self-seek resolution is demanded of it.
+        advance = ('result.samples[118].decks[0].decoded = 9.7; result.samples[119].decks[0].decoded = 0.1;'
+                   ' result.samples[120].decks[0].decoded = 0.2;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + advance)
+        errors = summary['resourceErrors']
+        self.assertEqual(errors['expectedSelfSeekCancels'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1, errors)
+
+    def test_controls_verdict_requires_self_seek_cancels_to_resolve(self):
+        source = VERIFIER.read_text()
+        controls = source[source.index('async function controls('):source.index('async function main(')]
+        self.assertIn('expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel))', controls)
+
+    def test_self_seek_cancel_is_refused_when_the_recovery_attempt_was_interrupted(self):
+        # An attempt the player interrupted (native-loop-seek-interrupted at or
+        # before the cancel) is not active at the cancel, so the read stays unexpected.
+        move = ('result.samples[117].progressSummary.nativeLoopSeek.receipts.push(' +
+            '{type: "native-loop-seek-interrupted", id: "loop-1", url: seekUrl, sourceEpoch: 7,' +
+            ' attemptedAt: 9.7, wall: 164000});')
+        errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)['resourceErrors']
+        self.assertEqual(len(errors['expectedSelfSeekCancels']), 0, errors)
+        self.assertEqual(len(errors['unexpected']), 1, errors)
 
     def test_loop_seek_recovery_survives_a_loop_wrap_between_the_first_two_frames(self):
         wrap = ('result.samples[96].decks[0].decoded = 0.9; result.samples[97].decks[0].decoded = 0.1;'

@@ -372,6 +372,21 @@ class StudioEndToEndTests(unittest.TestCase):
         self.assertLessEqual(max(prepared['decodedMs'].values()), max(timing['seen'].values()), timing)
         self.assertIn(timing['safety'], ('clear', 'limiting', 'unmeasured'))
 
+    def _wait_runtime(self, view, expression, arg, timeout, message):
+        """wait_for_function that reports each panel's state when it times out."""
+        try:
+            view.wait_for_function(expression, arg=arg, timeout=timeout)
+        except Exception as error:
+            state = view.evaluate("""() => ({error: String(compositionRuntime?.error ?? ''),
+              deferral: compositionRuntime?.lastDeferral ?? null,
+              pending: SimvltaneaStudio.snapshot().pendingSelection,
+              events: (compositionRuntime?.events ?? []).slice(-8),
+              selection: SimvltaneaStudio.snapshot().selection,
+              nodes: [...(compositionRuntime?.nodes.values() ?? [])].map(n => ({id: n.id,
+                name: n.item?.name ?? null, phase: n.phase, ready: n.media?.readyState, paused: n.media?.paused,
+                seeking: n.media?.seeking, time: n.media?.currentTime, frames: n.callbacks}))})""")
+            raise AssertionError(f'{message}; state at timeout: {state}') from error
+
     def test_posters_follow_selected_clips_until_video_is_ready(self):
         context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')
         self.addCleanup(context.close)
@@ -409,8 +424,9 @@ class StudioEndToEndTests(unittest.TestCase):
         posters = view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)")
         self.assertEqual(posters, changed)
         before = view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.media.currentTime)")
-        view.wait_for_function("before => [...compositionRuntime.nodes.values()].every((n, i) => "
-                               "n.media && Math.abs(n.media.currentTime - before[i]) > .1)", arg=before, timeout=15000)
+        self._wait_runtime(view, "before => [...compositionRuntime.nodes.values()].every((n, i) => "
+                           "n.media && Math.abs(n.media.currentTime - before[i]) > .1)", before, 15000,
+                           'panels stopped advancing after the shuffle')
 
     def test_each_poster_sits_in_the_box_of_its_own_loop_whatever_the_panel_order(self):
         for seed in (101, 102, 103, 104, 105, 106):
@@ -442,7 +458,7 @@ class StudioEndToEndTests(unittest.TestCase):
             return original(...args);
           }; })();''')
         page = context.new_page()
-        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward#compose')
+        page.goto(f'{self.origin}/index.html?mix=s0.1.2.3&seed=101&loop=forward&evolve=0#compose')
         page.locator('[data-view=watch]').click()
         frame = page.frame_locator('iframe[title="Watch composition"]')
         frame.locator('#preview img').first.wait_for(state='visible', timeout=5000)
@@ -457,22 +473,26 @@ class StudioEndToEndTests(unittest.TestCase):
         # Let the superseded delayed requests finish; a provisional start may temporarily reduce the field.
         view.wait_for_timeout(3000)
         view.evaluate('() => compositionIO.plan()')
-        current = view.evaluate('SimvltaneaStudio.snapshot().selection')
-        view.wait_for_function(
-            """expected => {
+        # A slow start can publish an early field first; the full roll then keeps resident clips in their panels,
+        # so slot order may differ from any selection read before it settles. Wait until every slot plays what the
+        # selection names for it, and the selection holds exactly the clips the shuffle asked for.
+        self._wait_runtime(view, """requested => {
               const runtime = compositionRuntime;
-              if (!runtime) return false;
+              if (!runtime || runtime.nodes.size !== requested.length) return false;
+              const now = SimvltaneaStudio.snapshot().selection;
+              if (JSON.stringify([...now].sort()) !== JSON.stringify([...requested].sort())) return false;
               // A slot joins runtime.nodes before its item commits: keep waiting, do not throw.
-              const names = [...runtime.nodes.values()].map(n => n.item?.name ?? null);
-              return names.length === expected.length
-                && JSON.stringify(names) === JSON.stringify(expected);
-            }""",
-            arg=current,
-            timeout=60000,
-        )
-        self.assertEqual(view.evaluate("() => [...document.querySelectorAll('#preview .loop[data-poster-id]')].sort((a, b) => a.dataset.posterId.localeCompare(b.dataset.posterId)).map(box => box.querySelector('img')?.dataset.clipId)"),
-                         current)
-        self.assertEqual(view.evaluate("() => [...compositionRuntime.nodes.values()].map(n => n.item.name)"), current)
+              return now.every((clip, i) => runtime.nodes.get(`loop-${i + 1}`)?.item?.name === clip);
+            }""", selected, 60000, f'runtime never settled on the shuffled clips {selected}')
+        view.evaluate('() => compositionIO.plan()')
+        current = view.evaluate('SimvltaneaStudio.snapshot().selection')
+        self.assertNotEqual(sorted(current), sorted(old))
+        placed = view.evaluate("() => Object.fromEntries([...document.querySelectorAll('#preview .loop[data-poster-id]')]"
+                               ".map(box => [box.dataset.posterId, box.querySelector('img')?.dataset.clipId || null]))")
+        self.assertEqual(placed, {f'loop-{i + 1}': clip for i, clip in enumerate(current)})
+        self.assertEqual(view.evaluate("() => Object.fromEntries([...compositionRuntime.nodes.values()]"
+                                       ".map(n => [n.id, n.item.name]))"),
+                         {f'loop-{i + 1}': clip for i, clip in enumerate(current)})
 
     def test_failed_still_yields_to_playing_video(self):
         context = self.browser.new_context(viewport={'width': 1280, 'height': 720}, service_workers='block')

@@ -157,6 +157,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 
 ### Command line and media tools
 
+- `tools.media.reconcile_library` reconciles a private export root directly: `--export-manifest` and `--export-failures` read `export-manifest.jsonl` and `export-failures.jsonl`, and the report counts exported, failed, tagged, untagged and unattempted album items and lists their ids only (#808).
 - Flash traces beside the library: each clip is traced at its own cadence (source rate rounded up, bounded to 30-120 fps, area-averaged to the flash meter's 72 px long side) as an SVFT file keyed by clip SHA-256 in flash-traces.json, so the Studio can measure flashing without reading playing WebKit video back; VFR clips are traced at a constant rate with a notice, undecodable clips are skipped, and `required`/`auto`/`off` modes are set with --flash-traces/--ffmpeg ([#677](https://github.com/4444J99/tool-video-loop-compositor/pull/677))
 - `python3 -m tools.publishing.release_handoff` writes a deterministic Markdown handoff sheet under `var/` from a GO preflight receipt and the matching changelog section, and refuses a mismatched version, commit or missing release section ([#480](https://github.com/4444J99/tool-video-loop-compositor/pull/480))
 - `python3 -m tools.publishing.release_candidate` builds the wheel, sdist and public-site zip, runs the existing release gates and writes one atomic candidate directory with a manifest of SHA-256, size, version and source commit; `tools.verification.release_candidate` re-checks it ([#488](https://github.com/4444J99/tool-video-loop-compositor/pull/488))
@@ -175,6 +176,9 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - The live-site check verifies the deployed pages, assets, headers and feeds; a separate browser check exercises the deployed Studio end to end ([#335](https://github.com/4444J99/tool-video-loop-compositor/pull/335), [#384](https://github.com/4444J99/tool-video-loop-compositor/pull/384))
 - Process-page publishing, the public-record allowlist and frame probing were repaired after the timeline landed ([#402](https://github.com/4444J99/tool-video-loop-compositor/pull/402))
 - The post kit refuses footage not on a checked-in clip allowlist: `config/post-kit-allowlist.json` pairs each pinned public-library clip id with what it shows, `post_kit_allowlist.py` raises on any unlisted identifier, and `layout_clips --library` / `version_clips --library` select only allowlisted clips ([#713](https://github.com/4444J99/tool-video-loop-compositor/pull/713))
+- The repeat-sound post-kit check also measures the undifferenced low band below 500 Hz: a recurring low swell that correlates with itself at a fixed lag now fails even when the first-differenced accent stays below the limit ([#778](https://github.com/4444J99/tool-video-loop-compositor/pull/778))
+- `python3 -m tools.publishing.before_after OLD NEW --output OUT` writes a side-by-side clip: the old post on the left, the new post on the right, the new file's audio, even dimensions, faststart, at most two ffmpeg threads; inputs whose frame counts differ are refused ([#829](https://github.com/4444J99/tool-video-loop-compositor/pull/829))
+- The season gate's picture wrap also fails when the restart step is over `max(3, 1.5 × p95)` of the panel's ordinary steps (p95 is their 95th percentile), so a shaky median can no longer hide a snap. A panel whose p95 is over `max(3, 2 × median)` gets a note about uneven movement that never fails the post ([#853](https://github.com/4444J99/tool-video-loop-compositor/pull/853))
 
 ### Tooling
 
@@ -217,6 +221,11 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - The changelog is checked against squash and merge commits in first-parent history; each pull request records itself ([#430](https://github.com/4444J99/tool-video-loop-compositor/pull/430), [#439](https://github.com/4444J99/tool-video-loop-compositor/pull/439))
 - Test and offline-worker child processes consistently use the retry helper, including launch-checklist and Node children ([#302](https://github.com/4444J99/tool-video-loop-compositor/pull/302), [#363](https://github.com/4444J99/tool-video-loop-compositor/pull/363))
 - Archive integrity verification checks the recorded archive bytes and identifiers ([#386](https://github.com/4444J99/tool-video-loop-compositor/pull/386))
+- The post kit reports each pane's loop-restart step and largest ordinary step in absolute luma levels, with their ratio, at half scale and at 432 px wide (`python3 -m tools.publishing.restart_step_scales`) ([#787](https://github.com/4444J99/tool-video-loop-compositor/pull/787))
+- The post kit labels clip sound with Apple's SoundAnalysis classifier and fails on speech or music above stated limits, skipping cleanly off macOS (`python3 -m tools.publishing.sound_classify`) ([#801](https://github.com/4444J99/tool-video-loop-compositor/pull/801))
+- The post kit writes one self-contained index page over a folder of dated process entries, newest first (`python3 -m tools.publishing.process_index`) ([#802](https://github.com/4444J99/tool-video-loop-compositor/pull/802))
+- The post kit can mix the sound of the library clips on a preserved workspace's panels into its recorded clip (`version_clips --workspace-sound`); workspaces whose clips have no audio stay silent.
+- `python3 -m tools.publishing.season_diff` gains ``--json`` (one structured object with the old and new manifest digests, the changed/added/removed/unchanged lists and counts) and ``--only-posts`` (report filtered to rendered post videos, while every manifest entry is still verified) ([#813](https://github.com/4444J99/tool-video-loop-compositor/issues/813))
 
 ## 0.1.0
 

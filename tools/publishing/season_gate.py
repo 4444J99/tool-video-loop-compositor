@@ -5,7 +5,12 @@ Per post it runs the repository's own checks, reusing their modules rather than 
 * ``restart_shift``: the picture must not snap at the loop restart;
 * ``interior_step_check``: no frame-to-frame step in the middle of the loop stands out;
 * the whole-post picture wrap: the step from the last frame to the first, per panel
-  (``--panels COLSxROWS``, default 1x1), must stay under ``max(3, 4 x median step)`` of that panel;
+  (``--panels COLSxROWS``, default 1x1), must stay under ``max(3, 4 x median step)`` of that panel
+  and under ``max(3, 1.5 x)`` that panel's 95th-percentile ordinary step, so handheld shake cannot
+  widen the limit past a real snap;
+* framing lurch: a panel whose 95th-percentile ordinary step is over ``max(3, 2 x median)`` gets a
+  note about uneven movement. A note never fails a post: a finished edit with cuts or bursts of
+  movement measures the same as a shaky hand;
 * ``seam_sound_check``: no click or dip in the sound where the post wraps (sample jump at the wrap);
 * sound dropout: no stretch of ``DROPOUT_SECONDS`` or more more than ``DROPOUT_DB`` below the post's
   median level, anywhere in the post;
@@ -17,11 +22,15 @@ Requires FFmpeg and numpy.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
+
+SCHEMA = 'simvltanea.season-gate/1'
 
 import numpy as np
 
@@ -35,6 +44,9 @@ DROPOUT_EDGE_SECONDS = 0.002    # peak blocks that then pin each stretch's edges
 DROPOUT_SECONDS = 0.3
 DROPOUT_DB = 30.0       # below the post's median window level
 SILENT_DB = -70.0       # a post whose median window level is under this has no sound at all
+WRAP_P95_FACTOR = 1.5   # wrap step must also stay under this times the panel's p95 ordinary step
+LURCH_MEDIAN_FACTOR = 2.0  # p95 ordinary step over this times the median is uneven movement
+NOTE_CHECKS = frozenset({'picture_framing_lurch'})  # reported, never a failure
 
 
 def posts(folder: Path) -> list[Path]:
@@ -75,7 +87,7 @@ def parse_panels(text: str) -> tuple[int, int]:
 
 
 def picture_wrap(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict]:
-    """Per panel: the last-to-first step against ``max(FLOOR, FACTOR x median ordinary step)``."""
+    """Per panel: wrap step against the median limit and ``WRAP_P95_FACTOR x p95``; flag shaky framing."""
     cols, rows = panels
     steps: list[list[float]] | None = None
     previous = first = None
@@ -96,8 +108,15 @@ def picture_wrap(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict]:
     for index, values in enumerate(steps):
         ordinary = isc.analyse(values)
         wrap = _panel_step(previous, first, index, panels)
-        results.append({'panel': index + 1, 'wrap': wrap, 'limit': ordinary['limit'], 'median': ordinary['median'],
-                        'over': wrap > ordinary['limit'], 'frames': len(values) + 1})
+        median = ordinary['median']
+        p95 = ordinary['p95']
+        over_median_limit = wrap > ordinary['limit']
+        p95_limit = max(isc.FLOOR, WRAP_P95_FACTOR * p95)
+        over_p95_limit = wrap > p95_limit
+        lurch = p95 > max(isc.FLOOR, LURCH_MEDIAN_FACTOR * median)
+        results.append({'panel': index + 1, 'wrap': wrap, 'limit': ordinary['limit'], 'median': median,
+                        'p95': p95, 'p95_limit': p95_limit, 'lurch': lurch, 'over': over_median_limit or over_p95_limit,
+                        'frames': len(values) + 1})
     return results
 
 
@@ -161,47 +180,87 @@ def dropouts(left, right) -> tuple[list[tuple[float, float]], float]:
     return runs, median
 
 
-def check_post(path: Path, panels: tuple[int, int] = (1, 1)) -> list[str]:
-    """Every finding for one post, each already prefixed with the file name."""
+def _finding(file: str, check: str, message: str, time_seconds: float | None = None) -> dict[str, Any]:
+    entry: dict[str, Any] = {'file': file, 'check': check, 'message': message}
+    if time_seconds is not None:
+        entry['time_seconds'] = round(time_seconds, 2)
+    return entry
+
+
+def finding_text_line(finding: dict[str, Any]) -> str:
+    """One ``FAIL`` line body (file name and message), matching the text-mode command."""
+    return f"{finding['file']}: {finding['message']}"
+
+
+def check_post(path: Path, panels: tuple[int, int] = (1, 1)) -> list[dict[str, Any]]:
+    """Every structured finding for one post."""
     name = path.name
-    findings: list[str] = []
+    findings: list[dict[str, Any]] = []
     try:
         shift = restart_shift.measure(path)
         if restart_shift.snaps(shift):
-            findings.append(f"{name}: picture snaps {shift['restart']:.2f} px at the restart "
-                            f"(> {restart_shift.LIMIT_PX:g} px and > largest consecutive {shift['largest']:.2f} px)")
+            findings.append(_finding(
+                name, 'picture_restart',
+                f"picture snaps {shift['restart']:.2f} px at the restart "
+                f"(> {restart_shift.LIMIT_PX:g} px and > largest consecutive {shift['largest']:.2f} px)"))
         step = isc.analyse(isc.steps(path))
         if step['over']:
             seconds = step['frame'] / frame_rate(path)
-            findings.append(f"{name}: picture jumps at frame {step['frame']} (~{seconds:.2f} s): "
-                            f"{step['largest']:.2f} > {step['limit']:.2f}")
+            findings.append(_finding(
+                name, 'picture_interior_step',
+                f"picture jumps at frame {step['frame']} (~{seconds:.2f} s): "
+                f"{step['largest']:.2f} > {step['limit']:.2f}",
+                seconds))
+        for entry in step.get('periodic', []):
+            frames = ', '.join(str(frame) for frame in entry['frames'])
+            typical = max(entry['values'])
+            findings.append(_finding(
+                name, 'picture_periodic_step',
+                f"picture step repeats inside the loop at frames {frames} "
+                f"every {entry['period']} frames (up to {typical:.2f} gray levels)"))
         for wrap in picture_wrap(path, panels):
+            label = f" panel {wrap['panel']}" if panels != (1, 1) else ''
+            if wrap['lurch']:
+                findings.append(_finding(
+                    name, 'picture_framing_lurch',
+                    f"picture framing lurches{label} (handheld shake or cuts: p95 step {wrap['p95']:.2f} "
+                    f"is over twice the median {wrap['median']:.2f})"))
             if wrap['over']:
-                label = f" panel {wrap['panel']}" if panels != (1, 1) else ''
-                findings.append(f"{name}: picture wrap{label} steps {wrap['wrap']:.2f} at the restart "
-                                f"(limit {wrap['limit']:.2f}, median {wrap['median']:.2f})")
+                findings.append(_finding(
+                    name, 'picture_wrap',
+                    f"picture wrap{label} steps {wrap['wrap']:.2f} at the restart "
+                    f"(limit {min(wrap['limit'], wrap['p95_limit']):.2f}, the lower of "
+                    f"{wrap['limit']:.2f} from the median {wrap['median']:.2f} and "
+                    f"{wrap['p95_limit']:.2f} from the p95 {wrap['p95']:.2f})"
+                    + (' on a panel with handheld shake or cuts' if wrap['lurch'] else '')))
     except (RuntimeError, ValueError) as error:
-        findings.append(f'{name}: picture check failed: {str(error).splitlines()[0]}')
+        findings.append(_finding(name, 'picture_error', f"picture check failed: {str(error).splitlines()[0]}"))
     try:
         left, right = ssc.decode_stereo_float(path)
         for result in ssc.analyze_samples(left, right):
             if result['failed']:
-                findings.append(f'{name}: sound at the wrap (0.000 s): ' + ssc.format_line(result).split(': ', 1)[1])
+                findings.append(_finding(
+                    name, 'sound_seam',
+                    'sound at the wrap (0.000 s): ' + ssc.format_line(result).split(': ', 1)[1],
+                    0.0))
         runs, median = dropouts(left, right)
         if median < SILENT_DB:
-            findings.append(f'{name}: sound is silent (median level {median:.1f} dBFS)')
+            findings.append(_finding(name, 'sound_silent', f"sound is silent (median level {median:.1f} dBFS)"))
         else:
             for start, length in runs:
-                findings.append(f'{name}: sound drops out at {start:.2f} s for {length:.2f} s '
-                                f'(> {DROPOUT_DB:g} dB under the median {median:.1f} dBFS)')
+                findings.append(_finding(
+                    name, 'sound_dropout',
+                    f"sound drops out at {start:.2f} s for {length:.2f} s "
+                    f"(> {DROPOUT_DB:g} dB under the median {median:.1f} dBFS)",
+                    start))
     except (RuntimeError, ValueError) as error:
-        findings.append(f'{name}: sound check failed: {str(error).splitlines()[0]}')
+        findings.append(_finding(name, 'sound_error', f"sound check failed: {str(error).splitlines()[0]}"))
     return findings
 
 
-def check_folder(folder: Path, panels: tuple[int, int] = (1, 1)) -> list[str]:
-    """Every finding for every post in ``folder``, plus the folder-wide loudness findings."""
-    findings: list[str] = []
+def check_folder(folder: Path, panels: tuple[int, int] = (1, 1)) -> list[dict[str, Any]]:
+    """Every structured finding for every post in ``folder``, plus folder-wide loudness."""
+    findings: list[dict[str, Any]] = []
     levels: dict[str, float] = {}
     for path in posts(folder):
         findings.extend(check_post(path, panels))
@@ -209,16 +268,40 @@ def check_folder(folder: Path, panels: tuple[int, int] = (1, 1)) -> list[str]:
             loud = check_loudness.measure(path)
         except RuntimeError as error:
             if 'silent' not in str(error):
-                findings.append(f'{path.name}: loudness check failed: {str(error).splitlines()[0]}')
+                findings.append(_finding(
+                    path.name, 'loudness_error',
+                    f"loudness check failed: {str(error).splitlines()[0]}"))
             continue
         levels[path.name] = loud['integrated']
         if loud['peak'] > check_loudness.MAX_TRUE_PEAK:
-            findings.append(f"{path.name}: true peak {loud['peak']:.1f} dBTP is above {check_loudness.MAX_TRUE_PEAK:g}")
+            findings.append(_finding(
+                path.name, 'loudness_peak',
+                f"true peak {loud['peak']:.1f} dBTP is above {check_loudness.MAX_TRUE_PEAK:g}"))
     summary = check_loudness.summarize(levels)
     if summary['spread'] > check_loudness.MAX_SPREAD:
-        findings.append(f"folder: loudness spread {summary['spread']:.1f} LU is more than {check_loudness.MAX_SPREAD:g} "
-                        f"(lowest {summary['lowest'][0]}, highest {summary['highest'][0]})")
+        findings.append(_finding(
+            'folder', 'loudness_spread',
+            f"loudness spread {summary['spread']:.1f} LU is more than {check_loudness.MAX_SPREAD:g} "
+            f"(lowest {summary['lowest'][0]}, highest {summary['highest'][0]})"))
     return findings
+
+
+def split_notes(findings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(findings that fail a post, notes that do not), each in the order given."""
+    return ([entry for entry in findings if entry['check'] not in NOTE_CHECKS],
+            [entry for entry in findings if entry['check'] in NOTE_CHECKS])
+
+
+def gate_report(checked_files: int, findings: list[dict[str, Any]]) -> dict[str, Any]:
+    """One deterministic JSON object for ``--json`` output. ``notes`` never affect ``pass``."""
+    ordered = sorted(findings, key=lambda item: (item['file'], item['check'], item.get('time_seconds', -1.0), item['message']))
+    failing, notes = split_notes(ordered)
+    return {'schema': SCHEMA, 'checked_files': checked_files, 'finding_count': len(failing),
+            'pass': not failing, 'findings': failing, 'notes': notes}
+
+
+def emit_json_report(report: dict[str, Any]) -> None:
+    print(json.dumps(report, sort_keys=True, separators=(',', ':'), ensure_ascii=False))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -229,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('folder', type=Path, help='folder of rendered posts')
     parser.add_argument('--panels', default='1x1', metavar='COLSxROWS',
                         help='split the picture into this grid and check each panel\'s wrap (default 1x1)')
+    parser.add_argument('--json', action='store_true',
+                        help='print one deterministic JSON report on stdout instead of text lines')
     args = parser.parse_args(argv)
     try:
         panels = parse_panels(args.panels)
@@ -237,8 +322,14 @@ def main(argv: list[str] | None = None) -> int:
     except (RuntimeError, ValueError) as error:
         print(f'error: {error}', file=sys.stderr)
         return 2
-    for line in findings:
-        print(f'FAIL {line}')
+    if args.json:
+        emit_json_report(gate_report(count, findings))
+        return 1 if split_notes(findings)[0] else 0
+    findings, notes = split_notes(findings)
+    for note in notes:
+        print(f'NOTE {finding_text_line(note)}')
+    for finding in findings:
+        print(f'FAIL {finding_text_line(finding)}')
     if findings:
         print(f'FAIL: {len(findings)} finding(s) across {count} post(s)', file=sys.stderr)
         return 1

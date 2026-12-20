@@ -14,6 +14,19 @@ if not __package__:
 from tools.publishing import build_post_pack
 
 
+
+def _symlinks_supported() -> bool:
+    """True when this host lets the test user create symlinks (Windows often does not)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            (Path(tmp) / "link").symlink_to(Path(tmp), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            return False
+    return True
+
+
+requires_symlinks = unittest.skipUnless(_symlinks_supported(), "host cannot create symlinks")
+
 class PathInsideTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -45,12 +58,14 @@ class PathInsideTests(unittest.TestCase):
         inside = self.root / "work" / ".." / "work" / "project.json"
         self.assertTrue(build_post_pack.path_inside(inside, self.root))
 
+    @requires_symlinks
     def test_symlink_escape_is_rejected(self) -> None:
         link = self.root / "work" / "editions" / "demo"
         link.parent.mkdir(parents=True)
         link.symlink_to(self.outside, target_is_directory=True)
         self.assertFalse(build_post_pack.path_inside(link / "project.json", self.root))
 
+    @requires_symlinks
     def test_symlink_file_escape_is_rejected(self) -> None:
         target = self.outside / "project.json"
         target.write_text("{}", encoding="utf-8")
@@ -88,6 +103,7 @@ class RequireInsideTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_post_pack.require_inside(escaping, "project")
 
+    @requires_symlinks
     def test_symlink_escape_exits(self) -> None:
         link = self.root / "work" / "demo"
         link.symlink_to(self.outside, target_is_directory=True)

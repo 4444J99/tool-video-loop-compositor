@@ -69,6 +69,24 @@ class PagesHandler(NoCacheHandler):
         return super().send_head()
 
 
+class HoldingHandler(NoCacheHandler):
+    """Once armed, a worker's install fetch (it asks for a fresh copy, so carries Pragma: no-cache) waits until
+    released, and any other request fails as the network would offline. The worker script itself is served."""
+    armed = False
+    release = threading.Event()
+    held = 0
+
+    def send_head(self):
+        cls = type(self)
+        if cls.armed and not self.headers.get('Service-Worker'):
+            if 'no-cache' not in (self.headers.get('Pragma') or ''):
+                self.close_connection = True
+                return None
+            cls.held += 1
+            cls.release.wait(60)
+        return super().send_head()
+
+
 def serve(directory: Path, handler=NoCacheHandler):
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(handler, directory=str(directory)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -185,6 +203,62 @@ class StudioOfflineTests(unittest.TestCase):
         page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
         self.assertIn(MARKER, page.content())
         page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        self.assertEqual(problems, [])
+
+    def test_the_old_build_answers_offline_while_the_next_installs_and_its_cache_goes_on_activation(self):
+        """Two builds, one after the other (#827): while the second worker is installing, the first, still in
+        control, answers an offline fetch from its own cache; only once the second has activated is the first
+        build's cache deleted, and the new build then answers offline."""
+        site = self.root / 'handoff'
+        stage_studio(site)
+        first = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))['cache']
+        HoldingHandler.armed, HoldingHandler.held = False, 0
+        HoldingHandler.release = threading.Event()
+        self.addCleanup(HoldingHandler.release.set)
+        origin = self.start(site, HoldingHandler)
+        context, page, problems = self.context()
+
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertTrue(page.evaluate(WORKER_ACTIVE))
+        self.assertEqual(self.studio_caches(page), [first])
+        page.reload()  # a controlled page, so the worker sees its fetches
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertTrue(page.evaluate('Boolean(navigator.serviceWorker.controller)'))
+
+        for name, body in second_build().items():
+            (site / name).write_bytes(body)
+        second = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))['cache']
+        self.assertNotEqual(second, first)
+
+        # The second worker starts to install, and its files are held on the way.
+        HoldingHandler.armed = True
+        page.evaluate('async () => { (await navigator.serviceWorker.ready).update(); }')
+        self.assertEqual(self.until(page, 'async () => { const r = await navigator.serviceWorker.ready;'
+                                    " return Boolean(r.installing && r.installing.state === 'installing'); }", True),
+                         True, 'the second worker is installing')
+        deadline = time.monotonic() + SETTLE_MS / 1000
+        while HoldingHandler.held == 0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertGreater(HoldingHandler.held, 0, 'the install is waiting for its files')
+
+        # With the network down, the old worker answers from the cache of the build it holds.
+        text = page.evaluate("async () => (await fetch('watch.html')).text()")
+        self.assertNotIn(MARKER, text)
+        self.assertIn('SIMVLTANEA studio', text)
+        self.assertIn(first, self.studio_caches(page), 'the old cache is kept while the new build installs')
+
+        # The new build arrives and takes over; the old cache goes only then.
+        HoldingHandler.armed = False
+        HoldingHandler.release.set()
+        settled = ('async () => { const r = await navigator.serviceWorker.ready;'
+                   ' const c = navigator.serviceWorker.controller;'
+                   " return Boolean(c && c.state === 'activated' && !r.installing && !r.waiting && r.active === c); }")
+        self.assertTrue(self.until(page, settled, True), 'the new worker took control and nothing is waiting')
+        self.assertEqual(self.until(page, STUDIO_CACHES, [second]), [second], 'the old cache is deleted')
+        context.set_offline(True)
+        text = page.evaluate("async () => (await fetch('watch.html')).text()")
+        self.assertIn(MARKER, text, 'offline, the new build answers')
         self.assertEqual(problems, [])
 
     def test_only_played_library_clips_are_kept_and_others_are_left_out_offline(self):

@@ -889,9 +889,63 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
         self.assertGreater(errors['recoveredReads'][0]['frames'][0]['wall'], 13100)
 
+    def test_cancelled_read_at_the_controls_speaker_gesture_is_cleared_like_sound_unlock(self):
+        # The controls probe records the same #speaker click, then other controls. The cancel is cleared only when the
+        # latest noted gesture at or before it is that speaker click, and the cancel falls inside the gesture's own window.
+        noted = (
+            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+            "result.controlGestures = [{selector: '#shuffle', wall: 5000}, {selector: '#speaker', wall: 12050}];"
+        )
+        errors = classify_resources(UNLOCK_CANCELLED_BLOB + noted)['resourceErrors']
+        self.assertEqual(errors['unexpected'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1)
+        self.assertEqual(errors['recoveredReads'][0]['url'], 'blob:http://127.0.0.1/unlock')
+
+    def test_controls_phase_cancel_without_the_speaker_gesture_stays_unexpected(self):
+        phase = "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+        for mutation in (
+            phase,
+            phase + "result.controlGestures = [{selector: '#shuffle', wall: 12050}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 12050}, {selector: '#shuffle', wall: 12080}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 11099}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: 12150}];",
+            phase + "result.controlGestures = [{selector: '#speaker'}];",
+            phase + "result.controlGestures = [{selector: '#speaker', wall: null}];",
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(UNLOCK_CANCELLED_BLOB + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+
+    def test_controls_speaker_cancel_still_needs_the_same_source_to_play_cleanly(self):
+        controls = UNLOCK_CANCELLED_BLOB + (
+            "result.requestFailures = [{...result.requestFailures[0], phase: 'controls'}];"
+            "result.controlGestures = [{selector: '#speaker', wall: 12050}];"
+        )
+        for mutation in (
+            # never plays
+            'for (let index = 100; index <= 101; index++) { result.samples[index].decks[0].decoded = 2; result.samples[index].decks[0].callbacks = 57; }',
+            # retired before it played on
+            "result.events.push({type: 'resource-retired', role: 'deck', id: 'loop-1', url: unlockUrl, wall: 13500, readyState: 0, paused: true});",
+            # not a cancel
+            "result.requestFailures = [{...result.requestFailures[0], failure: {errorText: 'network failed'}}];",
+        ):
+            with self.subTest(mutation=mutation):
+                errors = classify_resources(controls + mutation)['resourceErrors']
+                self.assertEqual(errors['recoveredReads'], [], errors)
+                self.assertEqual(len(errors['unexpected']), 1, errors)
+
+    def test_controls_probe_notes_each_gesture_before_the_click(self):
+        source = VERIFIER.read_text(encoding='utf-8')
+        controls = source[source.index('async function controls('):source.index('async function main(')]
+        self.assertNotIn('await click(page,', controls)
+        self.assertNotIn('.click()', controls)
+        self.assertEqual(controls.count("clickControl(page, result, '#speaker')"), 4)
+
     def test_sound_unlock_window_is_not_a_general_extension_of_the_recovery_deadline(self):
-        # The same late recovery in any other phase is refused: only the unlock gesture's own cancel gets the long window.
-        for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock'):
+        # The same late recovery in any other phase is refused. A controls-phase cancel with no noted speaker gesture
+        # is refused too: only the unlock phase, or that recorded gesture, gets the long window.
+        for phase in ('sustained', 'controlled-diagnostic-prelude', 'closing', 'unlock', 'controls'):
             with self.subTest(phase=phase):
                 errors = classify_resources(UNLOCK_CANCELLED_BLOB +
                     f"result.requestFailures = [{{...result.requestFailures[0], phase: '{phase}'}}];")['resourceErrors']
@@ -1014,6 +1068,77 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)['resourceErrors']
         self.assertEqual(errors['unexpected'], [], errors)
         self.assertEqual(len(errors['expectedSelfSeekCancels']), 1, errors)
+
+    def test_unresolved_live_deck_self_seek_cannot_pass(self):
+        # A cancelled read excused as a live deck's own self-seek must still
+        # resolve: with no recovery and no decoded progress after the cancel,
+        # the run must not pass even though the stall checks tolerate the freeze.
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB)
+        self.assertFalse(summary['pass'], summary)
+        self.assertEqual(summary['checks']['noErrors'], False, summary)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1)
+
+    def test_self_seek_cancel_resolves_by_decoded_frames_that_wrap_the_loop(self):
+        # Decoded time is a media position: 9.7 s before the cancel, 0.1 s and 0.2 s after a loop wrap is progress.
+        # The frames land more than one second after the cancel, so no recovered-read proof applies.
+        wrap = ('result.samples[118].decks[0].decoded = 9.7; result.samples[119].decks[0].decoded = 0.1;'
+                ' result.samples[120].decks[0].decoded = 0.2;'
+                ' result.samples[119].wall = 165600; result.samples[120].wall = 166000;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + wrap)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_self_seek_cancel_is_unresolved_when_only_a_pre_cancel_frame_differs_from_the_later_value(self):
+        # A frame that arrived just before the cancel, then one frozen value after it, is not a resumed read.
+        late = ('result.samples[118].decks[0].decoded = 0.1; result.samples[119].decks[0].decoded = 0.2;'
+                ' result.samples[120].decks[0].decoded = 0.2;'
+                ' result.samples[119].wall = 165600; result.samples[120].wall = 166000;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + late)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertFalse(summary['checks']['noErrors'], summary)
+
+    def test_self_seek_cancel_resolves_by_a_recovery_receipt_kept_in_the_prelude(self):
+        move = ('result.prelude = {samples: result.samples.slice(115, 121)};'
+                ' result.samples = result.samples.filter((_, i) => i < 115 || i > 120);'
+                ' result.prelude.samples[2].progressSummary.nativeLoopSeek.receipts.push('
+                '{type: "native-loop-seek-recovered", id: "loop-1", url: seekUrl, sourceEpoch: 7,'
+                ' attemptedAt: 9.7, wall: 165500});')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)
+        self.assertEqual(len(summary['resourceErrors']['expectedSelfSeekCancels']), 1, summary)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_completed_rescue_keeps_the_cancel_when_the_stalled_deck_reports_an_epoch(self):
+        epoch = 'for (const i of [29, 30, 32]) result.samples[i].decks[0].progress = {epoch: 1};'
+        summary = classify(RESCUE_RETIRED_BLOB + epoch)
+        errors = summary['resourceErrors']
+        self.assertEqual(errors['expectedSelfSeekCancels'], [], errors)
+        self.assertEqual(len(errors['expectedRetirements']), 1, errors)
+        self.assertTrue(summary['checks']['noErrors'], summary)
+
+    def test_decoded_frame_proof_of_a_cancelled_read_wins_over_the_self_seek_attribution(self):
+        # The cancel is followed within a second by frames that advance on the same deck: the existing recovered-read
+        # proof stands and no self-seek resolution is demanded of it.
+        advance = ('result.samples[118].decks[0].decoded = 9.7; result.samples[119].decks[0].decoded = 0.1;'
+                   ' result.samples[120].decks[0].decoded = 0.2;')
+        summary = classify(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + advance)
+        errors = summary['resourceErrors']
+        self.assertEqual(errors['expectedSelfSeekCancels'], [], errors)
+        self.assertEqual(len(errors['recoveredReads']), 1, errors)
+
+    def test_controls_verdict_requires_self_seek_cancels_to_resolve(self):
+        source = VERIFIER.read_text()
+        controls = source[source.index('async function controls('):source.index('async function main(')]
+        self.assertIn('expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel))', controls)
+
+    def test_self_seek_cancel_is_refused_when_the_recovery_attempt_was_interrupted(self):
+        # An attempt the player interrupted (native-loop-seek-interrupted at or
+        # before the cancel) is not active at the cancel, so the read stays unexpected.
+        move = ('result.samples[117].progressSummary.nativeLoopSeek.receipts.push(' +
+            '{type: "native-loop-seek-interrupted", id: "loop-1", url: seekUrl, sourceEpoch: 7,' +
+            ' attemptedAt: 9.7, wall: 164000});')
+        errors = classify_resources(LIVE_DECK_SEEK_SELF_CANCEL_BLOB + move)['resourceErrors']
+        self.assertEqual(len(errors['expectedSelfSeekCancels']), 0, errors)
+        self.assertEqual(len(errors['unexpected']), 1, errors)
 
     def test_loop_seek_recovery_survives_a_loop_wrap_between_the_first_two_frames(self):
         wrap = ('result.samples[96].decks[0].decoded = 0.9; result.samples[97].decks[0].decoded = 0.1;'

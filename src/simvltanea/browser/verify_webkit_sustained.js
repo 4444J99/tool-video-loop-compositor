@@ -694,6 +694,20 @@ function neverVisibleStandby(observations, event) {
 const OBSERVER_GAP_BRIDGE_MS = 5000;
 // How long after a cancelled read in the harness's sound-unlock phase the same source may take to show advancing frames.
 const SOUND_UNLOCK_RECOVERY_MS = 5000;
+// How long after the controls probe notes a #speaker click a cancelled blob read may still belong to that gesture.
+// The note and the request failure share the runner clock. A later control owns anything after this.
+const SPEAKER_GESTURE_CANCEL_MS = 1000;
+
+function speakerGestureOwnsCancel(result, error, wall) {
+  if (error.phase === 'sound-unlock') return true;
+  if (error.phase !== 'controls' || !Number.isFinite(wall)) return false;
+  let latest = null;
+  for (const gesture of result.controlGestures || []) {
+    if (typeof gesture?.selector !== 'string' || !Number.isFinite(gesture.wall) || gesture.wall > wall) continue;
+    if (latest === null || gesture.wall >= latest.wall) latest = gesture;
+  }
+  return latest?.selector === '#speaker' && wall - latest.wall <= SPEAKER_GESTURE_CANCEL_MS;
+}
 
 // Bound on a native loop-seek recovery, from the player's first receipt to its `recovered` receipt.
 const LOOP_SEEK_RECOVERY_MS = 3000;
@@ -798,13 +812,43 @@ function classifySelfSeekCancellation(result, error, index, expectedRetirements)
   const receipts = playbackReceipts(result, 'nativeLoopSeek', 'native-loop-seek-')
     .filter(receipt => receipt?.url === url && receipt.id === id && receipt.sourceEpoch === epoch);
   // An attempt is active at the cancel when it started no more than LOOP_SEEK_RECOVERY_MS before it and
-  // no recovery of that attempt had completed by then.
+  // no recovery of that attempt had completed by then. An attempt the player already interrupted
+  // (native-loop-seek-interrupted at or before the cancel) is not active at the cancel.
   const activeIncomplete = receipts.some(started => started.type === 'native-loop-seek-recovery' &&
     Number.isFinite(started.wall) && started.wall <= wall && wall - started.wall <= LOOP_SEEK_RECOVERY_MS &&
     !receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' && receipt.attemptedAt === started.time &&
-      Number.isFinite(receipt.wall) && receipt.wall >= started.wall && receipt.wall <= wall));
+      Number.isFinite(receipt.wall) && receipt.wall >= started.wall && receipt.wall <= wall) &&
+    !receipts.some(receipt => receipt.type === 'native-loop-seek-interrupted' && receipt.attemptedAt === started.time &&
+      Number.isFinite(receipt.wall) && receipt.wall <= wall));
   if (!activeIncomplete) return null;
   return {id, deck, epoch};
+}
+
+// A cancelled read excused as a live deck's own self-seek must still resolve:
+// the owner must later recover (a native-loop-seek-recovered receipt) or present
+// decoded frames after the cancel. An unresolved self-seek keeps the run from
+// passing, even when the stall checks tolerate the freeze.
+function selfSeekOwnerResolved(result, cancel) {
+  const {url, wall, id, deck, epoch} = cancel;
+  // Prelude observations belong to the same native source lifetime, as in classifyResourceErrors.
+  const evidence = {...result, samples: [...(result.prelude?.samples || []), ...(result.samples || [])]};
+  const receipts = playbackReceipts(evidence, 'nativeLoopSeek', 'native-loop-seek-');
+  const recovered = receipts.some(receipt => receipt.type === 'native-loop-seek-recovered' &&
+    receipt.id === id && receipt.url === url && receipt.sourceEpoch === epoch &&
+    Number.isFinite(receipt.wall) && receipt.wall > wall);
+  if (recovered) return true;
+  // Progress: the owner deck, on the same source and epoch, presents frames whose decoded time changes between
+  // successive observations after the cancel. Decoded time is a media position, not a counter, so a loop wrap
+  // (9.7 s back to 0.1 s) is progress too; a frozen deck repeats one value.
+  const series = evidence.samples.filter(row => Number.isFinite(row.wall))
+    .sort((left, right) => left.wall - right.wall)
+    .map(row => ({wall: row.wall, deck: (row.decks || []).find(d => d.id === id && d.deck === deck && d.src === url &&
+      (epoch == null || d.progress?.epoch === epoch) && Number.isFinite(d.decoded))}))
+    .filter(entry => entry.deck);
+  // Only observations after the cancel count: a frame delivered between the last earlier sample and the cancel is
+  // not evidence that the read resumed, so the earlier value is never a baseline.
+  const frames = series.filter(entry => entry.wall > wall).map(entry => entry.deck.decoded);
+  return frames.some((value, position) => position > 0 && value !== frames[position - 1]);
 }
 
 function classifyResourceErrors(result) {
@@ -921,7 +965,11 @@ function classifyResourceErrors(result) {
         // same evidence as any recovered read (same deck, url and epoch, no native error, valid progress, advancing decoded
         // frames) and, in addition, no retirement of the url before the proof frames. A read that never plays, a retirement,
         // another phase or any error other than a cancel stays unexpected.
-        if (!proof && error.phase === 'sound-unlock' && error.method === 'GET' && error.resourceType === 'other') {
+        // The controls probe records the same click under phase 'controls', then goes on to shuffle, pause and the other
+        // controls. Only a cancel the probe noted as that #speaker click gets this window (#790 at 3114bd77 attempt 2 and
+        // main 69e3726b attempt 3: the deck froze about 1.1-1.3 s, past the 1 s window, then played on cleanly).
+        // A cancel later in the phase keeps the 1 s window above.
+        if (!proof && speakerGestureOwnsCancel(result, error, wall) && error.method === 'GET' && error.resourceType === 'other') {
           const later = collect(wall, wall + SOUND_UNLOCK_RECOVERY_MS);
           if (later && !(result.events || []).some(event => event?.type === 'resource-retired' && event.url === url &&
               (!Number.isFinite(event.wall) || event.wall <= later[1].wall))) proof = later;
@@ -948,7 +996,10 @@ function classifyResourceErrors(result) {
         // not completed within LOOP_SEEK_RECOVERY_MS) and the deck is still active and seeking on it, the cancel is
         // the player's own doing, not an unattributed failure. Run 48521816188 attempt 2 (seeded): blob 9a32bc57...
         // on live deck loop-1, cancelled at wall 164218 mid-recovery started at 162929, never retired.
-        const selfSeek = classifySelfSeekCancellation(evidence, error, index, classified.expectedRetirements);
+        // A cancel that a committed standby rescue owns is attributed to that rescue below: its retired deck can never
+        // recover or decode, so it must not be claimed as a self-seek that then has to resolve.
+        const selfSeek = !proof && !(blob && cancelled && rescueOwnedCancellation(evidence, error, classified.expectedRetirements)) &&
+          classifySelfSeekCancellation(evidence, error, index, classified.expectedRetirements);
         if (selfSeek) {
           classified.expectedSelfSeekCancels.push({...reference, ...selfSeek});
           continue;
@@ -1198,7 +1249,8 @@ function analyse(result, options = {}) {
     succession: initialCount === 4 && births.size >= initialCount * 2 && changedSlots.size === initialCount,
     nativeWraps: wraps > 0,
     noErrors: result.errors.length === 0 && result.httpErrors.length === 0 && resourceErrors.unexpected.length === 0 &&
-      runtimeFailures.size === 0 && !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type)),
+      runtimeFailures.size === 0 && !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type)) &&
+      resourceErrors.expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel)),
   };
   // Succession gates the original phases only; a fixed cohort is exempt by
   // design (see above), so it is excluded from the pass computation there
@@ -1266,6 +1318,19 @@ async function ready(page) {
 async function click(page, selector) {
   await page.mouse.move(3, 3); await page.mouse.move(9, 9);
   await page.locator(selector).click({timeout: 15000});
+}
+
+function noteControlGesture(result, selector) {
+  const epochMs = Date.now();
+  (result.controlGestures = result.controlGestures || []).push({
+    selector, epochMs,
+    wall: result.documentTimeOrigin == null ? null : epochMs - result.documentTimeOrigin,
+  });
+}
+
+async function clickControl(page, result, selector) {
+  noteControlGesture(result, selector);
+  await click(page, selector);
 }
 
 function observeErrors(page, result) {
@@ -1625,21 +1690,21 @@ async function controls(webkit, device, base, out) {
     await page.goto(studioPageUrl(base, '?seed=528316659&mix=s0.1.2.3&evolve=0&proof=1'));
     await documentClock(page, result); await ready(page); result.phase = 'controls';
     stopSampling = sampleControls(page, result);
-    await click(page, '#speaker');
+    await clickControl(page, result, '#speaker');
     await page.waitForFunction(() => SimvltaneaStudio.snapshot().sound === 'on');
     await page.evaluate(() => { globalThis.smokeMedia = [...compositionRuntime.nodes.values()].map(node => node.media); });
     const before = await page.evaluate(() => SimvltaneaStudio.snapshot().selection);
-    await page.locator('#stage .loop[data-loop-id="loop-1"]').click(); await ready(page);
+    await clickControl(page, result, '#stage .loop[data-loop-id="loop-1"]'); await ready(page);
     const after = await page.evaluate(() => SimvltaneaStudio.snapshot().selection);
     result.checks.tap = before[0] !== after[0] && before.slice(1).every((value, i) => value === after[i + 1]) &&
       await page.evaluate(() => [...compositionRuntime.nodes.values()].slice(1).every((node, i) => node.media === smokeMedia[i + 1]));
-    await click(page, '#shuffle'); await ready(page);
+    await clickControl(page, result, '#shuffle'); await ready(page);
     result.checks.shuffle = (await page.evaluate(() => SimvltaneaStudio.snapshot().seed)) !== 528316659;
     for (let attempt = 0; attempt < 3 && await page.evaluate(() => compositionRuntime.nodes.size) < 4; attempt++) {
-      await click(page, '#more'); await ready(page);
+      await clickControl(page, result, '#more'); await ready(page);
     }
     for (const mode of ['forward', 'boomerang']) {
-      if (await page.evaluate(() => SimvltaneaStudio.snapshot().loopMode) !== mode) await click(page, '#loop-mode');
+      if (await page.evaluate(() => SimvltaneaStudio.snapshot().loopMode) !== mode) await clickControl(page, result, '#loop-mode');
       await ready(page);
       result.checks[mode] = await page.evaluate(expected => SimvltaneaStudio.snapshot().loopMode === expected &&
         [...compositionRuntime.nodes.values()].every(node => node.item.asset.id ===
@@ -1652,24 +1717,24 @@ async function controls(webkit, device, base, out) {
       result.checks[orientation] = await page.evaluate(() => [...compositionRuntime.nodes.values()].every((node, i) => node.media === smokeMedia[i]));
     }
     for (const enabled of [false, true]) {
-      if (await page.evaluate(() => SimvltaneaStudio.snapshot().filters) !== enabled) await click(page, '#effects');
+      if (await page.evaluate(() => SimvltaneaStudio.snapshot().filters) !== enabled) await clickControl(page, result, '#effects');
       await page.waitForFunction(value => SimvltaneaStudio.snapshot().filters === value &&
         new URL(location.href).searchParams.get('fx') === (value ? '1' : '0') &&
         [...compositionRuntime.nodes.values()].every((node, i) => node.media === smokeMedia[i] &&
           (value ? node.media.style.filter !== '' : node.media.style.filter === '')), enabled);
       result.checks[enabled ? 'filtersOn' : 'filtersOff'] = true;
     }
-    await click(page, '#play');
+    await clickControl(page, result, '#play');
     await page.waitForFunction(() => !compositionRuntime.running);
     const pausedAt = await page.evaluate(() => compositionRuntime.clock.simTime); await pause(250);
     result.checks.pause = await page.evaluate(time => compositionRuntime.clock.simTime === time &&
       [...compositionRuntime.nodes.values()].every(node => node.media.paused), pausedAt);
-    await click(page, '#play');
+    await clickControl(page, result, '#play');
     await page.waitForFunction(() => compositionRuntime.running && [...compositionRuntime.nodes.values()].every(node => !node.media.paused));
     result.checks.resume = true;
     result.checks.mobileLimit = await page.locator('#more').isDisabled() &&
       await page.evaluate(() => compositionRuntime.maxForeground === 4 && compositionRuntime.nodes.size === 4 && compositionRuntime.maxConcurrentStandbys <= 1);
-    if (await page.evaluate(() => SimvltaneaStudio.snapshot().sound) !== 'on') await click(page, '#speaker');
+    if (await page.evaluate(() => SimvltaneaStudio.snapshot().sound) !== 'on') await clickControl(page, result, '#speaker');
     await page.waitForFunction(() => SimvltaneaStudio.snapshot().sound === 'on');
     await page.evaluate(() => {
       const meter = compositionRuntime.audio.context.createAnalyser(); meter.fftSize = 2048;
@@ -1681,10 +1746,10 @@ async function controls(webkit, device, base, out) {
     });
     await page.waitForFunction(() => smokeLevel() > .00001);
     result.audiblePeak = await page.evaluate(() => smokeLevel());
-    await click(page, '#speaker');
+    await clickControl(page, result, '#speaker');
     await page.waitForFunction(() => SimvltaneaStudio.snapshot().sound === 'off' && smokeLevel() < 1e-7);
     result.mutedPeak = await page.evaluate(() => smokeLevel());
-    await click(page, '#speaker');
+    await clickControl(page, result, '#speaker');
     await page.waitForFunction(() => SimvltaneaStudio.snapshot().sound === 'on' && smokeLevel() > .00001);
     result.unmutedPeak = await page.evaluate(() => smokeLevel()); result.checks.sound = true;
     result.final = await page.evaluate(sample, true);
@@ -1702,6 +1767,7 @@ async function controls(webkit, device, base, out) {
   result.checks.noErrors = result.droppedRuntimeEvents === 0 &&
     !result.errors.length && !result.httpErrors.length && !result.resourceErrors.unexpected.length &&
     !result.final?.lastFailure && result.final?.nodes.every(node => !node.nativeError) &&
+    result.resourceErrors.expectedSelfSeekCancels.every(cancel => selfSeekOwnerResolved(result, cancel)) &&
     result.samples.every(row => !row.lastFailure && row.decks.every(deck => !deck.nativeError)) &&
     !(result.events || []).some(event => ['media-failure', 'observer-failure'].includes(event.type));
   result.pass = !result.failure && Object.values(result.checks).every(Boolean);

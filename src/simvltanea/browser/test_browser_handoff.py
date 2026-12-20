@@ -1,8 +1,10 @@
 """Owned, bounded freshness/progress monitoring across one incoming handoff."""
 from pathlib import Path
+import subprocess
 from simvltanea import subprocess_retry as retry
 import unittest
 
+RUN_JS_TIMEOUT_SECONDS = 120
 LIVE = Path(__file__).with_name('browser.live.js')
 FIXTURE = r'''
 const assert=require('node:assert/strict');
@@ -23,6 +25,19 @@ Object.assign(session,{nodes:new Map([['one',node]]),disposed:false,running:true
 const controller=new AbortController();
 const state=session.watchHandoff(node,incoming,outgoing,controller.signal);
 const frame=(t,ms=50)=>{wall+=ms;state.observe(wall,t)};
+'''
+
+# A short clip (duration .5) with decoded .05 and clock .45: the clock wraps to .10 (one counted
+# advance, `wrap` is its wall time) and `present` is the pending decoded callback for the next frame.
+SHORT_CLIP = r'''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};
+media.currentTime=0.45;media.duration=0.5;incoming.decoded={mediaTime:0.05};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+wall+=500;const wrap=wall;media.currentTime=0.10;feed(wrap,0.10);
+await Promise.resolve();assert.equal(verified,false);
+const present=callback;callback=null;
 '''
 
 REPLACEMENT = r'''
@@ -97,12 +112,29 @@ const beginReplacement=async({isRescue=true,frozen=true,duration=.2}={})=>{
 
 
 class HandoffMonitorTests(unittest.TestCase):
-    def run_js(self, body):
-        result = retry.run(['node', '-e', FIXTURE + '\n(async()=>{' + body +
-                                 "\nconsole.log('complete')})().catch(error=>{console.error(error);process.exitCode=1});", str(LIVE)],
-                                capture_output=True, text=True)
+    def run_js(self, body, timeout=RUN_JS_TIMEOUT_SECONDS):
+        # A failed assertion must end the process at once: promotion timers and pending play() promises
+        # otherwise keep node alive and the test hangs instead of failing.
+        try:
+            result = retry.run(['node', '-e', FIXTURE + '\n(async()=>{' + body +
+                                     "\nconsole.log('complete')})().catch(error=>{console.error(error);process.exit(1)});", str(LIVE)],
+                                    capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            self.fail(f'node script did not finish within {timeout}s: {error.stderr or ""}')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('complete', result.stdout)
+
+    def test_run_js_fails_fast_when_an_assertion_throws_with_live_handles(self):
+        # A short timeout makes a regression to a lingering process fail here as a timeout, not pass.
+        with self.assertRaises(AssertionError) as raised:
+            self.run_js("setInterval(()=>{},1000);new Promise(()=>{});assert.equal(1,2,'boom');", timeout=10)
+        self.assertIn('boom', str(raised.exception))
+        self.assertNotIn('did not finish', str(raised.exception))
+
+    def test_run_js_reports_a_hung_script_as_a_failure(self):
+        with self.assertRaises(AssertionError) as raised:
+            self.run_js("setInterval(()=>{},1000);await new Promise(()=>{});", timeout=2)
+        self.assertIn('did not finish', str(raised.exception))
 
     def test_delayed_frozen_rescue_uses_short_fade_and_still_proves_promoted_frames(self):
         self.run_js(REPLACEMENT + '''const r=await beginReplacement();await r.fresh();
@@ -234,7 +266,206 @@ assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,
         # handoff timeout and the studio may re-attempt the admission (#769).
         self.run_js('''state.stop();media.play=()=>new Promise(()=>{});
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);advance(1200);
-assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);
+// The deferral says which stall this was: play() never fulfilled and the clock stood still (#791).
+const stall=(await result).detail.stall;assert.equal(stall.unread,undefined);
+assert.equal(stall.played,false);assert.equal(stall.frames,0);assert.equal(stall.advanced,0);
+assert.equal(stall.paused,false);assert.equal(stall.ready,4);''')
+
+    def test_initial_promotion_reasserts_play_once_after_native_pause(self):
+        self.run_js('''state.stop();let callback,verified=false;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};
+media.cancelVideoFrameCallback=()=>{callback=null};
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+present(.1);await Promise.resolve();assert.equal(verified,false);
+present(.2);await result;assert.equal(verified,true);assert.equal(jobs.size,0);
+media.paused=true;media.dispatchEvent(new Event('pause'));assert.equal(plays,2);''')
+
+    def test_initial_promotion_pause_retry_keeps_clock_baseline_without_frame_callbacks(self):
+        self.run_js('''state.stop();let verified=false;
+media.requestVideoFrameCallback=undefined;media.readyState=4;media.currentTime=1;
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+media.dispatchEvent(new Event('timeupdate'));await Promise.resolve();assert.equal(verified,false);
+media.currentTime=1.1;media.dispatchEvent(new Event('timeupdate'));await Promise.resolve();assert.equal(verified,false);
+media.currentTime=1.2;media.dispatchEvent(new Event('timeupdate'));await result;assert.equal(verified,true);''')
+
+    def test_initial_promotion_pause_retry_keeps_clock_feed_baseline_with_frame_callbacks(self):
+        # A starved page feeds the media clock even when frame callbacks exist. The retry
+        # resets the decoded baseline but must not make an unchanged clock sample count.
+        self.run_js('''state.stop();let verified=false,feed;
+media.requestVideoFrameCallback=()=>1;media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();if(plays!==2){controller.abort();await result.catch(()=>{});}
+assert.equal(plays,2);assert.equal(media.paused,false);
+feed(wall,1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_one_advance_once_across_clock_feed_and_decoded_callback(self):
+        # With frame callbacks the clock feed and decoded callbacks keep separate baselines
+        # but share one frame count: the same new time seen by both is one advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+feed(wall,1.1);const first=callback;callback=null;first(wall,{mediaTime:1.1});
+await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
+    def test_promotion_ignores_stale_decoded_callback_behind_the_clock_feed(self):
+        # The clock feed ran ahead to 1.1; a late decoded callback for 1.0 is not a second advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=1;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+feed(wall,1.1);const stale=callback;callback=null;stale(wall,{mediaTime:1.0});
+await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
+    def test_promotion_ignores_pre_wrap_decoded_callback_after_the_clock_feed_wraps(self):
+        # The clock feed wrapped to 0.1; a late decoded callback for 9.8 (before the wrap) is not an advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=9.9;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+feed(wall,0.1);const stale=callback;callback=null;stale(wall,{mediaTime:9.8});
+await Promise.resolve();assert.equal(verified,false);
+feed(wall,0.2);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_a_wrap_of_exactly_half_the_clip(self):
+        # A two-frame clip (80 ms) alternates 0 and 0.04; the wrap back to 0 spans exactly half the clip.
+        self.run_js('''state.stop();let verified=false,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0;media.duration=0.08;
+session.watchStarvedProgress=()=>()=>{};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.04);await Promise.resolve();assert.equal(verified,false);
+present(0);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_sparse_forward_steps_beyond_half_a_short_clip(self):
+        # A 0.1 s clip delivering 0.08 then 0.09: genuine forward steps larger than half the clip count.
+        self.run_js('''state.stop();let verified=false,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0;media.duration=0.1;
+session.watchStarvedProgress=()=>()=>{};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.08);await Promise.resolve();assert.equal(verified,false);
+present(0.09);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_a_wrap_that_skips_the_start_of_the_loop(self):
+        # A 0.12 s clip delivering 0.08 then 0.04 (the frame at 0 skipped): the backward step is a wrap.
+        self.run_js('''state.stop();let verified=false,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0.04;media.duration=0.12;
+session.watchStarvedProgress=()=>()=>{};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.08);await Promise.resolve();assert.equal(verified,false);
+present(0.04);await result;assert.equal(verified,true);''')
+
+    def test_promotion_aligns_sources_that_start_on_either_side_of_a_wrap(self):
+        # Decoded time is still pre-wrap (9.9) while the clock already looped (0.1): both sources must count.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=0.1;media.duration=10;
+incoming.decoded={mediaTime:9.9};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+present(0.2);await Promise.resolve();assert.equal(verified,false);
+feed(wall,0.3);await result;assert.equal(verified,true);''')
+
+    def test_promotion_reconciles_a_source_that_missed_the_wrap_the_other_counted(self):
+        # The clock feed wrapped (9.9 -> 0.2); decoded callbacks resume at 0.3 without ever seeing the wrap.
+        # The callback reports it was presented after the wrap was counted, so it belongs to the new loop.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=9.9;media.duration=10;
+incoming.decoded={mediaTime:0.1};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+const present=(t,at)=>{const fn=callback;callback=null;fn(wall,{mediaTime:t,presentationTime:at,expectedDisplayTime:at+5})};
+feed(wall,0.2);await Promise.resolve();assert.equal(verified,false);
+present(0.3,wall+20);await result;assert.equal(verified,true);''')
+
+    def test_promotion_ignores_a_delayed_pre_wrap_decoded_callback_on_a_short_clip(self):
+        # The .15 frame was presented 400 ms before the clock was seen at .10 (after the wrap): it
+        # belongs to the previous loop, so it is no second progress observation. The next real clock
+        # observation then verifies.
+        self.run_js(SHORT_CLIP + '''
+media.currentTime=0.10;present(wrap+50,{mediaTime:0.15,presentationTime:wrap-400,expectedDisplayTime:wrap-390});
+await Promise.resolve();assert.equal(verified,false);
+media.currentTime=0.20;feed(wrap+100,0.20);await result;assert.equal(verified,true);''')
+
+    def test_promotion_counts_a_genuine_current_loop_decoded_callback_on_a_short_clip(self):
+        # The same .15 frame presented after the wrap was counted is the second observation.
+        self.run_js(SHORT_CLIP + '''
+media.currentTime=0.15;present(wrap+50,{mediaTime:0.15,presentationTime:wrap+45,expectedDisplayTime:wrap+50});
+await result;assert.equal(verified,true);''')
+
+    def test_promotion_does_not_reconcile_a_decoded_callback_that_reports_no_presentation_time(self):
+        # Without ordering evidence a callback ahead of the counted loop is not proof of a missed wrap.
+        self.run_js(SHORT_CLIP + '''
+media.currentTime=0.10;present(wrap+50,{mediaTime:0.15});
+await Promise.resolve();assert.equal(verified,false);
+media.currentTime=0.20;feed(wrap+100,0.20);await result;assert.equal(verified,true);''')
+
+    def test_seeking_decoded_observation_does_not_overwrite_the_clock_baseline(self):
+        # A decoded 0 while seeking must not copy 0 into the clock baseline: an unchanged clock sample is no advance.
+        self.run_js('''state.stop();let verified=false,feed,callback;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{};media.currentTime=1;media.duration=10;
+incoming.decoded={mediaTime:0};
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const result=session.playPromoted(incoming,controller.signal).then(value=>{verified=value});
+await Promise.resolve();assert.equal(plays,1);
+media.seeking=true;const seek=callback;callback=null;seek(wall,{mediaTime:0});media.seeking=false;
+feed(wall,1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.1);await Promise.resolve();assert.equal(verified,false);
+feed(wall,1.2);await result;assert.equal(verified,true);''')
+
+    def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
+        for interruption in ('repeat', 'suspended', 'superseded'):
+            with self.subTest(interruption=interruption):
+                self.run_js(f'''state.stop();const interruption='{interruption}';
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();
+const pause=()=>{{media.paused=true;media.dispatchEvent(new Event('pause'))}};
+if(interruption==='repeat'){{pause();await Promise.resolve();}}
+if(interruption==='suspended')session.running=false;
+if(interruption==='superseded')session.generation++;
+pause();await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(plays,interruption==='repeat'?2:1);
+assert.equal(error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_retry_aborted_by_native_pause_stays_a_deferral(self):
+        self.run_js('''state.stop();let pending;
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal(plays,1);
+media.play=function(){plays++;this.paused=false;return new Promise((resolve,reject)=>{pending=reject})};
+media.paused=true;media.dispatchEvent(new Event('pause'));
+await Promise.resolve();assert.equal(plays,2);
+media.paused=true;pending(new DOMException('Interrupted by pause','AbortError'));
+await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
 
     def test_initial_promotion_not_allowed_defers_after_muted_retry(self):
         self.run_js('''state.stop();incoming.media.muted=false;let calls=0;
@@ -242,6 +473,28 @@ media.play=()=>Promise.reject(new DOMException('Refused','NotAllowedError'));
 const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
 await Promise.resolve();assert.equal((await result).name,'DeferredHandoffError');
 assert.equal((await result).detail.notAllowed,true);assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_muted_retry_stays_muted_through_audio_updates(self):
+        self.run_js('''state.stop();incoming.media.muted=false;Object.assign(incoming,{binding:{}});
+const node={id:'one',decks:[incoming],promoting:incoming,active:null};
+Object.assign(session,{nodes:new Map([['one',node]]),audio:{enabled:true,context:{state:'suspended'}},sound:{enabled:true}});
+const plays=[];media.play=()=>new Promise((resolve,reject)=>plays.push({resolve,reject}));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();assert.equal(plays.length,1);
+plays[0].reject(new DOMException('Refused','NotAllowedError'));
+await Promise.resolve();await Promise.resolve();assert.equal(plays.length,2);
+assert.equal(media.muted,true);assert.equal(incoming.promotionMuted,true);
+session.updateNodeAudio(node);assert.equal(media.muted,true,'audio updates must not unmute the pending fallback play');
+controller.abort();assert.equal((await result).name,'AbortError');
+assert.equal(incoming.promotionMuted,false);assert.equal(jobs.size,0);''')
+
+    def test_initial_promotion_first_attempt_abort_stays_a_deferral(self):
+        self.run_js('''state.stop();
+media.play=()=>Promise.reject(new DOMException('Interrupted by pause','AbortError'));
+const result=session.playPromoted(incoming,controller.signal).catch(error=>error);
+await Promise.resolve();advance(1200);
+const error=await result;
+assert.equal(error.name,'DeferredHandoffError');assert.equal(error.detail.phase,'promotion');assert.equal(jobs.size,0);''')
 
     def test_promotion_requires_two_consecutive_valid_playing_frames_and_allows_wrap(self):
         for invalid in ('seeking', 'paused', 'nonfinite'):

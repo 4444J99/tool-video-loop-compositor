@@ -13,6 +13,7 @@ skipped and named on stderr and in an HTML comment in the page.
 
     python3 -m tools.publishing.process_index /path/to/pool
     python3 -m tools.publishing.process_index /path/to/pool --out /path/to/index.html
+    python3 -m tools.publishing.process_index /path/to/pool --check
 
 This is a folder index, not the curated chronology: ``process_timeline.py``
 owns the public process record and is not duplicated here.
@@ -159,8 +160,8 @@ def render(entries: list[dict], skipped: list[str], folder_name: str) -> str:
     return '\n'.join(lines)
 
 
-def build(folder: Path, out: Path | None = None) -> tuple[list[dict], list[str]]:
-    """Scan ``folder`` and write its index; returns ``(entries, skipped)``."""
+def render_index(folder: Path, out: Path | None = None) -> tuple[str, list[dict], list[str]]:
+    """Scan ``folder`` and return the index document it would write."""
     entries, skipped = scan(folder)
     target = out if out is not None else folder / 'index.html'
     if target.parent != folder:
@@ -168,8 +169,35 @@ def build(folder: Path, out: Path | None = None) -> tuple[list[dict], list[str]]
         prefix = os.path.relpath(folder, target.parent).replace(os.sep, '/')
         for entry in entries:
             entry['href'] = f'{prefix}/{entry["href"]}' if prefix != '.' else entry['href']
-    target.write_text(render(entries, skipped, folder.name), encoding='utf-8')
+    return render(entries, skipped, folder.name), entries, skipped
+
+
+def build(folder: Path, out: Path | None = None) -> tuple[list[dict], list[str]]:
+    """Scan ``folder`` and write its index; returns ``(entries, skipped)``."""
+    page, entries, skipped = render_index(folder, out)
+    target = out if out is not None else folder / 'index.html'
+    target.write_bytes(page.encode('utf-8'))
     return entries, skipped
+
+
+def check(folder: Path, out: Path | None = None) -> tuple[int, list[dict], list[str]]:
+    """Render without writing; 0 when the target matches, 1 when missing or stale."""
+    page, entries, skipped = render_index(folder, out)
+    target = out if out is not None else folder / 'index.html'
+    try:
+        current = target.read_bytes()
+    except FileNotFoundError:
+        current = None
+    except OSError as error:
+        print(f'process_index: --check: cannot read {target}: {error}', file=sys.stderr)
+        return 1, entries, skipped
+    if current is None:
+        print(f'process_index: --check: missing {target}', file=sys.stderr)
+        return 1, entries, skipped
+    if current != page.encode('utf-8'):
+        print(f'process_index: --check: stale {target}', file=sys.stderr)
+        return 1, entries, skipped
+    return 0, entries, skipped
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -179,20 +207,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('folder', type=Path, help='folder holding dated entry folders and notes')
     parser.add_argument('--out', type=Path, default=None,
                         help='where to write index.html (default: <folder>/index.html)')
+    parser.add_argument('--check', action='store_true',
+                        help='verify the index is up to date without writing anything')
     args = parser.parse_args(argv)
     if not args.folder.is_dir():
         print(f'process_index: not a folder: {args.folder}', file=sys.stderr)
         return 2
     try:
-        entries, skipped = build(args.folder, args.out)
+        if args.check:
+            code, entries, skipped = check(args.folder, args.out)
+        else:
+            entries, skipped = build(args.folder, args.out)
+            code = 0
     except OSError as error:
         print(f'process_index: {error}', file=sys.stderr)
-        return 1
+        return 2 if args.check else 1
+    target = args.out if args.out is not None else args.folder / 'index.html'
     for name in skipped:
         print(f'process_index: skipped {name}', file=sys.stderr)
-    print(f'process_index: {len(entries)} entries, {len(skipped)} skipped -> '
-          f'{args.out if args.out is not None else args.folder / "index.html"}')
-    return 0
+    if args.check:
+        print(f'process_index: --check {"up to date" if code == 0 else "stale"} -> {target}')
+    else:
+        print(f'process_index: {len(entries)} entries, {len(skipped)} skipped -> {target}')
+    return code
 
 
 if __name__ == '__main__':

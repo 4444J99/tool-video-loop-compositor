@@ -266,7 +266,18 @@ How to read them:
   7.25 to 7.53 MiB at the start and 8.07 to 8.14 MiB after ten minutes, over an 8 MiB limit, so the two
   desktop heap limits were recorded again (folder 10.2 MiB, library 9.9 MiB). The heap now creeps up
   as the field evolves: one local folder run each read 7.34 to 7.72 MiB over 600 s (83 clip changes)
-  and 7.30 to 8.17 MiB over 2,400 s (343 clip changes). What holds that memory is not yet known.
+  and 7.30 to 8.17 MiB over 2,400 s (343 clip changes). What holds that memory (issue #773, folder library,
+  500 clips, 5 panels, headless Chromium 158, one session evolved to 600 s, 2,400 s and 4,800 s, a V8 heap
+  snapshot after a garbage collection at the first two): **no structure the Studio owns grows.** The page
+  holds 1,966 DOM elements and 10 `video` elements at every reading, and the snapshot diff between 600 s
+  and 2,400 s shows no growth in `Object`, `Map`, `Set`, `Blob`, DOM or media objects. What does grow is
+  the browser's own record of requests: one `PerformanceResourceTiming` entry per clip fetch (99 at 600 s,
+  250 at 2,400 s and still 250 at 4,800 s: the browser's buffer is capped at 250, so it levels off) and
+  the DevTools network record the benchmark's own CDP session keeps (`NetworkResourcesData::ResourceData`,
+  about 300 bytes a request, which exists only while the benchmark is attached). Readings in that session:
+  8.3 to 8.6 MiB at 600 s, 8.6 to 8.7 MiB at 2,400 s, 9.1 MiB at 4,800 s over 288 changes. The 4,800 s
+  reading has no snapshot of its own, so its extra half MiB is within run-to-run spread but not attributed.
+  The slope in the earlier runs is that request record, not a leak, and it is bounded by the buffer cap.
 
 No defect was found to fix: nothing measured grows faster than linearly with the library, and the
 slow parts are deliberate (probing one file at a time, safety-lengthened cuts).

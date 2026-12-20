@@ -2046,6 +2046,68 @@ for (const [n, index] of [87, 88].entries()) {
 }
 ''', 'noErrors')
 
+    def test_early_readiness_failure_preserves_runtime_event_history(self):
+        program = r'''
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {sustained} = require(process.argv[1]);
+(async () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'webkit-early-history-'));
+  try {
+    const events = [{type: 'panel-start-failed', id: 'loop-4'}];
+    const initialization = {ready: false, attempts: []};
+    for (const historyAvailable of [true, false]) {
+      let closed = false;
+      const name = historyAvailable ? 'history' : 'missing-runtime';
+      const page = {
+        setDefaultTimeout() {}, on() {}, async goto() {},
+        async evaluate(fn) {
+          assert.equal(closed, false);
+          if (fn.name === 'collectInitializationSnapshot') return initialization;
+          const source = fn.toString();
+          if (source.includes('performance.timeOrigin')) return 0;
+          if (source.includes('canPlayType')) return {canPlayMp4: 'probably'};
+          if (source.includes('runtime.events')) {
+            if (!historyAvailable) throw new Error('runtime history unavailable');
+            return {events, dropped: 3};
+          }
+          assert.fail('Unexpected page evaluation');
+        },
+        async waitForFunction() { throw new Error('ready timed out'); },
+      };
+      const browser = {
+        version: () => 'fixture',
+        async newContext() { return {async addInitScript() {}, async newPage() { return page; }}; },
+        async close() { closed = true; },
+      };
+      await sustained({name: 'webkit', async launch() { return browser; }}, {},
+        'http://localhost/', out, name, '');
+      const result = JSON.parse(fs.readFileSync(path.join(out, `${name}.json`)));
+      const journal = fs.readFileSync(path.join(out, `${name}.ndjson`), 'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(closed, true);
+      assert.match(result.failure, /ready timed out/);
+      assert.equal(result.summary.pass, false);
+      assert.deepEqual(result.initialization, initialization);
+      assert.ok(journal.some(row => row.type === 'initialization-failure'));
+      if (historyAvailable) {
+        assert.deepEqual(result.events, events);
+        assert.equal(result.droppedRuntimeEvents, 3);
+        assert.deepEqual(journal.filter(row => ['events', 'event-history'].includes(row.type)), [
+          {type: 'events', value: events}, {type: 'event-history', value: {dropped: 3}},
+        ]);
+      } else {
+        assert.match(result.eventHistoryFailure, /runtime history unavailable/);
+        assert.equal(result.events, undefined);
+        assert.ok(!journal.some(row => row.type === 'events'));
+      }
+    }
+  } finally { fs.rmSync(out, {recursive: true, force: true}); }
+})().catch(error => {console.error(error); process.exitCode = 1;});
+'''
+        retry.run(['node', '-e', program, str(VERIFIER)], check=True, capture_output=True, text=True, timeout=15)
+
     def test_journal_bounds_records_and_propagates_backpressure_and_write_failures(self):
         program = r'''
 const assert = require('node:assert/strict');

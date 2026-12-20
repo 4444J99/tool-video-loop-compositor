@@ -1607,6 +1607,14 @@ async function sustained(webkit, device, base, out, name, query, diagnostic = nu
     result.completed = true;
   } catch (error) {
     result.failure = String(error.stack || error);
+    // Capture the available history before closing even if ready() or the
+    // sound-unlock gesture failed. Keep collection errors separate so a
+    // missing runtime does not obscure the original playback failure.
+    if (page) try {
+      await collectRuntimeEvents(page, result);
+      await journal.append('events', result.events);
+      await journal.append('event-history', {dropped: result.droppedRuntimeEvents});
+    } catch (historyError) { result.eventHistoryFailure = String(historyError.stack || historyError); }
     if (page) try {
       result.initialization = await page.evaluate(collectInitializationSnapshot);
       await journal.append('initialization-failure', result.initialization);
@@ -1900,4 +1908,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {sustained, analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click};

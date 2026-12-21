@@ -40,8 +40,13 @@ within two seconds on every device.
 Running replacements revalidate two fresh, nonseeking decoded frames after any
 seam wait and before revealing the successor. A source-bound progress monitor then
 spans the fade and promotion without restarting its deadline. Its normal budget
-is 800 milliseconds, capped by the configured progress timeout. A stale successor
-rolls back to the retained outgoing clip; promotion still requires fulfilled
+is 800 milliseconds, capped by the configured progress timeout. When a revealed
+successor stops presenting callbacks for a quarter of that budget, the session
+reasserts `play()` once on the visible element inside the unchanged deadline,
+because some WebKit pipelines present their fresh hidden frames and wait for a
+new play request after becoming visible. A paused, seeking or actually frozen
+successor never receives that request and still defers at the original deadline.
+A stale successor rolls back to the retained outgoing clip; promotion still requires fulfilled
 playback and two distinct decoded media times before retiring the old deck.
 Browsers without video-frame callbacks use ready media-time progress as a fallback.
 

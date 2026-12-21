@@ -499,6 +499,29 @@ console.log(JSON.stringify(api.coverage(replay, targets)));
         self.assertTrue(result['checks']['allSourcesDecodedAndWrapped'])
         self.assertFalse(result['checks']['heldSourcesSustained'])
 
+    def test_transition_failures_name_each_failed_identity_check(self):
+        result = execute(REPLAY + r'''
+const before = quartet([targets[4], ...targets.slice(1, 4)], 1000)[2];
+const after = quartet(targets.slice(0, 4), 1411, true)[0];
+const wrongHeld = structuredClone(after);
+wrongHeld.nodes[0].item = targets[4].id; wrongHeld.nodes[0].sha = targets[4].sha256;
+const wrongPredecessor = structuredClone(before);
+wrongPredecessor.nodes[0].item = targets[0].id; wrongPredecessor.nodes[0].sha = targets[0].sha256;
+const movedSibling = structuredClone(after); movedSibling.nodes[1].birth++;
+console.log(JSON.stringify({
+  intact: api.transitionFailures(before, after, targets),
+  held: api.transitionFailures(before, wrongHeld, targets),
+  predecessor: api.transitionFailures(wrongPredecessor, after, targets),
+  sibling: api.transitionFailures(before, movedSibling, targets),
+  missing: api.transitionFailures(null, null, targets),
+}));
+''')
+        self.assertEqual(result['intact'], [])
+        self.assertEqual(result['held'], ['heldSet'])
+        self.assertEqual(result['predecessor'], ['predecessorSet'])
+        self.assertEqual(result['sibling'], ['siblingIdentities'])
+        self.assertEqual(result['missing'], ['predecessorSet', 'heldSet', 'siblingIdentities'])
+
     def test_sibling_replacement_or_disabled_evolution_fails_replay_contract(self):
         result = execute(REPLAY + r'''
 const changedSibling = structuredClone(replay);

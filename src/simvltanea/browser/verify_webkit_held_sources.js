@@ -153,6 +153,11 @@ function transitionChecks(before, after, targets = TARGETS) {
     }))};
 }
 
+function transitionFailures(before, after, targets = TARGETS) {
+  return Object.entries(transitionChecks(before, after, targets))
+    .filter(([, passed]) => !passed).map(([name]) => name);
+}
+
 function coverage(result, targets = TARGETS) {
   const prelude = result.prelude || {}, sources = observeSources(prelude.samples || [], targets);
   const sustained = observeSources(result.samples || [], targets);
@@ -207,12 +212,14 @@ async function prepare(page, {sample, click, ready, pause, journal}, targets = T
   while (!finished) { await capture(); await pause(137); }
   await transition; if (failure) throw failure;
   result.after = await capture();
-  assert(Object.values(transitionChecks(result.before, result.after, targets)).every(Boolean),
-    'Diagnostic handoff changed the wrong source or a sibling identity');
+  const failed = transitionFailures(result.before, result.after, targets);
+  assert(failed.length === 0,
+    'Diagnostic handoff changed the wrong source or a sibling identity: failed ' + failed.join(', '));
   await waitForSources(held);
   await click(page, '#activity');
   await page.waitForFunction(() => SimvltaneaStudio.snapshot().evolving === true);
   return result;
 }
 
-module.exports = {stallStep, MAX_STALL_EPISODES, TARGETS, ORIGIN, buildManifest, observeSources, transitionChecks, coverage, prepare};
+module.exports = {stallStep, MAX_STALL_EPISODES, TARGETS, ORIGIN, buildManifest, observeSources,
+  transitionChecks, transitionFailures, coverage, prepare};

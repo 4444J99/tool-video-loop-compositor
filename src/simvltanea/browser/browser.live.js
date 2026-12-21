@@ -871,7 +871,8 @@ function applySlice(node) {
     watchHandoff(node, incoming, outgoing, signal) {
       const media = incoming.media, url = incoming.url, epoch = incoming.sourceEpoch;
       const budget = Math.max(1, Math.min(800, this.progressTimeoutMs));
-      let timer = null, playTask = null, done = false, previous = incoming.decoded?.mediaTime;
+      let timer = null, playTask = null, visibleTask = null, visiblePlayRequested = false;
+      let done = false, previous = incoming.decoded?.mediaTime;
       const began = performance.now(), playGeneration = this.generation;
       let lastAt = began, frames = 0, pausedAt = null, played = false, fresh = false, resolveReady, rejectReady;
       const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -882,7 +883,7 @@ function applySlice(node) {
         incoming.url === url && incoming.sourceEpoch === epoch && incoming.handoff === state;
       let unwatch = () => {};
       const stop = () => {
-        if (done) return; done = true; clearTimeout(timer); clearTimeout(playTask); unwatch();
+        if (done) return; done = true; clearTimeout(timer); clearTimeout(playTask); clearTimeout(visibleTask); unwatch();
         signal.removeEventListener('abort', abort); media.removeEventListener('error', decodeError);
         media.removeEventListener('timeupdate', fallback);
         if (incoming.handoff === state) incoming.handoff = null;
@@ -935,6 +936,25 @@ function applySlice(node) {
       };
       const state = {ready, visible: false, phase: 'freshness', error: null, stop,
         freshAfterChanges: incoming.progress?.sourceChanges ?? null,
+        // A visible WebKit successor can present its fresh hidden frames and
+        // then stop advancing at the fade reveal until play() is requested
+        // again. Reassert once inside the unchanged progress budget; ordinary
+        // frames and a paused/seeking/errored successor never need or receive it.
+        reveal: () => {
+          if (done || pausedAt !== null || visibleTask !== null || !fresh || visiblePlayRequested) return;
+          const delay = Math.max(1, lastAt + budget / 4 - performance.now());
+          visibleTask = setTimeout(() => {
+            visibleTask = null;
+            if (done || pausedAt !== null || !owned() || signal.aborted || !state.visible ||
+                state.phase !== 'fade' || visiblePlayRequested) return;
+            if (media.error || media.paused || media.seeking || !this.running || root.document?.hidden) return;
+            if (performance.now() - lastAt < budget / 4) return;
+            visiblePlayRequested = true;
+            if (Array.isArray(this.events)) this.record('handoff-visible-play', node.id,
+              {url, sourceEpoch: epoch, silentMs: performance.now() - lastAt, budgetMs: budget});
+            try { Promise.resolve(media.play()).then(() => {}, () => {}); } catch (_) { /* the deadline still decides */ }
+          }, delay);
+        },
         assert: () => { if (state.error) throw state.error; if (!owned()) throw cancelled(); },
         timeout: reason => {
           if (!owned()) { fail(cancelled()); return state.error || cancelled(); }
@@ -954,11 +974,12 @@ function applySlice(node) {
         pause: () => {
           if (done || pausedAt !== null) return;
           if (!state.visible) { defer('Playback paused before fresh incoming frames'); return; }
-          pausedAt = performance.now(); clearTimeout(timer);
+          pausedAt = performance.now(); clearTimeout(timer); clearTimeout(visibleTask); visibleTask = null;
         },
         resume: () => {
           if (done || pausedAt === null) return;
           lastAt += performance.now() - pausedAt; pausedAt = null; arm();
+          if (state.visible && state.phase === 'fade') state.reveal();
         }};
       const fallback = () => {
         if (media.currentSrc === url && media.readyState >= 2) state.observe(performance.now(), media.currentTime);
@@ -1305,7 +1326,7 @@ function applySlice(node) {
             rescue?.assert();
             if (rescue) { await rescue.awaitGrace(signal); handoff.assert(); rescue.assert(); }
             preparation.reveal?.();
-            handoff.visible = true; handoff.phase = 'fade';
+            handoff.visible = true; handoff.phase = 'fade'; handoff.reveal();
           }
           preparation.reveal?.();
           // Priming can run for several native loops. The resident's entrance

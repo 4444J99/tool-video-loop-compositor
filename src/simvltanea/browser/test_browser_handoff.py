@@ -232,6 +232,31 @@ state.visible=true;state.phase='fade';
 for(let i=1;i<=40;i++){frame(i/30+.2);advance(0)}
 assert.equal(state.error,null);state.stop();assert.equal(jobs.size,0);''')
 
+    def test_visible_fade_reasserts_play_once_when_reveal_stalls_webkit_frames(self):
+        # WebKit can present the fresh hidden frames and then hold its picture at
+        # the fade reveal until play() is requested on the now-visible element.
+        # The original progress deadline is unchanged; a healthy frame or a
+        # single paused deck never receives the extra request.
+        self.run_js('''advance(0);await Promise.resolve();assert.equal(plays,1);
+frame(.1,50);frame(.2,50);await state.ready;
+media.play=()=>{plays++;media.paused=false;return Promise.resolve()};
+state.visible=true;state.phase='fade';state.reveal();
+advance(199);assert.equal(plays,1);assert.equal(state.error,null);
+advance(1);assert.equal(plays,2);assert.equal(state.error,null);
+frame(.3,50);advance(549);assert.equal(state.error,null);
+state.stop();assert.equal(jobs.size,0);''')
+        self.run_js('''advance(60);await Promise.resolve();frame(.1,20);frame(.2,20);await state.ready;
+media.play=()=>{plays++;return Promise.resolve()};
+state.visible=true;state.phase='fade';state.reveal();
+advance(200);assert.equal(plays,2);
+advance(599);assert.equal(state.error,null);
+advance(1);assert.equal(state.error.name,'DeferredHandoffError');
+assert.match(state.error.message,/did not keep advancing/);assert.equal(jobs.size,0);''')
+        self.run_js('''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;
+media.play=()=>{plays++;return Promise.resolve()};media.paused=true;
+state.visible=true;state.phase='fade';state.reveal();advance(1000);
+assert.equal(plays,1);assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
     def test_late_second_frame_cannot_beat_delayed_freshness_timer(self):
         self.run_js('''advance(0);await Promise.resolve();frame(.1,700);frame(.2,150);
 await Promise.resolve();assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')

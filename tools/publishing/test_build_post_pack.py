@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,23 @@ if not __package__:
 
 from tools.publishing import build_post_pack
 
+_UNSUPPORTED_SYMLINK_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in ("EPERM", "EACCES", "ENOSYS", "ENOTSUP", "EOPNOTSUPP")
+    if hasattr(errno, name)
+)
+_WINDOWS_SYMLINK_UNSUPPORTED = frozenset({
+    1,     # ERROR_INVALID_FUNCTION: this filesystem has no symlink support
+    50,    # ERROR_NOT_SUPPORTED: this Windows API does not support symlinks
+    1314,  # ERROR_PRIVILEGE_NOT_HELD: Developer Mode or administrator rights are required
+})
+
+
+def _symlink_error_means_unavailable(error: OSError) -> bool:
+    """True only when a symlink failure says this host or filesystem cannot create symlinks for this user."""
+    if error.errno in _UNSUPPORTED_SYMLINK_ERRNOS:
+        return True
+    return getattr(error, "winerror", None) in _WINDOWS_SYMLINK_UNSUPPORTED
 
 
 def _symlinks_supported() -> bool:
@@ -20,12 +38,51 @@ def _symlinks_supported() -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         try:
             (Path(tmp) / "link").symlink_to(Path(tmp), target_is_directory=True)
-        except (OSError, NotImplementedError):
+        except NotImplementedError:
             return False
+        except OSError as error:
+            if _symlink_error_means_unavailable(error):
+                return False
+            raise
     return True
 
 
 requires_symlinks = unittest.skipUnless(_symlinks_supported(), "host cannot create symlinks")
+
+
+class SymlinkSupportTests(unittest.TestCase):
+    def probe_with(self, error: BaseException) -> bool:
+        with mock.patch.object(Path, "symlink_to", side_effect=error):
+            return _symlinks_supported()
+
+    def test_unavailable_errors_disable_the_symlink_tests(self) -> None:
+        for error in (
+            PermissionError(errno.EACCES, "permission denied"),
+            OSError(errno.EPERM, "operation not permitted"),
+            OSError(errno.ENOSYS, "function not implemented"),
+            OSError(errno.ENOTSUP, "operation not supported"),
+            NotImplementedError("symlinks are not implemented"),
+        ):
+            with self.subTest(error=repr(error)):
+                self.assertFalse(self.probe_with(error))
+
+    def test_windows_missing_symlink_privilege_disables_the_tests(self) -> None:
+        error = OSError(errno.EACCES, "a required privilege is not held by the client")
+        error.winerror = 1314
+        self.assertFalse(self.probe_with(error))
+
+    def test_unexpected_filesystem_errors_are_not_treated_as_missing_symlink_support(self) -> None:
+        for error in (
+            OSError(errno.ENOSPC, "no space left on device"),
+            OSError(errno.EIO, "input/output error"),
+            OSError(errno.EROFS, "read-only file system"),
+        ):
+            with self.subTest(error=repr(error)):
+                with mock.patch.object(Path, "symlink_to", side_effect=error):
+                    with self.assertRaises(OSError) as caught:
+                        _symlinks_supported()
+                self.assertIs(caught.exception, error)
+
 
 class PathInsideTests(unittest.TestCase):
     def setUp(self) -> None:

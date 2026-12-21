@@ -131,9 +131,10 @@ function observeSources(samples, targets = TARGETS) {
         const newer = from => seen.changes > from.changes && seen.callbacks > from.callbacks && seen.decoded !== from.decoded;
         const last = reset.last;
         if (unavailable) { reset.base = seen; reset.last = null; }
+        else if (!newer(reset.base)) reset.last = null;
         else if (last && seen.wall > last.wall && seen.wall - last.wall < GAP_CEILING_MS &&
             seen.wall - reset.since < GAP_CAP_MS && newer(last) && seen.decoded > last.decoded) resets.delete(identity);
-        else if (newer(reset.base)) reset.last = seen;
+        else reset.last = seen;
       }
       // A tolerated stall sample proves nothing and breaks the wrap chain, but is not a failure.
       // The resident stays present, so a later omission is still an invalid observation.

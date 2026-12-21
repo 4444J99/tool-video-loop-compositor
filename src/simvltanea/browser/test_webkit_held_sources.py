@@ -679,41 +679,57 @@ const run = frames => {
   reset.wall += 137;
   for (const node of reset.nodes) { node.ready = 0; node.progress.currentGapMs = 137; }
   data.samples.push(reset);
-  // Each frame: [milliseconds after the reset, frames decoded since it, decoded time, current gap, maximum gap, ready].
-  for (const [delay, count, decoded, currentGapMs, maxGapMs, ready = 4] of frames) {
+  // One populated sample per frame: `at` ms after the reset, `n` frames decoded since it (`source` and
+  // `callback` set the two counters apart), its decoded time, and the native gaps. The reset froze at 0.1 s.
+  for (const {at, n, decoded = .1, source = n, callback = n, current = 0, max = 274, ready = 4} of frames) {
     const row = structuredClone(reset);
-    row.wall += delay;
+    row.wall += at;
     for (const node of row.nodes) {
       node.ready = ready;
-      node.callbacks += count;
-      node.progress.sourceChanges += count;
-      node.progress.changes += count;
-      node.current = node.decoded = node.progress.mediaTime = decoded ?? node.decoded;
-      Object.assign(node.progress, {currentGapMs, maxGapMs});
+      node.callbacks += callback;
+      node.progress.sourceChanges += source;
+      node.progress.changes += source;
+      node.current = node.decoded = node.progress.mediaTime = decoded;
+      Object.assign(node.progress, {currentGapMs: current, maxGapMs: max});
     }
     data.samples.push(row);
   }
   const out = api.coverage(data, targets), first = out.sustained[0];
   return [out.pass, first.invalid, first.unrecovered];
 };
-const frozen = [2000, 0, null, 2137, 2137];
-const seam = [[3700, 1, 4.95, 0, 3837], [3837, 2, .12, 0, 3837]];
+const frozen = {at: 2000, n: 0, current: 2137, max: 2137};
+const seam = [{at: 3700, n: 1, decoded: 4.95, max: 3837}, {at: 3837, n: 2, decoded: .12, max: 3837}];
+const one = {at: 137, n: 1, decoded: .23}, two = {at: 274, n: 2, decoded: .36};
 console.log(JSON.stringify({
-  forward: run([[3790, 1, .23, 0, 3927], [3927, 2, .36, 0, 3927]]),
-  frozenThenTwo: run([frozen, [2137, 1, .23, 0, 2274], [2274, 2, .36, 0, 2274]]),
-  seamThenForward: run([...seam, [3974, 3, .23, 0, 3837]]),
-  frozenThenOne: run([frozen, [2137, 1, .23, 0, 2274]]),
-  seamOnly: run(seam),
-  seamThenLate: run([...seam, [4000, 3, .23, 0, 3837]]),
-  countedDuringReset: run([[137, 1, .23, 0, 274, 0], [274, 1, .23, 137, 274], [411, 2, .36, 0, 274]]),
-}));
+  recovered: {
+    forward: run([{at: 3790, n: 1, decoded: .23, max: 3927}, {at: 3927, n: 2, decoded: .36, max: 3927}]),
+    frozenThenTwo: run([frozen, {at: 2137, n: 1, decoded: .23, max: 2274}, {at: 2274, n: 2, decoded: .36, max: 2274}]),
+    seamThenForward: run([...seam, {at: 3974, n: 3, decoded: .23, max: 3837}]),
+  },
+  pending: {
+    frozenThenOne: run([frozen, {at: 2137, n: 1, decoded: .23, max: 2274}]),
+    firstWithoutSourceChange: run([{...one, source: 0}, two]),
+    firstWithoutCallback: run([{...one, callback: 0}, two]),
+    firstAtFrozenTime: run([{...one, decoded: .1}, two]),
+    secondWithoutSourceChange: run([one, {...two, source: 1}]),
+    secondWithoutCallback: run([one, {...two, callback: 1}]),
+    secondAtFrozenTime: run([{...one, decoded: .04}, {...two, decoded: .1}]),
+    seamOnly: run(seam),
+    seamOntoFrozenTime: run([{at: 3700, n: 1, decoded: .19, max: 3837}, {at: 3837, n: 2, max: 3837},
+      {at: 3974, n: 3, decoded: .24, max: 3837}]),
+    seamThenLate: run([...seam, {at: 4000, n: 3, decoded: .23, max: 3837}]),
+    countedDuringReset: run([{...one, ready: 0}, {...two, n: 1, decoded: .23}, {at: 411, n: 2, decoded: .36}]),
+    resetAgainBetween: run([one, {at: 274, n: 1, decoded: .23, ready: 0}, {at: 411, n: 2, decoded: .36}]),
+    sameInstant: run([one, {...two, at: 137}]),
+    twoSecondsApart: run([one, {at: 2137, n: 2, decoded: .36, max: 2000}]),
+  }}));
 ''')
-        for name in ('forward', 'frozenThenTwo', 'seamThenForward'):
-            self.assertEqual(result[name], [True, 0, False], name)
+        for name, outcome in result['recovered'].items():
+            self.assertEqual(outcome, [True, 0, False], name)
         # A frame still frozen from before the reset is not a recovered frame, a loop seam is not continuity,
         # and a frame counted while the deck still reported HAVE_NOTHING belongs to the reset.
-        for name in ('frozenThenOne', 'seamOnly', 'seamThenLate', 'countedDuringReset'):
-            self.assertEqual(result[name], [False, 0, True], name)
+        for name, outcome in result['pending'].items():
+            self.assertEqual(outcome, [False, 0, True], name)
 
     def test_sibling_replacement_or_disabled_evolution_fails_replay_contract(self):
         result = execute(REPLAY + r'''

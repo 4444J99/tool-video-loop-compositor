@@ -624,7 +624,7 @@ console.log(JSON.stringify({
     def test_reset_recovery_must_come_from_the_original_owner_within_the_cap(self):
         result = execute(REPLAY + r'''
 const selected = targets.slice(0, 4);
-const run = (replacement, delay) => {
+const run = (replacement, delay, nativeGap = 137) => {
   const data = structuredClone(replay);
   const reset = structuredClone(data.samples.at(-1));
   reset.wall += 137;
@@ -643,6 +643,12 @@ const run = (replacement, delay) => {
       node.progress.epoch = 2;
       node.progress.sourceChanges = 1 + (row.wall - recovery[0].wall) / 137;
     }
+    // Integer counters keep late telemetry otherwise valid, so only the deadline can refuse it.
+    else for (const [index, row] of recovery.entries()) for (const [slot, node] of row.nodes.entries()) {
+      node.callbacks = reset.nodes[slot].callbacks + index + 1;
+      node.progress.sourceChanges = node.progress.changes = reset.nodes[slot].progress.sourceChanges + index + 1;
+      node.progress.maxGapMs = nativeGap;
+    }
     data.samples.push(...recovery);
   }
   const out = api.coverage(data, targets);
@@ -650,7 +656,7 @@ const run = (replacement, delay) => {
     unrecovered: out.sustained[0].unrecovered};
 };
 console.log(JSON.stringify({same: run(false, 137), ended: run(false, null), replaced: run(true, 137),
-  late: run(false, 4200)}));
+  nearCap: run(false, 3790, 3927), under: run(false, 3862), at: run(false, 3863), late: run(false, 4200)}));
 ''')
         self.assertTrue(result['same']['pass'])
         self.assertFalse(result['ended']['pass'])
@@ -659,7 +665,11 @@ console.log(JSON.stringify({same: run(false, 137), ended: run(false, null), repl
         self.assertFalse(result['replaced']['pass'])
         self.assertFalse(result['replaced']['held'])
         self.assertTrue(result['replaced']['unrecovered'])
-        self.assertFalse(result['late']['pass'])
+        for name in ('nearCap', 'under'):
+            self.assertTrue(result[name]['pass'], name)
+        for name in ('at', 'late'):
+            self.assertEqual((result[name]['pass'], result[name]['invalid'], result[name]['unrecovered']),
+                             (False, 0, True), name)
 
     def test_sibling_replacement_or_disabled_evolution_fails_replay_contract(self):
         result = execute(REPLAY + r'''

@@ -121,6 +121,17 @@ function observeSources(samples, targets = TARGETS) {
       if (verdict === 'fail') { report.invalid++; previous.delete(node.id); continue; }
       // A backend reset is tolerated only provisionally: decoded progress has to follow it.
       if (unavailable && !resets.has(identity)) resets.set(identity, {report, since: row.wall});
+      // Recovery is judged apart from the wrap chain: the sample that latches the reset's native gap is a stall
+      // sample, yet two populated samples of this owner can still show it decoding inside the cap.
+      const reset = resets.get(identity);
+      if (reset) {
+        const last = reset.last;
+        if (!unavailable && last && row.wall > last.wall && row.wall - last.wall < GAP_CEILING_MS &&
+            row.wall - reset.since < GAP_CAP_MS && p.sourceChanges > last.changes &&
+            node.callbacks > last.callbacks && node.decoded !== last.decoded) resets.delete(identity);
+        else reset.last = unavailable ? null :
+          {wall: row.wall, changes: p.sourceChanges, callbacks: node.callbacks, decoded: node.decoded};
+      }
       // A tolerated stall sample proves nothing and breaks the wrap chain, but is not a failure.
       // The resident stays present, so a later omission is still an invalid observation.
       if (verdict === 'stall') {
@@ -144,7 +155,6 @@ function observeSources(samples, targets = TARGETS) {
         else if (gap >= GAP_CEILING_MS) { /* chain broken, nothing invalid */ }
         else if (gap > 0 && p.sourceChanges > old.changes && node.callbacks > old.callbacks && node.decoded !== old.decoded) {
           report.advances++;
-          if (row.wall - resets.get(identity)?.since < GAP_CAP_MS) resets.delete(identity);
           if (node.decoded + .05 < old.decoded) {
             report.wraps++;
             if (report.wrapEvidence.length < 8) report.wrapEvidence.push({id: node.id, deck: node.deck, birth: node.birth,

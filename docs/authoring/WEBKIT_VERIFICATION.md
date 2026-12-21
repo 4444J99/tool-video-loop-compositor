@@ -266,7 +266,9 @@ missing samples or a requested seed cannot supply this proof. Brief native
 evidence. A brief `HAVE_NOTHING` media-backend reset that begins on every
 resident deck at once (a host-wide stall) is
 treated as a non-positive stall sample. The deck that reset (same slot, deck,
-birth, source URL and epoch) must itself decode again within four seconds;
+birth, source URL and epoch) must itself decode again: two populated samples of
+it must show decoded progress, the second less than four seconds after the first
+reset sample. A stall sample can count for this but never for a wrap, and
 frames from a replacement owner of the same clip do not count.
 Two seconds of native gap starts stall accounting, and a reset counts as a stall.
 Up to two stall episodes are tolerated per tracked owner; a third fails, as does

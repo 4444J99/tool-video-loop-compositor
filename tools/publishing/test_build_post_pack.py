@@ -67,15 +67,24 @@ class SymlinkSupportTests(unittest.TestCase):
                 self.assertFalse(self.probe_with(error))
 
     def test_windows_missing_symlink_privilege_disables_the_tests(self) -> None:
-        error = OSError(errno.EACCES, "a required privilege is not held by the client")
-        error.winerror = 1314
-        self.assertFalse(self.probe_with(error))
+        # EINVAL is outside the unsupported errno set, so a pass depends on the
+        # winerror lookup. Each Windows code is checked on its own.
+        for winerror, message in (
+            (1, "incorrect function"),
+            (50, "the request is not supported"),
+            (1314, "a required privilege is not held by the client"),
+        ):
+            with self.subTest(winerror=winerror):
+                error = OSError(errno.EINVAL, message)
+                error.winerror = winerror
+                self.assertFalse(self.probe_with(error))
 
     def test_unexpected_filesystem_errors_are_not_treated_as_missing_symlink_support(self) -> None:
         for error in (
             OSError(errno.ENOSPC, "no space left on device"),
             OSError(errno.EIO, "input/output error"),
             OSError(errno.EROFS, "read-only file system"),
+            OSError(errno.EINVAL, "invalid argument"),
         ):
             with self.subTest(error=repr(error)):
                 with mock.patch.object(Path, "symlink_to", side_effect=error):

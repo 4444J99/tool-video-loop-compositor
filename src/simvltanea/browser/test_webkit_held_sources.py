@@ -671,6 +671,50 @@ console.log(JSON.stringify({same: run(false, 137), ended: run(false, null), repl
             self.assertEqual((result[name]['pass'], result[name]['invalid'], result[name]['unrecovered']),
                              (False, 0, True), name)
 
+    def test_reset_recovery_needs_two_new_frames_in_forward_order(self):
+        result = execute(REPLAY + r'''
+const run = frames => {
+  const data = structuredClone(replay);
+  const reset = structuredClone(data.samples.at(-1));
+  reset.wall += 137;
+  for (const node of reset.nodes) { node.ready = 0; node.progress.currentGapMs = 137; }
+  data.samples.push(reset);
+  // Each frame: [milliseconds after the reset, frames decoded since it, decoded time, current gap, maximum gap, ready].
+  for (const [delay, count, decoded, currentGapMs, maxGapMs, ready = 4] of frames) {
+    const row = structuredClone(reset);
+    row.wall += delay;
+    for (const node of row.nodes) {
+      node.ready = ready;
+      node.callbacks += count;
+      node.progress.sourceChanges += count;
+      node.progress.changes += count;
+      node.current = node.decoded = node.progress.mediaTime = decoded ?? node.decoded;
+      Object.assign(node.progress, {currentGapMs, maxGapMs});
+    }
+    data.samples.push(row);
+  }
+  const out = api.coverage(data, targets), first = out.sustained[0];
+  return [out.pass, first.invalid, first.unrecovered];
+};
+const frozen = [2000, 0, null, 2137, 2137];
+const seam = [[3700, 1, 4.95, 0, 3837], [3837, 2, .12, 0, 3837]];
+console.log(JSON.stringify({
+  forward: run([[3790, 1, .23, 0, 3927], [3927, 2, .36, 0, 3927]]),
+  frozenThenTwo: run([frozen, [2137, 1, .23, 0, 2274], [2274, 2, .36, 0, 2274]]),
+  seamThenForward: run([...seam, [3974, 3, .23, 0, 3837]]),
+  frozenThenOne: run([frozen, [2137, 1, .23, 0, 2274]]),
+  seamOnly: run(seam),
+  seamThenLate: run([...seam, [4000, 3, .23, 0, 3837]]),
+  countedDuringReset: run([[137, 1, .23, 0, 274, 0], [274, 1, .23, 137, 274], [411, 2, .36, 0, 274]]),
+}));
+''')
+        for name in ('forward', 'frozenThenTwo', 'seamThenForward'):
+            self.assertEqual(result[name], [True, 0, False], name)
+        # A frame still frozen from before the reset is not a recovered frame, a loop seam is not continuity,
+        # and a frame counted while the deck still reported HAVE_NOTHING belongs to the reset.
+        for name in ('frozenThenOne', 'seamOnly', 'seamThenLate', 'countedDuringReset'):
+            self.assertEqual(result[name], [False, 0, True], name)
+
     def test_sibling_replacement_or_disabled_evolution_fails_replay_contract(self):
         result = execute(REPLAY + r'''
 const changedSibling = structuredClone(replay);

@@ -122,15 +122,18 @@ function observeSources(samples, targets = TARGETS) {
       // A backend reset is tolerated only provisionally: decoded progress has to follow it.
       if (unavailable && !resets.has(identity)) resets.set(identity, {report, since: row.wall});
       // Recovery is judged apart from the wrap chain: the sample that latches the reset's native gap is a stall
-      // sample, yet two populated samples of this owner can still show it decoding inside the cap.
+      // sample, yet this owner can still show itself decoding inside the cap. That takes two populated samples,
+      // each with a frame decoded since the last HAVE_NOTHING sample, in forward decoded order: a frame still
+      // frozen from before the reset is no recovery, and a drop in decoded time (a loop seam) is no continuity.
       const reset = resets.get(identity);
       if (reset) {
+        const seen = {wall: row.wall, changes: p.sourceChanges, callbacks: node.callbacks, decoded: node.decoded};
+        const newer = from => seen.changes > from.changes && seen.callbacks > from.callbacks && seen.decoded !== from.decoded;
         const last = reset.last;
-        if (!unavailable && last && row.wall > last.wall && row.wall - last.wall < GAP_CEILING_MS &&
-            row.wall - reset.since < GAP_CAP_MS && p.sourceChanges > last.changes &&
-            node.callbacks > last.callbacks && node.decoded !== last.decoded) resets.delete(identity);
-        else reset.last = unavailable ? null :
-          {wall: row.wall, changes: p.sourceChanges, callbacks: node.callbacks, decoded: node.decoded};
+        if (unavailable) { reset.base = seen; reset.last = null; }
+        else if (last && seen.wall > last.wall && seen.wall - last.wall < GAP_CEILING_MS &&
+            seen.wall - reset.since < GAP_CAP_MS && newer(last) && seen.decoded > last.decoded) resets.delete(identity);
+        else if (newer(reset.base)) reset.last = seen;
       }
       // A tolerated stall sample proves nothing and breaks the wrap chain, but is not a failure.
       // The resident stays present, so a later omission is still an invalid observation.

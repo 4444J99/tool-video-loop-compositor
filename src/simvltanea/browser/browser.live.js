@@ -942,18 +942,22 @@ function applySlice(node) {
         // frames and a paused/seeking/errored successor never need or receive it.
         reveal: () => {
           if (done || pausedAt !== null || visibleTask !== null || !fresh || visiblePlayRequested) return;
-          const delay = Math.max(1, lastAt + budget / 4 - performance.now());
-          visibleTask = setTimeout(() => {
-            visibleTask = null;
-            if (done || pausedAt !== null || !owned() || signal.aborted || !state.visible ||
-                state.phase !== 'fade' || visiblePlayRequested) return;
-            if (media.error || media.paused || media.seeking || !this.running || root.document?.hidden) return;
-            if (performance.now() - lastAt < budget / 4) return;
-            visiblePlayRequested = true;
-            if (Array.isArray(this.events)) this.record('handoff-visible-play', node.id,
-              {url, sourceEpoch: epoch, silentMs: performance.now() - lastAt, budgetMs: budget});
-            try { Promise.resolve(media.play()).then(() => {}, () => {}); } catch (_) { /* the deadline still decides */ }
-          }, delay);
+          const schedule = () => {
+            visibleTask = setTimeout(() => {
+              visibleTask = null;
+              if (done || pausedAt !== null || !owned() || signal.aborted || !state.visible ||
+                  state.phase !== 'fade' || visiblePlayRequested) return;
+              if (media.error || media.paused || media.seeking || !this.running || root.document?.hidden) return;
+              // A frame arrived since this check was scheduled: look again for
+              // the updated silence window. The progress deadline is untouched.
+              if (performance.now() - lastAt < budget / 4) { schedule(); return; }
+              visiblePlayRequested = true;
+              if (Array.isArray(this.events)) this.record('handoff-visible-play', node.id,
+                {url, sourceEpoch: epoch, silentMs: performance.now() - lastAt, budgetMs: budget});
+              try { Promise.resolve(media.play()).then(() => {}, () => {}); } catch (_) { /* the deadline still decides */ }
+            }, Math.max(1, lastAt + budget / 4 - performance.now()));
+          };
+          schedule();
         },
         assert: () => { if (state.error) throw state.error; if (!owned()) throw cancelled(); },
         timeout: reason => {
@@ -1326,7 +1330,7 @@ function applySlice(node) {
             rescue?.assert();
             if (rescue) { await rescue.awaitGrace(signal); handoff.assert(); rescue.assert(); }
             preparation.reveal?.();
-            handoff.visible = true; handoff.phase = 'fade'; handoff.reveal();
+            handoff.visible = true; handoff.phase = 'fade'; handoff.reveal?.();
           }
           preparation.reveal?.();
           // Priming can run for several native loops. The resident's entrance

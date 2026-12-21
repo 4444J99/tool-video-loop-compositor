@@ -257,6 +257,17 @@ media.play=()=>{plays++;return Promise.resolve()};media.paused=true;
 state.visible=true;state.phase='fade';state.reveal();advance(1000);
 assert.equal(plays,1);assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
 
+    def test_visible_play_is_rearmed_when_a_frame_postpones_the_first_check(self):
+        # A frame shortly after reveal must not disable the reassertion: the
+        # check is rescheduled against the updated silence window, once, and the
+        # progress deadline still decides at its original bound.
+        self.run_js('''advance(0);await Promise.resolve();frame(.1,50);frame(.2,50);await state.ready;
+media.play=()=>{plays++;media.paused=false;return Promise.resolve()};
+state.visible=true;state.phase='fade';state.reveal();
+advance(100);frame(.3,50);advance(100);assert.equal(plays,1);
+advance(100);assert.equal(plays,2);assert.equal(state.error,null);
+advance(1000);assert.equal(plays,2);assert.equal(state.error.name,'DeferredHandoffError');''')
+
     def test_late_second_frame_cannot_beat_delayed_freshness_timer(self):
         self.run_js('''advance(0);await Promise.resolve();frame(.1,700);frame(.2,150);
 await Promise.resolve();assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')

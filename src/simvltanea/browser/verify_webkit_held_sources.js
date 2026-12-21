@@ -30,6 +30,7 @@ const ORIGIN = Object.freeze({run: '42431559354', artifact: '13597902240',
 // A populated deck briefly reporting HAVE_NOTHING during a host-wide media backend
 // reset is treated as a stall sample, not as a broken source: it proves no frame,
 // joins the same bounded episode, and a repeated or unbounded reset still fails.
+// A reset with no decoded progress after it does not pass, whatever was proven before.
 const OBSERVATION_LIMIT_MS = 10000;
 const GAP_CEILING_MS = 2000, GAP_CAP_MS = 4000, MAX_STALL_EPISODES = 2;
 function stallStep(state, current, max, unavailable = false) {
@@ -79,7 +80,7 @@ function buildManifest(original, readAsset, targets = TARGETS) {
 // change or a missing observation cannot connect two samples into a proven wrap.
 function observeSources(samples, targets = TARGETS) {
   const records = new Map(targets.map(t => [t.id, {...t, observations: 0, advances: 0, wraps: 0,
-    firstWall: null, lastWall: null, wrapEvidence: [], invalid: 0}]));
+    firstWall: null, lastWall: null, wrapEvidence: [], invalid: 0, unrecovered: false}]));
   const previous = new Map(), stalls = new Map();
   for (const row of samples) {
     const present = new Set((row.nodes || []).map(node => node.id));
@@ -112,6 +113,8 @@ function observeSources(samples, targets = TARGETS) {
       } else stall.unavailableSince = null;
       const verdict = stallStep(stall, p.currentGapMs, p.maxGapMs, unavailable);
       if (verdict === 'fail') { report.invalid++; previous.delete(node.id); continue; }
+      // A backend reset is tolerated only provisionally: decoded progress has to follow it.
+      if (unavailable) report.unrecovered = true;
       // A tolerated stall sample proves nothing and breaks the wrap chain, but is not a failure.
       // The resident stays present, so a later omission is still an invalid observation.
       if (verdict === 'stall') {
@@ -125,6 +128,8 @@ function observeSources(samples, targets = TARGETS) {
       report.observations++; report.firstWall ??= row.wall; report.lastWall = row.wall;
       const identity = JSON.stringify([node.id, node.item, node.sha, node.deck, node.birth, p.url, p.epoch]);
       const old = previous.get(node.id);
+      // A stall sample carries no identity, so the host silence limit is applied to what follows it here.
+      if (old && old.identity === null && (row.wall < old.wall || row.wall - old.wall >= OBSERVATION_LIMIT_MS)) report.invalid++;
       if (old?.identity === identity) {
         const gap = row.wall - old.wall;
         // A host sampler that stalled between two polls proves nothing about the decoder: native progress
@@ -134,6 +139,7 @@ function observeSources(samples, targets = TARGETS) {
         else if (gap >= GAP_CEILING_MS) { /* chain broken, nothing invalid */ }
         else if (gap > 0 && p.sourceChanges > old.changes && node.callbacks > old.callbacks && node.decoded !== old.decoded) {
           report.advances++;
+          report.unrecovered = false;
           if (node.decoded + .05 < old.decoded) {
             report.wraps++;
             if (report.wrapEvidence.length < 8) report.wrapEvidence.push({id: node.id, deck: node.deck, birth: node.birth,
@@ -147,7 +153,8 @@ function observeSources(samples, targets = TARGETS) {
     }
   }
   return [...records.values()].map(record => ({...record,
-    pass: record.observations >= 3 && record.advances >= 2 && record.wraps >= 1 && record.invalid === 0}));
+    pass: record.observations >= 3 && record.advances >= 2 && record.wraps >= 1 && record.invalid === 0 &&
+    !record.unrecovered}));
 }
 
 const identity = node => [node.id, node.item, node.sha, node.deck, node.birth, node.progress?.url, node.progress?.epoch];

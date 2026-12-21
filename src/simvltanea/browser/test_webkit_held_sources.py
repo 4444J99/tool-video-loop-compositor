@@ -446,6 +446,31 @@ console.log(JSON.stringify({
         self.assertFalse(result['persistent']['pass'])
         self.assertGreater(result['persistent']['invalid'], 0)
 
+    def test_have_nothing_without_later_decoded_progress_cannot_pass(self):
+        result = execute(r'''
+const rows = rowsFor();
+const reset = structuredClone(rows[2]);
+reset.wall = 1411; reset.nodes[0].ready = 0; reset.decks[0].ready = 0;
+const p = reset.nodes[0].progress;
+p.lastChangeWall = p.lastForegroundChangeWall = 1274; p.currentGapMs = p.maxGapMs = 137;
+console.log(JSON.stringify(api.observeSources([...rows, reset], [targets[0]])[0]));
+''')
+        self.assertEqual(result['invalid'], 0)
+        self.assertTrue(result['unrecovered'])
+        self.assertFalse(result['pass'])
+
+    def test_host_silence_after_a_stall_sample_is_not_an_observation(self):
+        result = execute(r'''
+const rows = rowsFor();
+const reset = structuredClone(rows[2]);
+reset.wall = 1411; reset.nodes[0].ready = 0; reset.decks[0].ready = 0;
+const late = structuredClone(rows[2]);
+late.wall = 1411 + 10000;
+console.log(JSON.stringify(api.observeSources([...rows, reset, late], [targets[0]])[0]));
+''')
+        self.assertEqual(result['invalid'], 1)
+        self.assertFalse(result['pass'])
+
 
 REPLAY = r'''
 function quartet(selected, startWall, promoted = false) {

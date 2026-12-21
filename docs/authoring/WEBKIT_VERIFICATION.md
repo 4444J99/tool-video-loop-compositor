@@ -263,7 +263,8 @@ slot/deck/birth/source epoch. The four held sources must also satisfy that
 coverage during the sustained phase. Media-clock movement, passive prefetch,
 missing samples or a requested seed cannot supply this proof. Brief native
 `HAVE_METADATA` at a loop seam does not invalidate subsequent decoded callback
-evidence. A brief `HAVE_NOTHING` media-backend reset during a host-wide stall is
+evidence. A brief `HAVE_NOTHING` media-backend reset that begins on every
+resident deck at once (a host-wide stall) is
 treated as a non-positive stall sample and must recover with decoded frames
 inside the same bounded stall cap; repeated resets or an unbounded reset fail,
 and so does a reset that no decoded progress follows.

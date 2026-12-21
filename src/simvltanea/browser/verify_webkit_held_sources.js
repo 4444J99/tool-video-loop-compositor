@@ -106,6 +106,10 @@ function observeSources(samples, targets = TARGETS) {
       if (!stalls.has(stallKey)) stalls.set(stallKey, {});
       const stall = stalls.get(stallKey), unavailable = node.ready < 1;
       if (unavailable) {
+        // Only a host-wide reset is tolerated: one deck dropping alone while others decode is its own fault.
+        if (stall.unavailableSince == null && !row.nodes.every(other => other.ready === 0)) {
+          report.invalid++; previous.delete(node.id); continue;
+        }
         stall.unavailableSince ??= row.wall;
         if (row.wall < stall.unavailableSince || row.wall - stall.unavailableSince >= GAP_CAP_MS) {
           report.invalid++; previous.delete(node.id); continue;

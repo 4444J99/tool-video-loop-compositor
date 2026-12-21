@@ -471,6 +471,19 @@ console.log(JSON.stringify(api.observeSources([...rows, reset, late], [targets[0
         self.assertEqual(result['invalid'], 1)
         self.assertFalse(result['pass'])
 
+    def test_one_resident_reporting_have_nothing_alone_cannot_pass(self):
+        result = execute(r'''
+const rows = rowsFor().map(row => {
+  const other = structuredClone(row.nodes[0]); other.id = 'loop-2'; other.item = targets[1].id;
+  other.sha = targets[1].sha256; row.nodes.push(other); return row;
+});
+const reset = structuredClone(rows[2]);
+reset.wall = 1411; reset.nodes[0].ready = 0;
+console.log(JSON.stringify(api.observeSources([...rows, reset], [targets[0]])[0]));
+''')
+        self.assertEqual(result['invalid'], 1)
+        self.assertFalse(result['pass'])
+
 
 REPLAY = r'''
 function quartet(selected, startWall, promoted = false) {

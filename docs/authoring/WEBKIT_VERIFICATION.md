@@ -265,10 +265,13 @@ missing samples or a requested seed cannot supply this proof. Brief native
 `HAVE_METADATA` at a loop seam does not invalidate subsequent decoded callback
 evidence. A brief `HAVE_NOTHING` media-backend reset that begins on every
 resident deck at once (a host-wide stall) is
-treated as a non-positive stall sample and must recover with decoded frames
-inside the same bounded stall cap; repeated resets or an unbounded reset fail,
-and so does a reset that no decoded progress follows.
-Unsupported telemetry and native holds reaching two seconds still fail.
+treated as a non-positive stall sample. The deck that reset (same slot, deck,
+birth, source URL and epoch) must itself decode again within four seconds;
+frames from a replacement owner of the same clip do not count.
+Two seconds of native gap starts stall accounting, and a reset counts as a stall.
+Up to two stall episodes are tolerated per tracked owner; a third fails, as does
+a native gap maximum or a reset reaching four seconds. Unsupported telemetry
+still fails.
 Raw prelude samples stream to the bounded journal, including on failure.
 
 This controlled four-active composition uses a manual mix, which suppresses

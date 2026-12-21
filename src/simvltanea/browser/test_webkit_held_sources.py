@@ -621,6 +621,46 @@ console.log(JSON.stringify({
         self.assertEqual(result['sibling'], ['siblingIdentities'])
         self.assertEqual(result['missing'], ['predecessorSet', 'heldSet', 'siblingIdentities'])
 
+    def test_reset_recovery_must_come_from_the_original_owner_within_the_cap(self):
+        result = execute(REPLAY + r'''
+const selected = targets.slice(0, 4);
+const run = (replacement, delay) => {
+  const data = structuredClone(replay);
+  const reset = structuredClone(data.samples.at(-1));
+  reset.wall += 137;
+  for (const node of reset.nodes) {
+    node.ready = 0;
+    node.progress.currentGapMs = 137;
+  }
+  data.samples.push(reset);
+  if (delay !== null) {
+    const recovery = quartet(selected, reset.wall + delay, true);
+    if (replacement) for (const row of recovery) {
+      const node = row.nodes[0];
+      node.birth = 2;
+      node.deck = 0;
+      node.progress.url += '-replacement';
+      node.progress.epoch = 2;
+      node.progress.sourceChanges = 1 + (row.wall - recovery[0].wall) / 137;
+    }
+    data.samples.push(...recovery);
+  }
+  const out = api.coverage(data, targets);
+  return {pass: out.pass, held: out.checks.heldSourcesSustained, invalid: out.sustained[0].invalid,
+    unrecovered: out.sustained[0].unrecovered};
+};
+console.log(JSON.stringify({same: run(false, 137), ended: run(false, null), replaced: run(true, 137),
+  late: run(false, 4200)}));
+''')
+        self.assertTrue(result['same']['pass'])
+        self.assertFalse(result['ended']['pass'])
+        self.assertTrue(result['ended']['unrecovered'])
+        # Frames from a replacement deck of the same clip do not recover the deck that reset.
+        self.assertFalse(result['replaced']['pass'])
+        self.assertFalse(result['replaced']['held'])
+        self.assertTrue(result['replaced']['unrecovered'])
+        self.assertFalse(result['late']['pass'])
+
     def test_sibling_replacement_or_disabled_evolution_fails_replay_contract(self):
         result = execute(REPLAY + r'''
 const changedSibling = structuredClone(replay);

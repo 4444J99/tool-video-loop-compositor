@@ -951,6 +951,8 @@ function applySlice(node) {
               // A frame arrived since this check was scheduled: look again for
               // the updated silence window. The progress deadline is untouched.
               if (performance.now() - lastAt < budget / 4) { schedule(); return; }
+              // A late timer must not request play once the deadline has passed.
+              if (performance.now() - lastAt >= budget) return;
               visiblePlayRequested = true;
               if (Array.isArray(this.events)) this.record('handoff-visible-play', node.id,
                 {url, sourceEpoch: epoch, silentMs: performance.now() - lastAt, budgetMs: budget});

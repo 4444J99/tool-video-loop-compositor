@@ -268,6 +268,16 @@ advance(100);frame(.3,50);advance(100);assert.equal(plays,1);
 advance(100);assert.equal(plays,2);assert.equal(state.error,null);
 advance(1000);assert.equal(plays,2);assert.equal(state.error.name,'DeferredHandoffError');''')
 
+    def test_late_visible_play_timer_never_requests_play_after_the_progress_deadline(self):
+        # A stalled event loop runs both expired timers late, earliest due first.
+        self.run_js('''advance(0);await Promise.resolve();frame(.1,50);frame(.2,50);await state.ready;
+state.visible=true;state.phase='fade';state.reveal();wall+=810;
+for(let i=0;i<100;i++){
+ const job=[...jobs].filter(([,j])=>j.at<=wall).sort((a,b)=>a[1].at-b[1].at)[0];
+ if(!job)break;
+ jobs.delete(job[0]);job[1].fn();}
+assert.equal(plays,1);assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
     def test_late_second_frame_cannot_beat_delayed_freshness_timer(self):
         self.run_js('''advance(0);await Promise.resolve();frame(.1,700);frame(.2,150);
 await Promise.resolve();assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')

@@ -385,6 +385,67 @@ console.log(JSON.stringify(mutations.map(mutate => {
             self.assertFalse(report['pass'])
             self.assertEqual(report['observations'], 0)
 
+    def test_transient_have_nothing_during_bounded_host_stall_does_not_invalidate(self):
+        # A host-wide WebKit media reset can briefly report readyState 0 for every
+        # populated deck while native frame gaps stay inside the tolerated stall
+        # cap. Those samples prove no frame and break the wrap chain, but they are
+        # not a broken source when the resident recovers and keeps decoding.
+        result = execute(r'''
+const rows = rowsFor();
+for (let i = 1; i <= 4; i++) {
+  const row = structuredClone(rows[2]), wall = 1274 + i * 170;
+  row.wall = wall; row.nodes[0].ready = 0; row.decks[0].ready = 0;
+  const p = row.nodes[0].progress;
+  p.lastChangeWall = p.lastForegroundChangeWall = 1274;
+  p.currentGapMs = p.maxGapMs = wall - 1274;
+  rows.push(row);
+}
+for (let i = 1; i <= 3; i++) {
+  const row = structuredClone(rows[2]), wall = 2000 + i * 137, decoded = .1 + i * .15;
+  row.wall = wall; row.nodes[0].decoded = decoded;
+  row.nodes[0].progress.sourceChanges = row.nodes[0].progress.changes = 102 + i;
+  row.nodes[0].callbacks = 102 + i;
+  Object.assign(row.nodes[0].progress, {mediaTime: decoded, lastChangeWall: wall,
+    lastForegroundChangeWall: wall, currentGapMs: 0, maxGapMs: 606, lifetimeMaxGapMs: 606});
+  rows.push(row);
+}
+console.log(JSON.stringify(api.observeSources(rows, [targets[0]])[0]));
+''')
+        self.assertTrue(result['pass'])
+        self.assertEqual(result['invalid'], 0)
+        self.assertEqual(result['wraps'], 1)
+
+    def test_repeated_or_unbounded_have_nothing_drops_cannot_pass(self):
+        result = execute(r'''
+const base = rowsFor();
+function make(count) {
+  return Array.from({length: count}, (_, index) => {
+    const row = structuredClone(base[index % 3]);
+    const wall = 1000 + index * 137, decoded = [4.8, 4.95, .1][index % 3];
+    const node = row.nodes[0], p = node.progress;
+    row.wall = wall; node.decoded = decoded; node.ready = 4;
+    row.decks[0].decoded = decoded; row.decks[0].ready = 4;
+    node.callbacks = 100 + index; row.decks[0].callbacks = 100 + index;
+    Object.assign(p, {mediaTime: decoded, sourceChanges: 100 + index, changes: 100 + index,
+      lastChangeWall: wall, lastForegroundChangeWall: wall, currentGapMs: 0, maxGapMs: 137,
+      lifetimeMaxGapMs: 137});
+    return row;
+  });
+}
+const repeated = make(12);
+for (const index of [3, 5, 7]) repeated[index].nodes[0].ready = 0;
+const persistent = make(40);
+for (let index = 3; index < persistent.length; index++) persistent[index].nodes[0].ready = 0;
+console.log(JSON.stringify({
+  repeated: api.observeSources(repeated, [targets[0]])[0],
+  persistent: api.observeSources(persistent, [targets[0]])[0],
+}));
+''')
+        self.assertFalse(result['repeated']['pass'])
+        self.assertGreater(result['repeated']['invalid'], 0)
+        self.assertFalse(result['persistent']['pass'])
+        self.assertGreater(result['persistent']['invalid'], 0)
+
 
 REPLAY = r'''
 function quartet(selected, startWall, promoted = false) {

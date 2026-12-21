@@ -27,12 +27,15 @@ const ORIGIN = Object.freeze({run: '42431559354', artifact: '13597902240',
 // sample when the current gap is at the ceiling or the maximum has just risen to it.
 // A bounded number of short stall runs is tolerated; a decoder that stays frozen
 // (one that reaches the native cap) or stalls repeatedly (many episodes) still fails.
+// A populated deck briefly reporting HAVE_NOTHING during a host-wide media backend
+// reset is treated as a stall sample, not as a broken source: it proves no frame,
+// joins the same bounded episode, and a repeated or unbounded reset still fails.
 const OBSERVATION_LIMIT_MS = 10000;
 const GAP_CEILING_MS = 2000, GAP_CAP_MS = 4000, MAX_STALL_EPISODES = 2;
-function stallStep(state, current, max) {
+function stallStep(state, current, max, unavailable = false) {
   // A completed stall is bounded too: a long one that recovered before it was sampled still fails.
   if (![current, max].every(gap => Number.isFinite(gap) && gap >= 0) || max < current || max >= GAP_CAP_MS) return 'fail';
-  const stalled = current >= GAP_CEILING_MS || (max >= GAP_CEILING_MS && max !== state.max);
+  const stalled = unavailable === true || current >= GAP_CEILING_MS || (max >= GAP_CEILING_MS && max !== state.max);
   state.max = max;
   if (!stalled) { state.inStall = false; return 'ok'; }
   // An episode is a contiguous run of stalled samples. Its length is bounded in native time (GAP_CAP_MS, above),
@@ -89,7 +92,8 @@ function observeSources(samples, targets = TARGETS) {
       // Native loop seeking can briefly report HAVE_METADATA while the last
       // decoded texture remains valid. Advancing callback evidence, rather
       // than HAVE_FUTURE_DATA, establishes subsequent decoded progress.
-      const valid = row.running === true && row.hidden === false && row.audioState === 'running' && node.paused === false && node.ready >= 1 &&
+      const valid = row.running === true && row.hidden === false && row.audioState === 'running' && node.paused === false &&
+        Number.isSafeInteger(node.ready) && node.ready >= 0 &&
         !node.nativeError && node.sha === report.sha256 && Number.isFinite(row.wall) && Number.isFinite(node.decoded) &&
         p?.schema === 1 && p.supported === true && p.live === true && p.foreground === true && p.running === true &&
         typeof p.url === 'string' && p.url.startsWith('blob:') && Number.isSafeInteger(p.epoch) && p.epoch >= 1 &&
@@ -99,7 +103,14 @@ function observeSources(samples, targets = TARGETS) {
       if (!valid) { report.invalid++; previous.delete(node.id); continue; }
       const stallKey = JSON.stringify([node.id, node.item, p.url, p.epoch]);
       if (!stalls.has(stallKey)) stalls.set(stallKey, {});
-      const verdict = stallStep(stalls.get(stallKey), p.currentGapMs, p.maxGapMs);
+      const stall = stalls.get(stallKey), unavailable = node.ready < 1;
+      if (unavailable) {
+        stall.unavailableSince ??= row.wall;
+        if (row.wall < stall.unavailableSince || row.wall - stall.unavailableSince >= GAP_CAP_MS) {
+          report.invalid++; previous.delete(node.id); continue;
+        }
+      } else stall.unavailableSince = null;
+      const verdict = stallStep(stall, p.currentGapMs, p.maxGapMs, unavailable);
       if (verdict === 'fail') { report.invalid++; previous.delete(node.id); continue; }
       // A tolerated stall sample proves nothing and breaks the wrap chain, but is not a failure.
       // The resident stays present, so a later omission is still an invalid observation.

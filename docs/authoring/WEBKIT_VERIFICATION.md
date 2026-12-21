@@ -263,7 +263,10 @@ slot/deck/birth/source epoch. The four held sources must also satisfy that
 coverage during the sustained phase. Media-clock movement, passive prefetch,
 missing samples or a requested seed cannot supply this proof. Brief native
 `HAVE_METADATA` at a loop seam does not invalidate subsequent decoded callback
-evidence; unsupported telemetry and native holds reaching two seconds still fail.
+evidence. A brief `HAVE_NOTHING` media-backend reset during a host-wide stall is
+treated as a non-positive stall sample and must recover with decoded frames
+inside the same bounded stall cap; repeated resets or an unbounded reset fail.
+Unsupported telemetry and native holds reaching two seconds still fail.
 Raw prelude samples stream to the bounded journal, including on failure.
 
 This controlled four-active composition uses a manual mix, which suppresses

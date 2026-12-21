@@ -942,6 +942,15 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertNotIn('.click()', controls)
         self.assertEqual(controls.count("clickControl(page, result, '#speaker')"), 4)
 
+    def test_click_wakes_idle_chrome_before_hit_testing(self):
+        source = VERIFIER.read_text(encoding='utf-8')
+        click = source[source.index('async function click('):source.index('function noteControlGesture')]
+        self.assertIn("'pointermove'", click)
+        self.assertIn("classList.contains('idle')", click)
+        self.assertIn('waitForFunction', click)
+        self.assertLess(click.index('dispatchEvent'), click.index('waitForFunction'))
+        self.assertLess(click.index('waitForFunction'), click.index('locator(selector).click'))
+
     def test_sound_unlock_window_is_not_a_general_extension_of_the_recovery_deadline(self):
         # The same late recovery in any other phase is refused. A controls-phase cancel with no noted speaker gesture
         # is refused too: only the unlock phase, or that recorded gesture, gets the long window.

@@ -1317,6 +1317,11 @@ async function ready(page) {
 
 async function click(page, selector) {
   await page.mouse.move(3, 3); await page.mouse.move(9, 9);
+  await page.evaluate(() => {
+    document.documentElement.dispatchEvent(new Event('pointermove', {bubbles: true}));
+  });
+  await page.waitForFunction(() => !document.querySelector('#studio')?.classList.contains('idle'),
+    null, {timeout: 15000});
   await page.locator(selector).click({timeout: 15000});
 }
 

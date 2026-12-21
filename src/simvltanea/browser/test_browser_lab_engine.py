@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 from simvltanea import subprocess_retry as retry
@@ -403,6 +404,18 @@ const canvas = {{width:640,height:360,getContext:()=>null}};
 """)
 
 
+def native_fixture():
+    fixture=retry.run([
+        shutil.which('ffmpeg'), '-hide_banner', '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'testsrc2=size=64x48:rate=12',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+        '-t', '2', '-c:v', 'libx264', '-preset', 'ultrafast',
+        '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '48k',
+        '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'
+    ], capture_output=True, check=True)
+    return base64.b64encode(fixture.stdout).decode()
+
+
 class LabEngineSignalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -425,17 +438,6 @@ class LabEngineSignalTests(unittest.TestCase):
         self.addCleanup(self.page.close)
         for source in (COMPILER,MODEL,AUDIO,ENGINE):
             self.page.add_script_tag(content=source.read_text())
-
-    def native_fixture(self):
-        fixture=retry.run([
-            shutil.which('ffmpeg'), '-hide_banner', '-loglevel', 'error',
-            '-f', 'lavfi', '-i', 'testsrc2=size=64x48:rate=12',
-            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
-            '-t', '2', '-c:v', 'libx264', '-preset', 'ultrafast',
-            '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '48k',
-            '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'
-        ], capture_output=True, check=True)
-        return base64.b64encode(fixture.stdout).decode()
 
     def test_comb_notch_follows_frequency_above_render_quantum_limit(self):
         results=self.page.evaluate("""async()=>{
@@ -570,7 +572,7 @@ class LabEngineSignalTests(unittest.TestCase):
   const resumed={time:e.time,audio:c.audioElement.currentTime};
   analyser.disconnect();silent.disconnect();return {early,tail,paused,frozen,resumed};
  } finally {Math.random=prior;e.dispose();}
-}""",self.native_fixture())
+}""",native_fixture())
         self.assertGreaterEqual(result['early']['vloops'], 1, result)
         self.assertEqual(result['early']['aloops'], 0, result)
         self.assertGreater(result['early']['vrate'], 2, result)
@@ -603,7 +605,7 @@ class LabEngineSignalTests(unittest.TestCase):
   });
   const settle=async(frame)=>{
     await Promise.all([video,audio].map(m=>m.seeking?new Promise(r=>m.addEventListener('seeked',r,{once:true})):Promise.resolve()));
-    await frame; e._draw();
+    await frame;
   };
   const pixels=()=>Array.from(canvas.getContext('2d').getImageData(0,0,64,48).data).reduce((sum,x,i)=>(sum+x*(i+1))%2147483647,0);
   let frame=armFrame(); e.seek(2.5);await settle(frame);const first={pixel:pixels(),v:video.currentTime,a:audio.currentTime,state:e.snapshot().clips[0]};
@@ -621,7 +623,7 @@ class LabEngineSignalTests(unittest.TestCase):
   e.stop();const stopped={time:e.time,playing:e.playing,active:c.active};
   analyser.disconnect();silent.disconnect();return {first,later,again,withoutContext,launched,tail,retained,stopped};
  } finally {e.dispose();}
-}""",self.native_fixture())
+}""",native_fixture())
         self.assertTrue(result['withoutContext'],result)
         self.assertAlmostEqual(result['first']['v'],.75,delta=.02,msg=str(result))
         self.assertAlmostEqual(result['first']['a'],.25,delta=.02,msg=str(result))
@@ -706,12 +708,56 @@ class LabEngineSignalTests(unittest.TestCase):
     advanced:video.currentTime>before.video&&audio.currentTime>before.audio,generation:c.generation===before.generation,playing:!video.paused&&!audio.paused};
   analyser.disconnect();silence.disconnect();return output;
  } finally {e.dispose();}
-}""",self.native_fixture())
+}""",native_fixture())
         self.assertEqual(result['events'],[],result)
         self.assertEqual(result['hidden'],[6,8,13],result)
         self.assertGreater(result['rms'],.001,result)
         self.assertGreater(result['colored'],100,result)
         self.assertTrue(result['retained'] and result['advanced'] and result['generation'] and result['playing'],result)
+
+
+class LabEngineWebKitTests(unittest.TestCase):
+    def test_webkit_paused_seek_repaints_without_a_forced_draw(self):
+        # Chromium paints a paused seek in time even without the redraw, so only
+        # WebKit can show that the engine repaints a late decoded frame itself.
+        required = os.environ.get('SILENT_BROWSER_REQUIRE_WEBKIT') == '1'
+        if not shutil.which('ffmpeg'):
+            if required:
+                self.fail('FFmpeg is required for native media fixture generation')
+            self.skipTest('FFmpeg is required for native media fixture generation')
+        try:
+            from playwright.sync_api import Error, sync_playwright
+        except ImportError:
+            if required:
+                raise
+            self.skipTest('Playwright is required for browser signal tests')
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        try:
+            browser = silent_launch(pw.webkit, headless=True)
+        except Error as error:
+            if required:
+                raise
+            self.skipTest(f'Playwright WebKit is unavailable: {error}')
+        self.addCleanup(browser.close)
+        page=browser.new_page()
+        for source in (COMPILER,MODEL,AUDIO,ENGINE):
+            page.add_script_tag(content=source.read_text())
+        result=page.evaluate("""async encoded=>{
+ const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:'video/mp4'}));
+ const canvas=document.createElement('canvas');canvas.width=64;canvas.height=48;
+ const e=new SimvltaneaLabEngine.Engine(canvas);e.setTransport({mode:'arrange'});
+ const pixels=()=>Array.from(canvas.getContext('2d').getImageData(0,0,64,48).data).reduce((sum,x,i)=>(sum+x*(i+1))%2147483647,0);
+ try {
+  await e.addClip({kind:'video',name:'Paused seek',url,ownedURL:true},
+    {timelineStart:2,videoLife:10,audioLife:12,hold:true,videoRate:1.5,audioRate:.5,videoWander:.3,audioWander:.2,filterMode:'off',combMix:0});
+  const before=pixels();e.seek(2.5);
+  const deadline=performance.now()+5000;
+  while(pixels()===before&&performance.now()<deadline) await new Promise(r=>setTimeout(r,50));
+  return {before,after:pixels()};
+ } finally {e.dispose();}
+}""",native_fixture())
+        self.assertNotEqual(result['before'],result['after'],result)
 
 
 if __name__ == '__main__':

@@ -874,6 +874,20 @@ function applySlice(node) {
       let timer = null, playTask = null, done = false, previous = incoming.decoded?.mediaTime;
       const began = performance.now(), playGeneration = this.generation;
       let lastAt = began, frames = 0, pausedAt = null, played = false, fresh = false, resolveReady, rejectReady;
+      // Where progress stopped, for a deferral to report. Observation only.
+      // Frame callbacks and the starved-page clock are separate sources: each
+      // wrap is a backward step against that source's own previous value.
+      let lastProgressPhase = null, reachedEnd = false, wrapped = false;
+      const seen = {frame: undefined, clock: undefined};
+      const note = (value, source) => {
+        try {
+          if (reachedEnd && value < seen[source]) wrapped = true;
+          // The same two-frame end window noteEndFrame uses.
+          if (value >= media.duration - 2 / Number(incoming.item?.asset?.fps)) reachedEnd = true;
+          seen[source] = value;
+        } catch { /* The snapshot reports unreadable media. */ }
+      };
+      if (Number.isFinite(previous)) note(previous, 'frame');
       const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
       // A later fade/promotion failure also rejects its own waiter. The initial
       // freshness promise may already have resolved by then.
@@ -894,11 +908,21 @@ function applySlice(node) {
         if (this.fade?.incoming === incoming && this.fade.handoff === state) this.fade.finish(error);
         if (this.promotion?.deck === incoming && this.promotion.handoff === state) this.promotion.finish(error);
       };
+      const stalledAt = () => {
+        try {
+          const timed = Number(incoming.item?.asset?.fps) > 0 && media.duration > 0;
+          return {currentTime: media.currentTime, decoded: seen.frame ?? null, duration: media.duration,
+            paused: media.paused, seeking: media.seeking, readyState: media.readyState,
+            networkState: media.networkState ?? null, clock: seen.clock ?? null, played, lastProgressPhase,
+            reachedEnd: timed ? reachedEnd : null, wrapped: timed ? wrapped : null};
+        } catch (error) { return {unread: String(error)}; }
+      };
       const defer = reason => {
         if (media.error) { fail(new Error('Incoming clip could not be decoded')); return; }
         fail(new DeferredHandoffError(reason,
           {url, sourceEpoch: epoch, phase: state.phase, visible: state.visible,
-            noProgressMs: performance.now() - lastAt, waitedMs: performance.now() - began, budgetMs: budget}));
+            noProgressMs: performance.now() - lastAt, waitedMs: performance.now() - began, budgetMs: budget,
+            incoming: stalledAt()}));
       };
       const abort = () => fail(cancelled());
       const decodeError = () => { if (media.error) fail(new Error('Incoming clip could not be decoded')); };
@@ -940,14 +964,15 @@ function applySlice(node) {
           if (!owned()) { fail(cancelled()); return state.error || cancelled(); }
           defer(reason); return state.error;
         },
-        observe: (wall, decoded) => {
+        observe: (wall, decoded, source = 'frame') => {
           if (done || pausedAt !== null || !owned() || !Number.isFinite(decoded)) return;
           if (media.error) { decodeError(); return; }
           if (media.seeking || media.paused) frames = 0;
-          if (decoded === previous) return;
+          if (decoded === previous) { note(decoded, source); return; }
           // Do not let a late callback erase an already-exceeded progress bound.
           if (wall - lastAt >= budget) { defer('Incoming frames did not keep advancing'); return; }
-          previous = decoded; lastAt = Math.max(lastAt, wall);
+          note(decoded, source);
+          previous = decoded; lastAt = Math.max(lastAt, wall); lastProgressPhase = state.phase;
           if (!media.seeking && !media.paused) frames++;
           finishFresh();
         },
@@ -961,13 +986,14 @@ function applySlice(node) {
           lastAt += performance.now() - pausedAt; pausedAt = null; arm();
         }};
       const fallback = () => {
-        if (media.currentSrc === url && media.readyState >= 2) state.observe(performance.now(), media.currentTime);
+        if (media.currentSrc === url && media.readyState >= 2)
+          state.observe(performance.now(), media.currentTime, 'clock');
       };
       incoming.handoff = state; this.handoff = state;
       signal.addEventListener('abort', abort, {once: true});
       media.addEventListener('error', decodeError);
       if (!media.requestVideoFrameCallback) media.addEventListener('timeupdate', fallback);
-      unwatch = this.watchStarvedProgress(media, state.observe);
+      unwatch = this.watchStarvedProgress(media, (wall, current) => state.observe(wall, current, 'clock'));
       check();
       // Let the first frame's native callbacks settle, then reassert playback
       // once while hidden. This owns no new deadline and cannot revive a paused

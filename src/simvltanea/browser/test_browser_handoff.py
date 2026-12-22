@@ -226,7 +226,7 @@ assert.equal(state.error.name,'DeferredHandoffError');
 assert.equal(state.error.message,'Incoming frames did not keep advancing');
 const detail=state.error.detail;assert.equal(detail.phase,'promotion');assert.equal(detail.budgetMs,800);
 assert.deepEqual(detail.incoming,{currentTime:.1,decoded:1/30,duration:26/30,paused:false,seeking:false,
- readyState:4,networkState:null,played:true,lastProgressPhase:'promotion',reachedEnd:true,wrapped:true});
+ readyState:4,networkState:null,clock:null,played:true,lastProgressPhase:'promotion',reachedEnd:true,wrapped:true});
 assert.equal(jobs.size,0);''')
 
     def test_successor_stalled_mid_clip_reports_no_seam(self):
@@ -238,6 +238,21 @@ assert.equal(seen.lastProgressPhase,'fade','progress stopped before promotion be
     def test_successor_parked_on_its_end_frame_is_not_reported_as_wrapped(self):
         self.run_js(self.SHORT_SUCCESSOR + '''for(let n=3;n<26;n++)show(n);advance(800);
 const seen=state.error.detail.incoming;assert.equal(seen.reachedEnd,true);assert.equal(seen.wrapped,false);''')
+
+    def test_end_frame_already_decoded_when_monitoring_starts_counts_toward_the_wrap(self):
+        self.run_js('''state.stop();incoming.item={asset:{fps:30}};media.duration=26/30;
+incoming.decoded={mediaTime:25/30};const late=session.watchHandoff(node,incoming,outgoing,controller.signal);
+advance(0);await Promise.resolve();wall+=33;late.observe(wall,0);wall+=33;late.observe(wall,1/30);await late.ready;
+late.visible=true;advance(800);const seen=late.error.detail.incoming;
+assert.equal(seen.reachedEnd,true);assert.equal(seen.wrapped,true);''')
+
+    def test_clock_feed_ahead_of_a_decoded_callback_is_not_a_wrap(self):
+        self.run_js('''state.stop();incoming.item={asset:{fps:30}};media.duration=1;let feed;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const starved=session.watchHandoff(node,incoming,outgoing,controller.signal);
+advance(0);await Promise.resolve();wall+=33;starved.observe(wall,.9);wall+=33;feed(wall,.97);await starved.ready;
+starved.visible=true;wall+=33;starved.observe(wall,.94);advance(800);const seen=starved.error.detail.incoming;
+assert.equal(seen.wrapped,false);assert.equal(seen.decoded,.94);assert.equal(seen.clock,.97);''')
 
     def test_unknown_frame_rate_and_unreadable_media_never_change_the_deferral(self):
         self.run_js('''advance(0);await Promise.resolve();media.duration=26/30;frame(.8);frame(.1);await state.ready;

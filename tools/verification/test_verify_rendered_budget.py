@@ -61,7 +61,10 @@ class RenderedBudgetTests(unittest.TestCase):
 
     def test_an_image_a_script_adds_at_run_time_fails_the_budget(self):
         # The static gate sees no reference: the file name is built from two strings.
-        script = "const i = new Image(); i.src = 'big' + '.png'; document.body.append(i);"
+        # The inline script runs in the head before body exists: append to the
+        # existing head, not a null body, so the image joins the document and its
+        # request is reliably counted even when the runner is loaded.
+        script = "const i = new Image(); i.src = 'big' + '.png'; document.head.append(i);"
         rows, findings = render({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})
         self.assertTrue(any("index.html" in f and "exceeds the front budget of 20000" in f for f in findings), findings)
         site = build({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})

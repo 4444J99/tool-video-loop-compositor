@@ -210,6 +210,44 @@ assert.equal(plays,0);assert.equal(state.error.name,'DeferredHandoffError');asse
 advance(1000);frame(.1);assert.equal(plays,0);assert.equal(state.error.name,'AbortError');
 assert.equal(incoming.url,'blob:reused');assert.equal(jobs.size,0);''')
 
+    # A successor of 26 frames at 30 fps (the hosted #868 target) that is visible and then stops
+    # presenting. The deferral must say where it stopped; it does not decide why it stopped.
+    SHORT_SUCCESSOR = '''advance(0);await Promise.resolve();
+incoming.item={asset:{fps:30}};media.duration=26/30;
+const show=(n,ms=33)=>{media.currentTime=n/30;frame(n/30,ms)};
+show(1);show(2);await state.ready;state.visible=true;state.phase='fade';
+'''
+
+    def test_successor_stalled_after_its_first_loop_seam_is_observed_as_a_wrap(self):
+        self.run_js(self.SHORT_SUCCESSOR + '''for(let n=3;n<26;n++)show(n);
+state.phase='promotion';show(0);show(1);media.currentTime=.1;
+advance(799);assert.equal(state.error,null,'the progress budget is unchanged');advance(1);
+assert.equal(state.error.name,'DeferredHandoffError');
+assert.equal(state.error.message,'Incoming frames did not keep advancing');
+const detail=state.error.detail;assert.equal(detail.phase,'promotion');assert.equal(detail.budgetMs,800);
+assert.deepEqual(detail.incoming,{currentTime:.1,decoded:1/30,duration:26/30,paused:false,seeking:false,
+ readyState:4,networkState:null,played:true,lastProgressPhase:'promotion',reachedEnd:true,wrapped:true});
+assert.equal(jobs.size,0);''')
+
+    def test_successor_stalled_mid_clip_reports_no_seam(self):
+        self.run_js(self.SHORT_SUCCESSOR + '''show(3);state.phase='promotion';advance(800);
+const seen=state.error.detail.incoming;
+assert.equal(seen.reachedEnd,false);assert.equal(seen.wrapped,false);assert.equal(seen.decoded,3/30);
+assert.equal(seen.lastProgressPhase,'fade','progress stopped before promotion began');''')
+
+    def test_successor_parked_on_its_end_frame_is_not_reported_as_wrapped(self):
+        self.run_js(self.SHORT_SUCCESSOR + '''for(let n=3;n<26;n++)show(n);advance(800);
+const seen=state.error.detail.incoming;assert.equal(seen.reachedEnd,true);assert.equal(seen.wrapped,false);''')
+
+    def test_unknown_frame_rate_and_unreadable_media_never_change_the_deferral(self):
+        self.run_js('''advance(0);await Promise.resolve();media.duration=26/30;frame(.8);frame(.1);await state.ready;
+state.visible=true;advance(800);const seen=state.error.detail.incoming;
+assert.equal(seen.reachedEnd,null);assert.equal(seen.wrapped,null);''')
+        self.run_js('''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;state.visible=true;
+Object.defineProperty(media,'duration',{get(){throw Error('gone')}});advance(800);
+assert.equal(state.error.name,'DeferredHandoffError');
+assert.deepEqual(state.error.detail.incoming,{unread:'Error: gone'});assert.equal(jobs.size,0);''')
+
     def test_actual_decode_error_is_not_readiness_deferral(self):
         self.run_js('''advance(0);await Promise.resolve();media.error={code:3};media.dispatchEvent(new Event('error'));
 assert.equal(state.error.name,'Error');assert.match(state.error.message,/decoded/);assert.equal(jobs.size,0);''')

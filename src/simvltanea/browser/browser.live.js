@@ -874,6 +874,8 @@ function applySlice(node) {
       let timer = null, playTask = null, done = false, previous = incoming.decoded?.mediaTime;
       const began = performance.now(), playGeneration = this.generation;
       let lastAt = began, frames = 0, pausedAt = null, played = false, fresh = false, resolveReady, rejectReady;
+      // Where progress stopped, for a deferral to report. Observation only.
+      let lastProgressPhase = null, reachedEnd = false, wrapped = false;
       const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
       // A later fade/promotion failure also rejects its own waiter. The initial
       // freshness promise may already have resolved by then.
@@ -894,11 +896,21 @@ function applySlice(node) {
         if (this.fade?.incoming === incoming && this.fade.handoff === state) this.fade.finish(error);
         if (this.promotion?.deck === incoming && this.promotion.handoff === state) this.promotion.finish(error);
       };
+      const stalledAt = () => {
+        try {
+          const timed = Number(incoming.item?.asset?.fps) > 0 && media.duration > 0;
+          return {currentTime: media.currentTime, decoded: previous, duration: media.duration,
+            paused: media.paused, seeking: media.seeking, readyState: media.readyState,
+            networkState: media.networkState ?? null, played, lastProgressPhase,
+            reachedEnd: timed ? reachedEnd : null, wrapped: timed ? wrapped : null};
+        } catch (error) { return {unread: String(error)}; }
+      };
       const defer = reason => {
         if (media.error) { fail(new Error('Incoming clip could not be decoded')); return; }
         fail(new DeferredHandoffError(reason,
           {url, sourceEpoch: epoch, phase: state.phase, visible: state.visible,
-            noProgressMs: performance.now() - lastAt, waitedMs: performance.now() - began, budgetMs: budget}));
+            noProgressMs: performance.now() - lastAt, waitedMs: performance.now() - began, budgetMs: budget,
+            incoming: stalledAt()}));
       };
       const abort = () => fail(cancelled());
       const decodeError = () => { if (media.error) fail(new Error('Incoming clip could not be decoded')); };
@@ -947,7 +959,10 @@ function applySlice(node) {
           if (decoded === previous) return;
           // Do not let a late callback erase an already-exceeded progress bound.
           if (wall - lastAt >= budget) { defer('Incoming frames did not keep advancing'); return; }
-          previous = decoded; lastAt = Math.max(lastAt, wall);
+          if (reachedEnd && decoded < previous) wrapped = true;
+          // The same two-frame end window noteEndFrame uses.
+          if (decoded >= media.duration - 2 / Number(incoming.item?.asset?.fps)) reachedEnd = true;
+          previous = decoded; lastAt = Math.max(lastAt, wall); lastProgressPhase = state.phase;
           if (!media.seeking && !media.paused) frames++;
           finishFresh();
         },

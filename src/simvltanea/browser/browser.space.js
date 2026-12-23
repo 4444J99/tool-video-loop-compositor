@@ -146,6 +146,8 @@
   const sample = document.createElement('canvas');
   sample.width = safety?.SAMPLE_WIDTH || 1;
   sample.height = safety?.SAMPLE_HEIGHT || 1;
+  const strength = () => PICTURE_GAIN * (limiter?.calm ? CALM_GAIN : 1);
+  api.strength = strength;
   const sampling = sample.getContext('2d');
   let unchecked = !limiter || !sampling;
   let redHold = false;
@@ -296,12 +298,23 @@
     video.playsInline = true;
     video.preload = 'auto';
     video.src = URL.createObjectURL(new Blob([bytes(session.media)], {type: session.type || 'video/mp4'}));
+    // In the document but unseen: a browser need not decode a detached or display:none video.
+    video.setAttribute('aria-hidden', 'true');
+    video.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    document.body.append(video);
     return video;
   });
   api.videos = videos;
 
   let audio = null;
   let began = 0;
+  let lost = false;
+  stage.addEventListener('webglcontextlost', () => {
+    lost = true;
+    $('enter').disabled = true;
+    for (const video of videos) video?.pause();
+    $('note').textContent = 'The browser stopped drawing the space. Reload the page to see it again.';
+  });
 
   async function enter() {
     if (state.entered) return;
@@ -327,7 +340,7 @@
     api.audio = audio;
     api.silent = silent;
     $('enter').hidden = true;
-    if (silent) $('note').textContent = `${silent} sessions could not decode sound.`;
+    if (silent && !lost) $('note').textContent = `${silent} sessions could not decode sound.`;
   }
   $('enter').addEventListener('click', enter);
 
@@ -407,9 +420,10 @@
     const on = new Set(wanted);
     videos.forEach((video, i) => {
       if (!video) return;
-      if (!state.entered || !on.has(i)) { if (!video.paused) video.pause(); return; }
+      // Pictures wait for the sound graph, so that both start on one clock.
+      if (!audio || !on.has(i)) { if (!video.paused) video.pause(); return; }
       if (!video.paused) return;
-      if (audio && video.duration) {
+      if (video.duration) {
         video.currentTime = Math.max(0, api.context.currentTime - began) % video.duration;
       }
       video.play().catch(() => {});
@@ -464,7 +478,7 @@
       Math.hypot(places[b].x - state.x, places[b].z - state.z) - Math.hypot(places[a].x - state.x, places[a].z - state.z));
     for (const [mirror, gain, blur, stretch] of passes) {
       gl.uniform3fv(projection.u.mirror, mirror);
-      gl.uniform1f(projection.u.gain, gain * PICTURE_GAIN * (limiter?.calm ? CALM_GAIN : 1));
+      gl.uniform1f(projection.u.gain, gain * strength());
       gl.uniform1f(projection.u.blur, blur);
       gl.uniform1f(projection.u.stretch, stretch);
       for (const i of farFirst) {
@@ -483,6 +497,7 @@
 
   let last = performance.now();
   function frame(now) {
+    if (lost) return;
     step(Math.min(0.1, (now - last) / 1000));
     last = now;
     if (audio) setListener(api.context, state.x, state.z, state.yaw);

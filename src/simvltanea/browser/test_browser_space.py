@@ -43,6 +43,23 @@ RENDER = """async ([x, z]) => {
 }"""
 
 
+# The loudest sample one session's own source sends on, over half a second.
+PEAK = """async i => {
+  const tap = SimvltaneaSpace.context.createAnalyser();
+  tap.fftSize = 2048;
+  SimvltaneaSpace.audio.voices[i].panner.connect(tap);
+  const data = new Float32Array(tap.fftSize);
+  let peak = 0;
+  for (let n = 0; n < 10; n += 1) {
+    await new Promise(done => setTimeout(done, 50));
+    tap.getFloatTimeDomainData(data);
+    peak = data.reduce((most, v) => Math.max(most, Math.abs(v)), peak);
+  }
+  SimvltaneaSpace.audio.voices[i].panner.disconnect(tap);
+  return peak;
+}"""
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -88,13 +105,19 @@ class SpaceModeTests(unittest.TestCase):
         page.wait_for_function(f'SimvltaneaSpace.state.yaw > {start + 6.29}', timeout=20000)
         page.keyboard.up('ArrowRight')
         self.assertNotEqual(first, behind)
+        hidden = next(i for i in range(12) if i not in behind)
+        self.assertGreater(page.evaluate(PEAK, hidden), 0)
         self.assertEqual(page.evaluate(voices), 12)
 
     def test_surfaces_switch_and_reflections_are_two_extra_passes(self):
         self.assertEqual(self.page.locator('#pairing option').count(), 4)
         self.page.select_option('#pairing', '2')
         self.page.wait_for_function('SimvltaneaSpace.state.pairing === 2')
-        self.assertEqual(self.page.evaluate('SimvltaneaSpace.state.draws'), 2 + 3 * 12 * 4)
+        draws = self.page.evaluate('SimvltaneaSpace.state.draws')
+        self.assertTrue(2 + 3 * 12 <= draws <= 2 + 3 * 12 * 2, draws)  # one or two sides face the eye
+        self.page.evaluate('SimvltaneaSpace.state.reflections = false')
+        self.page.wait_for_function(f'SimvltaneaSpace.state.draws === {2 + (draws - 2) // 3}')
+        self.page.evaluate('SimvltaneaSpace.state.reflections = true')
 
 
 if __name__ == '__main__':

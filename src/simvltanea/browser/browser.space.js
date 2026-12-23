@@ -89,7 +89,16 @@
       .map(entry => entry.i);
   }
 
-  const api = {PAIRINGS, layout, buildAudio, setListener, visibleSet, MAX_DECODING};
+  /** The cube sides turned towards the eye; all four from inside the cube. */
+  function facing(place, x, z) {
+    if (Math.abs(x - place.x) < HALF && Math.abs(z - place.z) < HALF) return [0, 1, 2, 3];
+    return [0, 1, 2, 3].filter(side => {
+      const a = place.yaw + side * Math.PI / 2;
+      return Math.sin(a) * (x - place.x) + Math.cos(a) * (z - place.z) > HALF;
+    });
+  }
+
+  const api = {PAIRINGS, layout, buildAudio, setListener, visibleSet, facing, MAX_DECODING};
   globalThis.SimvltaneaSpace = api;
 
   const stage = document.getElementById('space');
@@ -105,7 +114,7 @@
   const data = globalThis.SPACE_DATA || demoData();
   const sessions = data.sessions;
   const places = layout(sessions.length);
-  const state = {x: 0, z: 0, yaw: 0, pitch: 0, pairing: 0, entered: false, draws: 0, frameMs: 0, decoding: []};
+  const state = {x: 0, z: 0, yaw: 0, pitch: 0, reflections: true, pairing: 0, entered: false, draws: 0, frameMs: 0, decoding: []};
   api.state = state;
   api.places = places;
   $('count').textContent = `${sessions.length} sessions`;
@@ -160,7 +169,7 @@
   // One cube side per instance; "mirror" reflects the whole cube about the floor or ceiling plane.
   const projection = program(`
     uniform mat4 view; uniform vec3 centre; uniform float turn; uniform int side; uniform vec3 mirror;
-    out vec2 uv; out float height;
+    out vec2 uv; out vec2 face; out float height;
     void main() {
       vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1);
       vec3 local = vec3((corner * 2.0 - 1.0) * ${HALF}, ${HALF});
@@ -168,12 +177,13 @@
       vec3 world = centre + vec3(cos(a) * local.x + sin(a) * local.z, local.y, -sin(a) * local.x + cos(a) * local.z);
       if (mirror.x > 0.5) world.y = 2.0 * mirror.y - world.y;
       height = world.y;
-      uv = vec2(corner.x, 1.0 - corner.y);
+      face = vec2(corner.x, 1.0 - corner.y);
+      uv = vec2(face.x, 0.125 + face.y * 0.75); // square face, 3:4 preview: crop, never stretch
       gl_Position = view * vec4(world, 1.0);
     }`, `
     uniform sampler2D picture; uniform float gain; uniform float blur; uniform float stretch;
     uniform vec3 mirror;
-    in vec2 uv; in float height; out vec4 colour;
+    in vec2 uv; in vec2 face; in float height; out vec4 colour;
     void main() {
       vec3 sum = vec3(0.0);
       if (blur > 0.0) {
@@ -181,9 +191,10 @@
           sum += texture(picture, uv + vec2(float(i), float(j) * stretch) * blur).rgb;
         sum /= 25.0;
       } else sum = texture(picture, uv).rgb;
-      vec2 edge = smoothstep(vec2(0.0), vec2(0.16), uv) * smoothstep(vec2(0.0), vec2(0.16), 1.0 - uv);
+      vec2 edge = smoothstep(vec2(0.0), vec2(0.12), face) * smoothstep(vec2(0.0), vec2(0.12), 1.0 - face);
       float fade = mirror.x > 0.5 ? exp(-abs(height - mirror.y) * 0.16) : 1.0;
-      colour = vec4(sum * gain * edge.x * edge.y * fade, 1.0);
+      float cover = edge.x * edge.y * fade;
+      colour = vec4(sum * gain * cover, cover); // premultiplied: a nearer face hides what is behind it
     }`);
 
   const surface = program(`
@@ -358,7 +369,7 @@
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE); // projected light adds, so no surface needs sorting
+    gl.blendFunc(gl.ONE, gl.ONE); // the surface glow is additive
     state.draws = 0;
     const [, floor, ceiling] = PAIRINGS[state.pairing];
     gl.useProgram(surface.p);
@@ -373,26 +384,30 @@
     }
     gl.useProgram(projection.p);
     gl.uniformMatrix4fv(projection.u.view, false, view);
-    const passes = [
-      [[0, 0, 0], 0.62, 0, 1],
-      [[1, 0, 0], floor[0] * 0.62, floor[1], floor[2]],
-      [[1, CEILING, 0], ceiling[0] * 0.62, ceiling[1], ceiling[2]],
-    ];
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const reflections = state.reflections ? [
+      [[1, 0, 0], floor[0], floor[1], floor[2]],
+      [[1, CEILING, 0], ceiling[0], ceiling[1], ceiling[2]],
+    ] : [];
+    const passes = [...reflections, [[0, 0, 0], 0.95, 0, 1]];
+    const farFirst = places.map((place, i) => i).sort((a, b) =>
+      Math.hypot(places[b].x - state.x, places[b].z - state.z) - Math.hypot(places[a].x - state.x, places[a].z - state.z));
     for (const [mirror, gain, blur, stretch] of passes) {
       gl.uniform3fv(projection.u.mirror, mirror);
       gl.uniform1f(projection.u.gain, gain);
       gl.uniform1f(projection.u.blur, blur);
       gl.uniform1f(projection.u.stretch, stretch);
-      places.forEach((place, i) => {
+      for (const i of farFirst) {
+        const place = places[i];
         gl.bindTexture(gl.TEXTURE_2D, textures[i]);
         gl.uniform3f(projection.u.centre, place.x, place.y, place.z);
         gl.uniform1f(projection.u.turn, place.yaw);
-        for (let side = 0; side < 4; side += 1) {
+        for (const side of facing(place, state.x, state.z)) {
           gl.uniform1i(projection.u.side, side);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           state.draws += 1;
         }
-      });
+      }
     }
   }
 

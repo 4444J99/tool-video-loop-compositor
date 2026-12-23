@@ -18,6 +18,9 @@
   // strength, and the view turns no faster than this (radians a second), by key, button or drag.
   const PICTURE_GAIN = 0.55;
   const TURN_RATE = 1.2;
+  // Reduced motion trips the limiter sooner, so it also moves at half speed and draws the pictures dimmer.
+  const CALM_MOTION = 0.5;
+  const CALM_GAIN = 0.6;
   // How far past the outermost session a visitor can walk.
   const MARGIN = 2;
 
@@ -152,7 +155,7 @@
     $('note').textContent = 'Pictures are off: this page could not check them for flashing.';
   }
   if (unchecked) cannotCheck();
-  else $('note').textContent = `${data.note || ''} The picture dims itself to hold flashing down.`.trim();
+  else $('note').textContent = `${data.note || ''} Pictures are drawn darker than full strength so that moving dims them less. The picture still dims itself to hold flashing down.`.trim();
 
   /** The limiter's 0..1 answer as a brightness for the next frame. */
   function allowed() {
@@ -363,14 +366,15 @@
 
   function step(seconds) {
     const turn = (held.has('turnRight') ? 1 : 0) - (held.has('turnLeft') ? 1 : 0);
-    const most = TURN_RATE * seconds;
+    const pace = limiter?.calm ? CALM_MOTION : 1;
+    const most = TURN_RATE * pace * seconds;
     const limited = value => Math.max(-most, Math.min(most, value));
     state.yaw += limited(turn * most + swipe.yaw);
     state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch + limited(swipe.pitch)));
     swipe.yaw = swipe.pitch = 0;
     const ahead = (held.has('forward') ? 1 : 0) - (held.has('back') ? 1 : 0);
     const across = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0);
-    const speed = 5 * seconds;
+    const speed = 5 * pace * seconds;
     state.x += (Math.sin(state.yaw) * ahead + Math.cos(state.yaw) * across) * speed;
     state.z += (-Math.cos(state.yaw) * ahead + Math.sin(state.yaw) * across) * speed;
     const out = Math.hypot(state.x, state.z);
@@ -460,7 +464,7 @@
       Math.hypot(places[b].x - state.x, places[b].z - state.z) - Math.hypot(places[a].x - state.x, places[a].z - state.z));
     for (const [mirror, gain, blur, stretch] of passes) {
       gl.uniform3fv(projection.u.mirror, mirror);
-      gl.uniform1f(projection.u.gain, gain * PICTURE_GAIN);
+      gl.uniform1f(projection.u.gain, gain * PICTURE_GAIN * (limiter?.calm ? CALM_GAIN : 1));
       gl.uniform1f(projection.u.blur, blur);
       gl.uniform1f(projection.u.stretch, stretch);
       for (const i of farFirst) {

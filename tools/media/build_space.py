@@ -139,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clips-per-session", type=int, default=6)
     parser.add_argument("--dry-run", action="store_true", help="print counts only")
     args = parser.parse_args(argv)
+    if args.clips_per_session < 1:
+        parser.error("--clips-per-session must be at least 1")
     root = resolve_private_root(args.root)
     out = resolve_out(args.out, root)
     held = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()

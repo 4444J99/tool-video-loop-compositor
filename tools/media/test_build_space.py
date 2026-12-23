@@ -1,6 +1,8 @@
 """Session grouping and the people/speech screen, on synthetic records only."""
 from __future__ import annotations
 
+import contextlib
+import io
 import pathlib
 import subprocess
 import tempfile
@@ -36,6 +38,14 @@ class BuildSpaceTests(unittest.TestCase):
         for key, value in (("speech", True), ("screened", False), ("flags", ["x"]), ("low_confidence", True)):
             self.assertFalse(build_space.screened(RECORD, {**QUIET, key: value}, OPTIONS), key)
         self.assertFalse(build_space.screened(RECORD, None, OPTIONS))
+
+    def test_fewer_than_one_clip_per_session_is_refused(self):
+        for value in ("0", "-2"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as folder:
+                out = pathlib.Path(folder, "page")
+                with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
+                    build_space.main(["--root", folder, "--out", str(out), "--clips-per-session", value, "--dry-run"])
+                self.assertIn("--clips-per-session must be at least 1", said.getvalue())
 
     def test_long_sessions_are_sampled_across_their_length(self):
         self.assertEqual(build_space.spread(list(range(12)), 4), [0, 3, 6, 9])

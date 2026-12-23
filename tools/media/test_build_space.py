@@ -1,9 +1,14 @@
 """Session grouping and the people/speech screen, on synthetic records only."""
 from __future__ import annotations
 
+import pathlib
+import subprocess
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
+from simvltanea.media_metadata import metadata_problem
 from tools.media import build_public_demo as demo
 from tools.media import build_space
 
@@ -34,6 +39,39 @@ class BuildSpaceTests(unittest.TestCase):
     def test_long_sessions_are_sampled_across_their_length(self):
         self.assertEqual(build_space.spread(list(range(12)), 4), [0, 3, 6, 9])
         self.assertEqual(build_space.spread([1, 2], 4), [1, 2])
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = pathlib.Path(directory.name).resolve()
+
+    def test_output_in_another_checkout_or_over_an_earlier_build_is_refused(self):
+        checkout = self.work / "other"
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        with self.assertRaises(SystemExit):
+            build_space.resolve_out(checkout / "page", self.work / "root")
+        earlier = self.work / "page"
+        earlier.mkdir()
+        (earlier / "space-data.js").write_text("earlier", encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            build_space.resolve_out(earlier, self.work / "root")
+
+    def test_an_interrupted_build_leaves_nothing_behind(self):
+        out = self.work / "page"
+        with mock.patch.object(build_space, "encode_session", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                build_space.write_generation(out, self.work / "root", [[self.work / "a.mov"]], "note", {})
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_previews_drop_the_originals_tags(self):
+        original, preview = self.work / "tagged.mov", self.work / "preview.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:duration=1",
+                        "-f", "lavfi", "-i", "sine=duration=1", "-metadata", "title=invented",
+                        "-metadata:s:v", "handler_name=invented", "-c:v", "libx264", "-c:a", "aac",
+                        str(original)], check=True)
+        build_space.encode_session([original], preview)
+        self.assertIsNone(metadata_problem(preview, demo.run_ffprobe(preview)))
+        self.assertNotIn(b"invented", preview.read_bytes())
 
 
 if __name__ == "__main__":

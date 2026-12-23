@@ -5,21 +5,25 @@ A session is a run of captures with no gap longer than ``--gap-minutes``. A clip
 rules pass it, no person is tagged, its sound was screened without speech or flags, and it is not listed in
 ``--exclude``. Music is not screened; hold clips with unconfirmed music through ``--exclude``. Tags miss things,
 so look at the contact sheet before showing anyone. The output is self-contained and opens from ``file://``.
+``--out`` must be new or empty: a build is staged beside it and moved into place only when it is complete.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import json
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 
 from simvltanea.browser import space_files
+from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS, metadata_problem
 from tools.media import build_public_demo as demo
-from tools.media.private_root import inside_photos_library
-from tools.paths import REPO_ROOT, VAR_DIR
+from tools.media.private_root import resolve_private_root
 
 WIDTH, HEIGHT = 240, 320
 
@@ -82,20 +86,48 @@ def encode_session(originals: list[pathlib.Path], destination: pathlib.Path) -> 
         pads += f"[v{i}][a{i}]"
     chains.append(f"{pads}concat=n={len(originals)}:v=1:a=1[v][a]")
     command += ["-filter_complex", ";".join(chains), "-map", "[v]", "-map", "[a]",
-                "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "31", "-threads", "2", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart",
-                str(destination)]
+                *STRIP_METADATA_ARGS, "-c:v", "libx264", "-preset", "veryfast", "-crf", "31", "-threads", "2",
+                "-c:a", "aac", "-b:a", "64k", *BITEXACT_ARGS, "-movflags", "+faststart", str(destination)]
     subprocess.run(command, check=True, timeout=600)
+    if metadata_problem(destination, demo.run_ffprobe(destination)):
+        raise SystemExit("a preview still carries metadata; nothing was published to --out")
 
 
 def resolve_out(value: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
-    """Private output only: never in a Photos library, the private root, or the checkout outside ``var/``."""
-    out = value.expanduser().resolve()
-    if inside_photos_library(out) or out.is_relative_to(root):
-        raise SystemExit("--out must be outside the private root and any Photos library")
-    if out.is_relative_to(REPO_ROOT) and not out.is_relative_to(VAR_DIR):
-        raise SystemExit("--out inside the checkout must be under var/")
+    """Private output only: outside the private root and any Photos library, and ignored if inside any checkout."""
+    try:
+        out = resolve_private_root(value)
+    except SystemExit as refusal:
+        raise SystemExit(str(refusal).replace("--root", "--out")) from None
+    if out.is_relative_to(root):
+        raise SystemExit("--out must be outside the private root")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise SystemExit("--out must be a new or empty folder; earlier builds are left as they are")
     return out
+
+
+def write_generation(out: pathlib.Path, root: pathlib.Path, sessions: list[list[pathlib.Path]], note: str,
+                     selection: dict) -> None:
+    """Build everything in a staging folder beside ``out`` and move it into place only when it is complete."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staging = pathlib.Path(tempfile.mkdtemp(prefix=f".{out.name}.building-", dir=out.parent))
+    try:
+        resolve_out(staging, root)
+        (staging / "previews").mkdir()
+        payload = []
+        for number, originals in enumerate(sessions, 1):
+            preview = staging / "previews" / f"session-{number:03d}.mp4"
+            encode_session(originals, preview)
+            payload.append({"media": base64.b64encode(preview.read_bytes()).decode("ascii")})
+        for filename, content in space_files().items():
+            (staging / filename).write_bytes(content)
+        (staging / "space-data.js").write_text(
+            "globalThis.SPACE_DATA=" + json.dumps({"note": note, "sessions": payload}) + ";\n", encoding="utf-8")
+        (staging / "selection.private.json").write_text(json.dumps(selection, indent=1), encoding="utf-8")
+        os.replace(staging, out)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)  # only ever this run's own unfinished output
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -107,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clips-per-session", type=int, default=6)
     parser.add_argument("--dry-run", action="store_true", help="print counts only")
     args = parser.parse_args(argv)
-    root = args.root.expanduser().resolve()
+    root = resolve_private_root(args.root)
     out = resolve_out(args.out, root)
     held = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()
     options = demo.build_parser().parse_args(["--root", str(root), "--out", str(out)])
@@ -141,19 +173,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    (out / "previews").mkdir(parents=True, exist_ok=True)
-    payload = []
-    for number, clips in enumerate(kept, 1):
-        preview = out / "previews" / f"session-{number:03d}.mp4"
-        encode_session([originals[name] for name in clips], preview)
-        payload.append({"media": base64.b64encode(preview.read_bytes()).decode("ascii")})
     note = (f"Private. {len(kept)} of {len(sessions)} sessions; the rest have no clip that passed the people and "
             "speech screen. Not screened for music.")
-    for filename, content in space_files().items():
-        (out / filename).write_bytes(content)
-    (out / "space-data.js").write_text(
-        "globalThis.SPACE_DATA=" + json.dumps({"note": note, "sessions": payload}) + ";\n", encoding="utf-8")
-    (out / "selection.private.json").write_text(json.dumps({**counts, "sessions": kept}, indent=1), encoding="utf-8")
+    write_generation(out, root, [[originals[name] for name in clips] for clips in kept], note,
+                     {**counts, "sessions": kept})
     return 0
 
 

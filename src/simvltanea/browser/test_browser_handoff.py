@@ -593,7 +593,7 @@ media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFram
 media.play=()=>new Promise(resolve=>{release=resolve});
 const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 const result=session.playPromoted(incoming,controller.signal,state).then(value=>{verified=value});
-present(.3);media.seeking=true;present(.4);release();await Promise.resolve();
+present(.3);present(.4);media.seeking=true;release();await Promise.resolve();
 assert.ok(session.promotion,'play fulfillment while seeking must not commit promotion');assert.equal(verified,false);
 media.seeking=false;present(.5);await Promise.resolve();assert.equal(verified,false);
 present(.6);await result;assert.equal(verified,true);state.stop();''')

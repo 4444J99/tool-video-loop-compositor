@@ -41,8 +41,12 @@ Running replacements revalidate two fresh, nonseeking decoded frames after any
 seam wait and before revealing the successor. A source-bound progress monitor then
 spans the fade and promotion without restarting its deadline. Its normal budget
 is 800 milliseconds, capped by the configured progress timeout. A stale successor
-rolls back to the retained outgoing clip; promotion still requires fulfilled
-playback and two distinct decoded media times before retiring the old deck.
+rolls back to the retained outgoing clip; promotion still requires two distinct
+decoded media times before retiring the old deck. It also requires the promotion
+`play()` to be fulfilled, with one exception for a handoff: WebKit can leave that
+promise pending while the visible clip keeps presenting frames, so after 500 ms
+those frames are enough. A refusal inside that time still fails the handoff, and
+a first admission to an empty panel always waits for fulfillment.
 Browsers without video-frame callbacks use ready media-time progress as a fallback.
 
 Video frame callbacks arrive on the page's animation-frame cadence. A hidden or unfocused

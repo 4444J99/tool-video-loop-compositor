@@ -98,6 +98,10 @@ STROBE = """async ([limit, colour]) => {
 
 
 # Hold every sound decode until the test releases it.
+# Where the looping sound is now, in seconds from the top of the first session's clip.
+SOUND_PLACE = ('(Math.max(0, SimvltaneaSpace.context.currentTime - SimvltaneaSpace.began) '
+               '% SimvltaneaSpace.videos[0].duration)')
+
 SLOW_SOUND = """(() => {
   const decode = BaseAudioContext.prototype.decodeAudioData;
   const gate = new Promise(done => { globalThis.releaseSound = done; });
@@ -189,6 +193,13 @@ class SpaceModeTests(unittest.TestCase):
         # Only the first session is in front of the visitor; the other picture stays culled.
         page.wait_for_function('!SimvltaneaSpace.videos[0].paused && SimvltaneaSpace.videos[0].currentTime > 0.3')
         self.assertEqual(page.evaluate('SimvltaneaSpace.silent'), 0)
+        # A picture that restarts takes its place from the sound clock, not from where it stopped.
+        page.wait_for_function(f'(t => t > 1 && t < 2)({SOUND_PLACE})')
+        page.evaluate('(v => { v.pause(); v.currentTime = 0; })(SimvltaneaSpace.videos[0])')
+        page.wait_for_function('!SimvltaneaSpace.videos[0].paused && !SimvltaneaSpace.videos[0].seeking')
+        lag = page.evaluate(f'{SOUND_PLACE} - SimvltaneaSpace.videos[0].currentTime')
+        duration = page.evaluate('SimvltaneaSpace.videos[0].duration')
+        self.assertLess(min(lag % duration, -lag % duration), 0.5)
 
     def test_a_lost_drawing_context_is_said_in_words(self):
         page = self.open()

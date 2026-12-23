@@ -122,8 +122,10 @@ class BuildSpaceTests(unittest.TestCase):
                 self.assertEqual(self.build(sensitivity=level), shown)
 
     def test_singing_counts_as_music_and_a_missing_classifier_writes_nothing(self):
-        entry = {"windows": 5, "speech_top": 0, "max_speech": 0.05, "tops": {"wind": 3, "singing": 1, "music": 1}}
-        self.assertEqual(screen_music.verdict(entry), {"windows": 5, "speech": 0, "max_speech": 0.05, "music": 2})
+        tops = {"wind": 2, "singing": 1, "music": 1, "piano": 1}
+        entry = {"windows": 5, "speech_top": 0, "max_speech": 0.05, "tops": tops}
+        self.assertEqual(screen_music.verdict(entry),
+                         {"windows": 5, "speech": 0, "max_speech": 0.05, "music": 3, "tops": tops})
         with mock.patch.object(screen_music.sound_classify, "compile_classifier", return_value=None):
             with self.assertRaisesRegex(SystemExit, "no verdict file"):
                 screen_music.classify({}, self.work)

@@ -337,6 +337,7 @@
     began = context.currentTime + 0.05;
     for (const voice of audio.voices) { voice.source.start(began); voice.started = true; }
     api.context = context;
+    api.began = began;
     api.audio = audio;
     api.silent = silent;
     $('enter').hidden = true;

@@ -179,6 +179,7 @@
         redHold = false;
       }
     } catch (error) {
+      api.checkError = `${error && error.name}: ${error && error.message}`;
       cannotCheck();
     }
   }

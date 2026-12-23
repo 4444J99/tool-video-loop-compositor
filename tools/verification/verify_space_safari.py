@@ -137,6 +137,8 @@ class Driver:
 
 
 def fresh(driver: Driver, url: str, start) -> None:
+    driver.call("POST", driver.session + "/url", {"url": "about:blank"})  # let the last page's decoders go
+    time.sleep(1)
     driver.call("POST", driver.session + "/url", {"url": url})
     driver.wait("globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0")
     driver.call("POST", driver.session + f"/element/{driver.element('#enter')[ELEMENT]}/click", {})
@@ -179,7 +181,7 @@ def check(driver: Driver, origin: str, out: pathlib.Path, failures: list) -> dic
     started = driver.run("return {voices: SimvltaneaSpace.audio.voices.filter(v => v.started).length, "
                          "undecoded: SimvltaneaSpace.silent, state: SimvltaneaSpace.context.state, "
                          "errored: SimvltaneaSpace.videos.filter(v => v.error).length, "
-                         "size: [innerWidth, innerHeight], note: document.getElementById('note').textContent};")
+                         "size: [innerWidth, innerHeight], check_error: SimvltaneaSpace.checkError || null, note: document.getElementById('note').textContent};")
     started["advancing"] = sum(a is not None and b is not None and a != b for a, b in zip(first, second))
     started["clock_advanced"] = round(driver.run("return SimvltaneaSpace.context.currentTime;") - clock, 2)
     report["start"] = started

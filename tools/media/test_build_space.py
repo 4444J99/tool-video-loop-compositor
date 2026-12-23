@@ -8,6 +8,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
+from simvltanea import subprocess_retry as retry
 from simvltanea.media_metadata import metadata_problem
 from tools.media import build_public_demo as demo
 from tools.media import build_space
@@ -65,7 +66,7 @@ class BuildSpaceTests(unittest.TestCase):
 
     def test_previews_drop_the_originals_tags(self):
         original, preview = self.work / "tagged.mov", self.work / "preview.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:duration=1",
+        retry.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:duration=1",
                         "-f", "lavfi", "-i", "sine=duration=1", "-metadata", "title=invented",
                         "-metadata:s:v", "handler_name=invented", "-c:v", "libx264", "-c:a", "aac",
                         str(original)], check=True)

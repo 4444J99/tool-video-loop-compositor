@@ -66,8 +66,14 @@ STROBE = """async ([limit, colour]) => {
   const meter = new SimvltaneaSafety.FlashMeter();
   const limiter = api.limiter;
   const observe = limiter.observeCells;
-  let worst = 0, brightest = 0, lowest = 1;
+  let worst = 0, brightest = 0, lowest = 1, blacked = false, earlyReturn = false;
   limiter.observeCells = (t, cells) => {
+    const lastBefore = limiter.meter.lastTransition();
+    if (api.state.level === 0) blacked = true;
+    else if (blacked) {
+      if (limiter.contrast === 0 || t - lastBefore < 1000) earlyReturn = true;
+      blacked = false;
+    }
     meter.push(t, cells);
     worst = Math.max(worst, meter.worstTransitions());
     brightest = Math.max(brightest, ...cells.luminance);
@@ -83,7 +89,7 @@ STROBE = """async ([limit, colour]) => {
   }
   surfaces.forEach((look, i) => { look[3] = tints[i]; });
   delete limiter.observeCells;
-  return {worst, brightest, lowest};
+  return {worst, brightest, lowest, earlyReturn};
 }"""
 
 
@@ -152,6 +158,8 @@ class SpaceModeTests(unittest.TestCase):
         red = self.page.evaluate(STROBE, [True, [1, 0, 0]])
         self.assertLessEqual(red['worst'], 6, red)
         self.assertEqual(red['lowest'], 0, red)  # red flashes at any brightness, so it goes to black
+        self.assertFalse(red['earlyReturn'], red)  # red blackout stays latched for a full quiet second
+        self.page.wait_for_function('SimvltaneaSpace.state.level > 0', timeout=5000)
         self.page.reload()
         self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
 

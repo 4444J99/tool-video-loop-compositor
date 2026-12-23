@@ -138,6 +138,7 @@
   sample.height = safety?.SAMPLE_HEIGHT || 1;
   const sampling = sample.getContext('2d');
   let unchecked = !limiter || !sampling;
+  let redHold = false;
 
   function cannotCheck() {
     unchecked = true;
@@ -149,8 +150,7 @@
   /** The limiter's 0..1 answer as a brightness for the next frame. */
   function allowed() {
     if (unchecked) return 0;
-    // One short of the limiter's own trigger: going to black is itself at most one more transition.
-    const floor = limiter.meter.redTransitions() >= Math.max(1, limiter.mode.clampAt - 1) ? 0 : DIM;
+    const floor = redHold ? 0 : DIM;
     return floor + (1 - floor) * limiter.contrast;
   }
 
@@ -163,6 +163,11 @@
       sampling.drawImage(stage, 0, 0, sample.width, sample.height);
       const {data: pixels} = sampling.getImageData(0, 0, sample.width, sample.height);
       limiter.observeCells(now, safety.cellColour(pixels, sample.width, sample.height));
+      if (limiter.contrast === 0 && limiter.meter.redTransitions() >= Math.max(1, limiter.mode.clampAt - 1)) {
+        redHold = true;
+      } else if (limiter.contrast > 0 && now - limiter.meter.lastTransition() >= 1000) {
+        redHold = false;
+      }
     } catch (error) {
       cannotCheck();
     }

@@ -77,9 +77,11 @@ draw, with the same `FlashLimiter`, and holds by brightness instead of
 contrast, which would turn its black room grey. While held, the picture is
 never drawn below 0.34 of full brightness: even white then has a relative
 luminance under 0.1, the smallest step a luminance flash is made of. Red
-flashes do not depend on brightness, so once a region is one red transition
-short of the limit the picture goes to black. Moving or turning through bright
-projections is enough to make the page dim itself.
+flashes do not depend on brightness, so when the limiter holds on red — or
+when a region reaches one red transition short of the trigger while already
+held at 0.34 — the picture goes to black and stays black until a quiet second
+passes with no transition. Moving or turning through bright projections is
+enough to make the page dim itself.
 
 ### How a video is sampled, and why Safari needs it
 

@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.expanduser().resolve()
     out = resolve_out(args.out, root)
-    held = set(args.exclude.read_text().split()) if args.exclude else set()
+    held = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()
     options = demo.build_parser().parse_args(["--root", str(root), "--out", str(out)])
 
     originals, timed, undated = {}, [], 0

@@ -3,8 +3,8 @@
 
 A session is a run of captures with no gap longer than ``--gap-minutes``. A clip is used only if the public-demo
 rules pass it, its sharing sensitivity is rated low or moderate, no person is tagged, its sound was screened without
-speech or flags, its ``--music`` verdict (written by ``screen_music.py``) heard no music, and it is not listed in
-``--exclude``. Both files are required. Tags and the sound classifier miss things, so look at the contact sheet and
+speech or flags, its ``--music`` verdict (written by ``screen_music.py``) heard no music and no speech, and it is
+not listed in ``--exclude``. Both files are required. Tags and the sound classifier miss things, so look at the contact sheet and
 listen before showing anyone. The output is self-contained and opens from ``file://``.
 ``--out`` must be new or empty: a build is staged beside it and moved into place only when it is complete.
 """
@@ -25,6 +25,7 @@ from simvltanea.browser import space_files
 from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS, metadata_problem
 from tools.media import build_public_demo as demo
 from tools.media.private_root import is_within, resolve_private_root
+from tools.publishing.sound_classify import SPEECH_CONFIDENCE_LIMIT
 
 WIDTH, HEIGHT = 240, 320
 SHAREABLE = ("low", "moderate")
@@ -81,19 +82,25 @@ def read_holds(path: pathlib.Path) -> set[str]:
     return {token.casefold() for token in tokens}
 
 
-def music_free(verdict) -> bool:
-    """True only for a verdict that analysed at least one window and heard music in none of them."""
+def sound_clear(verdict) -> bool:
+    """True only for a verdict that analysed at least one window and heard neither music nor speech.
+
+    Speech is held even when the transcript screen passed the clip: either screen hearing it is enough.
+    """
     return (isinstance(verdict, dict) and type(verdict.get("windows")) is int and verdict["windows"] >= 1
-            and type(verdict.get("music")) is int and verdict["music"] == 0)
+            and type(verdict.get("music")) is int and verdict["music"] == 0
+            and type(verdict.get("speech")) is int and verdict["speech"] == 0
+            and type(verdict.get("max_speech")) in (int, float)
+            and 0 <= verdict["max_speech"] <= SPEECH_CONFIDENCE_LIMIT)
 
 
 def read_music(path: pathlib.Path) -> set[str]:
-    """Case-folded uuids whose verdict heard no music. Every other clip, listed or not, is held."""
+    """Case-folded uuids whose verdict heard no music or speech. Every other clip, listed or not, is held."""
     verdicts = demo.load_record(path)
     if not isinstance(verdicts, dict):
         raise SystemExit("--music must be a verdict file written by screen_music.py; nothing was built")
-    free = {name.casefold() for name, verdict in verdicts.items() if music_free(verdict)}
-    return free - {name.casefold() for name, verdict in verdicts.items() if not music_free(verdict)}
+    clear = {name.casefold() for name, verdict in verdicts.items() if sound_clear(verdict)}
+    return clear - {name.casefold() for name, verdict in verdicts.items() if not sound_clear(verdict)}
 
 
 def eligible_sessions(root: pathlib.Path, held: set[str], options, gap_minutes: float):
@@ -196,13 +203,13 @@ def main(argv: list[str] | None = None) -> int:
     root = resolve_private_root(args.root)
     out = resolve_out(args.out, root)
     held = read_holds(args.exclude)
-    quiet = read_music(args.music)
+    clear = read_music(args.music)
     options = demo.build_parser().parse_args(["--root", str(root), "--out", str(out)])
 
     originals, sessions, dated, undated = eligible_sessions(root, held, options, args.gap_minutes)
     kept = []
     for members in sessions:
-        clips = [name for name in members if name.casefold() in quiet]
+        clips = [name for name in members if name.casefold() in clear]
         if clips:
             kept.append(spread(clips, args.clips_per_session))
     counts = {"gap_minutes": args.gap_minutes, "clips_dated": dated, "clips_undated": undated,

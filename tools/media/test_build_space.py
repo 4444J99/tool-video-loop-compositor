@@ -22,6 +22,7 @@ RECORD = {"needs_review": False, "analysis": {
     "privacy": {**{flag: False for flag in demo.PRIVACY_FLAGS}, "sharing_sensitivity": "low"},
     "people": {"count": "0", "faces_visible": False, "minors_apparent": False}}}
 QUIET = {"screened": True, "has_audio": True, "speech": False, "flags": [], "low_confidence": False}
+CLEAR = {"windows": 4, "music": 0, "speech": 0, "max_speech": 0.1}
 
 
 class BuildSpaceTests(unittest.TestCase):
@@ -73,7 +74,7 @@ class BuildSpaceTests(unittest.TestCase):
         (root / "originals" / name / f"{name}.mov").write_bytes(b"synthetic")
         holds, music = self.work / f"{root.name}.held", self.work / f"{root.name}.music"
         holds.write_text(held, encoding="utf-8")
-        verdicts = {name.lower(): {"windows": 4, "music": 0}} if verdict is ... else verdict
+        verdicts = {name.lower(): CLEAR} if verdict is ... else verdict
         music.write_text(json.dumps(verdicts), encoding="utf-8")
         with mock.patch.object(build_space, "capture_time", return_value=datetime(2000, 1, 1, tzinfo=timezone.utc)):
             with contextlib.redirect_stdout(io.StringIO()) as said:
@@ -102,11 +103,18 @@ class BuildSpaceTests(unittest.TestCase):
 
     def test_a_clip_is_held_unless_its_verdict_heard_no_music(self):
         name = "AAAAAAAA-0000-4000-8000-000000000001"
-        for verdict in ({}, {name: {"windows": 4, "music": 1}}, {name: {"windows": 0, "music": 0}},
+        for verdict in ({}, {name: {**CLEAR, "music": 1}}, {name: {**CLEAR, "windows": 0}},
                         {name: {"windows": 4}}, {name: True},
-                        {name: {"windows": 4, "music": 0}, name.lower(): {"windows": 4, "music": 2}}):
+                        {name: CLEAR, name.lower(): {**CLEAR, "music": 2}}):
             with self.subTest(verdict=verdict):
                 self.assertEqual(self.build(verdict=verdict), 0)
+
+    def test_speech_heard_by_the_sound_classifier_holds_a_clip_the_transcript_passed(self):
+        name = "AAAAAAAA-0000-4000-8000-000000000001"
+        unrecorded = [{key: value for key, value in CLEAR.items() if key != gone} for gone in ("speech", "max_speech")]
+        for verdict in ({**CLEAR, "speech": 1}, {**CLEAR, "max_speech": 0.28}, *unrecorded):
+            with self.subTest(verdict=verdict):
+                self.assertEqual(self.build(verdict={name: verdict}), 0)
 
     def test_high_or_unrated_sharing_sensitivity_is_held(self):
         for level, shown in (("moderate", 1), ("high", 0), (None, 0), ("odd", 0)):
@@ -114,8 +122,8 @@ class BuildSpaceTests(unittest.TestCase):
                 self.assertEqual(self.build(sensitivity=level), shown)
 
     def test_singing_counts_as_music_and_a_missing_classifier_writes_nothing(self):
-        entry = {"windows": 5, "speech_top": 0, "tops": {"wind": 3, "singing": 1, "music": 1}}
-        self.assertEqual(screen_music.verdict(entry), {"windows": 5, "speech": 0, "music": 2})
+        entry = {"windows": 5, "speech_top": 0, "max_speech": 0.05, "tops": {"wind": 3, "singing": 1, "music": 1}}
+        self.assertEqual(screen_music.verdict(entry), {"windows": 5, "speech": 0, "max_speech": 0.05, "music": 2})
         with mock.patch.object(screen_music.sound_classify, "compile_classifier", return_value=None):
             with self.assertRaisesRegex(SystemExit, "no verdict file"):
                 screen_music.classify({}, self.work)

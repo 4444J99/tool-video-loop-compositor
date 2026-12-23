@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import json
-import subprocess
 import tempfile
 import unittest
 from functools import partial
@@ -11,6 +10,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+from simvltanea import subprocess_retry as retry
 from simvltanea.browser.browser_studio import stage_studio
 from simvltanea.browser.silent_browser import silent_launch
 from simvltanea.browser.test_browser_runtime import browser_executable
@@ -175,9 +175,9 @@ class SpaceModeTests(unittest.TestCase):
     def test_session_videos_are_in_the_document_and_start_with_the_sound(self):
         with tempfile.TemporaryDirectory() as folder:
             clip = Path(folder, 'clip.webm')
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=120x160:rate=24:duration=3',
-                            '-f', 'lavfi', '-i', 'sine=duration=3', '-c:v', 'libvpx', '-c:a', 'libopus', str(clip)],
-                           check=True, timeout=120)
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=120x160:rate=24:duration=3',
+                       '-f', 'lavfi', '-i', 'sine=duration=3', '-c:v', 'libvpx', '-c:a', 'libopus', str(clip)],
+                      check=True, timeout=120)
             session = {'media': base64.b64encode(clip.read_bytes()).decode('ascii'), 'type': 'video/webm'}
         page = self.open(data={'note': 'synthetic', 'sessions': [session, session]}, init=SLOW_SOUND)
         self.assertEqual(page.evaluate('document.querySelectorAll("video").length'), 2)

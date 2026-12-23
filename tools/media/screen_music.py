@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Write the music verdict file that ``build_space.py --music`` requires, ENTIRELY LOCALLY (Apple SoundAnalysis).
+"""Write the music and speech verdict file that ``build_space.py --music`` requires, ENTIRELY LOCALLY (Apple SoundAnalysis).
 
 Only clips that already pass every other screen are classified. For each, the file holds the number of one-second
-windows analysed (``windows``) and how many had music or singing (``music``) or speech (``speech``) as the top label.
+windows analysed (``windows``), how many had music or singing (``music``) or speech (``speech``) as the top label,
+and the highest speech confidence in any window (``max_speech``).
 A clip the classifier could not read gets no entry, which the builder treats as held. The classifier reports only
 the strongest label per window, so music under a louder sound can be missed: listen before showing anyone.
 
@@ -26,8 +27,8 @@ MUSIC_LABELS = frozenset({"music", "singing", "choir_singing", "rapping", "hummi
 
 
 def verdict(entry: dict) -> dict:
-    """The stored counts for one parsed classifier line."""
-    return {"windows": entry["windows"], "speech": entry["speech_top"],
+    """The stored counts and speech confidence for one parsed classifier line."""
+    return {"windows": entry["windows"], "speech": entry["speech_top"], "max_speech": entry["max_speech"],
             "music": sum(count for label, count in entry["tops"].items() if label in MUSIC_LABELS)}
 
 
@@ -74,8 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(verdicts, indent=1), encoding="utf-8")
     print(json.dumps({"clips_to_screen": len(wanted), "clips_classified": len(verdicts),
-                      "music_free": sum(map(build_space.music_free, verdicts.values())),
-                      "speech_heard": sum(v["speech"] > 0 for v in verdicts.values())}, indent=1))
+                      "sound_clear": sum(map(build_space.sound_clear, verdicts.values())),
+                      "speech_top": sum(v["speech"] > 0 for v in verdicts.values())}, indent=1))
     return 0
 
 

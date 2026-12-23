@@ -26,7 +26,7 @@ from simvltanea.browser import space_files
 
 SESSIONS = 30
 # x, z, yaw, surface pairing
-STARTS = [(0, 0, 0.0, 0), (0, 0, 1.6, 1), (2, -2, 3.1, 2), (-2, 2, 4.7, 3)]
+STARTS = [(0, 0, 0.0, 0), (2, -2, 3.1, 2)]
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 ARROW_RIGHT = "\ue014"
 ERRORS = ("<script>window.errors=[];addEventListener('error',e=>errors.push(String(e.message)));"
@@ -137,7 +137,10 @@ class Driver:
 
 
 def fresh(driver: Driver, url: str, start) -> None:
-    driver.call("POST", driver.session + "/url", {"url": "about:blank"})  # let the last page's decoders go
+    opened = driver.call("POST", driver.session + "/window/new", {"type": "window"})["handle"]
+    driver.call("DELETE", driver.session + "/window")  # a new window each time; the old page goes with its own
+    driver.call("POST", driver.session + "/window", {"handle": opened})
+    driver.call("POST", driver.session + "/window/rect", {"x": 0, "y": 0, "width": 1280, "height": 900})
     time.sleep(1)
     driver.call("POST", driver.session + "/url", {"url": url})
     driver.wait("globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0")

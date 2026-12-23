@@ -1057,7 +1057,11 @@ function applySlice(node) {
           if (!owned()) { abort(); return; }
           if (media.error) { finish(new Error('Promoted clip could not be decoded')); return; }
           if (media.seeking || media.paused) { frames = 0; return; }
-          if (fulfilled && frames >= 2) {
+          // A handoff's incoming already settled play() to pass freshness, but
+          // WebKit can leave this re-assert's promise pending while the visible
+          // clip keeps presenting new frames. Pending fulfillment must not veto
+          // those frames; a first admission keeps requiring it.
+          if (frames >= 2 && (fulfilled || handoff)) {
             if (handoff) handoff.promotionProof = {promotionChanges: frames, promotionAfterWall,
               promotionAfterChanges, promotionLastWall, promotionDecoded: previous,
               promotionSeeking: media.seeking};

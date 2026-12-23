@@ -314,6 +314,23 @@ state.visible=true;state.phase='promotion';media.play=()=>Promise.reject(new DOM
 const result=await session.playPromoted(incoming,controller.signal,state).catch(error=>error);
 assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,0);''')
 
+    def test_handoff_promotion_commits_on_presented_frames_while_play_stays_pending(self):
+        # WebKit can leave the promotion play() promise pending on an incoming
+        # that already settled play() during freshness while it keeps presenting
+        # new frames. The pending promise must not defer the handoff (#874).
+        self.run_js('''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;
+state.visible=true;state.phase='promotion';
+media.play=()=>new Promise(()=>{});
+let callback,verified=false;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};
+media.cancelVideoFrameCallback=()=>{callback=null};
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+const result=session.playPromoted(incoming,controller.signal,state).then(value=>{verified=value});
+await Promise.resolve();present(.3);await Promise.resolve();
+assert.equal(verified,false,'one presented frame cannot commit promotion');
+present(.4);await Promise.resolve();assert.equal(verified,true);
+await result;state.stop();assert.equal(jobs.size,0);''')
+
     def test_initial_promotion_timeout_without_outgoing_defers_for_retry(self):
         # No resident is displaced, so the stall is transient: it defers like a
         # handoff timeout and the studio may re-attempt the admission (#769).
@@ -574,7 +591,7 @@ media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFram
 media.play=()=>new Promise(resolve=>{release=resolve});
 const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 const result=session.playPromoted(incoming,controller.signal,state).then(value=>{verified=value});
-present(.3);present(.4);media.seeking=true;release();await Promise.resolve();
+present(.3);media.seeking=true;present(.4);release();await Promise.resolve();
 assert.ok(session.promotion,'play fulfillment while seeking must not commit promotion');assert.equal(verified,false);
 media.seeking=false;present(.5);await Promise.resolve();assert.equal(verified,false);
 present(.6);await result;assert.equal(verified,true);state.stop();''')

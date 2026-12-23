@@ -163,6 +163,15 @@ class SpaceModeTests(unittest.TestCase):
         self.page.reload()
         self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
 
+    def test_note_stays_above_the_move_buttons_on_a_phone(self):
+        wide = self.page.viewport_size
+        self.addCleanup(self.page.set_viewport_size, wide)
+        self.page.set_viewport_size({'width': 390, 'height': 664})
+        note = self.page.locator('#note').bounding_box()
+        buttons = self.page.locator('nav').bounding_box()
+        self.assertGreater(note['height'], 0)
+        self.assertLessEqual(note['y'] + note['height'], buttons['y'])
+
     def test_surfaces_switch_and_reflections_are_two_extra_passes(self):
         self.assertEqual(self.page.locator('#pairing option').count(), 4)
         self.page.select_option('#pairing', '2')

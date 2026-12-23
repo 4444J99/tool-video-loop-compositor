@@ -28,7 +28,7 @@ button,select{font:inherit;color:#eee;background:#161618;border:1px solid #333;b
 nav{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);
 display:grid;grid-template-columns:repeat(5,52px);gap:6px}
 nav button{padding:0;touch-action:none;user-select:none;-webkit-user-select:none}
-#note{position:fixed;left:12px;bottom:80px;margin:0;color:#888;font-size:12px;pointer-events:none;max-width:24rem}
+#note{position:fixed;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));margin:0;color:#888;font-size:12px;pointer-events:none;max-width:24rem}
 </style>
 </head>
 <body>

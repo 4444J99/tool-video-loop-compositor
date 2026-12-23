@@ -106,6 +106,7 @@ function adjacency(cells) {
  * side shared with an earlier neighbour are rounded; all others stay square.
  * Layouts without `presentation` get no bleed and no rounding, exactly as before. */
 const COVERAGE_EPSILON = 1e-9;
+const PENDING_PLAY_GRACE_MS = 500;
 function bleedRegion([x, y, w, h], side, amount) {
   if (side === 'bottom') return [x, y + h, w, amount];
   if (side === 'top') return [x, y - amount, w, amount];
@@ -1060,8 +1061,9 @@ function applySlice(node) {
           // A handoff's incoming already settled play() to pass freshness, but
           // WebKit can leave this re-assert's promise pending while the visible
           // clip keeps presenting new frames. Pending fulfillment must not veto
-          // those frames; a first admission keeps requiring it.
-          if (frames >= 2 && (fulfilled || handoff)) {
+          // those frames; a first admission keeps requiring it. A short grace
+          // lets a prompt refusal of the pending request still win (#874).
+          if (frames >= 2 && (fulfilled || (handoff && performance.now() - promotionAfterWall >= PENDING_PLAY_GRACE_MS))) {
             if (handoff) handoff.promotionProof = {promotionChanges: frames, promotionAfterWall,
               promotionAfterChanges, promotionLastWall, promotionDecoded: previous,
               promotionSeeking: media.seeking};

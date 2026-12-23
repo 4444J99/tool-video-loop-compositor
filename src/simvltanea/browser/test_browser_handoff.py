@@ -328,7 +328,9 @@ const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
 const result=session.playPromoted(incoming,controller.signal,state).then(value=>{verified=value});
 await Promise.resolve();present(.3);await Promise.resolve();
 assert.equal(verified,false,'one presented frame cannot commit promotion');
-present(.4);await Promise.resolve();assert.equal(verified,true);
+present(.4);await Promise.resolve();
+assert.equal(verified,false,'a pending play() keeps a short grace so a prompt refusal can still win');
+wall+=600;present(.5);await Promise.resolve();assert.equal(verified,true);
 await result;state.stop();assert.equal(jobs.size,0);''')
 
     def test_initial_promotion_timeout_without_outgoing_defers_for_retry(self):

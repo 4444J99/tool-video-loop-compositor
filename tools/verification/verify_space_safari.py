@@ -42,7 +42,7 @@ return {rows: window.rows, fps: window.frames / ((performance.now() - window.beg
   limiter: SimvltaneaSpace.limiter.state(), pointers: window.pointers, errors: window.errors};"""
 # Runs after the page's own frame callback, while the drawing buffer is still there.
 LIT = """const done = arguments[arguments.length - 1];
-requestAnimationFrame(() => {
+requestAnimationFrame(() => { try {
   const stage = document.getElementById('space'), copy = document.createElement('canvas');
   copy.width = 72; copy.height = 54;
   const two = copy.getContext('2d', {willReadFrequently: true});
@@ -53,7 +53,8 @@ requestAnimationFrame(() => {
   const share = data => { let lit = 0; for (let i = 0; i < data.length; i += 4)
     if (Math.max(data[i], data[i + 1], data[i + 2]) > 24) lit += 1; return lit / (data.length / 4); };
   done({copy: share(seen), drawn: share(all), level: SimvltaneaSpace.state.level});
-});"""
+} catch (error) { done({copy: 0, drawn: 0, threw: `${error.name}: ${error.message}`, size: [document.getElementById('space').width,
+  document.getElementById('space').height], lost: document.getElementById('space').getContext('webgl2').isContextLost()}); } });"""
 # Whether the browser can copy a canvas at all, and whether this page's WebGL context is lost.
 CAN = """const flat = document.createElement('canvas'); flat.width = flat.height = 64;
 const paint = flat.getContext('2d'); paint.fillStyle = 'rgb(200,100,50)'; paint.fillRect(0, 0, 64, 64);
@@ -201,14 +202,13 @@ def measured(driver: Driver, action) -> dict:
             "pointer_types": sorted(set(read["pointers"])), "errors": read["errors"]}
 
 
-def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, start_only: bool = False) -> dict:
+def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, report: dict, start_only: bool = False) -> dict:
     def expect(truth, message):
         if not truth:
             failures.append(message)
 
-    report: dict = {"browser": {k: driver.capabilities.get(k) for k in
-                                ("browserName", "browserVersion", "platformName")},
-                    "starts": STARTS}
+    report.update({"browser": {k: driver.capabilities.get(k) for k in
+                               ("browserName", "browserVersion", "platformName")}, "starts": STARTS})
     url = f"{origin}/page/space.html"
 
     driver.call("POST", driver.session + "/url", {"url": f"{origin}/blank/blank.html"})
@@ -224,6 +224,9 @@ def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, start_
                          "size: [innerWidth, innerHeight], check_error: SimvltaneaSpace.checkError || null, note: document.getElementById('note').textContent};")
     started["advancing"] = sum(a is not None and b is not None and a != b for a, b in zip(first, second))
     started["clock_advanced"] = round(driver.run("return SimvltaneaSpace.context.currentTime;") - clock, 2)
+    report["start"] = started
+    started["videos_in_document"] = driver.run("return document.querySelectorAll('video').length;")
+    started["video_times"] = [first, second]
     started["lit"] = driver.call("POST", driver.session + "/execute/async", {"script": LIT, "args": []})
     started["can"] = driver.run(CAN)
     report["start"] = started
@@ -310,7 +313,7 @@ def main() -> int:
         time.sleep(3)
         driver = Driver(args.port)
         driver.call("POST", driver.session + "/window/rect", {"x": 0, "y": 0, "width": 1280, "height": 900})
-        report = check(driver, f"http://127.0.0.1:{server.server_address[1]}", out, failures, args.start_only)
+        check(driver, f"http://127.0.0.1:{server.server_address[1]}", out, failures, report, args.start_only)
     except Exception as error:  # the report must say where it stopped
         failures.append(f"{type(error).__name__}: {error}")
     finally:

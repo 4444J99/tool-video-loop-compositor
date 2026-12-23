@@ -83,7 +83,8 @@ held at 0.34 — the picture goes to black and stays black until a quiet second
 passes with no transition.
 
 The page also keeps flashing low at its source, so that the hold is rarely
-needed: pictures are drawn at 0.55 of full strength, and the view turns or
+needed: pictures are drawn at 0.55 of the strength they
+would otherwise have, and the view turns or
 tilts no faster than 1.2 radians a second, whether by key, button or drag.
 Neither changes the limiter. Fast movement through bright projections can
 still make the page dim itself.

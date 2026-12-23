@@ -39,6 +39,20 @@ addEventListener('pointerdown', e => pointers.push(e.pointerType), true);"""
 READ = """clearInterval(window.timer);
 return {rows: window.rows, fps: window.frames / ((performance.now() - window.began) / 1000),
   limiter: SimvltaneaSpace.limiter.state(), pointers: window.pointers, errors: window.errors};"""
+# Runs after the page's own frame callback, while the drawing buffer is still there.
+LIT = """const done = arguments[arguments.length - 1];
+requestAnimationFrame(() => {
+  const stage = document.getElementById('space'), copy = document.createElement('canvas');
+  copy.width = 72; copy.height = 54;
+  const two = copy.getContext('2d', {willReadFrequently: true});
+  two.drawImage(stage, 0, 0, 72, 54);
+  const seen = two.getImageData(0, 0, 72, 54).data;
+  const gl = stage.getContext('webgl2'), all = new Uint8Array(stage.width * stage.height * 4);
+  gl.readPixels(0, 0, stage.width, stage.height, gl.RGBA, gl.UNSIGNED_BYTE, all);
+  const share = data => { let lit = 0; for (let i = 0; i < data.length; i += 4)
+    if (Math.max(data[i], data[i + 1], data[i + 2]) > 24) lit += 1; return lit / (data.length / 4); };
+  done({copy: share(seen), drawn: share(all), level: SimvltaneaSpace.state.level});
+});"""
 HERE = "const s = SimvltaneaSpace.state; return {x: s.x, z: s.z, yaw: s.yaw};"
 
 
@@ -187,7 +201,10 @@ def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, start_
                          "size: [innerWidth, innerHeight], check_error: SimvltaneaSpace.checkError || null, note: document.getElementById('note').textContent};")
     started["advancing"] = sum(a is not None and b is not None and a != b for a, b in zip(first, second))
     started["clock_advanced"] = round(driver.run("return SimvltaneaSpace.context.currentTime;") - clock, 2)
+    started["lit"] = driver.call("POST", driver.session + "/execute/async", {"script": LIT, "args": []})
     report["start"] = started
+    expect(started["lit"]["drawn"] > 0.01, "nothing bright was drawn")
+    expect(started["lit"]["copy"] > 0.01, "the copy the flash check reads is black")
     expect(started["voices"] == SESSIONS and started["undecoded"] == 0, "not every sound started")
     expect(started["state"] == "running" and started["clock_advanced"] > 0.5, "audio clock is not running")
     expect(started["advancing"] > 0 and started["errored"] == 0, "pictures are not playing")

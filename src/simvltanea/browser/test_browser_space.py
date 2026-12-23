@@ -1,6 +1,9 @@
 """The space mode: every session starts at once, sound follows position, and culling a picture keeps its sound."""
 from __future__ import annotations
 
+import base64
+import json
+import subprocess
 import tempfile
 import unittest
 from functools import partial
@@ -94,6 +97,40 @@ STROBE = """async ([limit, colour]) => {
 }"""
 
 
+# Hold every sound decode until the test releases it.
+SLOW_SOUND = """(() => {
+  const decode = BaseAudioContext.prototype.decodeAudioData;
+  const gate = new Promise(done => { globalThis.releaseSound = done; });
+  globalThis.waiting = 0;
+  BaseAudioContext.prototype.decodeAudioData = async function (bytes) {
+    globalThis.waiting += 1;
+    await gate;
+    return decode.call(this, bytes);
+  };
+})()"""
+
+FRAMES = """async count => {
+  for (let i = 0; i < count; i += 1) await new Promise(requestAnimationFrame);
+}"""
+
+# Hold the turn key for some frames: how far the view turned, and how far the standard rate allows in that time.
+TURN = """async count => {
+  const api = SimvltaneaSpace;
+  const next = () => new Promise(requestAnimationFrame);
+  let last = await next();
+  const yaw = api.state.yaw;
+  let seconds = 0;
+  dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight'}));
+  for (let i = 0; i < count; i += 1) {
+    const now = await next();
+    seconds += Math.min(0.1, (now - last) / 1000);
+    last = now;
+  }
+  dispatchEvent(new KeyboardEvent('keyup', {code: 'ArrowRight'}));
+  return {yaw: api.state.yaw - yaw, full: api.TURN_RATE * seconds};
+}"""
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -115,9 +152,59 @@ class SpaceModeTests(unittest.TestCase):
         browser = silent_launch(playwright.chromium, executable_path=browser_executable(), headless=True,
                                 args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
         cls.addClassCleanup(browser.close)
+        cls.browser = browser
+        cls.url = f'http://127.0.0.1:{server.server_port}/space.html'
         cls.page = browser.new_page()
         cls.page.goto(f'http://127.0.0.1:{server.server_port}/space.html')
         cls.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
+
+    def open(self, *, data=None, init=None, **options):
+        """A separate page, with its own session data or start-up script."""
+        context = self.browser.new_context(**options)
+        self.addCleanup(context.close)
+        page = context.new_page()
+        if data:
+            page.route('**/space-data.js', lambda route: route.fulfill(
+                body=f'globalThis.SPACE_DATA={json.dumps(data)};', content_type='application/javascript'))
+        if init:
+            page.add_init_script(init)
+        page.goto(self.url)
+        page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
+        return page
+
+    def test_session_videos_are_in_the_document_and_start_with_the_sound(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder, 'clip.webm')
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=120x160:rate=24:duration=3',
+                            '-f', 'lavfi', '-i', 'sine=duration=3', '-c:v', 'libvpx', '-c:a', 'libopus', str(clip)],
+                           check=True, timeout=120)
+            session = {'media': base64.b64encode(clip.read_bytes()).decode('ascii'), 'type': 'video/webm'}
+        page = self.open(data={'note': 'synthetic', 'sessions': [session, session]}, init=SLOW_SOUND)
+        self.assertEqual(page.evaluate('document.querySelectorAll("video").length'), 2)
+        page.click('#enter')
+        page.wait_for_function('globalThis.waiting === 2')
+        page.evaluate(FRAMES, 10)
+        self.assertEqual(page.evaluate('SimvltaneaSpace.videos.map(v => v.paused)'), [True, True])
+        page.evaluate('releaseSound()')
+        # Only the first session is in front of the visitor; the other picture stays culled.
+        page.wait_for_function('!SimvltaneaSpace.videos[0].paused && SimvltaneaSpace.videos[0].currentTime > 0.3')
+        self.assertEqual(page.evaluate('SimvltaneaSpace.silent'), 0)
+
+    def test_a_lost_drawing_context_is_said_in_words(self):
+        page = self.open()
+        page.evaluate("""document.getElementById('space').getContext('webgl2')
+          .getExtension('WEBGL_lose_context').loseContext()""")
+        page.wait_for_function('document.getElementById("note").textContent.includes("stopped drawing")')
+        self.assertTrue(page.locator('#enter').is_disabled())
+
+    def test_reduced_motion_turns_at_half_pace_with_dimmer_pictures(self):
+        page = self.open(reduced_motion='reduce')
+        self.assertTrue(page.evaluate('SimvltaneaSpace.limiter.calm'))
+        self.assertAlmostEqual(page.evaluate('SimvltaneaSpace.strength()'), 0.55 * 0.6)
+        self.assertAlmostEqual(self.page.evaluate('SimvltaneaSpace.strength()'), 0.55)
+        turned = page.evaluate(TURN, 30)
+        self.assertGreater(turned['yaw'], 0, turned)
+        self.assertLessEqual(turned['yaw'], turned['full'] * 0.6, turned)
 
     def test_nearest_is_loudest_and_levels_cross_over(self):
         near_first = self.page.evaluate(RENDER, [0, 0])

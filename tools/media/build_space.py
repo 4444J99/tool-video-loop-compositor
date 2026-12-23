@@ -2,9 +2,10 @@
 """Build a private, local space page: one preview per photo session, from the private Live Photos root.
 
 A session is a run of captures with no gap longer than ``--gap-minutes``. A clip is used only if the public-demo
-rules pass it, no person is tagged, its sound was screened without speech or flags, and it is not listed in
-``--exclude``. Music is not screened; hold clips with unconfirmed music through ``--exclude``. Tags miss things,
-so look at the contact sheet before showing anyone. The output is self-contained and opens from ``file://``.
+rules pass it, its sharing sensitivity is rated low or moderate, no person is tagged, its sound was screened without
+speech or flags, its ``--music`` verdict (written by ``screen_music.py``) heard no music, and it is not listed in
+``--exclude``. Both files are required. Tags and the sound classifier miss things, so look at the contact sheet and
+listen before showing anyone. The output is self-contained and opens from ``file://``.
 ``--out`` must be new or empty: a build is staged beside it and moved into place only when it is complete.
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ from tools.media import build_public_demo as demo
 from tools.media.private_root import is_within, resolve_private_root
 
 WIDTH, HEIGHT = 240, 320
+SHAREABLE = ("low", "moderate")
 
 
 def capture_time(original: pathlib.Path) -> datetime | None:
@@ -57,6 +59,9 @@ def screened(record, transcript, options) -> bool:
     """True only when every field that could hold a person or speech says, explicitly, that there is none."""
     if demo.exclusion_reasons(record, options):
         return False
+    privacy = record["analysis"].get("privacy")
+    if not isinstance(privacy, dict) or privacy.get("sharing_sensitivity") not in SHAREABLE:
+        return False
     people = record["analysis"].get("people")
     if not isinstance(people, dict) or people.get("count") != "0":
         return False
@@ -65,6 +70,51 @@ def screened(record, transcript, options) -> bool:
     return (isinstance(transcript, dict) and transcript.get("screened") is True
             and transcript.get("has_audio") is True and transcript.get("speech") is False
             and transcript.get("flags") == [] and transcript.get("low_confidence") is False)
+
+
+def read_holds(path: pathlib.Path) -> set[str]:
+    """Held uuids, case-folded. A token that is not a uuid is refused: it may be a hold that would be missed."""
+    tokens = path.read_text(encoding="utf-8-sig").split()
+    bad = sum(not demo.tag_clips.UUID_RE.fullmatch(token) for token in tokens)
+    if bad:
+        raise SystemExit(f"--exclude has {bad} entries that are not clip uuids; nothing was built")
+    return {token.casefold() for token in tokens}
+
+
+def music_free(verdict) -> bool:
+    """True only for a verdict that analysed at least one window and heard music in none of them."""
+    return (isinstance(verdict, dict) and type(verdict.get("windows")) is int and verdict["windows"] >= 1
+            and type(verdict.get("music")) is int and verdict["music"] == 0)
+
+
+def read_music(path: pathlib.Path) -> set[str]:
+    """Case-folded uuids whose verdict heard no music. Every other clip, listed or not, is held."""
+    verdicts = demo.load_record(path)
+    if not isinstance(verdicts, dict):
+        raise SystemExit("--music must be a verdict file written by screen_music.py; nothing was built")
+    free = {name.casefold() for name, verdict in verdicts.items() if music_free(verdict)}
+    return free - {name.casefold() for name, verdict in verdicts.items() if not music_free(verdict)}
+
+
+def eligible_sessions(root: pathlib.Path, held: set[str], options, gap_minutes: float):
+    """(originals by name, each session's clips that pass every screen but music, dated count, undated count)."""
+    originals, timed, undated = {}, [], 0
+    for tag_path in sorted((root / "analysis" / "tags").glob("*.json")):
+        name = tag_path.stem
+        original = demo.original_path(root, name) if demo.tag_clips.UUID_RE.fullmatch(name) else None
+        if original is None:
+            continue
+        when = capture_time(original)
+        if when is None:
+            undated += 1
+            continue
+        originals[name] = original
+        timed.append((when, name))
+    sessions = [[name for name in members if name.casefold() not in held and screened(
+        demo.load_record(root / "analysis" / "tags" / f"{name}.json"),
+        demo.load_record(root / "analysis" / "audio" / f"{name}.json"), options)]
+        for members in group_sessions(timed, gap_minutes)]
+    return originals, sessions, len(timed), undated
 
 
 def spread(items: list, limit: int) -> list:
@@ -134,7 +184,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
-    parser.add_argument("--exclude", type=pathlib.Path, help="file of private clip uuids to hold, one per line")
+    parser.add_argument("--exclude", type=pathlib.Path, required=True,
+                        help="file of private clip uuids to hold, one per line; may be empty")
+    parser.add_argument("--music", type=pathlib.Path, required=True, help="verdict file written by screen_music.py")
     parser.add_argument("--gap-minutes", type=float, default=60)
     parser.add_argument("--clips-per-session", type=int, default=6)
     parser.add_argument("--dry-run", action="store_true", help="print counts only")
@@ -143,31 +195,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--clips-per-session must be at least 1")
     root = resolve_private_root(args.root)
     out = resolve_out(args.out, root)
-    held = set(args.exclude.read_text(encoding="utf-8").split()) if args.exclude else set()
+    held = read_holds(args.exclude)
+    quiet = read_music(args.music)
     options = demo.build_parser().parse_args(["--root", str(root), "--out", str(out)])
 
-    originals, timed, undated = {}, [], 0
-    for tag_path in sorted((root / "analysis" / "tags").glob("*.json")):
-        name = tag_path.stem
-        original = demo.original_path(root, name) if demo.tag_clips.UUID_RE.fullmatch(name) else None
-        if original is None:
-            continue
-        when = capture_time(original)
-        if when is None:
-            undated += 1
-            continue
-        originals[name] = original
-        timed.append((when, name))
-
-    sessions = group_sessions(timed, args.gap_minutes)
+    originals, sessions, dated, undated = eligible_sessions(root, held, options, args.gap_minutes)
     kept = []
     for members in sessions:
-        clips = [name for name in members if name not in held and screened(
-            demo.load_record(root / "analysis" / "tags" / f"{name}.json"),
-            demo.load_record(root / "analysis" / "audio" / f"{name}.json"), options)]
+        clips = [name for name in members if name.casefold() in quiet]
         if clips:
             kept.append(spread(clips, args.clips_per_session))
-    counts = {"gap_minutes": args.gap_minutes, "clips_dated": len(timed), "clips_undated": undated,
+    counts = {"gap_minutes": args.gap_minutes, "clips_dated": dated, "clips_undated": undated,
               "sessions_found": len(sessions), "sessions_shown": len(kept),
               "sessions_with_nothing_eligible": len(sessions) - len(kept),
               "clips_shown": sum(map(len, kept))}
@@ -175,8 +213,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    note = (f"Private. {len(kept)} of {len(sessions)} sessions; the rest have no clip that passed the people and "
-            "speech screen. Not screened for music.")
+    note = (f"Private. {len(kept)} of {len(sessions)} sessions; the rest have no clip that passed the privacy, "
+            "people, speech and music screens.")
     write_generation(out, root, [[originals[name] for name in clips] for clips in kept], note,
                      {**counts, "sessions": kept})
     return 0

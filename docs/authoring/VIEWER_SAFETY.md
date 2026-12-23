@@ -86,6 +86,8 @@ The page also keeps flashing low at its source, so that the hold is rarely
 needed: pictures are drawn at 0.55 of the strength they
 would otherwise have, and the view turns or
 tilts no faster than 1.2 radians a second, whether by key, button or drag.
+With reduced motion asked for, the view also turns, tilts and walks at half
+that pace, and pictures are drawn at a further 0.6 of that strength.
 Neither changes the limiter. Fast movement through bright projections can
 still make the page dim itself.
 

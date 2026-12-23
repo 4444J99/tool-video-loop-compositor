@@ -14,6 +14,12 @@
   // The brightest level at which even white stays under 0.1 relative luminance, the smallest step a flash is
   // made of: the space stays visible while held. Red flashes do not depend on brightness, so those still go to black.
   const DIM = 0.34;
+  // Flashing is kept low at its source, so the limiter rarely has to act: pictures are drawn below full
+  // strength, and the view turns no faster than this (radians a second), by key, button or drag.
+  const PICTURE_GAIN = 0.55;
+  const TURN_RATE = 1.2;
+  // How far past the outermost session a visitor can walk.
+  const MARGIN = 2;
 
   // name, then per surface: [reflection strength, blur, brush stretch, tint rgb]
   const PAIRINGS = [
@@ -102,7 +108,7 @@
     });
   }
 
-  const api = {PAIRINGS, layout, buildAudio, setListener, visibleSet, facing, MAX_DECODING};
+  const api = {PAIRINGS, layout, buildAudio, setListener, visibleSet, facing, MAX_DECODING, TURN_RATE, MARGIN};
   globalThis.SimvltaneaSpace = api;
 
   const stage = document.getElementById('space');
@@ -121,6 +127,7 @@
   const state = {x: 0, z: 0, yaw: 0, pitch: 0, level: 1, reflections: true, pairing: 0, entered: false, draws: 0, frameMs: 0, decoding: []};
   api.state = state;
   api.places = places;
+  const reach = Math.max(0, ...places.map(place => Math.hypot(place.x, place.z))) + MARGIN;
   $('count').textContent = `${sessions.length} sessions`;
   $('note').textContent = data.note || '';
   PAIRINGS.forEach((pair, i) => $('pairing').add(new Option(pair[0], String(i))));
@@ -339,14 +346,16 @@
     }
   }
   let drag = null;
+  // Drag movement waiting for the next frame. What exceeds the turn rate is dropped, not saved up.
+  const swipe = {yaw: 0, pitch: 0};
   stage.addEventListener('pointerdown', event => {
     drag = {id: event.pointerId, x: event.clientX, y: event.clientY};
     stage.setPointerCapture(event.pointerId);
   });
   stage.addEventListener('pointermove', event => {
     if (!drag || drag.id !== event.pointerId) return;
-    state.yaw -= (event.clientX - drag.x) * 0.005;
-    state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch + (event.clientY - drag.y) * 0.004));
+    swipe.yaw -= (event.clientX - drag.x) * 0.005;
+    swipe.pitch += (event.clientY - drag.y) * 0.004;
     drag.x = event.clientX;
     drag.y = event.clientY;
   });
@@ -354,14 +363,18 @@
 
   function step(seconds) {
     const turn = (held.has('turnRight') ? 1 : 0) - (held.has('turnLeft') ? 1 : 0);
-    state.yaw += turn * seconds * 1.6;
+    const most = TURN_RATE * seconds;
+    const limited = value => Math.max(-most, Math.min(most, value));
+    state.yaw += limited(turn * most + swipe.yaw);
+    state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch + limited(swipe.pitch)));
+    swipe.yaw = swipe.pitch = 0;
     const ahead = (held.has('forward') ? 1 : 0) - (held.has('back') ? 1 : 0);
     const across = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0);
     const speed = 5 * seconds;
     state.x += (Math.sin(state.yaw) * ahead + Math.cos(state.yaw) * across) * speed;
     state.z += (-Math.cos(state.yaw) * ahead + Math.sin(state.yaw) * across) * speed;
     const out = Math.hypot(state.x, state.z);
-    if (out > 45) { state.x *= 45 / out; state.z *= 45 / out; }
+    if (out > reach) { state.x *= reach / out; state.z *= reach / out; }
   }
 
   function viewMatrix(aspect) {
@@ -447,7 +460,7 @@
       Math.hypot(places[b].x - state.x, places[b].z - state.z) - Math.hypot(places[a].x - state.x, places[a].z - state.z));
     for (const [mirror, gain, blur, stretch] of passes) {
       gl.uniform3fv(projection.u.mirror, mirror);
-      gl.uniform1f(projection.u.gain, gain);
+      gl.uniform1f(projection.u.gain, gain * PICTURE_GAIN);
       gl.uniform1f(projection.u.blur, blur);
       gl.uniform1f(projection.u.stretch, stretch);
       for (const i of farFirst) {

@@ -80,8 +80,13 @@ luminance under 0.1, the smallest step a luminance flash is made of. Red
 flashes do not depend on brightness, so when the limiter holds on red — or
 when a region reaches one red transition short of the trigger while already
 held at 0.34 — the picture goes to black and stays black until a quiet second
-passes with no transition. Moving or turning through bright projections is
-enough to make the page dim itself.
+passes with no transition.
+
+The page also keeps flashing low at its source, so that the hold is rarely
+needed: pictures are drawn at 0.55 of full strength, and the view turns or
+tilts no faster than 1.2 radians a second, whether by key, button or drag.
+Neither changes the limiter. Fast movement through bright projections can
+still make the page dim itself.
 
 ### How a video is sampled, and why Safari needs it
 

@@ -43,14 +43,15 @@ RENDER = """async ([x, z]) => {
 }"""
 
 
-# The loudest sample one session's own source sends on, over half a second.
+# The loudest sample one session's own source sends on, over a second and a half: a demonstration tone is silent
+# for one second in every two, so a shorter look can land wholly in the gap.
 PEAK = """async i => {
   const tap = SimvltaneaSpace.context.createAnalyser();
   tap.fftSize = 2048;
   SimvltaneaSpace.audio.voices[i].panner.connect(tap);
   const data = new Float32Array(tap.fftSize);
   let peak = 0;
-  for (let n = 0; n < 10; n += 1) {
+  for (let n = 0; n < 30; n += 1) {
     await new Promise(done => setTimeout(done, 50));
     tap.getFloatTimeDomainData(data);
     peak = data.reduce((most, v) => Math.max(most, Math.abs(v)), peak);
@@ -162,6 +163,34 @@ class SpaceModeTests(unittest.TestCase):
         self.page.wait_for_function('SimvltaneaSpace.state.level > 0', timeout=5000)
         self.page.reload()
         self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
+
+    def test_a_fast_drag_turns_no_faster_than_the_turn_rate(self):
+        turned = self.page.evaluate("""async () => {
+          const api = SimvltaneaSpace, stage = document.getElementById('space');
+          const fire = (type, x) => stage.dispatchEvent(new PointerEvent(type, {pointerId: 1, clientX: x, clientY: 100}));
+          stage.setPointerCapture = () => {};
+          const yaw = api.state.yaw, started = performance.now();
+          fire('pointerdown', 0);
+          for (let i = 1; i <= 10; i += 1) {
+            fire('pointermove', i * 1000);  // five radians every frame
+            await new Promise(requestAnimationFrame);
+          }
+          fire('pointerup', 10000);
+          await new Promise(requestAnimationFrame);
+          delete stage.setPointerCapture;
+          return {yaw: Math.abs(api.state.yaw - yaw), allowed: api.TURN_RATE * (performance.now() - started + 100) / 1000};
+        }""")
+        self.assertGreater(turned['yaw'], 0, turned)
+        self.assertLessEqual(turned['yaw'], turned['allowed'], turned)
+
+    def test_walking_stops_just_past_the_outermost_session(self):
+        page = self.page
+        page.evaluate('Object.assign(SimvltaneaSpace.state, {x: 0, z: -1000, yaw: 0})')
+        outermost = page.evaluate('Math.max(...SimvltaneaSpace.places.map(p => Math.hypot(p.x, p.z)))')
+        limit = outermost + page.evaluate('SimvltaneaSpace.MARGIN')
+        page.wait_for_function(f'Math.hypot(SimvltaneaSpace.state.x, SimvltaneaSpace.state.z) <= {limit + 1e-6}')
+        self.assertAlmostEqual(page.evaluate('Math.hypot(SimvltaneaSpace.state.x, SimvltaneaSpace.state.z)'), limit)
+        page.evaluate('Object.assign(SimvltaneaSpace.state, {x: 0, z: 0})')
 
     def test_note_stays_above_the_move_buttons_on_a_phone(self):
         wide = self.page.viewport_size

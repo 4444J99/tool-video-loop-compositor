@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import pathlib
 import subprocess
 import tempfile
@@ -13,12 +14,12 @@ from unittest import mock
 from simvltanea import subprocess_retry as retry
 from simvltanea.media_metadata import metadata_problem
 from tools.media import build_public_demo as demo
-from tools.media import build_space
+from tools.media import build_space, screen_music
 
 OPTIONS = demo.build_parser().parse_args(["--root", "unused", "--out", "unused"])
 RECORD = {"needs_review": False, "analysis": {
     "safety": {"verdict": "clear", "categories": []},
-    "privacy": {flag: False for flag in demo.PRIVACY_FLAGS},
+    "privacy": {**{flag: False for flag in demo.PRIVACY_FLAGS}, "sharing_sensitivity": "low"},
     "people": {"count": "0", "faces_visible": False, "minors_apparent": False}}}
 QUIET = {"screened": True, "has_audio": True, "speech": False, "flags": [], "low_confidence": False}
 
@@ -44,7 +45,8 @@ class BuildSpaceTests(unittest.TestCase):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as folder:
                 out = pathlib.Path(folder, "page")
                 with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
-                    build_space.main(["--root", folder, "--out", str(out), "--clips-per-session", value, "--dry-run"])
+                    build_space.main(["--root", folder, "--out", str(out), "--exclude", "held", "--music", "music",
+                                      "--clips-per-session", value, "--dry-run"])
                 self.assertIn("--clips-per-session must be at least 1", said.getvalue())
 
     def test_long_sessions_are_sampled_across_their_length(self):
@@ -55,6 +57,68 @@ class BuildSpaceTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = pathlib.Path(directory.name).resolve()
+
+    def build(self, *, held="", verdict=..., sensitivity="low"):
+        """Run ``main()`` on one synthetic clip whose tag stem is upper case; return how many clips it would show."""
+        name = "AAAAAAAA-0000-4000-8000-000000000001"
+        root = pathlib.Path(tempfile.mkdtemp(dir=self.work))
+        privacy = {**RECORD["analysis"]["privacy"], "sharing_sensitivity": sensitivity}
+        if sensitivity is None:
+            del privacy["sharing_sensitivity"]
+        for kind, record in (("tags", {**RECORD, "analysis": {**RECORD["analysis"], "privacy": privacy}}),
+                             ("audio", QUIET)):
+            (root / "analysis" / kind).mkdir(parents=True)
+            (root / "analysis" / kind / f"{name}.json").write_text(json.dumps(record), encoding="utf-8")
+        (root / "originals" / name).mkdir(parents=True)
+        (root / "originals" / name / f"{name}.mov").write_bytes(b"synthetic")
+        holds, music = self.work / f"{root.name}.held", self.work / f"{root.name}.music"
+        holds.write_text(held, encoding="utf-8")
+        verdicts = {name.lower(): {"windows": 4, "music": 0}} if verdict is ... else verdict
+        music.write_text(json.dumps(verdicts), encoding="utf-8")
+        with mock.patch.object(build_space, "capture_time", return_value=datetime(2000, 1, 1, tzinfo=timezone.utc)):
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                build_space.main(["--root", str(root), "--out", f"{root}-page", "--exclude", str(holds),
+                                  "--music", str(music), "--dry-run"])
+        return json.loads(said.getvalue())["clips_shown"]
+
+    def test_a_screened_clip_is_shown(self):
+        self.assertEqual(self.build(), 1)
+
+    def test_a_hold_matches_in_any_case_and_after_a_byte_order_mark(self):
+        name = "aaaaaaaa-0000-4000-8000-000000000001"
+        for held in (name, name.upper(), "\ufeff" + name + "\n"):
+            with self.subTest(held=ascii(held)):
+                self.assertEqual(self.build(held=held), 0)
+
+    def test_a_hold_entry_that_is_not_a_uuid_stops_the_build(self):
+        with self.assertRaisesRegex(SystemExit, "not clip uuids"):
+            self.build(held="aaaaaaaa-0000-4000-8000-000000000001,")
+
+    def test_both_the_hold_list_and_the_music_verdicts_are_required(self):
+        for given in (["--exclude", "held"], ["--music", "music"]):
+            with self.subTest(given=given[0]), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                build_space.main(["--root", "r", "--out", "o", "--dry-run", *given])
+
+    def test_a_clip_is_held_unless_its_verdict_heard_no_music(self):
+        name = "AAAAAAAA-0000-4000-8000-000000000001"
+        for verdict in ({}, {name: {"windows": 4, "music": 1}}, {name: {"windows": 0, "music": 0}},
+                        {name: {"windows": 4}}, {name: True},
+                        {name: {"windows": 4, "music": 0}, name.lower(): {"windows": 4, "music": 2}}):
+            with self.subTest(verdict=verdict):
+                self.assertEqual(self.build(verdict=verdict), 0)
+
+    def test_high_or_unrated_sharing_sensitivity_is_held(self):
+        for level, shown in (("moderate", 1), ("high", 0), (None, 0), ("odd", 0)):
+            with self.subTest(level=level):
+                self.assertEqual(self.build(sensitivity=level), shown)
+
+    def test_singing_counts_as_music_and_a_missing_classifier_writes_nothing(self):
+        entry = {"windows": 5, "speech_top": 0, "tops": {"wind": 3, "singing": 1, "music": 1}}
+        self.assertEqual(screen_music.verdict(entry), {"windows": 5, "speech": 0, "music": 2})
+        with mock.patch.object(screen_music.sound_classify, "compile_classifier", return_value=None):
+            with self.assertRaisesRegex(SystemExit, "no verdict file"):
+                screen_music.classify({}, self.work)
 
     def test_output_in_another_checkout_or_over_an_earlier_build_is_refused(self):
         checkout = self.work / "other"

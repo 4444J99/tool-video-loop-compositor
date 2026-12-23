@@ -57,6 +57,18 @@ class BuildSpaceTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_space.resolve_out(earlier, self.work / "root")
 
+    def test_output_under_the_private_root_is_refused_in_any_spelling(self):
+        # The default macOS volume ignores case and Unicode composition, so another spelling names the same folder.
+        for root_name, alias in (("PrivateMedia", "PrivateMedia"), ("PrivateMedia", "privatemedia"),
+                                 ("caf\u00e9-media", "cafe\u0301-media")):
+            root = self.work / root_name
+            root.mkdir(exist_ok=True)
+            for out in (self.work / alias, self.work / alias / "preview"):
+                with self.assertRaisesRegex(SystemExit, "outside the private root", msg=ascii(str(out))):
+                    build_space.resolve_out(out, root)
+        sibling = self.work / "PrivateMedia-page"
+        self.assertEqual(build_space.resolve_out(sibling, self.work / "PrivateMedia"), sibling)
+
     def test_an_interrupted_build_leaves_nothing_behind(self):
         out = self.work / "page"
         with mock.patch.object(build_space, "encode_session", side_effect=KeyboardInterrupt):

@@ -23,7 +23,7 @@ from datetime import datetime
 from simvltanea.browser import space_files
 from simvltanea.media_metadata import BITEXACT_ARGS, STRIP_METADATA_ARGS, metadata_problem
 from tools.media import build_public_demo as demo
-from tools.media.private_root import resolve_private_root
+from tools.media.private_root import is_within, resolve_private_root
 
 WIDTH, HEIGHT = 240, 320
 
@@ -99,7 +99,7 @@ def resolve_out(value: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
         out = resolve_private_root(value)
     except SystemExit as refusal:
         raise SystemExit(str(refusal).replace("--root", "--out")) from None
-    if out.is_relative_to(root):
+    if is_within(out, root):
         raise SystemExit("--out must be outside the private root")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise SystemExit("--out must be a new or empty folder; earlier builds are left as they are")

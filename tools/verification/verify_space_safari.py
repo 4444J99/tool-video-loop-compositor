@@ -30,7 +30,8 @@ STARTS = [(0, 0, 0.0, 0), (2, -2, 3.1, 2)]
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 ARROW_RIGHT = "\ue014"
 ERRORS = ("<script>window.errors=[];addEventListener('error',e=>errors.push(String(e.message)));"
-          "addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));</script>")
+          "addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));window.lost=[];"
+          "addEventListener('webglcontextlost',e=>lost.push(Math.round(performance.now())),true);</script>")
 LOG = """const s = SimvltaneaSpace.state; window.rows = []; window.frames = 0; window.pointers = [];
 const count = () => { window.frames += 1; requestAnimationFrame(count); }; requestAnimationFrame(count);
 window.began = performance.now();
@@ -53,46 +54,22 @@ requestAnimationFrame(() => {
     if (Math.max(data[i], data[i + 1], data[i + 2]) > 24) lit += 1; return lit / (data.length / 4); };
   done({copy: share(seen), drawn: share(all), level: SimvltaneaSpace.state.level});
 });"""
-# Where the picture is lost: bare WebGL, each video's state, the video in a 2D canvas and as a texture,
-# detached as the page holds it and again attached to the document.
-PROBE = """const done = arguments[arguments.length - 1];
-const out = {bare: null, videos: []};
+# Whether the browser can copy a canvas at all, and whether this page's WebGL context is lost.
+CAN = """const flat = document.createElement('canvas'); flat.width = flat.height = 64;
+const paint = flat.getContext('2d'); paint.fillStyle = 'rgb(200,100,50)'; paint.fillRect(0, 0, 64, 64);
+const out = {lost_at: window.lost || [], stage: null};
 const tried = f => { try { return f(); } catch (e) { return `${e.name}: ${e.message}`; } };
-const top = data => { let m = 0; for (let i = 0; i < data.length; i += 4) m = Math.max(m, data[i], data[i + 1], data[i + 2]); return m; };
-const copied = source => { const c = document.createElement('canvas'); c.width = c.height = 32;
-  const two = c.getContext('2d', {willReadFrequently: true}); two.drawImage(source, 0, 0, 32, 32);
-  return top(two.getImageData(0, 0, 32, 32).data); };
-const canvas = document.createElement('canvas'); canvas.width = canvas.height = 32;
-const gl = canvas.getContext('webgl2');
-const pixels = new Uint8Array(32 * 32 * 4);
-gl.clearColor(1, 0.5, 0.25, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-out.bare = {read: top(pixels), copy: tried(() => copied(canvas))};
-const plain = document.createElement('canvas'); plain.width = plain.height = 64;
-const paint = plain.getContext('2d'); paint.fillStyle = 'rgb(200,100,50)'; paint.fillRect(0, 0, 64, 64);
-out.flat = {copy: tried(() => copied(plain)), texture: tried(() => texture(plain))};
-const texture = source => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-  while (gl.getError() !== gl.NO_ERROR) {}
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-  const error = gl.getError(), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-  const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-  const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
-  const seen = new Uint8Array(32 * 32 * 4);
-  if (complete) gl.readPixels(Math.max(0, (w >> 1) - 16), Math.max(0, (h >> 1) - 16), 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, seen);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return {error, complete, top: top(seen)}; };
-const look = (video, i) => ({i, ready: video.readyState, width: video.videoWidth, paused: video.paused,
-  time: video.currentTime, error: video.error && video.error.code, copy: tried(() => copied(video)), texture: tried(() => texture(video))});
-const chosen = SimvltaneaSpace.videos.map((v, i) => [v, i]).filter(([v]) => v && !v.paused).slice(0, 3);
-out.videos = chosen.map(([v, i]) => look(v, i));
-for (const [v] of chosen) { v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01';
-  document.body.appendChild(v); v.play().catch(() => {}); }
-setTimeout(() => { out.attached = chosen.map(([v, i]) => look(v, i));
-  requestAnimationFrame(() => { const stage = document.getElementById('space'), g = stage.getContext('webgl2');
-    const all = new Uint8Array(stage.width * stage.height * 4);
-    g.readPixels(0, 0, stage.width, stage.height, g.RGBA, g.UNSIGNED_BYTE, all);
-    out.stage_top = top(all); out.stage_error = g.getError(); done(out); }); }, 1500);"""
+out.plain_read = tried(() => paint.getImageData(1, 1, 1, 1).data[0]);
+out.plain_copy = tried(() => { const c = document.createElement('canvas'); c.width = c.height = 8;
+  const two = c.getContext('2d', {willReadFrequently: true}); two.drawImage(flat, 0, 0, 8, 8);
+  return two.getImageData(1, 1, 1, 1).data[0]; });
+const small = document.createElement('canvas'); small.width = small.height = 8;
+const gl = small.getContext('webgl2'); const px = new Uint8Array(4);
+if (gl) { gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+out.small_webgl = gl ? (gl.isContextLost() ? 'lost' : px[0]) : 'unavailable';
+const stage = document.getElementById('space');
+if (stage) out.stage = stage.getContext('webgl2').isContextLost() ? 'lost' : 'live';
+return out;"""
 HERE = "const s = SimvltaneaSpace.state; return {x: s.x, z: s.z, yaw: s.yaw};"
 
 
@@ -117,7 +94,7 @@ def build_pages(site: pathlib.Path) -> None:
         make_clip(number, clip)
         payload.append({"media": base64.b64encode(clip.read_bytes()).decode("ascii")})
     data = "globalThis.SPACE_DATA=" + json.dumps({"note": "Generated clips.", "sessions": payload}) + ";\n"
-    for name in ("page", "control", "demo"):
+    for name in ("page", "control", "demo", "noaa", "blank"):
         (site / name).mkdir()
         files = dict(space_files())
         files["space.html"] = files["space.html"].replace(b"<head>", b"<head>" + ERRORS.encode(), 1)
@@ -127,9 +104,13 @@ def build_pages(site: pathlib.Path) -> None:
                 if old not in files["space.js"]:
                     raise SystemExit(f"control page: {old!r} is no longer in the page script")
                 files["space.js"] = files["space.js"].replace(old, new)
+        if name == "noaa":
+            assert b"antialias: true" in files["space.js"]
+            files["space.js"] = files["space.js"].replace(b"antialias: true", b"antialias: false")
+        files["blank.html"] = b"<!doctype html><title>blank</title>"
         for filename, content in files.items():
             (site / name / filename).write_bytes(content)
-        (site / name / "space-data.js").write_text("" if name == "demo" else data, encoding="utf-8")
+        (site / name / "space-data.js").write_text("" if name in ("demo", "noaa") else data, encoding="utf-8")
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -230,6 +211,8 @@ def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, start_
                     "starts": STARTS}
     url = f"{origin}/page/space.html"
 
+    driver.call("POST", driver.session + "/url", {"url": f"{origin}/blank/blank.html"})
+    report["before_any_space"] = driver.run(CAN)
     fresh(driver, url, STARTS[0])
     times = "return SimvltaneaSpace.videos.map(v => v.paused ? null : v.currentTime);"
     first, clock = driver.run(times), driver.run("return SimvltaneaSpace.context.currentTime;")
@@ -242,7 +225,7 @@ def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, start_
     started["advancing"] = sum(a is not None and b is not None and a != b for a, b in zip(first, second))
     started["clock_advanced"] = round(driver.run("return SimvltaneaSpace.context.currentTime;") - clock, 2)
     started["lit"] = driver.call("POST", driver.session + "/execute/async", {"script": LIT, "args": []})
-    started["probe"] = driver.call("POST", driver.session + "/execute/async", {"script": PROBE, "args": []})
+    started["can"] = driver.run(CAN)
     report["start"] = started
     expect(started["lit"]["drawn"] > 0.01, "nothing bright was drawn")
     expect(started["lit"]["copy"] > 0.01, "the copy the flash check reads is black")
@@ -253,8 +236,17 @@ def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, start_
     (out / "safari-entered.png").write_bytes(base64.b64decode(driver.call("GET", driver.session + "/screenshot")))
 
     if start_only:
-        fresh(driver, f"{origin}/demo/space.html", STARTS[0])
-        report["demo"] = driver.call("POST", driver.session + "/execute/async", {"script": LIT, "args": []})
+        for name in ("blank", "demo", "noaa"):
+            path = "blank.html" if name == "blank" else "space.html"
+            driver.call("POST", driver.session + "/url", {"url": f"{origin}/{name}/{path}"})
+            time.sleep(3)
+            row = {"loaded": driver.run(CAN)}
+            if name != "blank":
+                row["lit"] = driver.call("POST", driver.session + "/execute/async", {"script": LIT, "args": []})
+                driver.run("SimvltaneaSpace.state.reflections = false;")
+                time.sleep(2)
+                row["no_reflections"] = driver.run(CAN)
+            report[name] = row
         return report
 
     for name, selector, field in (("held-forward", "[data-move=forward]", "travelled"),
@@ -328,7 +320,7 @@ def main() -> int:
         server.shutdown()
     report["failures"] = failures
     (out / "report.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({k: report.get(k) for k in ("browser", "start", "demo", "held-forward", "held-turn", "dimming",
+    print(json.dumps({k: report.get(k) for k in ("browser", "before_any_space", "start", "blank", "demo", "noaa", "held-forward", "held-turn", "dimming",
                                                   "control_is_worse", "slow_frames", "failures")}, indent=1))
     return 1 if failures else 0
 

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Build a private, local space page: one preview per photo session, from the private Live Photos root.
+
+A session is a run of captures with no gap longer than ``--gap-minutes``. A clip is used only if the public-demo
+rules pass it, no person is tagged, its sound was screened without speech or flags, and it is not listed in
+``--exclude``. Music is not screened; hold clips with unconfirmed music through ``--exclude``. Tags miss things,
+so look at the contact sheet before showing anyone. The output is self-contained and opens from ``file://``.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import pathlib
+import subprocess
+import sys
+from datetime import datetime
+
+from simvltanea.browser.browser_space import space_files
+from tools.media import build_public_demo as demo
+from tools.media.private_root import inside_photos_library
+from tools.paths import REPO_ROOT, VAR_DIR
+
+WIDTH, HEIGHT = 240, 320
+
+
+def capture_time(original: pathlib.Path) -> datetime | None:
+    tags = demo.run_ffprobe(original).get("format", {}).get("tags", {})
+    value = tags.get("com.apple.quicktime.creationdate") or tags.get("creation_time")
+    if not value:
+        return None
+    for pattern in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"):
+        try:
+            return datetime.strptime(value, pattern)
+        except ValueError:
+            pass
+    return None
+
+
+def group_sessions(timed: list[tuple[datetime, str]], gap_minutes: float) -> list[list[str]]:
+    """Names in capture order, split wherever the gap exceeds ``gap_minutes``."""
+    sessions: list[list[str]] = []
+    previous = None
+    for when, name in sorted(timed):
+        if previous is None or (when - previous).total_seconds() > gap_minutes * 60:
+            sessions.append([])
+        sessions[-1].append(name)
+        previous = when
+    return sessions
+
+
+def screened(record, transcript, options) -> bool:
+    """True only when every field that could hold a person or speech says, explicitly, that there is none."""
+    if demo.exclusion_reasons(record, options):
+        return False
+    people = record["analysis"].get("people")
+    if not isinstance(people, dict) or people.get("count") != "0":
+        return False
+    if people.get("faces_visible") is not False or people.get("minors_apparent") is not False:
+        return False
+    return (isinstance(transcript, dict) and transcript.get("screened") is True
+            and transcript.get("has_audio") is True and transcript.get("speech") is False
+            and transcript.get("flags") == [] and transcript.get("low_confidence") is False)
+
+
+def spread(items: list, limit: int) -> list:
+    """At most ``limit`` items, evenly spaced through the session."""
+    if len(items) <= limit:
+        return items
+    return [items[i * len(items) // limit] for i in range(limit)]
+
+
+def encode_session(originals: list[pathlib.Path], destination: pathlib.Path) -> None:
+    command = ["ffmpeg", "-v", "error", "-y", "-nostdin"]
+    for original in originals:
+        command += ["-i", str(original)]
+    chains, pads = [], ""
+    for i in range(len(originals)):
+        chains.append(f"[{i}:v:0]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+                      f"crop={WIDTH}:{HEIGHT},fps=24,format=yuv420p,setsar=1[v{i}]")
+        chains.append(f"[{i}:a:0]aresample=48000,aformat=channel_layouts=mono[a{i}]")
+        pads += f"[v{i}][a{i}]"
+    chains.append(f"{pads}concat=n={len(originals)}:v=1:a=1[v][a]")
+    command += ["-filter_complex", ";".join(chains), "-map", "[v]", "-map", "[a]",
+                "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "31", "-threads", "2", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart",
+                str(destination)]
+    subprocess.run(command, check=True, timeout=600)
+
+
+def resolve_out(value: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
+    """Private output only: never in a Photos library, the private root, or the checkout outside ``var/``."""
+    out = value.expanduser().resolve()
+    if inside_photos_library(out) or out.is_relative_to(root):
+        raise SystemExit("--out must be outside the private root and any Photos library")
+    if out.is_relative_to(REPO_ROOT) and not out.is_relative_to(VAR_DIR):
+        raise SystemExit("--out inside the checkout must be under var/")
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=pathlib.Path, required=True)
+    parser.add_argument("--out", type=pathlib.Path, required=True)
+    parser.add_argument("--exclude", type=pathlib.Path, help="file of private clip uuids to hold, one per line")
+    parser.add_argument("--gap-minutes", type=float, default=60)
+    parser.add_argument("--clips-per-session", type=int, default=6)
+    parser.add_argument("--dry-run", action="store_true", help="print counts only")
+    args = parser.parse_args(argv)
+    root = args.root.expanduser().resolve()
+    out = resolve_out(args.out, root)
+    held = set(args.exclude.read_text().split()) if args.exclude else set()
+    options = demo.build_parser().parse_args(["--root", str(root), "--out", str(out)])
+
+    originals, timed, undated = {}, [], 0
+    for tag_path in sorted((root / "analysis" / "tags").glob("*.json")):
+        name = tag_path.stem
+        original = demo.original_path(root, name) if demo.tag_clips.UUID_RE.fullmatch(name) else None
+        if original is None:
+            continue
+        when = capture_time(original)
+        if when is None:
+            undated += 1
+            continue
+        originals[name] = original
+        timed.append((when, name))
+
+    sessions = group_sessions(timed, args.gap_minutes)
+    kept = []
+    for members in sessions:
+        clips = [name for name in members if name not in held and screened(
+            demo.load_record(root / "analysis" / "tags" / f"{name}.json"),
+            demo.load_record(root / "analysis" / "audio" / f"{name}.json"), options)]
+        if clips:
+            kept.append(spread(clips, args.clips_per_session))
+    counts = {"gap_minutes": args.gap_minutes, "clips_dated": len(timed), "clips_undated": undated,
+              "sessions_found": len(sessions), "sessions_shown": len(kept),
+              "sessions_with_nothing_eligible": len(sessions) - len(kept),
+              "clips_shown": sum(map(len, kept))}
+    print(json.dumps(counts, indent=1))
+    if args.dry_run:
+        return 0
+
+    (out / "previews").mkdir(parents=True, exist_ok=True)
+    payload = []
+    for number, clips in enumerate(kept, 1):
+        preview = out / "previews" / f"session-{number:03d}.mp4"
+        encode_session([originals[name] for name in clips], preview)
+        payload.append({"media": base64.b64encode(preview.read_bytes()).decode("ascii")})
+    note = (f"Private. {len(kept)} of {len(sessions)} sessions; the rest have no clip that passed the people and "
+            "speech screen. Not screened for music.")
+    for filename, content in space_files().items():
+        (out / filename).write_bytes(content)
+    (out / "space-data.js").write_text(
+        "globalThis.SPACE_DATA=" + json.dumps({"note": note, "sessions": payload}) + ";\n", encoding="utf-8")
+    (out / "selection.private.json").write_text(json.dumps({**counts, "sessions": kept}, indent=1), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

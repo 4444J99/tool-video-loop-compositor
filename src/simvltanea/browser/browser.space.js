@@ -1,0 +1,422 @@
+/* SIMVLTANEA space: every session is a projection on an implied cube, all playing at once.
+ * No dependencies. Pictures are muted <video> textures (paused when far or out of view); sound is a separate
+ * looping buffer per session, so culling a picture never stops its sound.
+ */
+(() => {
+  'use strict';
+
+  const EYE = 1.7;
+  const CEILING = 7;
+  const HALF = 1.15;
+  const MAX_DECODING = 24;
+  const FAR = 34;
+
+  // name, then per surface: [reflection strength, blur, brush stretch, tint rgb]
+  const PAIRINGS = [
+    ['Gloss floor, satin ceiling', [0.55, 0.0015, 1, [0.010, 0.012, 0.018]], [0.24, 0.012, 1, [0.016, 0.014, 0.012]]],
+    ['Black mirror, both', [0.60, 0.0, 1, [0.004, 0.004, 0.005]], [0.45, 0.0, 1, [0.004, 0.004, 0.005]]],
+    ['Brushed floor, gloss ceiling', [0.45, 0.006, 7, [0.022, 0.022, 0.024]], [0.34, 0.001, 1, [0.008, 0.009, 0.012]]],
+    ['Satin floor, brushed ceiling', [0.34, 0.012, 1, [0.018, 0.014, 0.011]], [0.26, 0.006, 7, [0.020, 0.020, 0.022]]],
+  ];
+
+  /** Chronological golden-angle spiral around the entry point, at two heights. */
+  function layout(count) {
+    return Array.from({length: count}, (_, i) => {
+      const angle = i * 2.399963229728653;
+      const radius = 5 + 3.1 * Math.sqrt(i);
+      return {
+        x: Math.sin(angle) * radius,
+        y: i % 2 ? 3.9 : 2.0,
+        z: -Math.cos(angle) * radius,
+        yaw: -angle,
+      };
+    });
+  }
+
+  /** The audio graph, on a realtime or an offline context. Sources are not started here. */
+  function buildAudio(context, buffers, places) {
+    const master = context.createGain();
+    master.gain.value = 6 / Math.sqrt(Math.max(1, buffers.length));
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -8;
+    limiter.ratio.value = 12;
+    master.connect(limiter).connect(context.destination);
+    const voices = buffers.map((buffer, i) => {
+      const panner = new PannerNode(context, {
+        panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 2, rolloffFactor: 2,
+        positionX: places[i].x, positionY: places[i].y, positionZ: places[i].z,
+      });
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(panner).connect(master);
+      return {source, panner, started: false};
+    });
+    return {master, limiter, voices};
+  }
+
+  function setListener(context, x, z, yaw) {
+    const l = context.listener;
+    const fx = Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    if (l.positionX) {
+      l.positionX.value = x; l.positionY.value = EYE; l.positionZ.value = z;
+      l.forwardX.value = fx; l.forwardY.value = 0; l.forwardZ.value = fz;
+      l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0;
+    } else {
+      l.setPosition(x, EYE, z);
+      l.setOrientation(fx, 0, fz, 0, 1, 0);
+    }
+  }
+
+  /** Which pictures should decode: in the horizontal field of view (or very close), nearest first. */
+  function visibleSet(places, x, z, yaw, halfFov) {
+    const fx = Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    return places
+      .map((p, i) => {
+        const dx = p.x - x;
+        const dz = p.z - z;
+        const distance = Math.hypot(dx, dz);
+        const facing = distance ? (dx * fx + dz * fz) / distance : 1;
+        const margin = Math.atan2(HALF * 1.5, Math.max(distance, 0.1));
+        const seen = distance < 4 || Math.acos(Math.max(-1, Math.min(1, facing))) < halfFov + margin;
+        return {i, distance, seen};
+      })
+      .filter(entry => entry.seen && entry.distance < FAR)
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, MAX_DECODING)
+      .map(entry => entry.i);
+  }
+
+  const api = {PAIRINGS, layout, buildAudio, setListener, visibleSet, MAX_DECODING};
+  globalThis.SimvltaneaSpace = api;
+
+  const stage = document.getElementById('space');
+  if (!stage) return;
+  const $ = id => document.getElementById(id);
+  const gl = stage.getContext('webgl2', {antialias: true, alpha: false});
+  if (!gl) {
+    $('note').textContent = 'This browser cannot draw the space (WebGL2 is unavailable).';
+    $('enter').disabled = true;
+    return;
+  }
+
+  const data = globalThis.SPACE_DATA || demoData();
+  const sessions = data.sessions;
+  const places = layout(sessions.length);
+  const state = {x: 0, z: 0, yaw: 0, pitch: 0, pairing: 0, entered: false, draws: 0, frameMs: 0, decoding: []};
+  api.state = state;
+  api.places = places;
+  $('count').textContent = `${sessions.length} sessions`;
+  $('note').textContent = data.note || '';
+  PAIRINGS.forEach((pair, i) => $('pairing').add(new Option(pair[0], String(i))));
+  $('pairing').addEventListener('change', event => { state.pairing = Number(event.target.value); });
+
+  /** Without private data the page still works: coloured, pulsing tones stand in for sessions. */
+  function demoData() {
+    return {
+      note: 'Demonstration tones. No session library is loaded.',
+      sessions: Array.from({length: 12}, (_, i) => ({tone: 150 + i * 37, hue: (i * 47) % 360})),
+    };
+  }
+
+  function bytes(base64) {
+    const binary = atob(base64);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  }
+
+  function toneBuffer(context, hertz) {
+    const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i += 1) {
+      const t = i / context.sampleRate;
+      samples[i] = 0.25 * Math.sin(2 * Math.PI * hertz * t) * Math.max(0, Math.sin(Math.PI * t));
+    }
+    return buffer;
+  }
+
+  function program(vertex, fragment) {
+    const p = gl.createProgram();
+    for (const [type, body] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, `#version 300 es\nprecision highp float;\n${body}`);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(p, shader);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const uniforms = {};
+    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i += 1) {
+      const name = gl.getActiveUniform(p, i).name;
+      uniforms[name] = gl.getUniformLocation(p, name);
+    }
+    return {p, u: uniforms};
+  }
+
+  // One cube side per instance; "mirror" reflects the whole cube about the floor or ceiling plane.
+  const projection = program(`
+    uniform mat4 view; uniform vec3 centre; uniform float turn; uniform int side; uniform vec3 mirror;
+    out vec2 uv; out float height;
+    void main() {
+      vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1);
+      vec3 local = vec3((corner * 2.0 - 1.0) * ${HALF}, ${HALF});
+      float a = turn + float(side) * 1.5707963;
+      vec3 world = centre + vec3(cos(a) * local.x + sin(a) * local.z, local.y, -sin(a) * local.x + cos(a) * local.z);
+      if (mirror.x > 0.5) world.y = 2.0 * mirror.y - world.y;
+      height = world.y;
+      uv = vec2(corner.x, 1.0 - corner.y);
+      gl_Position = view * vec4(world, 1.0);
+    }`, `
+    uniform sampler2D picture; uniform float gain; uniform float blur; uniform float stretch;
+    uniform vec3 mirror;
+    in vec2 uv; in float height; out vec4 colour;
+    void main() {
+      vec3 sum = vec3(0.0);
+      if (blur > 0.0) {
+        for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++)
+          sum += texture(picture, uv + vec2(float(i), float(j) * stretch) * blur).rgb;
+        sum /= 25.0;
+      } else sum = texture(picture, uv).rgb;
+      vec2 edge = smoothstep(vec2(0.0), vec2(0.16), uv) * smoothstep(vec2(0.0), vec2(0.16), 1.0 - uv);
+      float fade = mirror.x > 0.5 ? exp(-abs(height - mirror.y) * 0.16) : 1.0;
+      colour = vec4(sum * gain * edge.x * edge.y * fade, 1.0);
+    }`);
+
+  const surface = program(`
+    uniform mat4 view; uniform float level; out vec3 world;
+    void main() {
+      vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1);
+      world = vec3((corner.x * 2.0 - 1.0) * 90.0, level, (corner.y * 2.0 - 1.0) * 90.0);
+      gl_Position = view * vec4(world, 1.0);
+    }`, `
+    uniform vec3 tint; uniform float stretch; uniform vec2 eye; in vec3 world; out vec4 colour;
+    float noise(vec2 p) { return fract(sin(dot(floor(p), vec2(12.9898, 78.233))) * 43758.5453); }
+    void main() {
+      float grain = stretch > 1.0 ? 0.55 + 0.9 * noise(vec2(world.x * 18.0, world.z * 0.4)) : 1.0;
+      colour = vec4(tint * grain * exp(-distance(world.xz, eye) * 0.06), 1.0);
+    }`);
+
+  const textures = sessions.map((session, i) => {
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) {
+      gl.texParameteri(gl.TEXTURE_2D, key, value);
+    }
+    const flat = document.createElement('canvas');
+    flat.width = flat.height = 64;
+    const paint = flat.getContext('2d');
+    paint.fillStyle = `hsl(${session.hue ?? (i * 47) % 360} 45% ${session.media ? 8 : 40}%)`;
+    paint.fillRect(0, 0, 64, 64);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, flat);
+    return texture;
+  });
+
+  const videos = sessions.map(session => {
+    if (!session.media) return null;
+    const video = document.createElement('video');
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = URL.createObjectURL(new Blob([bytes(session.media)], {type: session.type || 'video/mp4'}));
+    return video;
+  });
+  api.videos = videos;
+
+  let audio = null;
+  let began = 0;
+
+  async function enter() {
+    if (state.entered) return;
+    state.entered = true;
+    $('enter').disabled = true;
+    $('enter').textContent = 'Loading sound';
+    const context = new AudioContext();
+    await context.resume();
+    let silent = 0;
+    const buffers = await Promise.all(sessions.map(async session => {
+      if (!session.media) return toneBuffer(context, session.tone || 220);
+      try {
+        return await context.decodeAudioData(bytes(session.media).buffer);
+      } catch (error) {
+        silent += 1;
+        return context.createBuffer(1, context.sampleRate, context.sampleRate);
+      }
+    }));
+    audio = buildAudio(context, buffers, places);
+    began = context.currentTime + 0.05;
+    for (const voice of audio.voices) { voice.source.start(began); voice.started = true; }
+    api.context = context;
+    api.audio = audio;
+    api.silent = silent;
+    $('enter').hidden = true;
+    if (silent) $('note').textContent = `${silent} sessions could not decode sound.`;
+  }
+  $('enter').addEventListener('click', enter);
+
+  const held = new Set();
+  const KEYS = {KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', KeyD: 'right',
+    ArrowLeft: 'turnLeft', ArrowRight: 'turnRight', KeyQ: 'turnLeft', KeyE: 'turnRight'};
+  addEventListener('keydown', event => {
+    if (!KEYS[event.code] || event.target.tagName === 'SELECT') return;
+    held.add(KEYS[event.code]);
+    event.preventDefault();
+  });
+  addEventListener('keyup', event => held.delete(KEYS[event.code]));
+  addEventListener('blur', () => held.clear());
+  for (const button of document.querySelectorAll('[data-move]')) {
+    const move = button.dataset.move;
+    button.addEventListener('pointerdown', event => { button.setPointerCapture(event.pointerId); held.add(move); });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      button.addEventListener(type, () => held.delete(move));
+    }
+  }
+  let drag = null;
+  stage.addEventListener('pointerdown', event => {
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY};
+    stage.setPointerCapture(event.pointerId);
+  });
+  stage.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    state.yaw -= (event.clientX - drag.x) * 0.005;
+    state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch + (event.clientY - drag.y) * 0.004));
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+  });
+  for (const type of ['pointerup', 'pointercancel']) stage.addEventListener(type, () => { drag = null; });
+
+  function step(seconds) {
+    const turn = (held.has('turnRight') ? 1 : 0) - (held.has('turnLeft') ? 1 : 0);
+    state.yaw += turn * seconds * 1.6;
+    const ahead = (held.has('forward') ? 1 : 0) - (held.has('back') ? 1 : 0);
+    const across = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0);
+    const speed = 5 * seconds;
+    state.x += (Math.sin(state.yaw) * ahead + Math.cos(state.yaw) * across) * speed;
+    state.z += (-Math.cos(state.yaw) * ahead + Math.sin(state.yaw) * across) * speed;
+    const out = Math.hypot(state.x, state.z);
+    if (out > 45) { state.x *= 45 / out; state.z *= 45 / out; }
+  }
+
+  function viewMatrix(aspect) {
+    const f = 1 / Math.tan(0.62);
+    const near = 0.1;
+    const far = 220;
+    const cy = Math.cos(state.yaw);
+    const sy = Math.sin(state.yaw);
+    const cp = Math.cos(state.pitch);
+    const sp = Math.sin(state.pitch);
+    const right = [cy, 0, sy];
+    const up = [-sy * sp, cp, cy * sp];
+    const back = [-sy * cp, -sp, cy * cp];
+    const eye = [state.x, EYE, state.z];
+    const dot = a => -(a[0] * eye[0] + a[1] * eye[1] + a[2] * eye[2]);
+    const rows = [
+      [...right, dot(right)].map(v => v * f / aspect),
+      [...up, dot(up)].map(v => v * f),
+      [...back, dot(back)].map((v, i) => v * -(far + near) / (far - near) - (i === 3 ? 2 * far * near / (far - near) : 0)),
+      [...back, dot(back)].map(v => -v),
+    ];
+    return new Float32Array([0, 1, 2, 3].flatMap(column => rows.map(row => row[column])));
+  }
+
+  function syncPictures(wanted) {
+    const on = new Set(wanted);
+    videos.forEach((video, i) => {
+      if (!video) return;
+      if (!state.entered || !on.has(i)) { if (!video.paused) video.pause(); return; }
+      if (!video.paused) return;
+      if (audio && video.duration) {
+        video.currentTime = Math.max(0, api.context.currentTime - began) % video.duration;
+      }
+      video.play().catch(() => {});
+    });
+  }
+
+  function draw() {
+    const scale = Math.min(devicePixelRatio || 1, 1.5);
+    const width = Math.round(stage.clientWidth * scale);
+    const height = Math.round(stage.clientHeight * scale);
+    if (stage.width !== width || stage.height !== height) { stage.width = width; stage.height = height; }
+    const aspect = width / Math.max(1, height);
+    const view = viewMatrix(aspect);
+    const wanted = visibleSet(places, state.x, state.z, state.yaw, Math.atan(Math.tan(0.62) * aspect));
+    state.decoding = wanted;
+    syncPictures(wanted);
+    for (const i of wanted) {
+      const video = videos[i];
+      if (video && video.readyState >= 2 && !video.paused) {
+        gl.bindTexture(gl.TEXTURE_2D, textures[i]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      }
+    }
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE); // projected light adds, so no surface needs sorting
+    state.draws = 0;
+    const [, floor, ceiling] = PAIRINGS[state.pairing];
+    gl.useProgram(surface.p);
+    gl.uniformMatrix4fv(surface.u.view, false, view);
+    gl.uniform2f(surface.u.eye, state.x, state.z);
+    for (const [level, look] of [[0, floor], [CEILING, ceiling]]) {
+      gl.uniform1f(surface.u.level, level);
+      gl.uniform1f(surface.u.stretch, look[2]);
+      gl.uniform3fv(surface.u.tint, look[3]);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      state.draws += 1;
+    }
+    gl.useProgram(projection.p);
+    gl.uniformMatrix4fv(projection.u.view, false, view);
+    const passes = [
+      [[0, 0, 0], 0.62, 0, 1],
+      [[1, 0, 0], floor[0] * 0.62, floor[1], floor[2]],
+      [[1, CEILING, 0], ceiling[0] * 0.62, ceiling[1], ceiling[2]],
+    ];
+    for (const [mirror, gain, blur, stretch] of passes) {
+      gl.uniform3fv(projection.u.mirror, mirror);
+      gl.uniform1f(projection.u.gain, gain);
+      gl.uniform1f(projection.u.blur, blur);
+      gl.uniform1f(projection.u.stretch, stretch);
+      places.forEach((place, i) => {
+        gl.bindTexture(gl.TEXTURE_2D, textures[i]);
+        gl.uniform3f(projection.u.centre, place.x, place.y, place.z);
+        gl.uniform1f(projection.u.turn, place.yaw);
+        for (let side = 0; side < 4; side += 1) {
+          gl.uniform1i(projection.u.side, side);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          state.draws += 1;
+        }
+      });
+    }
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    step(Math.min(0.1, (now - last) / 1000));
+    last = now;
+    if (audio) setListener(api.context, state.x, state.z, state.yaw);
+    const started = performance.now();
+    draw();
+    state.frameMs = state.frameMs * 0.95 + (performance.now() - started) * 0.05;
+    requestAnimationFrame(frame);
+  }
+
+  /** Milliseconds per frame including GPU completion, for the cost note. */
+  api.measure = (frames = 30) => {
+    const pixel = new Uint8Array(4);
+    const started = performance.now();
+    for (let i = 0; i < frames; i += 1) {
+      draw();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    }
+    return (performance.now() - started) / frames;
+  };
+
+  requestAnimationFrame(frame);
+})();

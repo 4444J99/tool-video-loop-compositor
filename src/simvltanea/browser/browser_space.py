@@ -55,4 +55,5 @@ nav button{padding:0;touch-action:none;user-select:none;-webkit-user-select:none
 
 def space_files() -> dict[str, bytes]:
     """Return the space shell and script for static staging."""
-    return {'space.html': SPACE_HTML.encode('utf-8'), 'space.js': (_HERE / 'browser.space.js').read_bytes()}
+    script = b'\n'.join((_HERE / name).read_bytes() for name in ('browser.safety.js', 'browser.space.js'))
+    return {'space.html': SPACE_HTML.encode('utf-8'), 'space.js': script}

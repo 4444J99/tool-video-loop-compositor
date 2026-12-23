@@ -59,6 +59,33 @@ PEAK = """async i => {
   return peak;
 }"""
 
+# Floor and ceiling swung between black and one colour every second frame, far faster than three flashes a second.
+# ``limit`` False leaves the limiter measuring nothing, as a control. A separate meter reads what was shown.
+STROBE = """async ([limit, colour]) => {
+  const api = SimvltaneaSpace;
+  const meter = new SimvltaneaSafety.FlashMeter();
+  const limiter = api.limiter;
+  const observe = limiter.observeCells;
+  let worst = 0, brightest = 0, lowest = 1;
+  limiter.observeCells = (t, cells) => {
+    meter.push(t, cells);
+    worst = Math.max(worst, meter.worstTransitions());
+    brightest = Math.max(brightest, ...cells.luminance);
+    lowest = Math.min(lowest, api.state.level);
+    return limit ? observe.call(limiter, t, cells) : 1;
+  };
+  const surfaces = api.PAIRINGS[api.state.pairing].slice(1);
+  const tints = surfaces.map(look => look[3]);
+  const until = performance.now() + 2500;
+  for (let frame = 0; performance.now() < until; frame += 1) {
+    surfaces.forEach(look => { look[3] = frame % 4 < 2 ? colour : [0, 0, 0]; });
+    await new Promise(requestAnimationFrame);
+  }
+  surfaces.forEach((look, i) => { look[3] = tints[i]; });
+  delete limiter.observeCells;
+  return {worst, brightest, lowest};
+}"""
+
 
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
@@ -108,6 +135,25 @@ class SpaceModeTests(unittest.TestCase):
         hidden = next(i for i in range(12) if i not in behind)
         self.assertGreater(page.evaluate(PEAK, hidden), 0)
         self.assertEqual(page.evaluate(voices), 12)
+
+    def test_flashing_is_dimmed_below_the_threshold(self):
+        self.page.reload()  # a fresh limiter, not one an earlier test has already dimmed
+        self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
+        unheld = self.page.evaluate(STROBE, [False, [1, 1, 1]])
+        self.assertGreater(unheld['worst'], 6, unheld)  # the control really does flash
+        self.page.reload()
+        self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
+        held = self.page.evaluate(STROBE, [True, [1, 1, 1]])
+        self.assertLessEqual(held['worst'], 6, held)
+        self.assertGreater(held['brightest'], 0.3, held)  # the meter saw a lit picture, not a blank buffer
+        self.assertAlmostEqual(held['lowest'], 0.34, msg=held)  # white is dimmed, not blacked out
+        self.page.reload()
+        self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
+        red = self.page.evaluate(STROBE, [True, [1, 0, 0]])
+        self.assertLessEqual(red['worst'], 6, red)
+        self.assertEqual(red['lowest'], 0, red)  # red flashes at any brightness, so it goes to black
+        self.page.reload()
+        self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
 
     def test_surfaces_switch_and_reflections_are_two_extra_passes(self):
         self.assertEqual(self.page.locator('#pairing option').count(), 4)

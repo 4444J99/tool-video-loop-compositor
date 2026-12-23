@@ -69,6 +69,18 @@ has applied to the picture when it measures.
 Still pictures, slow fades and occasional cuts are never touched. If the page
 cannot read its own picture, measuring stops and every cut is softened instead.
 
+### The space page
+
+`space.html` draws every session with WebGL, so there are no DOM panels to
+collect. It measures its own canvas on every frame, in the same task as the
+draw, with the same `FlashLimiter`, and holds by brightness instead of
+contrast, which would turn its black room grey. While held, the picture is
+never drawn below 0.34 of full brightness: even white then has a relative
+luminance under 0.1, the smallest step a luminance flash is made of. Red
+flashes do not depend on brightness, so once a region is one red transition
+short of the limit the picture goes to black. Moving or turning through bright
+projections is enough to make the page dim itself.
+
 ### How a video is sampled, and why Safari needs it
 
 Reading a playing video back out of its `<video>` element (drawing the element

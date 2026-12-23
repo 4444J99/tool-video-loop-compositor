@@ -1,6 +1,7 @@
 /* SIMVLTANEA space: every session is a projection on an implied cube, all playing at once.
  * No dependencies. Pictures are muted <video> textures (paused when far or out of view); sound is a separate
- * looping buffer per session, so culling a picture never stops its sound.
+ * looping buffer per session, so culling a picture never stops its sound. Flashing is held by the Studio's
+ * limiter (browser.safety.js, staged in front of this file): it dims the whole picture until it cannot flash.
  */
 (() => {
   'use strict';
@@ -10,6 +11,9 @@
   const HALF = 1.15;
   const MAX_DECODING = 24;
   const FAR = 34;
+  // The brightest level at which even white stays under 0.1 relative luminance, the smallest step a flash is
+  // made of: the space stays visible while held. Red flashes do not depend on brightness, so those still go to black.
+  const DIM = 0.34;
 
   // name, then per surface: [reflection strength, blur, brush stretch, tint rgb]
   const PAIRINGS = [
@@ -114,13 +118,55 @@
   const data = globalThis.SPACE_DATA || demoData();
   const sessions = data.sessions;
   const places = layout(sessions.length);
-  const state = {x: 0, z: 0, yaw: 0, pitch: 0, reflections: true, pairing: 0, entered: false, draws: 0, frameMs: 0, decoding: []};
+  const state = {x: 0, z: 0, yaw: 0, pitch: 0, level: 1, reflections: true, pairing: 0, entered: false, draws: 0, frameMs: 0, decoding: []};
   api.state = state;
   api.places = places;
   $('count').textContent = `${sessions.length} sessions`;
   $('note').textContent = data.note || '';
   PAIRINGS.forEach((pair, i) => $('pairing').add(new Option(pair[0], String(i))));
   $('pairing').addEventListener('change', event => { state.pairing = Number(event.target.value); });
+
+  // Viewer safety: the picture as shown is measured every frame and the next one is drawn no brighter than
+  // the limiter allows. Without the limiter, or if the picture cannot be read, the pictures stay black.
+  const safety = globalThis.SimvltaneaSafety;
+  const calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const limiter = safety ? new safety.FlashLimiter({calm: calm?.matches}) : null;
+  calm?.addEventListener('change', event => limiter?.setCalm(event.matches));
+  api.limiter = limiter;
+  const sample = document.createElement('canvas');
+  sample.width = safety?.SAMPLE_WIDTH || 1;
+  sample.height = safety?.SAMPLE_HEIGHT || 1;
+  const sampling = sample.getContext('2d');
+  let unchecked = !limiter || !sampling;
+
+  function cannotCheck() {
+    unchecked = true;
+    $('note').textContent = 'Pictures are off: this page could not check them for flashing.';
+  }
+  if (unchecked) cannotCheck();
+  else $('note').textContent = `${data.note || ''} The picture dims itself to hold flashing down.`.trim();
+
+  /** The limiter's 0..1 answer as a brightness for the next frame. */
+  function allowed() {
+    if (unchecked) return 0;
+    // One short of the limiter's own trigger: going to black is itself at most one more transition.
+    const floor = limiter.meter.redTransitions() >= Math.max(1, limiter.mode.clampAt - 1) ? 0 : DIM;
+    return floor + (1 - floor) * limiter.contrast;
+  }
+
+  // Call in the same task as draw(): the drawing buffer is not preserved.
+  function watch(now) {
+    if (unchecked) return;
+    try {
+      sampling.globalCompositeOperation = 'copy';
+      sampling.imageSmoothingQuality = 'high';
+      sampling.drawImage(stage, 0, 0, sample.width, sample.height);
+      const {data: pixels} = sampling.getImageData(0, 0, sample.width, sample.height);
+      limiter.observeCells(now, safety.cellColour(pixels, sample.width, sample.height));
+    } catch (error) {
+      cannotCheck();
+    }
+  }
 
   /** Without private data the page still works: coloured, pulsing tones stand in for sessions. */
   function demoData() {
@@ -181,7 +227,7 @@
       uv = vec2(face.x, 0.125 + face.y * 0.75); // square face, 3:4 preview: crop, never stretch
       gl_Position = view * vec4(world, 1.0);
     }`, `
-    uniform sampler2D picture; uniform float gain; uniform float blur; uniform float stretch;
+    uniform sampler2D picture; uniform float gain; uniform float level; uniform float blur; uniform float stretch;
     uniform vec3 mirror;
     in vec2 uv; in vec2 face; in float height; out vec4 colour;
     void main() {
@@ -194,7 +240,7 @@
       vec2 edge = smoothstep(vec2(0.0), vec2(0.12), face) * smoothstep(vec2(0.0), vec2(0.12), 1.0 - face);
       float fade = mirror.x > 0.5 ? exp(-abs(height - mirror.y) * 0.16) : 1.0;
       float cover = edge.x * edge.y * fade;
-      colour = vec4(sum * gain * cover, cover); // premultiplied: a nearer face hides what is behind it
+      colour = vec4(sum * gain * cover * level, cover); // premultiplied: a nearer face hides what is behind it
     }`);
 
   const surface = program(`
@@ -204,11 +250,11 @@
       world = vec3((corner.x * 2.0 - 1.0) * 90.0, level, (corner.y * 2.0 - 1.0) * 90.0);
       gl_Position = view * vec4(world, 1.0);
     }`, `
-    uniform vec3 tint; uniform float stretch; uniform vec2 eye; in vec3 world; out vec4 colour;
+    uniform vec3 tint; uniform float shade; uniform float stretch; uniform vec2 eye; in vec3 world; out vec4 colour;
     float noise(vec2 p) { return fract(sin(dot(floor(p), vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       float grain = stretch > 1.0 ? 0.55 + 0.9 * noise(vec2(world.x * 18.0, world.z * 0.4)) : 1.0;
-      colour = vec4(tint * grain * exp(-distance(world.xz, eye) * 0.06), 1.0);
+      colour = vec4(tint * grain * shade * exp(-distance(world.xz, eye) * 0.06), 1.0);
     }`);
 
   const textures = sessions.map((session, i) => {
@@ -375,6 +421,7 @@
     gl.useProgram(surface.p);
     gl.uniformMatrix4fv(surface.u.view, false, view);
     gl.uniform2f(surface.u.eye, state.x, state.z);
+    gl.uniform1f(surface.u.shade, state.level);
     for (const [level, look] of [[0, floor], [CEILING, ceiling]]) {
       gl.uniform1f(surface.u.level, level);
       gl.uniform1f(surface.u.stretch, look[2]);
@@ -384,6 +431,7 @@
     }
     gl.useProgram(projection.p);
     gl.uniformMatrix4fv(projection.u.view, false, view);
+    gl.uniform1f(projection.u.level, state.level);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const reflections = state.reflections ? [
       [[1, 0, 0], floor[0], floor[1], floor[2]],
@@ -417,7 +465,9 @@
     last = now;
     if (audio) setListener(api.context, state.x, state.z, state.yaw);
     const started = performance.now();
+    state.level = allowed();
     draw();
+    watch(now);
     state.frameMs = state.frameMs * 0.95 + (performance.now() - started) * 0.05;
     requestAnimationFrame(frame);
   }

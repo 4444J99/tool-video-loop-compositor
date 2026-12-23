@@ -146,7 +146,8 @@
   const sample = document.createElement('canvas');
   sample.width = safety?.SAMPLE_WIDTH || 1;
   sample.height = safety?.SAMPLE_HEIGHT || 1;
-  const sampling = sample.getContext('2d');
+  // Read on the CPU: the page reads this canvas back on every frame.
+  const sampling = sample.getContext('2d', {willReadFrequently: true});
   let unchecked = !limiter || !sampling;
   let redHold = false;
 

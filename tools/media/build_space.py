@@ -16,7 +16,7 @@ import subprocess
 import sys
 from datetime import datetime
 
-from simvltanea.browser.browser_space import space_files
+from simvltanea.browser import space_files
 from tools.media import build_public_demo as demo
 from tools.media.private_root import inside_photos_library
 from tools.paths import REPO_ROOT, VAR_DIR

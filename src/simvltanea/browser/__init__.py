@@ -27,6 +27,8 @@ from .layout_bundle import (
     layout_bundle_v2,
 )
 
+from simvltanea.browser.browser_space import space_files
+
 __all__ = [
     'DEPLOYED_ITERATIONS',
     'GLYPHS',
@@ -75,6 +77,7 @@ __all__ = [
     'build_preview',
     'stage_studio',
     'STUDIO_FILES',
+    'space_files',
     'STARTING_POINTS',
     'composition_record',
     'StudioStagingError',

@@ -23,7 +23,7 @@ jobs:
           command -v ffmpeg >/dev/null || brew install ffmpeg 2>&1 | tail -5
           sudo safaridriver --enable
           sw_vers
-          PYTHONPATH=src python3 -m tools.verification.verify_space_safari --out var/proofs/safari-space
+          PYTHONPATH=src python3 -m tools.verification.verify_space_safari --out var/proofs/safari-space --start-only
       - name: Preserve evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

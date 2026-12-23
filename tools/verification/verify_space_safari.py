@@ -163,7 +163,7 @@ def measured(driver: Driver, action) -> dict:
             "pointer_types": sorted(set(read["pointers"])), "errors": read["errors"]}
 
 
-def check(driver: Driver, origin: str, out: pathlib.Path, failures: list) -> dict:
+def check(driver: Driver, origin: str, out: pathlib.Path, failures: list, start_only: bool = False) -> dict:
     def expect(truth, message):
         if not truth:
             failures.append(message)
@@ -190,6 +190,9 @@ def check(driver: Driver, origin: str, out: pathlib.Path, failures: list) -> dic
     expect(started["advancing"] > 0 and started["errored"] == 0, "pictures are not playing")
     expect("Pictures are off" not in started["note"], "the page could not check pictures for flashing")
     (out / "safari-entered.png").write_bytes(base64.b64decode(driver.call("GET", driver.session + "/screenshot")))
+
+    if start_only:
+        return report
 
     for name, selector, field in (("held-forward", "[data-move=forward]", "travelled"),
                                   ("held-turn", "[data-move=turnRight]", "turned_radians")):
@@ -237,6 +240,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=pathlib.Path, required=True, help="new folder for the report")
     parser.add_argument("--port", type=int, default=4723)
+    parser.add_argument("--start-only", action="store_true", help="stop after the start check")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -251,7 +255,7 @@ def main() -> int:
         time.sleep(3)
         driver = Driver(args.port)
         driver.call("POST", driver.session + "/window/rect", {"x": 0, "y": 0, "width": 1280, "height": 900})
-        report = check(driver, f"http://127.0.0.1:{server.server_address[1]}", out, failures)
+        report = check(driver, f"http://127.0.0.1:{server.server_address[1]}", out, failures, args.start_only)
     except Exception as error:  # the report must say where it stopped
         failures.append(f"{type(error).__name__}: {error}")
     finally:

@@ -166,12 +166,17 @@
 
   // Call in the same task as draw(): the drawing buffer is not preserved.
   function watch(now) {
-    if (unchecked) return;
+    // A canvas with no size shows nothing, and Safari refuses to copy one.
+    if (unchecked || !stage.width || !stage.height) return;
+    let step_ = 'setup';
     try {
       sampling.globalCompositeOperation = 'copy';
       sampling.imageSmoothingQuality = 'high';
+      step_ = 'copy';
       sampling.drawImage(stage, 0, 0, sample.width, sample.height);
+      step_ = 'read';
       const {data: pixels} = sampling.getImageData(0, 0, sample.width, sample.height);
+      step_ = 'measure';
       limiter.observeCells(now, safety.cellColour(pixels, sample.width, sample.height));
       if (limiter.contrast === 0 && limiter.meter.redTransitions() >= Math.max(1, limiter.mode.clampAt - 1)) {
         redHold = true;
@@ -179,7 +184,7 @@
         redHold = false;
       }
     } catch (error) {
-      api.checkError = `${error && error.name}: ${error && error.message}`;
+      api.checkError = `${error && error.name}: ${error && error.message} [${stage.width}x${stage.height}, context lost ${gl.isContextLost()}, step ${step_}]`;
       cannotCheck();
     }
   }

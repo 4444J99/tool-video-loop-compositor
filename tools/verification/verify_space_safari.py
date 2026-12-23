@@ -57,6 +57,7 @@ requestAnimationFrame(() => {
 # detached as the page holds it and again attached to the document.
 PROBE = """const done = arguments[arguments.length - 1];
 const out = {bare: null, videos: []};
+const tried = f => { try { return f(); } catch (e) { return `${e.name}: ${e.message}`; } };
 const top = data => { let m = 0; for (let i = 0; i < data.length; i += 4) m = Math.max(m, data[i], data[i + 1], data[i + 2]); return m; };
 const copied = source => { const c = document.createElement('canvas'); c.width = c.height = 32;
   const two = c.getContext('2d', {willReadFrequently: true}); two.drawImage(source, 0, 0, 32, 32);
@@ -66,7 +67,10 @@ const gl = canvas.getContext('webgl2');
 const pixels = new Uint8Array(32 * 32 * 4);
 gl.clearColor(1, 0.5, 0.25, 1); gl.clear(gl.COLOR_BUFFER_BIT);
 gl.readPixels(0, 0, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-out.bare = {read: top(pixels), copy: copied(canvas)};
+out.bare = {read: top(pixels), copy: tried(() => copied(canvas))};
+const plain = document.createElement('canvas'); plain.width = plain.height = 64;
+const paint = plain.getContext('2d'); paint.fillStyle = 'rgb(200,100,50)'; paint.fillRect(0, 0, 64, 64);
+out.flat = {copy: tried(() => copied(plain)), texture: tried(() => texture(plain))};
 const texture = source => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
   while (gl.getError() !== gl.NO_ERROR) {}
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
@@ -79,7 +83,7 @@ const texture = source => { const t = gl.createTexture(); gl.bindTexture(gl.TEXT
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return {error, complete, top: top(seen)}; };
 const look = (video, i) => ({i, ready: video.readyState, width: video.videoWidth, paused: video.paused,
-  time: video.currentTime, error: video.error && video.error.code, copy: copied(video), texture: texture(video)});
+  time: video.currentTime, error: video.error && video.error.code, copy: tried(() => copied(video)), texture: tried(() => texture(video))});
 const chosen = SimvltaneaSpace.videos.map((v, i) => [v, i]).filter(([v]) => v && !v.paused).slice(0, 3);
 out.videos = chosen.map(([v, i]) => look(v, i));
 for (const [v] of chosen) { v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01';

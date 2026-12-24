@@ -321,6 +321,48 @@ advance(100);frame(.3,50);advance(100);assert.equal(plays,1);
 advance(100);assert.equal(plays,2);assert.equal(state.error,null);
 advance(1000);assert.equal(plays,2);assert.equal(state.error.name,'DeferredHandoffError');''')
 
+    def test_visible_play_waits_out_a_loop_seam_seek_instead_of_giving_up(self):
+        # Hosted Safari run 51517555387: a 26-frame successor reached its loop seam
+        # inside the fade and was still seeking when the only check ran, so the
+        # one request was never made. A seek postpones the request; it does not
+        # cancel it, and the progress deadline is unchanged.
+        self.run_js('''advance(0);await Promise.resolve();frame(.1,50);frame(.2,50);await state.ready;
+state.visible=true;state.phase='fade';state.reveal();
+media.seeking=true;advance(200);assert.equal(plays,1);
+advance(100);assert.equal(plays,1,'never requested during the seek');
+media.seeking=false;advance(50);assert.equal(plays,2);assert.equal(state.error,null);
+advance(449);assert.equal(plays,2);assert.equal(state.error,null);
+advance(1);assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
+    def test_seek_that_outlasts_the_deadline_or_the_fade_never_adds_a_play_request(self):
+        self.run_js('''advance(0);await Promise.resolve();frame(.1,50);frame(.2,50);await state.ready;
+state.visible=true;state.phase='fade';state.reveal();media.seeking=true;
+for(let i=0;i<79;i++)advance(10);
+assert.equal(state.error,null);advance(10);assert.equal(plays,1);
+assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+        # Promotion requests play itself; the postponed check must not repeat it.
+        self.run_js('''advance(0);await Promise.resolve();frame(.1,50);frame(.2,50);await state.ready;
+state.visible=true;state.phase='fade';state.reveal();media.seeking=true;advance(250);
+state.phase='promotion';media.seeking=false;for(let i=0;i<54;i++)advance(10);
+assert.equal(plays,1);assert.equal(state.error,null);advance(10);
+assert.equal(state.error.name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
+    def test_silence_that_starts_late_in_the_fade_gets_one_promotion_play_and_the_original_deadline(self):
+        # The last frame is 100 ms before the fade ends, so the visible check is
+        # due during promotion, which has already requested play. Neither a pending
+        # nor a fulfilled request may stand in for frames or move the deadline.
+        for play in ('Promise.resolve()', 'new Promise(()=>{})'):
+            with self.subTest(play=play):
+                self.run_js(REPLACEMENT + f'''const r=await beginReplacement({{isRescue:false,frozen:false}});await r.fresh();
+await r.tick(50);await r.tick(50);await r.present(.1);const lastFrame=wall;
+let asked=[];media.play=()=>{{asked.push(wall);return {play}}};
+await r.tick(50);await r.tick(51);assert.ok(session.promotion);assert.equal(asked.length,1);
+await r.tick(lastFrame+799-wall);assert.equal(r.outcome,undefined);assert.equal(node.active,outgoing);
+await r.tick(1);await r.pending;assert.equal(r.outcome.name,'DeferredHandoffError');
+assert.equal(asked.length,1,'one request, made by promotion');
+assert.equal(r.outcome.detail.phase,'promotion');assert.equal(node.active,outgoing);
+assert.equal(outgoing.weight,1);assert.equal(r.leases,0);assert.equal(jobs.size,0);''')
+
     def test_late_visible_play_timer_never_requests_play_after_the_progress_deadline(self):
         # A stalled event loop runs both expired timers late, earliest due first.
         self.run_js('''advance(0);await Promise.resolve();frame(.1,50);frame(.2,50);await state.ready;

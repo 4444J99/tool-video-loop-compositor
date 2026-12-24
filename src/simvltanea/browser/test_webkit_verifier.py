@@ -1318,6 +1318,18 @@ result.samples[34].progressSummary = {schema: 1, supported: true,
         self.assertEqual((record['id'], record['readyAt'], record['yieldedAt'], record['retiredAt'], record['lagMs']),
                          ('loop-1', 12320, 13399, 13400, -1300))
 
+    def test_both_one_second_limits_of_a_yielded_standby_are_inclusive(self):
+        # The last row before the cancel is at 12040 and the retirement at 13400.
+        ready_at_limit = ('for (let index = 86; index < 93; index++) result.samples[index].decks[0].ready = 1;'
+                          'result.samples[93].wall = 13040;')
+        for label, mutation in (('ready after 1000 ms', ready_at_limit),
+                                ('retired 1000 ms after the yield', 'result.events[0].wall = 12400;')):
+            with self.subTest(label):
+                summary = classify_resources(YIELDED_STANDBY_BLOB + mutation)
+                self.assertTrue(summary['pass'], summary)
+        late = classify_resources(YIELDED_STANDBY_BLOB + ready_at_limit + 'result.samples[93].wall = 13041;')
+        self.assertFalse(late['pass'], late)
+
     def test_a_yielded_standby_needs_its_own_load_and_its_own_recorded_yield(self):
         each = 'for (let index = 86; index <= 95; index++) { const deck = result.samples[index].decks[0]; %s }'
         for label, mutation in (

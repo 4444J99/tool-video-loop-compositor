@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -123,6 +124,15 @@ class BuildSpaceTests(unittest.TestCase):
                                    ("rain", 0.9, True), ("bicycle_bell", 0.9, True)):
             with self.subTest(label=label, peak=peak):
                 self.assertIs(build_space.sound_clear({**CLEAR, "peaks": {label: peak}}), clear)
+
+    def test_a_peak_just_over_a_limit_survives_the_classifier_line_and_holds_the_clip(self):
+        swift = screen_music.sound_classify.SWIFT_SOURCE.read_text()
+        self.assertEqual(re.findall(r'%\.(\d+)f', swift), ["17", "17"], "the classifier must not round what it prints")
+        for label, peak in (("music", 0.1504), ("whispering", 0.2704)):
+            with self.subTest(label=label):
+                line = f"a.wav windows=3 speechTop=0 maxSpeech={0.0:.17f} peaks={label}:{peak:.17f} | water:3"
+                verdict = screen_music.verdict(screen_music.sound_classify.parse_line(line))
+                self.assertFalse(build_space.sound_clear(verdict))
 
     def test_a_top_label_is_judged_again_whatever_the_stored_counts_say(self):
         for label in ("piano", "cowbell", "church_bell", "whispering", "baby_crying", "laughter", "babble"):

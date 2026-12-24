@@ -32,7 +32,8 @@ for path in CommandLine.arguments.dropFirst() {
         analyzer.analyze()
         if let failure = o.failure { throw failure }
         let tops = o.tops.sorted { $0.value > $1.value }.map { "\($0.key):\($0.value)" }.joined(separator: " ")
-        let peaks = o.peaks.sorted { $0.value > $1.value }.map { "\($0.key):\(String(format: "%.3f", $0.value))" }.joined(separator: ",")
-        print("\((path as NSString).lastPathComponent) windows=\(o.windows) speechTop=\(o.speechTop) maxSpeech=\(String(format: "%.6f", o.maxSpeech)) peaks=\(peaks) | \(tops)")
+        // Full precision: a rounded 0.1504 reads as 0.150 and passes a "above 0.15" hold.
+        let peaks = o.peaks.sorted { $0.value > $1.value }.map { "\($0.key):\(String(format: "%.17f", $0.value))" }.joined(separator: ",")
+        print("\((path as NSString).lastPathComponent) windows=\(o.windows) speechTop=\(o.speechTop) maxSpeech=\(String(format: "%.17f", o.maxSpeech)) peaks=\(peaks) | \(tops)")
     } catch { print("\(path) ERROR \(error)") }
 }

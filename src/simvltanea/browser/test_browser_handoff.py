@@ -600,6 +600,40 @@ feed(wall,1);await Promise.resolve();assert.equal(verified,false);
 feed(wall,1.1);await Promise.resolve();assert.equal(verified,false);
 feed(wall,1.2);await result;assert.equal(verified,true);''')
 
+    def test_promotion_counts_the_new_loop_of_a_short_clip_after_a_seeking_seam(self):
+        # Hosted Safari run 51483959018 (#870): a .583 s clip was refused three times in a
+        # row while it presented ten frames in the two seconds allowed. Promotion began with
+        # the clock at .38; each loop seam arrived as a decoded 0 while seeking, and counting
+        # restarted from that old .38, so only the last frame of every loop could count.
+        # Frame times and gaps are the ones sampled there.
+        for play in ('Promise.resolve()', 'new Promise(()=>{})'):
+            with self.subTest(play=play):
+                self.run_js(f'''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;
+state.visible=true;state.phase='promotion';media.play=()=>{play};
+let callback,verified=false;media.duration=.583;media.currentTime=.38;incoming.decoded={{mediaTime:0}};
+media.requestVideoFrameCallback=fn=>{{callback=fn;return 1}};media.cancelVideoFrameCallback=()=>{{callback=null}};
+const result=session.playPromoted(incoming,controller.signal,state).then(value=>{{verified=value}});
+const present=async(t,ms,clock=t+.03)=>{{wall+=ms;media.currentTime=clock;state.observe(wall,t);
+ const fn=callback;callback=null;fn(wall,{{mediaTime:t,presentationTime:wall-5,expectedDisplayTime:wall}});await Promise.resolve()}};
+await present(.233,64);await present(.35,117);await present(.467,118);assert.equal(verified,false);
+media.seeking=true;await present(0,159,0);media.seeking=false;assert.equal(verified,false,'a seeking frame proves nothing');
+await present(.117,656);assert.equal(verified,false,'one frame of the new loop is not enough');
+await present(.233,117);assert.equal(verified,true);await result;state.stop();assert.equal(jobs.size,0);''')
+
+    def test_seeking_seam_does_not_let_a_frozen_or_late_frame_commit_promotion(self):
+        # The clock is read again at the seam, not trusted as progress: the same frozen
+        # picture, or a clock that moves without a presented frame, still commits nothing.
+        self.run_js('''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;
+state.visible=true;state.phase='promotion';let callback,verified=false;
+media.duration=.583;media.currentTime=.38;incoming.decoded={mediaTime:0};
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};media.cancelVideoFrameCallback=()=>{callback=null};
+const result=session.playPromoted(incoming,controller.signal,state).catch(error=>error);
+const present=async(t,ms,clock)=>{wall+=ms;media.currentTime=clock;const fn=callback;callback=null;
+ fn(wall,{mediaTime:t,presentationTime:wall-5,expectedDisplayTime:wall});await Promise.resolve()};
+media.seeking=true;await present(.55,100,0);await present(0,20,0);media.seeking=false;
+await present(0,50,.1);await present(0,50,.3);assert.ok(session.promotion,'a frozen picture is no progress');
+advance(800);assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,0);''')
+
     def test_initial_promotion_pause_retry_is_bounded_and_owned(self):
         for interruption in ('repeat', 'suspended', 'superseded'):
             with self.subTest(interruption=interruption):

@@ -54,6 +54,9 @@ decoded media times before retiring the old deck. It also requires the promotion
 promise pending while the visible clip keeps presenting frames, so after 500 ms
 those frames are enough. A refusal inside that time still fails the handoff, and
 a first admission to an empty panel always waits for fulfillment.
+A frame presented while the clip seeks, as at a loop seam, counts for nothing and
+restarts the pair from the clock's position at that moment, so a clip shorter than
+the seam's delay can still show two frames of its next loop.
 Browsers without video-frame callbacks use ready media-time progress as a fallback.
 
 Video frame callbacks arrive on the page's animation-frame cadence. A hidden or unfocused

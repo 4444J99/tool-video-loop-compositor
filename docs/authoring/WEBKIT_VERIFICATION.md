@@ -263,7 +263,22 @@ slot/deck/birth/source epoch. The four held sources must also satisfy that
 coverage during the sustained phase. Media-clock movement, passive prefetch,
 missing samples or a requested seed cannot supply this proof. Brief native
 `HAVE_METADATA` at a loop seam does not invalidate subsequent decoded callback
-evidence; unsupported telemetry and native holds reaching two seconds still fail.
+evidence. A brief `HAVE_NOTHING` media-backend reset that begins on every
+resident deck at once (a host-wide stall) is
+treated as a non-positive stall sample. The deck that reset (same slot, clip,
+asset hash, deck, birth, source URL and epoch) must itself decode again. Proof
+is two populated samples of that deck. Each must hold a frame decoded since its
+last `HAVE_NOTHING` sample, shown by a rise in both the source-change and the
+callback counters and a different decoded time. The second must also advance both
+counters over the first, at a later decoded time, less than two seconds after it
+and less than four seconds after the first reset sample. A frame still frozen
+from before the reset does not count, and a drop in decoded time (a loop seam)
+starts the pair again. A stall sample can count for this but never for a wrap,
+and frames from a replacement owner of the same clip do not count.
+Two seconds of native gap starts stall accounting, and a reset counts as a stall.
+Up to two stall episodes are tolerated per tracked owner; a third fails, as does
+a native gap maximum or a reset reaching four seconds. Unsupported telemetry
+still fails.
 Raw prelude samples stream to the bounded journal, including on failure.
 
 This controlled four-active composition uses a manual mix, which suppresses

@@ -19,7 +19,8 @@ make. It then applies the same rules as the static gate, from ``config/site-budg
 
 ``data:`` and ``blob:`` URLs are not network requests and are not counted. A request to the site's own origin that
 fails (a missing file) is reported as a finding too, because a page that asks for something that is not there is
-broken. Run ``python3 -m tools.verification.verify_rendered_budget`` after the site build; the exit status is
+broken. A response whose size cannot be read, or that is still unread when the wait for it ends, is a finding as well:
+a page is never passed on bytes nobody counted. Run ``python3 -m tools.verification.verify_rendered_budget`` after the site build; the exit status is
 non-zero on any finding, and 2 when the browser could not be prepared.
 """
 from __future__ import annotations
@@ -46,8 +47,33 @@ def page_names(site: Path) -> list[str]:
     return sorted(p.relative_to(site).as_posix() for p in site.rglob("*.html"))
 
 
+def body_size(request) -> int | None:
+    """The bytes of a finished request's response body, or ``None`` when nothing can say how many there were.
+
+    Chromium's own count is the data it had received less the headers. It can be zero or less for a response that did
+    have a body, and it can be only the first part of one: Chromium stops counting an image at the piece that shows it
+    cannot be decoded. So the count is never taken alone; the larger of it and the response's ``Content-Length`` (or,
+    without one, the length of its body) is the answer.
+    """
+    try:
+        counted = max(0, request.sizes()["responseBodySize"])  # a Playwright call: other handlers run while it waits
+    except Exception:  # noqa: BLE001 - the response itself is asked next
+        counted = 0
+    try:
+        response = request.response()
+        if request.method == "HEAD" or response.status in (204, 304) or 300 <= response.status < 400:
+            return counted
+        declared = response.header_value("content-length")
+        return max(counted, int(declared) if declared is not None else len(response.body()))
+    except Exception:  # noqa: BLE001 - the caller reports a size nobody could read; the count alone may be a part
+        return None
+
+
 def render_page(browser, origin: str, page_name: str) -> dict:
-    """Open one page and return ``{"bytes", "media_bytes", "requests", "foreign", "failed"}`` for what it requested on its own."""
+    """Open one page and return what it requested on its own.
+
+    The keys are ``bytes``, ``media_bytes``, ``requests`` (URL to bytes), ``foreign``, ``failed`` and ``unmeasured``.
+    """
     local = urlsplit(origin).netloc
     context = browser.new_context(service_workers="block")
     page = context.new_page()
@@ -55,6 +81,10 @@ def render_page(browser, origin: str, page_name: str) -> dict:
     media: dict[str, int] = {}
     foreign: list[str] = []
     failed: list[str] = []
+    unmeasured: set[str] = set()
+
+    def is_clip(request) -> bool:
+        return request.resource_type == "media" or Path(urlsplit(request.url).path).suffix.lower() in CLIP_MEDIA
 
     def route(route_handle):
         url = route_handle.request.url
@@ -73,13 +103,12 @@ def render_page(browser, origin: str, page_name: str) -> dict:
     def finished(request):
         if urlsplit(request.url).netloc != local:
             return
-        streamed = request.resource_type == "media" or Path(urlsplit(request.url).path).suffix.lower() in CLIP_MEDIA
-        into = media if streamed else requests
-        try:
-            size = request.sizes()["responseBodySize"]  # a Playwright call: other handlers run while it waits
-        except Exception:  # noqa: BLE001 - a request that went away mid-measure is counted by its failure below
-            size = 0
-        into[request.url] = into.get(request.url, 0) + size  # read and write with no call between them
+        clip = is_clip(request)
+        into = media if clip else requests
+        size = body_size(request)
+        if size is None and not clip:
+            unmeasured.add(request.url)
+        into[request.url] = into.get(request.url, 0) + (size or 0)  # read and write with no call between them
         inflight.discard(request)
 
     def request_failed(request):
@@ -120,9 +149,11 @@ def render_page(browser, origin: str, page_name: str) -> dict:
         while inflight and waited < DRAIN_TIMEOUT_MS:
             page.wait_for_timeout(DRAIN_STEP_MS)
             waited += DRAIN_STEP_MS
+        unmeasured.update(request.url for request in inflight if not is_clip(request))
     finally:
         context.close()
-    return {"bytes": sum(requests.values()), "media_bytes": sum(media.values()), "requests": requests, "foreign": sorted(set(foreign)), "failed": sorted(set(failed))}
+    return {"bytes": sum(requests.values()), "media_bytes": sum(media.values()), "requests": requests, "foreign": sorted(set(foreign)), "failed": sorted(set(failed)),
+            "unmeasured": sorted(unmeasured)}
 
 
 def rendered_budget(kind: dict) -> int:
@@ -143,6 +174,8 @@ def judge(page_name: str, result: dict, config: dict) -> list[str]:
                         f"not loads")
     for item in result["failed"]:
         findings.append(f"{page_name}: request to the site's own origin failed: {item}")
+    for url in result["unmeasured"]:
+        findings.append(f"{page_name}: the size of {url} could not be read, so its bytes are not in the total")
     return findings
 
 

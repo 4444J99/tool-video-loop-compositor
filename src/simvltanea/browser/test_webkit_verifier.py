@@ -484,7 +484,8 @@ async function run({idle = true, lost = 0, deaf = false}) {
     }},
     locator: selector => ({click: async () => { proof.clicks.push({selector, idle}); }}),
   };
-  try { await click(page, '#speaker', 20); } catch (error) { proof.error = error.message; }
+  const beforeClick = () => { proof.notedAfterMoves = proof.moves; proof.clicksWhenNoted = proof.clicks.length; };
+  try { await click(page, '#speaker', {wakeTimeout: 20, beforeClick}); } catch (error) { proof.error = error.message; }
   console.log(JSON.stringify(proof));
 }
 '''
@@ -975,6 +976,8 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         proof = run_node(CLICK_HARNESS + "run({lost: 4});")
         self.assertIsNone(proof['error'])
         self.assertEqual(proof['moves'], 6)
+        # The gesture is noted once the controls are awake, just before the click.
+        self.assertEqual((proof['notedAfterMoves'], proof['clicksWhenNoted']), (6, 0))
         self.assertEqual(proof['clicks'], [{'selector': '#speaker', 'idle': False}])
         self.assertEqual(proof['synthetic'], 0)
 

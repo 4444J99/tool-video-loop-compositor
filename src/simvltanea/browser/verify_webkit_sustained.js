@@ -1339,8 +1339,9 @@ async function wakeControls(page, timeout = 15000) {
   }
 }
 
-async function click(page, selector, wakeTimeout) {
+async function click(page, selector, {wakeTimeout, beforeClick = () => {}} = {}) {
   await wakeControls(page, wakeTimeout);
+  beforeClick();
   await page.locator(selector).click({timeout: 15000});
 }
 
@@ -1353,8 +1354,8 @@ function noteControlGesture(result, selector) {
 }
 
 async function clickControl(page, result, selector) {
-  noteControlGesture(result, selector);
-  await click(page, selector);
+  // Waking can take several tries, and a gesture explains a cancel for one second only.
+  await click(page, selector, {beforeClick: () => noteControlGesture(result, selector)});
 }
 
 function observeErrors(page, result) {

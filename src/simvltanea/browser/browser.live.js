@@ -1112,8 +1112,12 @@ function applySlice(node) {
           if (!Number.isFinite(current) || media.seeking || media.paused) {
             frames = 0;
             if (Number.isFinite(current)) {
-              // Only the observing source's baseline moves; the other keeps its own.
-              if (own) previousClock = current; else previous = current;
+              // Only the observing source's baseline takes this value; an observation never
+              // stands in for the other's. Counting restarts here, though, and the clock
+              // feed may never have run: its baseline is then still the time promotion
+              // began at. A loop seam would leave that old time ahead of the whole new
+              // loop, so read the clock itself again.
+              if (own) previousClock = current; else { previous = current; previousClock = media.currentTime; }
               if (split) alignSources();
             }
             verify(); return;

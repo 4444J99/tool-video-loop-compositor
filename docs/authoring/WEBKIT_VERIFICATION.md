@@ -168,7 +168,7 @@ deck ownership. A verified same-clip decoder repair preserves that identity and
 cannot satisfy the succession requirement. Its outgoing and incoming frame
 histories still contribute independently to the original continuity limits.
 
-Four narrowly evidenced resource outcomes are reported separately:
+Five narrowly evidenced resource outcomes are reported separately:
 
 - A Blob error-1 message or cancelled Blob request follows verified retirement
   of that exact URL. The retirement must record a paused element at readyState
@@ -192,6 +192,13 @@ Four narrowly evidenced resource outcomes are reported separately:
   Its outgoing resident must continue progressing while the standby is parked.
   Only an independently proven retirement console record is excluded from its
   error association; another error for the same URL still rejects admission.
+- A cancelled read of a loading hidden standby whose preparation then yields to a
+  native-loop rescue. The same deck and source epoch must own the URL, never
+  visible and without a native, console, HTTP or page error, in every sample up
+  to its retirement; reach readyState 4 within 1,000 ms of the last sample before
+  the cancel and keep it; and be retired as the next event the page records for
+  that slot after the yield, within 1,000 ms of it. A standby that never loads,
+  or is retired without that yield, still fails.
 
 Each classification retains its raw-record reference and timing or frame
 evidence. Unknown URLs, future retirements/aborts, other error types, and
@@ -263,7 +270,22 @@ slot/deck/birth/source epoch. The four held sources must also satisfy that
 coverage during the sustained phase. Media-clock movement, passive prefetch,
 missing samples or a requested seed cannot supply this proof. Brief native
 `HAVE_METADATA` at a loop seam does not invalidate subsequent decoded callback
-evidence; unsupported telemetry and native holds reaching two seconds still fail.
+evidence. A brief `HAVE_NOTHING` media-backend reset that begins on every
+resident deck at once (a host-wide stall) is
+treated as a non-positive stall sample. The deck that reset (same slot, clip,
+asset hash, deck, birth, source URL and epoch) must itself decode again. Proof
+is two populated samples of that deck. Each must hold a frame decoded since its
+last `HAVE_NOTHING` sample, shown by a rise in both the source-change and the
+callback counters and a different decoded time. The second must also advance both
+counters over the first, at a later decoded time, less than two seconds after it
+and less than four seconds after the first reset sample. A frame still frozen
+from before the reset does not count, and a drop in decoded time (a loop seam)
+starts the pair again. A stall sample can count for this but never for a wrap,
+and frames from a replacement owner of the same clip do not count.
+Two seconds of native gap starts stall accounting, and a reset counts as a stall.
+Up to two stall episodes are tolerated per tracked owner; a third fails, as does
+a native gap maximum or a reset reaching four seconds. Unsupported telemetry
+still fails.
 Raw prelude samples stream to the bounded journal, including on failure.
 
 This controlled four-active composition uses a manual mix, which suppresses

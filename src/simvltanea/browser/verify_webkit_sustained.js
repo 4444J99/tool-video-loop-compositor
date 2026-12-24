@@ -670,11 +670,69 @@ function recoveredLoadingStandby(result, error, expectedRetirements) {
   return null;
 }
 
+// A loading hidden standby can have its read cancelled, finish loading anyway, and then be retired because its
+// preparation yielded to a native-loop rescue, so it is never promoted and recoveredLoadingStandby cannot apply
+// (run 50803178952, held-sources, blob 21128031: ready 1 before the cancel, ready 4 and parked 445 ms later,
+// yielded and retired 1.5 s after it). Cleared only when the same deck and epoch own the url as a never-visible
+// standby in every observation up to that retirement, reach ready 4 within 1 s and keep it, and the retirement
+// is the next thing the page records for that slot after the yield.
+function yieldedLoadingStandby(result, error, expectedRetirements) {
+  if (!cleanMediaRequest(result, error, expectedRetirements)) return null;
+  const rows = result.samples, url = error.url;
+  const afterIndex = rows.findIndex(row => row.wall >= error.wall);
+  if (afterIndex < 1) return null;
+  const before = rows[afterIndex - 1];
+  const holds = row => (row.decks || []).filter(deck => deck.src === url || deck.currentSrc === url);
+  const owner = (before.decks || []).find(deck => deck.populated && deck.src === url);
+  if (before.wall > error.wall || !owner || !(owner.ready >= 0 && owner.ready < 4)) return null;
+  const events = result.events || [];
+  const retiredIndex = events.findIndex(event => event?.type === 'resource-retired' && event.url === url);
+  const retired = events[retiredIndex];
+  if (!retired || retired.role !== 'deck' || retired.id !== owner.id || retired.readyState !== 0 ||
+      retired.paused !== true || !Number.isFinite(retired.wall)) return null;
+  const yielded = events.slice(0, retiredIndex).reverse().find(event => event?.id === owner.id);
+  if (yielded?.type !== 'preparation-yielded' || yielded.reason !== 'native-loop-rescue' ||
+      !(yielded.wall <= retired.wall && retired.wall - yielded.wall <= YIELD_RETIREMENT_MS)) return null;
+  const trace = traceFrames(result, url);
+  if (trace.invalid || trace.nativeFailure || trace.ambiguous) return null;
+  let readyAt = null;
+  for (const [index, row] of rows.entries()) {
+    const found = holds(row), deck = found[0];
+    if (row.wall >= retired.wall) {
+      // A cleared inactive deck may keep a stale currentSrc; re-admission may not.
+      if (found.some(held => held.populated && (held.src === url || held.active))) return null;
+      continue;
+    }
+    if (found.some(held => held.active || held.weight > 0 || held.progress?.foreground ||
+        held.progress?.foregroundSince != null)) return null;
+    // Earlier samples need not show the url yet, but any that does must show this same owner and epoch: a later
+    // source lifetime's load says nothing about an earlier one's failed read.
+    if (found.some(held => held.id !== owner.id || held.deck !== owner.deck || held.nativeError ||
+        held.progress?.epoch !== owner.progress?.epoch)) return null;
+    if (index < afterIndex - 1) continue;
+    if (found.length !== 1 || !deck.populated || deck.src !== url || deck.id !== owner.id ||
+        deck.deck !== owner.deck || deck.nativeError || !hiddenStandby(deck) ||
+        !validProgress(deck.progress, row.wall) || deck.progress.url !== url ||
+        deck.progress.epoch !== owner.progress?.epoch || row.running !== true || row.hidden !== false ||
+        row.audioState !== 'running' || row.lastFailure) return null;
+    const ready = deck.ready === 4 && deck.currentSrc === url;
+    if (readyAt === null) {
+      if (row.wall - before.wall > 1000) return null;
+      if (ready) readyAt = row.wall;
+    } else if (!ready) return null;
+  }
+  if (readyAt === null) return null;
+  return {role: 'deck', id: owner.id, retiredAt: retired.wall, lagMs: error.wall - retired.wall,
+    readyAt, yieldedAt: yielded.wall};
+}
+
 const TEARDOWN_YOUNG_MS = 5000;
 // The failure wall is runner receipt time converted to page time; the retirement wall is the page clock. Under host load
 // the two disagree by more than the real ordering (issue 115, hosted run 43803782592: retirement stamped 107 ms AFTER the
 // failure of a hidden standby, while sampler round trips reached 1,162 ms and event-loop lag 621 ms in the same artifact).
 const RETIREMENT_ORDER_SKEW_MS = 1000;
+// How long after a preparation yields the retirement of its standby may be recorded (1 ms in run 50803178952).
+const YIELD_RETIREMENT_MS = 1000;
 // Positive identity evidence for a retirement stamped after its failure: every observation of the URL before the
 // retirement shows one and the same hidden standby (inactive, weight 0, never foreground, no foreground start), and at
 // least one shows it populated. A deck that was ever active or visible is a playback fault, never clock skew.
@@ -1033,6 +1091,11 @@ function classifyResourceErrors(result) {
         classified.expectedRetirements.push({...reference, ...rescueRetired});
         continue;
       }
+      const yieldRetired = blob && cancelled && yieldedLoadingStandby(evidence, error, classified.expectedRetirements);
+      if (yieldRetired) {
+        classified.expectedRetirements.push({...reference, ...yieldRetired});
+        continue;
+      }
       classified.unexpected.push(reference);
     }
   }
@@ -1315,8 +1378,33 @@ async function ready(page) {
     'Native decoded-frame observation is unavailable');
 }
 
-async function click(page, selector) {
-  await page.mouse.move(3, 3); await page.mouse.move(9, 9);
+// Only real mouse input may wake the hidden controls: a synthetic event would
+// pass on a page that no longer answers a viewer's pointer. A loaded WebKit host
+// can lose a move, so move again until the page has received one and is awake.
+async function wakeControls(page, timeout = 15000) {
+  await page.evaluate(() => {
+    globalThis.trustedPointerMove = false;
+    document.addEventListener('pointermove', event => {
+      if (event.isTrusted) globalThis.trustedPointerMove = true;
+    }, true);
+  });
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    await page.mouse.move(3, 3); await page.mouse.move(9, 9);
+    try {
+      await page.waitForFunction(() => globalThis.trustedPointerMove &&
+        !document.querySelector('#studio')?.classList.contains('idle'), null, {timeout: 500});
+      return;
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      if (performance.now() >= deadline) throw new Error('Real pointer movement did not wake the controls');
+    }
+  }
+}
+
+async function click(page, selector, {wakeTimeout, beforeClick = () => {}} = {}) {
+  await wakeControls(page, wakeTimeout);
+  beforeClick();
   await page.locator(selector).click({timeout: 15000});
 }
 
@@ -1329,8 +1417,8 @@ function noteControlGesture(result, selector) {
 }
 
 async function clickControl(page, result, selector) {
-  noteControlGesture(result, selector);
-  await click(page, selector);
+  // Waking can take several tries, and a gesture explains a cancel for one second only.
+  await click(page, selector, {beforeClick: () => noteControlGesture(result, selector)});
 }
 
 function observeErrors(page, result) {

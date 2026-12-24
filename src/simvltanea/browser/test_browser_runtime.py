@@ -296,13 +296,19 @@ class BrowserTests(unittest.TestCase):
 
     def settled_snapshot(self, page, frame, name):
         """Capture a frame only after every asynchronous source transition settles."""
-        page.wait_for_function(
+        # Take the snapshot inside the page predicate: a separate round trip after
+        # the wait lets a loaded host advance the clock past the checkpoint frame
+        # (for example from before a reroll to after the next swap).
+        handle = page.wait_for_function(
             """target => {
               const value = window.compositionRuntime;
               return value && (value.error || (value.frame >= target &&
-                [...value.nodes.values()].every(node => !node.busy)));
+                [...value.nodes.values()].every(node => !node.busy))) ? value.snapshot() : null;
             }""", arg=frame)
-        return self.snap(page, name)
+        snapshot = handle.json_value()
+        self.assertIsNone(snapshot['error'])
+        page.screenshot(path=str(ROOT/f'evidence/{name}.png'))
+        return snapshot
 
     def check_model(self,snapshot,state,tolerance=.2):
         expected={x['id']:x for x in c.resolve_at(state,snapshot['frame'])['loops']}

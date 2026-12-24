@@ -27,12 +27,16 @@ const ORIGIN = Object.freeze({run: '42431559354', artifact: '13597902240',
 // sample when the current gap is at the ceiling or the maximum has just risen to it.
 // A bounded number of short stall runs is tolerated; a decoder that stays frozen
 // (one that reaches the native cap) or stalls repeatedly (many episodes) still fails.
+// A populated deck briefly reporting HAVE_NOTHING during a host-wide media backend
+// reset is treated as a stall sample, not as a broken source: it proves no frame,
+// joins the same bounded episode, and a repeated or unbounded reset still fails.
+// A reset with no decoded progress after it does not pass, whatever was proven before.
 const OBSERVATION_LIMIT_MS = 10000;
 const GAP_CEILING_MS = 2000, GAP_CAP_MS = 4000, MAX_STALL_EPISODES = 2;
-function stallStep(state, current, max) {
+function stallStep(state, current, max, unavailable = false) {
   // A completed stall is bounded too: a long one that recovered before it was sampled still fails.
   if (![current, max].every(gap => Number.isFinite(gap) && gap >= 0) || max < current || max >= GAP_CAP_MS) return 'fail';
-  const stalled = current >= GAP_CEILING_MS || (max >= GAP_CEILING_MS && max !== state.max);
+  const stalled = unavailable === true || current >= GAP_CEILING_MS || (max >= GAP_CEILING_MS && max !== state.max);
   state.max = max;
   if (!stalled) { state.inStall = false; return 'ok'; }
   // An episode is a contiguous run of stalled samples. Its length is bounded in native time (GAP_CAP_MS, above),
@@ -76,8 +80,9 @@ function buildManifest(original, readAsset, targets = TARGETS) {
 // change or a missing observation cannot connect two samples into a proven wrap.
 function observeSources(samples, targets = TARGETS) {
   const records = new Map(targets.map(t => [t.id, {...t, observations: 0, advances: 0, wraps: 0,
-    firstWall: null, lastWall: null, wrapEvidence: [], invalid: 0}]));
-  const previous = new Map(), stalls = new Map();
+    firstWall: null, lastWall: null, wrapEvidence: [], invalid: 0, unrecovered: false}]));
+  // Pending backend resets, keyed by the one owner that must decode again: a replacement deck cannot answer.
+  const previous = new Map(), stalls = new Map(), resets = new Map();
   for (const row of samples) {
     const present = new Set((row.nodes || []).map(node => node.id));
     for (const [id, old] of previous) if (!present.has(id)) {
@@ -89,7 +94,8 @@ function observeSources(samples, targets = TARGETS) {
       // Native loop seeking can briefly report HAVE_METADATA while the last
       // decoded texture remains valid. Advancing callback evidence, rather
       // than HAVE_FUTURE_DATA, establishes subsequent decoded progress.
-      const valid = row.running === true && row.hidden === false && row.audioState === 'running' && node.paused === false && node.ready >= 1 &&
+      const valid = row.running === true && row.hidden === false && row.audioState === 'running' && node.paused === false &&
+        Number.isSafeInteger(node.ready) && node.ready >= 0 &&
         !node.nativeError && node.sha === report.sha256 && Number.isFinite(row.wall) && Number.isFinite(node.decoded) &&
         p?.schema === 1 && p.supported === true && p.live === true && p.foreground === true && p.running === true &&
         typeof p.url === 'string' && p.url.startsWith('blob:') && Number.isSafeInteger(p.epoch) && p.epoch >= 1 &&
@@ -97,10 +103,39 @@ function observeSources(samples, targets = TARGETS) {
         p.changes >= p.sourceChanges && p.mediaTime === node.decoded &&
         Number.isSafeInteger(node.callbacks) && node.callbacks >= 1;
       if (!valid) { report.invalid++; previous.delete(node.id); continue; }
+      const identity = JSON.stringify([node.id, node.item, node.sha, node.deck, node.birth, p.url, p.epoch]);
       const stallKey = JSON.stringify([node.id, node.item, p.url, p.epoch]);
       if (!stalls.has(stallKey)) stalls.set(stallKey, {});
-      const verdict = stallStep(stalls.get(stallKey), p.currentGapMs, p.maxGapMs);
+      const stall = stalls.get(stallKey), unavailable = node.ready < 1;
+      if (unavailable) {
+        // Only a host-wide reset is tolerated: one deck dropping alone while others decode is its own fault.
+        if (stall.unavailableSince == null && !row.nodes.every(other => other.ready === 0)) {
+          report.invalid++; previous.delete(node.id); continue;
+        }
+        stall.unavailableSince ??= row.wall;
+        if (row.wall < stall.unavailableSince || row.wall - stall.unavailableSince >= GAP_CAP_MS) {
+          report.invalid++; previous.delete(node.id); continue;
+        }
+      } else stall.unavailableSince = null;
+      const verdict = stallStep(stall, p.currentGapMs, p.maxGapMs, unavailable);
       if (verdict === 'fail') { report.invalid++; previous.delete(node.id); continue; }
+      // A backend reset is tolerated only provisionally: decoded progress has to follow it.
+      if (unavailable && !resets.has(identity)) resets.set(identity, {report, since: row.wall});
+      // Recovery is judged apart from the wrap chain: the sample that latches the reset's native gap is a stall
+      // sample, yet this owner can still show itself decoding inside the cap. That takes two populated samples,
+      // each with a frame decoded since the last HAVE_NOTHING sample, in forward decoded order: a frame still
+      // frozen from before the reset is no recovery, and a drop in decoded time (a loop seam) is no continuity.
+      const reset = resets.get(identity);
+      if (reset) {
+        const seen = {wall: row.wall, changes: p.sourceChanges, callbacks: node.callbacks, decoded: node.decoded};
+        const newer = from => seen.changes > from.changes && seen.callbacks > from.callbacks && seen.decoded !== from.decoded;
+        const last = reset.last;
+        if (unavailable) { reset.base = seen; reset.last = null; }
+        else if (!newer(reset.base)) reset.last = null;
+        else if (last && seen.wall > last.wall && seen.wall - last.wall < GAP_CEILING_MS &&
+            seen.wall - reset.since < GAP_CAP_MS && newer(last) && seen.decoded > last.decoded) resets.delete(identity);
+        else reset.last = seen;
+      }
       // A tolerated stall sample proves nothing and breaks the wrap chain, but is not a failure.
       // The resident stays present, so a later omission is still an invalid observation.
       if (verdict === 'stall') {
@@ -112,8 +147,9 @@ function observeSources(samples, targets = TARGETS) {
         continue;
       }
       report.observations++; report.firstWall ??= row.wall; report.lastWall = row.wall;
-      const identity = JSON.stringify([node.id, node.item, node.sha, node.deck, node.birth, p.url, p.epoch]);
       const old = previous.get(node.id);
+      // A stall sample carries no identity, so the host silence limit is applied to what follows it here.
+      if (old && old.identity === null && (row.wall < old.wall || row.wall - old.wall >= OBSERVATION_LIMIT_MS)) report.invalid++;
       if (old?.identity === identity) {
         const gap = row.wall - old.wall;
         // A host sampler that stalled between two polls proves nothing about the decoder: native progress
@@ -135,8 +171,10 @@ function observeSources(samples, targets = TARGETS) {
         changes: p.sourceChanges, callbacks: node.callbacks, decoded: node.decoded});
     }
   }
+  for (const {report} of resets.values()) report.unrecovered = true;
   return [...records.values()].map(record => ({...record,
-    pass: record.observations >= 3 && record.advances >= 2 && record.wraps >= 1 && record.invalid === 0}));
+    pass: record.observations >= 3 && record.advances >= 2 && record.wraps >= 1 && record.invalid === 0 &&
+    !record.unrecovered}));
 }
 
 const identity = node => [node.id, node.item, node.sha, node.deck, node.birth, node.progress?.url, node.progress?.epoch];
@@ -151,6 +189,11 @@ function transitionChecks(before, after, targets = TARGETS) {
       const a = before.nodes.find(node => node.id === `loop-${index}`), b = after.nodes.find(node => node.id === `loop-${index}`);
       return a && b && JSON.stringify(identity(a)) === JSON.stringify(identity(b));
     }))};
+}
+
+function transitionFailures(before, after, targets = TARGETS) {
+  return Object.entries(transitionChecks(before, after, targets))
+    .filter(([, passed]) => !passed).map(([name]) => name);
 }
 
 function coverage(result, targets = TARGETS) {
@@ -207,12 +250,14 @@ async function prepare(page, {sample, click, ready, pause, journal}, targets = T
   while (!finished) { await capture(); await pause(137); }
   await transition; if (failure) throw failure;
   result.after = await capture();
-  assert(Object.values(transitionChecks(result.before, result.after, targets)).every(Boolean),
-    'Diagnostic handoff changed the wrong source or a sibling identity');
+  const failed = transitionFailures(result.before, result.after, targets);
+  assert(failed.length === 0,
+    'Diagnostic handoff changed the wrong source or a sibling identity: failed ' + failed.join(', '));
   await waitForSources(held);
   await click(page, '#activity');
   await page.waitForFunction(() => SimvltaneaStudio.snapshot().evolving === true);
   return result;
 }
 
-module.exports = {stallStep, MAX_STALL_EPISODES, TARGETS, ORIGIN, buildManifest, observeSources, transitionChecks, coverage, prepare};
+module.exports = {stallStep, MAX_STALL_EPISODES, TARGETS, ORIGIN, buildManifest, observeSources,
+  transitionChecks, transitionFailures, coverage, prepare};

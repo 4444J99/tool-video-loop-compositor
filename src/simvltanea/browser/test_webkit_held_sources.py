@@ -385,6 +385,105 @@ console.log(JSON.stringify(mutations.map(mutate => {
             self.assertFalse(report['pass'])
             self.assertEqual(report['observations'], 0)
 
+    def test_transient_have_nothing_during_bounded_host_stall_does_not_invalidate(self):
+        # A host-wide WebKit media reset can briefly report readyState 0 for every
+        # populated deck while native frame gaps stay inside the tolerated stall
+        # cap. Those samples prove no frame and break the wrap chain, but they are
+        # not a broken source when the resident recovers and keeps decoding.
+        result = execute(r'''
+const rows = rowsFor();
+for (let i = 1; i <= 4; i++) {
+  const row = structuredClone(rows[2]), wall = 1274 + i * 170;
+  row.wall = wall; row.nodes[0].ready = 0; row.decks[0].ready = 0;
+  const p = row.nodes[0].progress;
+  p.lastChangeWall = p.lastForegroundChangeWall = 1274;
+  p.currentGapMs = p.maxGapMs = wall - 1274;
+  rows.push(row);
+}
+for (let i = 1; i <= 3; i++) {
+  const row = structuredClone(rows[2]), wall = 2000 + i * 137, decoded = .1 + i * .15;
+  row.wall = wall; row.nodes[0].decoded = decoded;
+  row.nodes[0].progress.sourceChanges = row.nodes[0].progress.changes = 102 + i;
+  row.nodes[0].callbacks = 102 + i;
+  Object.assign(row.nodes[0].progress, {mediaTime: decoded, lastChangeWall: wall,
+    lastForegroundChangeWall: wall, currentGapMs: 0, maxGapMs: 606, lifetimeMaxGapMs: 606});
+  rows.push(row);
+}
+console.log(JSON.stringify(api.observeSources(rows, [targets[0]])[0]));
+''')
+        self.assertTrue(result['pass'])
+        self.assertEqual(result['invalid'], 0)
+        self.assertEqual(result['wraps'], 1)
+
+    def test_repeated_or_unbounded_have_nothing_drops_cannot_pass(self):
+        result = execute(r'''
+const base = rowsFor();
+function make(count) {
+  return Array.from({length: count}, (_, index) => {
+    const row = structuredClone(base[index % 3]);
+    const wall = 1000 + index * 137, decoded = [4.8, 4.95, .1][index % 3];
+    const node = row.nodes[0], p = node.progress;
+    row.wall = wall; node.decoded = decoded; node.ready = 4;
+    row.decks[0].decoded = decoded; row.decks[0].ready = 4;
+    node.callbacks = 100 + index; row.decks[0].callbacks = 100 + index;
+    Object.assign(p, {mediaTime: decoded, sourceChanges: 100 + index, changes: 100 + index,
+      lastChangeWall: wall, lastForegroundChangeWall: wall, currentGapMs: 0, maxGapMs: 137,
+      lifetimeMaxGapMs: 137});
+    return row;
+  });
+}
+const repeated = make(12);
+for (const index of [3, 5, 7]) repeated[index].nodes[0].ready = 0;
+const persistent = make(40);
+for (let index = 3; index < persistent.length; index++) persistent[index].nodes[0].ready = 0;
+console.log(JSON.stringify({
+  repeated: api.observeSources(repeated, [targets[0]])[0],
+  persistent: api.observeSources(persistent, [targets[0]])[0],
+}));
+''')
+        self.assertFalse(result['repeated']['pass'])
+        self.assertGreater(result['repeated']['invalid'], 0)
+        self.assertFalse(result['persistent']['pass'])
+        self.assertGreater(result['persistent']['invalid'], 0)
+
+    def test_have_nothing_without_later_decoded_progress_cannot_pass(self):
+        result = execute(r'''
+const rows = rowsFor();
+const reset = structuredClone(rows[2]);
+reset.wall = 1411; reset.nodes[0].ready = 0; reset.decks[0].ready = 0;
+const p = reset.nodes[0].progress;
+p.lastChangeWall = p.lastForegroundChangeWall = 1274; p.currentGapMs = p.maxGapMs = 137;
+console.log(JSON.stringify(api.observeSources([...rows, reset], [targets[0]])[0]));
+''')
+        self.assertEqual(result['invalid'], 0)
+        self.assertTrue(result['unrecovered'])
+        self.assertFalse(result['pass'])
+
+    def test_host_silence_after_a_stall_sample_is_not_an_observation(self):
+        result = execute(r'''
+const rows = rowsFor();
+const reset = structuredClone(rows[2]);
+reset.wall = 1411; reset.nodes[0].ready = 0; reset.decks[0].ready = 0;
+const late = structuredClone(rows[2]);
+late.wall = 1411 + 10000;
+console.log(JSON.stringify(api.observeSources([...rows, reset, late], [targets[0]])[0]));
+''')
+        self.assertEqual(result['invalid'], 1)
+        self.assertFalse(result['pass'])
+
+    def test_one_resident_reporting_have_nothing_alone_cannot_pass(self):
+        result = execute(r'''
+const rows = rowsFor().map(row => {
+  const other = structuredClone(row.nodes[0]); other.id = 'loop-2'; other.item = targets[1].id;
+  other.sha = targets[1].sha256; row.nodes.push(other); return row;
+});
+const reset = structuredClone(rows[2]);
+reset.wall = 1411; reset.nodes[0].ready = 0;
+console.log(JSON.stringify(api.observeSources([...rows, reset], [targets[0]])[0]));
+''')
+        self.assertEqual(result['invalid'], 1)
+        self.assertFalse(result['pass'])
+
 
 REPLAY = r'''
 function quartet(selected, startWall, promoted = false) {
@@ -498,6 +597,139 @@ console.log(JSON.stringify(api.coverage(replay, targets)));
         self.assertFalse(result['pass'])
         self.assertTrue(result['checks']['allSourcesDecodedAndWrapped'])
         self.assertFalse(result['checks']['heldSourcesSustained'])
+
+    def test_transition_failures_name_each_failed_identity_check(self):
+        result = execute(REPLAY + r'''
+const before = quartet([targets[4], ...targets.slice(1, 4)], 1000)[2];
+const after = quartet(targets.slice(0, 4), 1411, true)[0];
+const wrongHeld = structuredClone(after);
+wrongHeld.nodes[0].item = targets[4].id; wrongHeld.nodes[0].sha = targets[4].sha256;
+const wrongPredecessor = structuredClone(before);
+wrongPredecessor.nodes[0].item = targets[0].id; wrongPredecessor.nodes[0].sha = targets[0].sha256;
+const movedSibling = structuredClone(after); movedSibling.nodes[1].birth++;
+console.log(JSON.stringify({
+  intact: api.transitionFailures(before, after, targets),
+  held: api.transitionFailures(before, wrongHeld, targets),
+  predecessor: api.transitionFailures(wrongPredecessor, after, targets),
+  sibling: api.transitionFailures(before, movedSibling, targets),
+  missing: api.transitionFailures(null, null, targets),
+}));
+''')
+        self.assertEqual(result['intact'], [])
+        self.assertEqual(result['held'], ['heldSet'])
+        self.assertEqual(result['predecessor'], ['predecessorSet'])
+        self.assertEqual(result['sibling'], ['siblingIdentities'])
+        self.assertEqual(result['missing'], ['predecessorSet', 'heldSet', 'siblingIdentities'])
+
+    def test_reset_recovery_must_come_from_the_original_owner_within_the_cap(self):
+        result = execute(REPLAY + r'''
+const selected = targets.slice(0, 4);
+const run = (replacement, delay, nativeGap = 137) => {
+  const data = structuredClone(replay);
+  const reset = structuredClone(data.samples.at(-1));
+  reset.wall += 137;
+  for (const node of reset.nodes) {
+    node.ready = 0;
+    node.progress.currentGapMs = 137;
+  }
+  data.samples.push(reset);
+  if (delay !== null) {
+    const recovery = quartet(selected, reset.wall + delay, true);
+    if (replacement) for (const row of recovery) {
+      const node = row.nodes[0];
+      node.birth = 2;
+      node.deck = 0;
+      node.progress.url += '-replacement';
+      node.progress.epoch = 2;
+      node.progress.sourceChanges = 1 + (row.wall - recovery[0].wall) / 137;
+    }
+    // Integer counters keep late telemetry otherwise valid, so only the deadline can refuse it.
+    else for (const [index, row] of recovery.entries()) for (const [slot, node] of row.nodes.entries()) {
+      node.callbacks = reset.nodes[slot].callbacks + index + 1;
+      node.progress.sourceChanges = node.progress.changes = reset.nodes[slot].progress.sourceChanges + index + 1;
+      node.progress.maxGapMs = nativeGap;
+    }
+    data.samples.push(...recovery);
+  }
+  const out = api.coverage(data, targets);
+  return {pass: out.pass, held: out.checks.heldSourcesSustained, invalid: out.sustained[0].invalid,
+    unrecovered: out.sustained[0].unrecovered};
+};
+console.log(JSON.stringify({same: run(false, 137), ended: run(false, null), replaced: run(true, 137),
+  nearCap: run(false, 3790, 3927), under: run(false, 3862), at: run(false, 3863), late: run(false, 4200)}));
+''')
+        self.assertTrue(result['same']['pass'])
+        self.assertFalse(result['ended']['pass'])
+        self.assertTrue(result['ended']['unrecovered'])
+        # Frames from a replacement deck of the same clip do not recover the deck that reset.
+        self.assertFalse(result['replaced']['pass'])
+        self.assertFalse(result['replaced']['held'])
+        self.assertTrue(result['replaced']['unrecovered'])
+        for name in ('nearCap', 'under'):
+            self.assertTrue(result[name]['pass'], name)
+        for name in ('at', 'late'):
+            self.assertEqual((result[name]['pass'], result[name]['invalid'], result[name]['unrecovered']),
+                             (False, 0, True), name)
+
+    def test_reset_recovery_needs_two_new_frames_in_forward_order(self):
+        result = execute(REPLAY + r'''
+const run = frames => {
+  const data = structuredClone(replay);
+  const reset = structuredClone(data.samples.at(-1));
+  reset.wall += 137;
+  for (const node of reset.nodes) { node.ready = 0; node.progress.currentGapMs = 137; }
+  data.samples.push(reset);
+  // One populated sample per frame: `at` ms after the reset, `n` frames decoded since it (`source` and
+  // `callback` set the two counters apart), its decoded time, and the native gaps. The reset froze at 0.1 s.
+  for (const {at, n, decoded = .1, source = n, callback = n, current = 0, max = 274, ready = 4} of frames) {
+    const row = structuredClone(reset);
+    row.wall += at;
+    for (const node of row.nodes) {
+      node.ready = ready;
+      node.callbacks += callback;
+      node.progress.sourceChanges += source;
+      node.progress.changes += source;
+      node.current = node.decoded = node.progress.mediaTime = decoded;
+      Object.assign(node.progress, {currentGapMs: current, maxGapMs: max});
+    }
+    data.samples.push(row);
+  }
+  const out = api.coverage(data, targets), first = out.sustained[0];
+  return [out.pass, first.invalid, first.unrecovered];
+};
+const frozen = {at: 2000, n: 0, current: 2137, max: 2137};
+const seam = [{at: 3700, n: 1, decoded: 4.95, max: 3837}, {at: 3837, n: 2, decoded: .12, max: 3837}];
+const one = {at: 137, n: 1, decoded: .23}, two = {at: 274, n: 2, decoded: .36};
+console.log(JSON.stringify({
+  recovered: {
+    forward: run([{at: 3790, n: 1, decoded: .23, max: 3927}, {at: 3927, n: 2, decoded: .36, max: 3927}]),
+    frozenThenTwo: run([frozen, {at: 2137, n: 1, decoded: .23, max: 2274}, {at: 2274, n: 2, decoded: .36, max: 2274}]),
+    seamThenForward: run([...seam, {at: 3974, n: 3, decoded: .23, max: 3837}]),
+  },
+  pending: {
+    frozenThenOne: run([frozen, {at: 2137, n: 1, decoded: .23, max: 2274}]),
+    firstWithoutSourceChange: run([{...one, source: 0}, two]),
+    firstWithoutCallback: run([{...one, callback: 0}, two]),
+    firstAtFrozenTime: run([{...one, decoded: .1}, two]),
+    secondWithoutSourceChange: run([one, {...two, source: 1}]),
+    secondWithoutCallback: run([one, {...two, callback: 1}]),
+    secondAtFrozenTime: run([{...one, decoded: .04}, {...two, decoded: .1}]),
+    seamOnly: run(seam),
+    seamOntoFrozenTime: run([{at: 3700, n: 1, decoded: .19, max: 3837}, {at: 3837, n: 2, max: 3837},
+      {at: 3974, n: 3, decoded: .24, max: 3837}]),
+    seamThenLate: run([...seam, {at: 4000, n: 3, decoded: .23, max: 3837}]),
+    countedDuringReset: run([{...one, ready: 0}, {...two, n: 1, decoded: .23}, {at: 411, n: 2, decoded: .36}]),
+    resetAgainBetween: run([one, {at: 274, n: 1, decoded: .23, ready: 0}, {at: 411, n: 2, decoded: .36}]),
+    sameInstant: run([one, {...two, at: 137}]),
+    twoSecondsApart: run([one, {at: 2137, n: 2, decoded: .36, max: 2000}]),
+  }}));
+''')
+        for name, outcome in result['recovered'].items():
+            self.assertEqual(outcome, [True, 0, False], name)
+        # A frame still frozen from before the reset is not a recovered frame, a loop seam is not continuity,
+        # and a frame counted while the deck still reported HAVE_NOTHING belongs to the reset.
+        for name, outcome in result['pending'].items():
+            self.assertEqual(outcome, [False, 0, True], name)
 
     def test_sibling_replacement_or_disabled_evolution_fails_replay_contract(self):
         result = execute(REPLAY + r'''

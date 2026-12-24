@@ -132,15 +132,16 @@ class StudioSettlementTests(unittest.TestCase):
             !SimvltaneaStudio.snapshot().busy && [...r.nodes.values()].every(n=>!n.busy);
         }''', timeout=30000)
 
-    def defer(self, page, slot='loop-1'):
-        page.evaluate('''slot => {
+    def defer(self, page, slot='loop-1', every=False):
+        page.evaluate('''([slot, every]) => {
           const r=compositionRuntime, prime=r.prime.bind(r);
-          window.settlementFault={slot,applied:false,incoming:null};
+          window.settlementFault={slot,applied:false,incoming:null,items:[]};
           r.prime=async (...args)=>{
             await prime(...args);
             const [deck,node]=args;
-            if(node.id!==slot || settlementFault.applied) return;
+            if(node.id!==slot || (settlementFault.applied && !every)) return;
             settlementFault.applied=true; settlementFault.incoming=deck.media;
+            settlementFault.items.push(deck.item.name);
             settlementFault.itemName=deck.item.name;
             deck.media.pause(); deck.media.play=()=>Promise.resolve();
           };
@@ -148,11 +149,47 @@ class StudioSettlementTests(unittest.TestCase):
             r.prime=prime;
             if(settlementFault.incoming) delete settlementFault.incoming.play;
           };
-        }''', slot)
+        }''', [slot, every])
+
+    def listen(self, page):
+        page.evaluate('''() => {
+          window.settlementSaid=[];
+          const region=document.querySelector('#announcer');
+          new MutationObserver(()=>{ if(region.textContent) settlementSaid.push(region.textContent); })
+            .observe(region,{childList:true,characterData:true,subtree:true});
+        }''')
+
+    def new_clip_words(self, page):
+        return page.evaluate("settlementSaid.filter(words=>words.includes('new clip'))")
+
+    def reattempts(self, page):
+        return page.evaluate("compositionRuntime.events.filter(e=>e.type==='handoff-reattempt').length")
 
     def tap_panel(self, page, slot):
         panel = page.locator(f'#stage .loop[data-loop-id="{slot}"]')
         panel.click(position={'x': 20, 'y': 30})
+
+    def tap_an_unfetched_clip(self, page):
+        # The idle prefetch may already hold the clip a random tap picks, and
+        # then nothing is downloaded: choose input randomness that picks another.
+        page.evaluate('''manifest => {
+          const api=SimvltaneaStudio, clips=api.libraryClips(manifest), state=api.snapshot();
+          const before=state.selection.map(id=>clips.findIndex(clip=>clip.id===id));
+          const fetched=performance.getEntriesByType('resource').map(entry=>entry.name);
+          let selected=null;
+          for(let seed=1;seed<1000 && selected===null;seed++) {
+            const [pick]=api.chooseClips(clips,1,state.family,api.seededRandom(seed),before.slice(1),[before[0]]);
+            if(!fetched.some(name=>name.includes(clips[pick].id))) selected=seed;
+          }
+          if(selected===null) throw new Error('Fixture needs a clip that was never fetched');
+          const descriptor=Object.getOwnPropertyDescriptor(crypto,'getRandomValues');
+          Object.defineProperty(crypto,'getRandomValues',{configurable:true,value:array=>{array[0]=selected;return array;}});
+          try { document.querySelector('#stage .loop[data-loop-id="loop-1"]').click(); }
+          finally {
+            if(descriptor) Object.defineProperty(crypto,'getRandomValues',descriptor);
+            else delete crypto.getRandomValues;
+          }
+        }''', self.manifest)
 
     def edit_two_new_panels(self, page):
         # Choose test input randomness, not expected output: both requested
@@ -233,14 +270,7 @@ class StudioSettlementTests(unittest.TestCase):
                                  list(range(0, result['plan']['frames'], int(period))))
                 self.assertTrue(all(Fraction(span['source_offset']) == 0 for span in track['spans']))
 
-    def test_deferred_panel_tap_restores_selection_share_link_and_export(self):
-        page = self.ready()
-        before = page.evaluate('({selection:settlementBefore.selection,mix:settlementBefore.mix,plan:settlementBefore.plan})')
-        self.defer(page)
-        self.tap_panel(page, 'loop-1')
-        self.wait_deferred(page)
-        result = self.report(page, 'deferred-panel-tap')
-        self.assertEqual(len(result['deferred']), 1)
+    def assert_old_field_kept(self, result, before):
         self.assertTrue(result['incomingReleased'])
         self.assertEqual(result['permits'], 0)
         self.assertIsNone(result['failure'])
@@ -251,6 +281,177 @@ class StudioSettlementTests(unittest.TestCase):
         self.assertEqual(result['mix'], before['mix'])
         self.assert_plan_matches_residents(result)
         self.assertEqual(result['plan']['tracks'], before['plan']['tracks'])
+
+    def before_tap(self, page):
+        self.listen(page)
+        return page.evaluate('({selection:settlementBefore.selection,mix:settlementBefore.mix,plan:settlementBefore.plan})')
+
+    def test_deferred_panel_tap_restores_selection_share_link_and_export(self):
+        page = self.ready()
+        before = self.before_tap(page)
+        self.defer(page, every=True)
+        self.tap_panel(page, 'loop-1')
+        self.wait_deferred(page)
+        result = self.report(page, 'deferred-panel-tap')
+        self.assertEqual(len(result['deferred']), 1)
+        self.assert_old_field_kept(result, before)
+        # Two more attempts for the very clip the tap picked, then nothing.
+        self.wait_deferred(page, 3)
+        page.wait_for_timeout(3500)
+        self.settled(page)
+        result = self.report(page, 'deferred-panel-tap-exhausted')
+        self.assertEqual(len(result['deferred']), 3)
+        self.assertEqual(self.reattempts(page), 2)
+        picked = page.evaluate('settlementFault.items')
+        self.assertEqual(picked, picked[:1] * 3)
+        self.assert_old_field_kept(result, before)
+        self.assertEqual(self.new_clip_words(page), [])
+        page.wait_for_function("() => settlementSaid.at(-1)==='Panel 1: kept its clip.'")
+
+    def test_deferred_panel_tap_takes_the_picked_clip_on_a_retry(self):
+        page = self.ready()
+        before = self.before_tap(page)
+        self.defer(page)
+        self.tap_panel(page, 'loop-1')
+        self.wait_deferred(page)
+        self.assertEqual(self.new_clip_words(page), [])
+        # The stub lives on the standby element the retry reuses: lift it, and hold the retry's compiler.
+        page.evaluate('''() => {
+          restoreSettlementFault(); window.holdSettlementRecovery=true;
+        }''')
+        page.wait_for_function('() => settlementHeldCompilers.length', timeout=15000)
+        # While the retry is in flight the address still names what is on screen and the export waits.
+        self.assertEqual(page.evaluate("new URLSearchParams(location.search).get('mix')"), before['mix'])
+        page.evaluate('''() => {
+          window.settlementExport=null;
+          compositionIO.plan().then(plan=>{ window.settlementExport=plan; });
+        }''')
+        page.wait_for_timeout(300)
+        self.assertIsNone(page.evaluate('settlementExport'))
+        page.evaluate('releaseSettlementCompilers()')
+        page.wait_for_function("() => compositionRuntime.nodes.get('loop-1').item!==settlementBefore.residents[0].item",
+                               timeout=15000)
+        self.settled(page)
+        page.wait_for_function("() => settlementSaid.includes('Panel 1: new clip.')")
+        result = self.report(page, 'deferred-panel-tap-retried')
+        self.assertEqual(page.evaluate('settlementExport'), result['plan'])
+        self.assertEqual(result['actual'][0]['name'], result['faultItem'])
+        self.assertEqual(result['snapshot']['selection'][1:], before['selection'][1:])
+        self.assertEqual(result['mix'], 's' + '.'.join(str(self.ids.index(item['name'])) for item in result['actual']))
+        self.assert_plan_matches_residents(result)
+        for sibling in result['residents'][1:]:
+            self.assertTrue(sibling['sameMedia'] and sibling['sameItem'], sibling)
+        self.assertEqual(self.reattempts(page), 1)
+        self.assertEqual(self.new_clip_words(page), ['Panel 1: new clip.'])
+        # The retry is not an edit: one step back is the clip from before the tap.
+        page.keyboard.press('p')
+        page.wait_for_function("name => SimvltaneaStudio.snapshot().selection[0]===name", arg=before['selection'][0])
+
+    def test_a_newer_edit_cancels_a_waiting_tap_retry(self):
+        page = self.ready()
+        before = self.before_tap(page)
+        self.defer(page, every=True)
+        self.tap_panel(page, 'loop-1')
+        self.wait_deferred(page)
+        self.tap_panel(page, 'loop-2')
+        page.wait_for_function("() => compositionRuntime.nodes.get('loop-2').item!==settlementBefore.residents[1].item")
+        page.wait_for_timeout(3500)
+        self.settled(page)
+        self.assertEqual(self.reattempts(page), 0)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().selection[0]'), before['selection'][0])
+        self.assertEqual(self.new_clip_words(page), ['Panel 2: new clip.'])
+
+    def test_a_newer_edit_supersedes_a_tap_retry_in_flight(self):
+        page = self.ready()
+        before = self.before_tap(page)
+        self.defer(page)
+        self.tap_panel(page, 'loop-1')
+        self.wait_deferred(page)
+        page.evaluate('restoreSettlementFault(); window.holdSettlementRecovery=true')
+        page.wait_for_function('() => settlementHeldCompilers.length', timeout=15000)
+        self.assertEqual(self.reattempts(page), 1)
+        self.tap_panel(page, 'loop-2')
+        page.evaluate('releaseSettlementCompilers()')
+        page.wait_for_function("() => compositionRuntime.nodes.get('loop-2').item!==settlementBefore.residents[1].item")
+        page.wait_for_timeout(3500)
+        self.settled(page)
+        self.assertEqual(self.reattempts(page), 1)
+        self.assertNotIn('Panel 1: new clip.', self.new_clip_words(page)[1:])
+        self.assertIn('Panel 2: new clip.', self.new_clip_words(page))
+        self.assert_plan_matches_residents(self.report(page, 'superseded-tap-retry'))
+
+    def test_a_decode_error_on_a_tapped_panel_is_not_retried(self):
+        page = self.ready()
+        before = self.before_tap(page)
+        page.evaluate('''() => {
+          const r=compositionRuntime, prime=r.prime.bind(r);
+          r.prime=async (...args)=>{
+            await prime(...args);
+            if(args[1].id==='loop-1') throw new Error('settlement decode error');
+          };
+        }''')
+        self.tap_panel(page, 'loop-1')
+        page.wait_for_function('() => compositionRuntime.lastFailure', timeout=15000)
+        page.wait_for_timeout(3500)
+        self.settled(page)
+        self.assertEqual(self.reattempts(page), 0)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().selection'), before['selection'])
+        self.assertEqual(self.new_clip_words(page), [])
+        page.wait_for_function("() => settlementSaid.at(-1)==='Panel 1: kept its clip.'")
+
+    def test_a_tap_whose_handoff_throws_speaks_only_the_error(self):
+        page = self.ready()
+        before = self.before_tap(page)
+        page.evaluate('''() => {
+          compositionRuntime.reconcile=()=>Promise.reject(new Error('settlement admission refused'));
+        }''')
+        self.tap_panel(page, 'loop-1')
+        page.wait_for_function("() => document.querySelector('#toast').textContent==='settlement admission refused'")
+        # Long enough for a queued announcement (120 ms) to have reached the region.
+        page.wait_for_timeout(1000)
+        self.settled(page)
+        self.assertEqual(page.evaluate("settlementSaid.filter(words=>words.includes('kept its clip'))"), [])
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().selection'), before['selection'])
+        self.assertEqual(self.reattempts(page), 0)
+        self.assertEqual(self.new_clip_words(page), [])
+
+    def test_a_tapped_clip_that_cannot_download_closes_the_press(self):
+        page = self.ready()
+        before = self.before_tap(page)
+        page.route('**/clips/*.mp4', lambda route: route.abort())
+        self.tap_an_unfetched_clip(page)
+        # The failure notice is itself a polite status, so it is what closes the press.
+        page.wait_for_function("() => document.querySelector('#toast').textContent.includes('could not be loaded')",
+                               timeout=30000)
+        page.wait_for_timeout(3500)
+        self.settled(page)
+        self.assertEqual(self.reattempts(page), 0)
+        self.assertEqual(self.new_clip_words(page), [])
+
+    def test_videos_added_while_a_tap_retry_waits_are_not_overwritten(self):
+        page = self.ready()
+        def videos(prefix, clip_ids):
+            return [{'name': f'{prefix}-{index}.mp4', 'mimeType': 'video/mp4',
+                     'buffer': (studio_tests.LIBRARY / 'clips' / f'{clip_id}.mp4').read_bytes()}
+                    for index, clip_id in enumerate(clip_ids)]
+        page.set_input_files('#files', videos('first', self.ids[10:15]))
+        page.wait_for_function("() => SimvltaneaStudio.snapshot().source==='own' && "
+                               "compositionRuntime.nodes.get('loop-1').item.name.startsWith('first-')", timeout=30000)
+        self.settled(page)
+        self.listen(page)
+        first = page.evaluate("compositionRuntime.nodes.get('loop-1').item.name")
+        self.defer(page, every=True)
+        self.tap_panel(page, 'loop-1')
+        self.wait_deferred(page)
+        self.assertEqual(self.reattempts(page), 0)
+        # The same pool grows; the panel still shows the clip the deferral left while the new field loads.
+        page.set_input_files('#files', videos('second', self.ids[15:20]))
+        page.wait_for_function("() => compositionRuntime.events.filter(e=>e.type==='handoff-deferred').length >= 2",
+                               timeout=30000)
+        page.wait_for_timeout(9000)
+        self.settled(page)
+        self.assertEqual(self.reattempts(page), 0, first)
+        self.assertEqual(self.new_clip_words(page), [])
 
     def test_partial_two_slot_request_keeps_successful_sibling_and_exports_actual_mix(self):
         page = self.ready()

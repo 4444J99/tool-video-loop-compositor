@@ -236,6 +236,22 @@ for (let index = 84; index <= 95; index++) {
 Object.freeze(result.requestFailures);
 '''
 
+# Issue 869: the loading standby above, retired by a yield to a native-loop rescue instead of being promoted.
+# The cancel precedes the retirement by more than the clock-skew allowance.
+YIELDED_STANDBY_BLOB = LOADING_STANDBY_BLOB + r'''
+for (let index = 92; index <= 95; index++) {
+  const deck = result.samples[index].decks[0];
+  Object.assign(deck, {active: false, weight: 0, decoded: 0});
+  Object.assign(deck.progress, {mediaTime: 0, foreground: false, foregroundSince: null, lastForegroundChangeWall: null});
+}
+result.events = [
+  {type: 'preparation-yielded', id: 'loop-1', reason: 'native-loop-rescue', wall: 13399,
+    url: 'blob:http://127.0.0.1/resident', sourceEpoch: 1},
+  {type: 'resource-retired', id: 'loop-1', role: 'deck', url: loadingUrl, currentSrc: loadingUrl,
+    readyState: 0, paused: true, wall: 13400},
+];
+'''
+
 PRELUDE_TRACE_RECOVERY = TRACE_RECOVERY + r'''
 result.progressSchema = 1;
 result.prelude = {samples: [{...result.samples[100]}]};
@@ -1349,6 +1365,56 @@ result.samples[34].progressSummary = {schema: 1, supported: true,
         self.assertEqual(recovery['promotedAt'], 92 * 140)
         self.assertEqual([frame['decoded'] for frame in recovery['frames']], [0, 0.1])
         self.assertEqual([frame['callbacks'] for frame in recovery['frames']], [93, 94])
+
+    def test_cancelled_read_of_a_loading_standby_retired_by_a_recorded_yield_is_expected(self):
+        summary = classify_resources(YIELDED_STANDBY_BLOB)
+        self.assertTrue(summary['pass'], summary)
+        [record] = summary['resourceErrors']['expectedRetirements']
+        self.assertEqual((record['id'], record['readyAt'], record['yieldedAt'], record['retiredAt'], record['lagMs']),
+                         ('loop-1', 12320, 13399, 13400, -1300))
+
+    def test_both_one_second_limits_of_a_yielded_standby_are_inclusive(self):
+        # The last row before the cancel is at 12040 and the retirement at 13400.
+        ready_at_limit = ('for (let index = 86; index < 93; index++) result.samples[index].decks[0].ready = 1;'
+                          'result.samples[93].wall = 13040;')
+        for label, mutation in (('ready after 1000 ms', ready_at_limit),
+                                ('retired 1000 ms after the yield', 'result.events[0].wall = 12400;')):
+            with self.subTest(label):
+                summary = classify_resources(YIELDED_STANDBY_BLOB + mutation)
+                self.assertTrue(summary['pass'], summary)
+        late = classify_resources(YIELDED_STANDBY_BLOB + ready_at_limit + 'result.samples[93].wall = 13041;')
+        self.assertFalse(late['pass'], late)
+
+    def test_a_yielded_standby_needs_its_own_load_and_its_own_recorded_yield(self):
+        each = 'for (let index = 86; index <= 95; index++) { const deck = result.samples[index].decks[0]; %s }'
+        for label, mutation in (
+            ('never loads', each % 'deck.ready = Math.min(deck.ready, 1);'),
+            ('loads after the window', each % 'if (index < 94) deck.ready = 1;'),
+            ('drops out of ready 4', 'result.samples[93].decks[0].ready = 1;'),
+            ('becomes visible', 'result.samples[93].decks[0].weight = .2;'),
+            ('native error', 'result.samples[93].decks[0].nativeError = {code: 3};'),
+            ('owner deck changes', 'result.samples[93].decks[0].deck = 1;'),
+            ('source epoch changes', 'result.samples[93].decks[0].progress.epoch = 2;'),
+            ('earlier sample shows another epoch', 'result.samples[84].decks[0].progress.epoch = 2;'),
+            ('earlier sample shows another deck', 'result.samples[84].decks[0].deck = 1;'),
+            ('earlier sample shows another slot', "result.samples[84].decks[0].id = 'loop-2';"),
+            ('earlier sample shows a native error', 'result.samples[84].decks[0].nativeError = {code: 3};'),
+            ('ownership lapses', 'result.samples[93].decks = [];'),
+            ('used again after retirement', 'result.samples[96].decks = [{...result.samples[95].decks[0]}];'),
+            ('page error', "result.errors = ['boom'];"),
+            ('console error for the url', "result.consoleErrors = [{wall: 12150, url: loadingUrl, message: 'boom'}];"),
+            ('no retirement', 'result.events.pop();'),
+            ('retired while still loaded', 'result.events[1].readyState = 4;'),
+            ('no yield', 'result.events.shift();'),
+            ('yield for another slot', "result.events[0].id = 'loop-2';"),
+            ('yield for another reason', "result.events[0].reason = 'superseded';"),
+            ('yield long before the retirement', 'result.events[0].wall = 12399;'),
+            ('yield spent on something else', "result.events.splice(1, 0, {type: 'resident', id: 'loop-1', wall: 13399});"),
+        ):
+            with self.subTest(label):
+                summary = classify_resources(YIELDED_STANDBY_BLOB + mutation)
+                self.assertFalse(summary['pass'], summary)
+                self.assertIn('requestFailures', [row['kind'] for row in summary['resourceErrors']['unexpected']])
 
     def test_loading_standby_recovery_needs_continuous_ownership_and_real_advance(self):
         for label, mutation in (

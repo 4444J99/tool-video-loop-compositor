@@ -1315,8 +1315,33 @@ async function ready(page) {
     'Native decoded-frame observation is unavailable');
 }
 
-async function click(page, selector) {
-  await page.mouse.move(3, 3); await page.mouse.move(9, 9);
+// Only real mouse input may wake the hidden controls: a synthetic event would
+// pass on a page that no longer answers a viewer's pointer. A loaded WebKit host
+// can lose a move, so move again until the page has received one and is awake.
+async function wakeControls(page, timeout = 15000) {
+  await page.evaluate(() => {
+    globalThis.trustedPointerMove = false;
+    document.addEventListener('pointermove', event => {
+      if (event.isTrusted) globalThis.trustedPointerMove = true;
+    }, true);
+  });
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    await page.mouse.move(3, 3); await page.mouse.move(9, 9);
+    try {
+      await page.waitForFunction(() => globalThis.trustedPointerMove &&
+        !document.querySelector('#studio')?.classList.contains('idle'), null, {timeout: 500});
+      return;
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      if (performance.now() >= deadline) throw new Error('Real pointer movement did not wake the controls');
+    }
+  }
+}
+
+async function click(page, selector, {wakeTimeout, beforeClick = () => {}} = {}) {
+  await wakeControls(page, wakeTimeout);
+  beforeClick();
   await page.locator(selector).click({timeout: 15000});
 }
 
@@ -1329,8 +1354,8 @@ function noteControlGesture(result, selector) {
 }
 
 async function clickControl(page, result, selector) {
-  noteControlGesture(result, selector);
-  await click(page, selector);
+  // Waking can take several tries, and a gesture explains a cancel for one second only.
+  await click(page, selector, {beforeClick: () => noteControlGesture(result, selector)});
 }
 
 function observeErrors(page, result) {

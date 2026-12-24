@@ -522,10 +522,10 @@ feed(wall,1.2);await result;assert.equal(verified,true);''')
             with self.subTest(play=play):
                 self.run_js(f'''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;
 state.visible=true;state.phase='promotion';media.play=()=>{play};
-let callback,verified=false;media.duration=.583;media.currentTime=.38;incoming.decoded={{mediaTime:0}};
+session.primeTimeoutMs=2000;let callback,verified=false;media.duration=.583;media.currentTime=.38;incoming.decoded={{mediaTime:0}};
 media.requestVideoFrameCallback=fn=>{{callback=fn;return 1}};media.cancelVideoFrameCallback=()=>{{callback=null}};
 const result=session.playPromoted(incoming,controller.signal,state).then(value=>{{verified=value}});
-const present=async(t,ms,clock=t+.03)=>{{wall+=ms;media.currentTime=clock;state.observe(wall,t);
+const present=async(t,ms,clock=t+.03)=>{{advance(ms);media.currentTime=clock;state.observe(wall,t);
  const fn=callback;callback=null;fn(wall,{{mediaTime:t,presentationTime:wall-5,expectedDisplayTime:wall}});await Promise.resolve()}};
 await present(.233,64);await present(.35,117);await present(.467,118);assert.equal(verified,false);
 media.seeking=true;await present(0,159,0);media.seeking=false;assert.equal(verified,false,'a seeking frame proves nothing');

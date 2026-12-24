@@ -461,6 +461,36 @@ def run_probe(mode: str) -> dict:
     return json.loads(completed.stdout)
 
 
+# A page whose controls are hidden. `lost` real moves never arrive; a `deaf` page receives real moves and
+# ignores them, as a broken wake would. It still answers a synthetic event, which click() must not send.
+CLICK_HARNESS = r'''
+const {click} = require(process.argv[1]);
+async function run({idle = true, lost = 0, deaf = false}) {
+  const proof = {moves: 0, clicks: [], synthetic: 0, error: null}, listeners = [];
+  globalThis.document = {
+    addEventListener: (type, listener) => { if (type === 'pointermove') listeners.push(listener); },
+    querySelector: () => ({classList: {contains: name => name === 'idle' && idle}}),
+    documentElement: {dispatchEvent: () => { proof.synthetic++; idle = false; }},
+  };
+  const page = {
+    evaluate: async body => body(),
+    waitForFunction: async body => {
+      if (!body()) throw Object.assign(new Error('timed out'), {name: 'TimeoutError'});
+    },
+    mouse: {move: async () => {
+      if (++proof.moves <= lost) return;
+      if (!deaf) idle = false;
+      for (const listener of listeners) listener({isTrusted: true});
+    }},
+    locator: selector => ({click: async () => { proof.clicks.push({selector, idle}); }}),
+  };
+  const beforeClick = () => { proof.notedAfterMoves = proof.moves; proof.clicksWhenNoted = proof.clicks.length; };
+  try { await click(page, '#speaker', {wakeTimeout: 20, beforeClick}); } catch (error) { proof.error = error.message; }
+  console.log(JSON.stringify(proof));
+}
+'''
+
+
 def run_node(program: str) -> dict:
     completed = retry.run(['node', '-e', program, str(VERIFIER)], check=True,
                           capture_output=True, text=True, timeout=15)
@@ -941,6 +971,31 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
         self.assertNotIn('await click(page,', controls)
         self.assertNotIn('.click()', controls)
         self.assertEqual(controls.count("clickControl(page, result, '#speaker')"), 4)
+
+    def test_click_retries_lost_real_moves_and_clicks_once(self):
+        proof = run_node(CLICK_HARNESS + "run({lost: 4});")
+        self.assertIsNone(proof['error'])
+        self.assertEqual(proof['moves'], 6)
+        # The gesture is noted once the controls are awake, just before the click.
+        self.assertEqual((proof['notedAfterMoves'], proof['clicksWhenNoted']), (6, 0))
+        self.assertEqual(proof['clicks'], [{'selector': '#speaker', 'idle': False}])
+        self.assertEqual(proof['synthetic'], 0)
+
+    def test_click_refuses_controls_that_real_movement_cannot_wake(self):
+        # The page still wakes on a synthetic event here, so a verifier that sends one would pass.
+        for broken in ('{deaf: true}', '{lost: Infinity}'):
+            with self.subTest(broken=broken):
+                proof = run_node(CLICK_HARNESS + f"run({broken});")
+                self.assertEqual(proof['error'], 'Real pointer movement did not wake the controls')
+                self.assertEqual(proof['clicks'], [])
+                self.assertEqual(proof['synthetic'], 0)
+
+    def test_click_does_not_trust_controls_that_are_awake_but_received_no_move(self):
+        # Awake for now, with every move lost: the idle timer could still hide them under the click.
+        proof = run_node(CLICK_HARNESS + "run({idle: false, lost: 2});")
+        self.assertIsNone(proof['error'])
+        self.assertEqual(proof['moves'], 4)
+        self.assertEqual(len(proof['clicks']), 1)
 
     def test_sound_unlock_window_is_not_a_general_extension_of_the_recovery_deadline(self):
         # The same late recovery in any other phase is refused. A controls-phase cancel with no noted speaker gesture

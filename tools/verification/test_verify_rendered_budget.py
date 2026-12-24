@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools.verification import verify_rendered_budget as rendered
 from tools.verification import verify_site_budget as budget
@@ -62,11 +63,11 @@ class RenderedBudgetTests(unittest.TestCase):
     def test_an_image_a_script_adds_at_run_time_fails_the_budget(self):
         # The static gate sees no reference: the file name is built from two strings.
         # The inline script runs in the head before body exists: append to the
-        # existing head, not a null body, so the image joins the document and its
-        # request is reliably counted even when the runner is loaded.
+        # existing head, not a null body, so the image joins the document. How its
+        # size is read, and what happens when it cannot be, is tested below.
         script = "const i = new Image(); i.src = 'big' + '.png'; document.head.append(i);"
         rows, findings = render({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})
-        self.assertTrue(any("index.html" in f and "exceeds the front budget of 20000" in f for f in findings), findings)
+        self.assertTrue(any("index.html" in f and "exceeds the front budget of 20000" in f for f in findings), (findings, rows))
         site = build({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})
         try:
             self.assertEqual(budget.check(site, CONFIG)[1], [], "the static gate must not see the planted request")
@@ -94,6 +95,54 @@ class RenderedBudgetTests(unittest.TestCase):
             Request.sizes = original
             rendered.SETTLE_MS = saved
         self.assertTrue(any("exceeds the front budget of 20000" in f for f in findings), findings)
+
+    def render_big_image_with(self, **replaced) -> tuple[list[dict], list[str]]:
+        """Render a page whose script loads a 30,000-byte image, with the named ``Request`` methods replaced."""
+        from playwright.sync_api import Request
+
+        script = "const i = new Image(); i.src = 'big' + '.png'; document.head.append(i);"
+        with contextlib.ExitStack() as stack:
+            for name, method in replaced.items():
+                stack.enter_context(mock.patch.object(Request, name, method))
+            return render({"index.html": PAGE, "app.js": script, "big.png": b"x" * 30000})
+
+    def test_a_size_the_browser_cannot_give_is_read_from_the_response(self):
+        def raises(request):
+            raise RuntimeError("no sizes")
+
+        for name, sizes in {"raises": raises, "zero": lambda request: {"responseBodySize": 0},
+                            "negative": lambda request: {"responseBodySize": -190}}.items():
+            with self.subTest(name):
+                rows, findings = self.render_big_image_with(sizes=sizes)
+                self.assertGreaterEqual(rows[0]["bytes"], 30000, (findings, rows))
+                self.assertEqual(len(findings), 1, findings)
+                self.assertIn("exceeds the front budget of 20000", findings[0])
+
+    def test_a_size_nothing_can_give_is_a_finding(self):
+        def raises(request):
+            raise RuntimeError("gone")
+
+        _, findings = self.render_big_image_with(sizes=raises, response=raises)
+        self.assertTrue(any("big.png could not be read" in f for f in findings), findings)
+
+    def test_a_request_still_unmeasured_when_the_wait_ends_is_a_finding(self):
+        from playwright.sync_api import Request
+
+        original = Request.sizes
+
+        def slow(request):
+            request.frame.page.wait_for_timeout(1500)
+            return original(request)
+
+        with mock.patch.object(rendered, "SETTLE_MS", 0), mock.patch.object(rendered, "DRAIN_TIMEOUT_MS", 50):
+            _, findings = self.render_big_image_with(sizes=slow)
+        self.assertTrue(any("big.png could not be read" in f for f in findings), findings)
+
+    def test_an_empty_response_and_a_redirect_are_not_findings(self):
+        # The local server redirects a folder without its slash; the empty file really has no bytes.
+        script = "fetch('empty.txt'); fetch('data');"
+        rows, findings = render({"heavy.html": PAGE, "app.js": script, "empty.txt": b"", "data/index.html": "<p>x</p>"})
+        self.assertEqual([f for f in findings if "could not be read" in f], [], rows)
 
     def test_a_foreign_host_a_script_requests_fails_and_is_not_fetched(self):
         script = "fetch('https://' + 'cdn.invalid' + '/lib.js').catch(() => {});"

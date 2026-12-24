@@ -71,6 +71,7 @@ and [#276](https://github.com/4444J99/tool-video-loop-compositor/pull/276).
 - WebKit playback no longer starves when viewer-safety sampling is active; presented video frames are sampled with bounded reads, stalled playback is rescued, and cuts are softened before the first sample ([#280](https://github.com/4444J99/tool-video-loop-compositor/pull/280), [#292](https://github.com/4444J99/tool-video-loop-compositor/pull/292), [#359](https://github.com/4444J99/tool-video-loop-compositor/pull/359), [#383](https://github.com/4444J99/tool-video-loop-compositor/pull/383), [#425](https://github.com/4444J99/tool-video-loop-compositor/pull/425))
 - A plain-language About page explains the work, with a visible heading, accessible link target and review corrections ([#389](https://github.com/4444J99/tool-video-loop-compositor/pull/389), [#415](https://github.com/4444J99/tool-video-loop-compositor/pull/415), [#423](https://github.com/4444J99/tool-video-loop-compositor/pull/423))
 - A revealed successor whose WebKit frame callbacks stall gets one visible `play()` reassertion inside the unchanged handoff deadline, and the held-source diagnostic names which transition identity check failed ([#868](https://github.com/4444J99/tool-video-loop-compositor/pull/868))
+- The rendered page-weight check asks the response itself when the browser's own byte count is missing or not positive, and reports a request whose size nobody could read instead of counting it as nothing ([#868](https://github.com/4444J99/tool-video-loop-compositor/pull/868))
 
 ### Play modes
 

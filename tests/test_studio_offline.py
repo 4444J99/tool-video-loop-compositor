@@ -108,6 +108,13 @@ PLAYING = '''() => { const r = compositionRuntime;
     [...r.nodes.values()].every(n => !n.busy && n.media && n.media.readyState >= 2 && !n.media.paused); }'''
 WORKER_ACTIVE = 'async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); }'
 STUDIO_CACHES = f'''async () => (await caches.keys()).filter(name => name.startsWith({json.dumps(CACHE_PREFIX)}))'''
+# Which step a deploy stopped at. The new cache is named as soon as an install starts, so two caches can mean an
+# install still running, a worker that waits for the old one, or an activation that did not delete.
+WORKER_STEP = '''async name => { const r = await navigator.serviceWorker.getRegistration();
+  const cache = await caches.has(name) ? await caches.open(name) : null;
+  return {installing: r?.installing?.state ?? null, waiting: r?.waiting?.state ?? null,
+    active: r?.active?.state ?? null, controlled: Boolean(navigator.serviceWorker.controller),
+    filesKept: cache ? (await cache.keys()).length : null}; }'''
 KEPT_CLIPS = f'''async () => (await (await caches.open({json.dumps(CLIP_CACHE)})).keys())
   .map(request => new URL(request.url).pathname.split('/').pop().replace('.mp4', '')).sort()'''
 
@@ -195,7 +202,10 @@ class StudioOfflineTests(unittest.TestCase):
         page.goto(origin + '/watch.html')
         page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
         self.assertIn(MARKER, page.content(), 'the new build is served on the first online visit')
-        self.assertEqual(self.until(page, STUDIO_CACHES, [second]), [second], 'the old cache is deleted')
+        kept = self.until(page, STUDIO_CACHES, [second])
+        if kept != [second]:
+            self.fail(f'the old cache is deleted: {kept}; worker {page.evaluate(WORKER_STEP, second)}, '
+                      f'{len(OFFLINE_FILES)} offline files and {len(studio_files())} Studio files in a build')
 
         # Offline again, the new build is the one kept.
         context.set_offline(True)

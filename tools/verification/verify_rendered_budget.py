@@ -50,22 +50,22 @@ def page_names(site: Path) -> list[str]:
 def body_size(request) -> int | None:
     """The bytes of a finished request's response body, or ``None`` when nothing can say how many there were.
 
-    Chromium's own count is the data it received less the headers, so it can come back as zero or less for a response
-    that did have a body, and reading it can fail. The response's ``Content-Length``, then its body, answer instead.
+    Chromium's own count is the data it had received less the headers. It can be zero or less for a response that did
+    have a body, and it can be only the first part of one: Chromium stops counting an image at the piece that shows it
+    cannot be decoded. So the count is never taken alone; the larger of it and the response's ``Content-Length`` (or,
+    without one, the length of its body) is the answer.
     """
     try:
-        size = request.sizes()["responseBodySize"]  # a Playwright call: other handlers run while it waits
-        if size > 0:
-            return size
+        counted = max(0, request.sizes()["responseBodySize"])  # a Playwright call: other handlers run while it waits
     except Exception:  # noqa: BLE001 - the response itself is asked next
-        pass
+        counted = 0
     try:
         response = request.response()
         if request.method == "HEAD" or response.status in (204, 304) or 300 <= response.status < 400:
-            return 0
+            return counted
         declared = response.header_value("content-length")
-        return int(declared) if declared is not None else len(response.body())
-    except Exception:  # noqa: BLE001 - the caller reports a size nobody could read
+        return max(counted, int(declared) if declared is not None else len(response.body()))
+    except Exception:  # noqa: BLE001 - the caller reports a size nobody could read; the count alone may be a part
         return None
 
 

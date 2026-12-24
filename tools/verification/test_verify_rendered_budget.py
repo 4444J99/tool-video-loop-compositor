@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -111,12 +112,31 @@ class RenderedBudgetTests(unittest.TestCase):
             raise RuntimeError("no sizes")
 
         for name, sizes in {"raises": raises, "zero": lambda request: {"responseBodySize": 0},
-                            "negative": lambda request: {"responseBodySize": -190}}.items():
+                            "negative": lambda request: {"responseBodySize": -190},
+                            "partial": lambda request: {"responseBodySize": 3718}}.items():
             with self.subTest(name):
                 rows, findings = self.render_big_image_with(sizes=sizes)
                 self.assertGreaterEqual(rows[0]["bytes"], 30000, (findings, rows))
                 self.assertEqual(len(findings), 1, findings)
                 self.assertIn("exceeds the front budget of 20000", findings[0])
+
+    def test_an_image_that_arrives_in_two_parts_is_counted_whole(self):
+        # Hosted runs on bb35e11f and ebdf11e1 passed this page at 3,846 bytes: the first 3,907 bytes of the image
+        # response arrived alone, Chromium saw that they were no picture, and it reported 3,718 bytes for the 30,000.
+        from tools.verification.verify_studio_accessibility import QuietHandler
+
+        def in_two_parts(handler, source, output):
+            data = source.read()
+            output.write(data[:3907])
+            output.flush()
+            if len(data) > 3907:
+                time.sleep(0.3)
+                output.write(data[3907:])
+
+        with mock.patch.object(QuietHandler, "copyfile", in_two_parts):
+            rows, findings = self.render_big_image_with()
+        self.assertGreaterEqual(rows[0]["bytes"], 30000, (findings, rows))
+        self.assertTrue(any("exceeds the front budget of 20000" in f for f in findings), (findings, rows))
 
     def test_a_size_nothing_can_give_is_a_finding(self):
         def raises(request):

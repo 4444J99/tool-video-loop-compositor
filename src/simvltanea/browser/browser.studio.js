@@ -2583,7 +2583,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       renderControls();
       if (r.ready) studio.dataset.phase = 'playing';
       if (usingLibrary() && !provisional) prefetchNext();
-      settleTapPick(requested, acceptedSelection, actualItems, deferredSlots);
+      if (!provisional) settleTapPick(requested, acceptedSelection, actualItems, deferredSlots);
       // Remember which retained entries are readiness deferrals (transient), as
       // opposed to a decode or playback failure (not retried): the next edit
       // replaces the former in its own launch. A resident from another source
@@ -2603,6 +2603,12 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return false;
     } finally {
       finish();
+      // Nothing was published and no retry waits: say the panel kept its clip, if it did.
+      if (!published && token === launches && tapPick && !tapTimer && // allow-secret: a launch counter
+          requested.loops[tapPick.slot] === tapPick.clip && selection?.loops[tapPick.slot] !== tapPick.clip) {
+        const {slot} = tapPick;
+        cancelTapPick(); announce(`Panel ${slot + 1}: kept its clip.`);
+      }
     }
   }
   /* Slow network, first composition: play the clips that have arrived now, provisionally (the address
@@ -2704,12 +2710,14 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     clearTimeout(tapTimer);
     tapPick.resident = items[slot];
+    tapPick.left = accepted.loops[slot];
     const pick = tapPick, delayMs = repairDelayMs([pick.resident]);
     const attempt = () => {
       tapTimer = null;
       if (tapPick !== pick) return;
       // The panel must still hold what the deferral left, and the clip must still be free to show.
-      if (pick.pool !== pool() || slot >= selection.loops.length || !showable(clip, slot) ||
+      if (pick.pool !== pool() || slot >= selection.loops.length || selection.loops[slot] !== pick.left ||
+          !showable(clip, slot) ||
           runtime()?.nodes.get(id)?.item !== pick.resident) { cancelTapPick(); return; }
       // Paused, held or hidden pages cannot present fresh frames: wait, without spending an attempt.
       if (document.hidden || hold || paused) { tapTimer = setTimeout(attempt, delayMs); return; }
@@ -3306,6 +3314,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           selection = {seed, family, loops: own.map((_, index) => index).slice(-count), style: seedStyle(seed)};
           pendingRollVersion = ROLL_VERSION;
           writeUrl(null);
+          cancelTapPick();
           launch();
         }
       }
@@ -3359,6 +3368,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     if (opened && missing) droppedOpening = {record, read, edits: userEdits, mutesEdited};
     writeUrl(null);
+    cancelTapPick();
     renderControls();
     // Its clips go to the panels it names, even those already playing elsewhere from an earlier drop.
     launch({exact: Boolean(opened)});
@@ -3650,6 +3660,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     renderPreview();
     sync();
     builtinRecording = recordBuiltins();
+    cancelTapPick();
     launch();
   }
 
@@ -4149,6 +4160,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       pendingRollVersion = ROLL_VERSION;
     }
     writeUrl(null);
+    cancelTapPick();
     renderControls(); renderPreview(); renderLocal();
     launch();
     const left = manifest.refused.length + localSkippedCount(counts.skipped);

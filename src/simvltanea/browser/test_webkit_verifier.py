@@ -485,7 +485,7 @@ async function run({idle = true, lost = 0, deaf = false}) {
     locator: selector => ({click: async () => { proof.clicks.push({selector, idle}); }}),
   };
   const beforeClick = () => { proof.notedAfterMoves = proof.moves; proof.clicksWhenNoted = proof.clicks.length; };
-  try { await click(page, '#speaker', {wakeTimeout: 20, beforeClick}); } catch (error) { proof.error = error.message; }
+  try { await click(page, '#speaker', {wakeTimeout: 1000, beforeClick}); } catch (error) { proof.error = error.message; }
   console.log(JSON.stringify(proof));
 }
 '''

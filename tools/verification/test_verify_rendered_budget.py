@@ -121,8 +121,9 @@ class RenderedBudgetTests(unittest.TestCase):
                 self.assertIn("exceeds the front budget of 20000", findings[0])
 
     def test_an_image_that_arrives_in_two_parts_is_counted_whole(self):
-        # Hosted runs on bb35e11f and ebdf11e1 passed this page at 3,846 bytes: the first 3,907 bytes of the image
-        # response arrived alone, Chromium saw that they were no picture, and it reported 3,718 bytes for the 30,000.
+        # A hosted run on ebdf11e1 passed this page at 3,846 bytes: the first 3,907 bytes of the image response
+        # arrived alone, Chromium saw that they were no picture, and it reported 3,718 bytes for the 30,000. The run
+        # on bb35e11f failed the same test, but its log gives no byte count.
         from tools.verification.verify_studio_accessibility import QuietHandler
 
         def in_two_parts(handler, source, output):

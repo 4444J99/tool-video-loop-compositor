@@ -2491,6 +2491,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return false;
     }
     attempted = true;
+    let failureToasted = false;
     try {
       let admission = residentAdmission(items, r, exact), plan;
       while (ownsIntent()) {
@@ -2583,6 +2584,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       renderControls();
       if (r.ready) studio.dataset.phase = 'playing';
       if (usingLibrary() && !provisional) prefetchNext();
+      if (!provisional) settleTapPick(requested, acceptedSelection, actualItems, deferredSlots);
       // Remember which retained entries are readiness deferrals (transient), as
       // opposed to a decode or playback failure (not retried): the next edit
       // replaces the former in its own launch. A resident from another source
@@ -2598,10 +2600,21 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         scheduleLoopModeRepair(repair.attempts, actualItems, deferredSlots);
       return completed;
     } catch (error) {
-      if (token === launches && error.name !== 'AbortError') toast(oneLine(error.message || error));
+      if (token === launches && error.name !== 'AbortError') { // allow-secret: a launch counter
+        failureToasted = true;
+        toast(oneLine(error.message || error));
+      }
       return false;
     } finally {
       finish();
+      // Nothing was published and no retry waits: say the panel kept its clip, if it did.
+      // A toast is itself spoken, so after one the pick just ends.
+      if (!published && token === launches && tapPick && !tapTimer && // allow-secret: a launch counter
+          requested.loops[tapPick.slot] === tapPick.clip && selection?.loops[tapPick.slot] !== tapPick.clip) {
+        const {slot} = tapPick;
+        cancelTapPick();
+        if (!failureToasted) announce(`Panel ${slot + 1}: kept its clip.`);
+      }
     }
   }
   /* Slow network, first composition: play the clips that have arrived now, provisionally (the address
@@ -2680,6 +2693,47 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       launch({shareMix: true, panelRepair: {attempts: attempts - 1}});
     };
     panelRepairTimer = setTimeout(attempt, delayMs);
+  }
+  /* A tapped panel whose handoff is deferred keeps its old clip and the field describes that. Ask for the
+   * very clip the tap picked again, for that panel only, at most TAP_RETRY_ATTEMPTS times: deferrals are the
+   * only failures retried (a decode or playback error is not transient). "New clip" is announced only once
+   * that clip is the panel's resident. Any newer edit ends it, like the repairs above; it is not an edit
+   * itself, so it adds nothing to the panel's history. */
+  const TAP_RETRY_ATTEMPTS = 2;
+  let tapPick = null, tapTimer = null;
+  function cancelTapPick() { clearTimeout(tapTimer); tapTimer = null; tapPick = null; }
+  function settleTapPick(requested, accepted, items, deferredSlots) {
+    if (!tapPick) return;
+    const {slot, clip} = tapPick, id = `loop-${slot + 1}`;
+    if (tapPick.pool !== pool()) { cancelTapPick(); return; }
+    if (accepted.loops[slot] === clip && !accepted.retained?.has(slot)) {
+      cancelTapPick(); announce(`Panel ${slot + 1}: new clip.`); return;
+    }
+    // A relaunch of the old field while the retry waits leaves it waiting.
+    if (requested.loops[slot] !== clip) { if (!tapTimer) cancelTapPick(); return; }
+    if (!deferredSlots.has(id) || !tapPick.attempts || !items[slot]) {
+      cancelTapPick(); announce(`Panel ${slot + 1}: kept its clip.`); return;
+    }
+    clearTimeout(tapTimer);
+    tapPick.resident = items[slot];
+    tapPick.left = accepted.loops[slot];
+    const pick = tapPick, delayMs = repairDelayMs([pick.resident]);
+    const attempt = () => {
+      tapTimer = null;
+      if (tapPick !== pick) return;
+      // The panel must still hold what the deferral left, and the clip must still be free to show.
+      if (pick.pool !== pool() || slot >= selection.loops.length || selection.loops[slot] !== pick.left ||
+          !showable(clip, slot) ||
+          runtime()?.nodes.get(id)?.item !== pick.resident) { cancelTapPick(); return; }
+      // Paused, held or hidden pages cannot present fresh frames: wait, without spending an attempt.
+      if (document.hidden || hold || paused) { tapTimer = setTimeout(attempt, delayMs); return; }
+      pick.attempts -= 1;
+      selection = replaceSelectionItem(selection, slot, clip);
+      runtime()?.record('handoff-reattempt', null, {slots: [slot], tap: true, remaining: pick.attempts});
+      renderControls();
+      launch({shareMix: true});
+    };
+    tapTimer = setTimeout(attempt, delayMs);
   }
   // Slot -> retained old item, for readiness deferrals only.
   const deferredHeld = new Map();
@@ -2809,6 +2863,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     // the edit is refused or reverted and the intent happens to match again.
     clearTimeout(repairTimer); repairTimer = null; loopRepair = null; panelRepairBudget = null;
     clearTimeout(panelRepairTimer); panelRepairTimer = null; deferredHeld.clear();
+    cancelTapPick();
     renderControls();
     launch({shareMix: manualPopulation});
   }
@@ -2816,6 +2871,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     userEdits += 1;
     clearTimeout(repairTimer); repairTimer = null; loopRepair = null;
     clearTimeout(panelRepairTimer); panelRepairTimer = null; panelRepairBudget = null;
+    cancelTapPick();
     // The edit's own launch replaces a readiness-deferred panel that keeps its slot.
     dropDeferredRetention();
     renderControls();
@@ -2876,7 +2932,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     rememberPanelClip(index, selection.loops[index]);
     selection = replaceSelectionItem(selection, index, fresh);
     edited();
-    announce(`Panel ${index + 1}: new clip.`);
+    // Set after edited(), which ends any earlier pick; its launch has not settled yet.
+    tapPick = {slot: index, clip: fresh, pool: pool(), attempts: TAP_RETRY_ATTEMPTS, resident: null};
+    // The press is answered at once; "new clip" waits until the clip is on screen.
+    announce(`Panel ${index + 1}: changing clip.`);
   }
 
   /* Per-panel clip history: each slot remembers the clips it showed, so the keyboard can step a panel
@@ -3261,6 +3320,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
           selection = {seed, family, loops: own.map((_, index) => index).slice(-count), style: seedStyle(seed)};
           pendingRollVersion = ROLL_VERSION;
           writeUrl(null);
+          cancelTapPick();
           launch();
         }
       }
@@ -3314,6 +3374,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     }
     if (opened && missing) droppedOpening = {record, read, edits: userEdits, mutesEdited};
     writeUrl(null);
+    cancelTapPick();
     renderControls();
     // Its clips go to the panels it names, even those already playing elsewhere from an earlier drop.
     launch({exact: Boolean(opened)});
@@ -3605,6 +3666,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     renderPreview();
     sync();
     builtinRecording = recordBuiltins();
+    cancelTapPick();
     launch();
   }
 
@@ -4104,6 +4166,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       pendingRollVersion = ROLL_VERSION;
     }
     writeUrl(null);
+    cancelTapPick();
     renderControls(); renderPreview(); renderLocal();
     launch();
     const left = manifest.refused.length + localSkippedCount(counts.skipped);
@@ -4708,7 +4771,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     ui.filterTune.setAttribute('aria-expanded', 'false'); ui.filterTune.focus(); wake();
   });
   ui.loopMode.addEventListener('click', () => {
-    clearTimeout(repairTimer); clearTimeout(panelRepairTimer); panelRepairBudget = null; deferredHeld.clear();
+    clearTimeout(repairTimer); clearTimeout(panelRepairTimer); panelRepairBudget = null; deferredHeld.clear(); cancelTapPick();
     loopMode = loopMode === 'boomerang' ? 'forward' : 'boomerang';
     for (const job of library.inflight.values()) job.controller.abort();
     library.inflight.clear(); library.cache.clear(); library.broken.clear(); library.prefetch = []; library.next = null;

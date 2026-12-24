@@ -1774,6 +1774,15 @@ async function audioProof(webkit, out) {
   save(out, 'audio.json', result); return result;
 }
 
+// A panel the tap did not touch keeps its media element. The one exception is the app's own loop-seek rescue, which
+// moves a stalled panel to a standby decoder holding the same clip: run 51669202767 rescued loop-2 while the tap
+// replaced loop-1. Only a committed receipt for that panel and clip, made since the elements were noted, excuses it.
+function otherPanelsKept(panels, receipts, since) {
+  return panels.every(panel => panel.same || (typeof panel.item === 'string' && receipts.some(receipt =>
+    receipt.type === 'native-loop-rescue-committed' && receipt.id === panel.id && receipt.item === panel.item &&
+    receipt.wall >= since)));
+}
+
 // Intentional interactions and the post-master meter are isolated from both baselines.
 async function controls(webkit, device, base, out) {
   const result = {progressSchema: 1, errors: [], consoleErrors: [], httpErrors: [], requestFailures: [], samples: [], checks: {}};
@@ -1788,12 +1797,22 @@ async function controls(webkit, device, base, out) {
     stopSampling = sampleControls(page, result);
     await clickControl(page, result, '#speaker');
     await page.waitForFunction(() => SimvltaneaStudio.snapshot().sound === 'on');
-    await page.evaluate(() => { globalThis.smokeMedia = [...compositionRuntime.nodes.values()].map(node => node.media); });
+    const noted = await page.evaluate(() => {
+      globalThis.smokeMedia = [...compositionRuntime.nodes.values()].map(node => node.media);
+      return performance.now();
+    });
     const before = await page.evaluate(() => SimvltaneaStudio.snapshot().selection);
     await clickControl(page, result, '#stage .loop[data-loop-id="loop-1"]'); await ready(page);
     const after = await page.evaluate(() => SimvltaneaStudio.snapshot().selection);
+    // The item is named as the rescue receipts name it.
+    const others = await page.evaluate(() => ({
+      panels: [...compositionRuntime.nodes.values()].slice(1).map((node, i) => ({id: node.id,
+        item: node.item?.clip?.id || node.item?.name || node.item?.sha256, same: node.media === smokeMedia[i + 1]})),
+      receipts: compositionRuntime.proofProgressSummary?.(performance.now(), true)?.nativeLoopRescue.receipts || [],
+    }));
+    result.tap = {before, after, noted, panels: others.panels};
     result.checks.tap = before[0] !== after[0] && before.slice(1).every((value, i) => value === after[i + 1]) &&
-      await page.evaluate(() => [...compositionRuntime.nodes.values()].slice(1).every((node, i) => node.media === smokeMedia[i + 1]));
+      otherPanelsKept(others.panels, others.receipts, noted);
     await clickControl(page, result, '#shuffle'); await ready(page);
     result.checks.shuffle = (await page.evaluate(() => SimvltaneaStudio.snapshot().seed)) !== 528316659;
     for (let attempt = 0; attempt < 3 && await page.evaluate(() => compositionRuntime.nodes.size) < 4; attempt++) {
@@ -1996,4 +2015,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = {sustained, analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click};
+module.exports = {sustained, analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click, otherPanelsKept};

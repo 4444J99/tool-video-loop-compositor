@@ -168,7 +168,7 @@ deck ownership. A verified same-clip decoder repair preserves that identity and
 cannot satisfy the succession requirement. Its outgoing and incoming frame
 histories still contribute independently to the original continuity limits.
 
-Four narrowly evidenced resource outcomes are reported separately:
+Five narrowly evidenced resource outcomes are reported separately:
 
 - A Blob error-1 message or cancelled Blob request follows verified retirement
   of that exact URL. The retirement must record a paused element at readyState
@@ -192,6 +192,13 @@ Four narrowly evidenced resource outcomes are reported separately:
   Its outgoing resident must continue progressing while the standby is parked.
   Only an independently proven retirement console record is excluded from its
   error association; another error for the same URL still rejects admission.
+- A cancelled read of a loading hidden standby whose preparation then yields to a
+  native-loop rescue. The same deck and source epoch must own the URL, never
+  visible and without a native, console, HTTP or page error, in every sample up
+  to its retirement; reach readyState 4 within 1,000 ms of the last sample before
+  the cancel and keep it; and be retired as the next event the page records for
+  that slot after the yield, within 1,000 ms of it. A standby that never loads,
+  or is retired without that yield, still fails.
 
 Each classification retains its raw-record reference and timing or frame
 evidence. Unknown URLs, future retirements/aborts, other error types, and

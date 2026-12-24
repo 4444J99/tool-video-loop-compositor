@@ -705,6 +705,10 @@ function yieldedLoadingStandby(result, error, expectedRetirements) {
     }
     if (found.some(held => held.active || held.weight > 0 || held.progress?.foreground ||
         held.progress?.foregroundSince != null)) return null;
+    // Earlier samples need not show the url yet, but any that does must show this same owner and epoch: a later
+    // source lifetime's load says nothing about an earlier one's failed read.
+    if (found.some(held => held.id !== owner.id || held.deck !== owner.deck || held.nativeError ||
+        held.progress?.epoch !== owner.progress?.epoch)) return null;
     if (index < afterIndex - 1) continue;
     if (found.length !== 1 || !deck.populated || deck.src !== url || deck.id !== owner.id ||
         deck.deck !== owner.deck || deck.nativeError || !hiddenStandby(deck) ||

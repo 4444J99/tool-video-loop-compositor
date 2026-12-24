@@ -399,15 +399,20 @@ class StudioSettlementTests(unittest.TestCase):
         self.assertEqual(self.new_clip_words(page), [])
         page.wait_for_function("() => settlementSaid.at(-1)==='Panel 1: kept its clip.'")
 
-    def test_a_tap_whose_handoff_throws_says_the_panel_kept_its_clip(self):
+    def test_a_tap_whose_handoff_throws_speaks_only_the_error(self):
         page = self.ready()
         before = self.before_tap(page)
         page.evaluate('''() => {
           compositionRuntime.reconcile=()=>Promise.reject(new Error('settlement admission refused'));
         }''')
         self.tap_panel(page, 'loop-1')
-        page.wait_for_function("() => settlementSaid.at(-1)==='Panel 1: kept its clip.'")
+        page.wait_for_function("() => document.querySelector('#toast').textContent==='settlement admission refused'")
+        # Long enough for a queued announcement (120 ms) to have reached the region.
+        page.wait_for_timeout(1000)
+        self.settled(page)
+        self.assertEqual(page.evaluate("settlementSaid.filter(words=>words.includes('kept its clip'))"), [])
         self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().selection'), before['selection'])
+        self.assertEqual(self.reattempts(page), 0)
         self.assertEqual(self.new_clip_words(page), [])
 
     def test_a_tapped_clip_that_cannot_download_closes_the_press(self):

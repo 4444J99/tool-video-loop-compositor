@@ -2491,6 +2491,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       return false;
     }
     attempted = true;
+    let failureToasted = false;
     try {
       let admission = residentAdmission(items, r, exact), plan;
       while (ownsIntent()) {
@@ -2599,15 +2600,20 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         scheduleLoopModeRepair(repair.attempts, actualItems, deferredSlots);
       return completed;
     } catch (error) {
-      if (token === launches && error.name !== 'AbortError') toast(oneLine(error.message || error));
+      if (token === launches && error.name !== 'AbortError') { // allow-secret: a launch counter
+        failureToasted = true;
+        toast(oneLine(error.message || error));
+      }
       return false;
     } finally {
       finish();
       // Nothing was published and no retry waits: say the panel kept its clip, if it did.
+      // A toast is itself spoken, so after one the pick just ends.
       if (!published && token === launches && tapPick && !tapTimer && // allow-secret: a launch counter
           requested.loops[tapPick.slot] === tapPick.clip && selection?.loops[tapPick.slot] !== tapPick.clip) {
         const {slot} = tapPick;
-        cancelTapPick(); announce(`Panel ${slot + 1}: kept its clip.`);
+        cancelTapPick();
+        if (!failureToasted) announce(`Panel ${slot + 1}: kept its clip.`);
       }
     }
   }

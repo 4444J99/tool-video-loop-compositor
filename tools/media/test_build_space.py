@@ -22,7 +22,8 @@ RECORD = {"needs_review": False, "analysis": {
     "privacy": {**{flag: False for flag in demo.PRIVACY_FLAGS}, "sharing_sensitivity": "low"},
     "people": {"count": "0", "faces_visible": False, "minors_apparent": False}}}
 QUIET = {"screened": True, "has_audio": True, "speech": False, "flags": [], "low_confidence": False}
-CLEAR = {"windows": 4, "music": 0, "speech": 0, "max_speech": 0.1}
+CLEAR = {"windows": 4, "music": 0, "speech": 0, "max_speech": 0.1, "tops": {"wind": 4},
+         "peaks": {"wind": 0.9, "speech": 0.1}}
 
 
 class BuildSpaceTests(unittest.TestCase):
@@ -116,6 +117,72 @@ class BuildSpaceTests(unittest.TestCase):
             with self.subTest(verdict=verdict):
                 self.assertEqual(self.build(verdict={name: verdict}), 0)
 
+    def test_music_or_a_voice_under_a_louder_sound_holds_a_clip(self):
+        for label, peak, clear in (("music", 0.16, False), ("chime", 0.5, False), ("whispering", 0.28, False),
+                                   ("baby_crying", 0.9, False), ("music", 0.15, True), ("whispering", 0.27, True),
+                                   ("rain", 0.9, True), ("bicycle_bell", 0.9, True)):
+            with self.subTest(label=label, peak=peak):
+                self.assertIs(build_space.sound_clear({**CLEAR, "peaks": {label: peak}}), clear)
+
+    def test_a_top_label_is_judged_again_whatever_the_stored_counts_say(self):
+        for label in ("piano", "cowbell", "church_bell", "whispering", "baby_crying", "laughter", "babble"):
+            with self.subTest(label=label):
+                self.assertFalse(build_space.sound_clear({**CLEAR, "tops": {"wind": 3, label: 1}}))
+
+    def test_a_verdict_from_an_older_screen_or_with_odd_peaks_is_held(self):
+        stale = [{key: value for key, value in CLEAR.items() if key != gone} for gone in ("tops", "peaks")]
+        for verdict in (*stale, {**CLEAR, "peaks": {}}, {**CLEAR, "peaks": {"wind": "0.9"}}, {**CLEAR, "tops": []}):
+            with self.subTest(verdict=verdict):
+                self.assertFalse(build_space.sound_clear(verdict))
+
+    def test_one_unreadable_original_is_counted_and_the_rest_are_built(self):
+        names = ["AAAAAAAA-0000-4000-8000-000000000001", "BBBBBBBB-0000-4000-8000-000000000002"]
+        root = self.work / "root"
+        (root / "analysis" / "tags").mkdir(parents=True)
+        (root / "analysis" / "audio").mkdir()
+        for name in names:
+            (root / "analysis" / "tags" / f"{name}.json").write_text(json.dumps(RECORD), encoding="utf-8")
+            (root / "analysis" / "audio" / f"{name}.json").write_text(json.dumps(QUIET), encoding="utf-8")
+            (root / "originals" / name).mkdir(parents=True)
+            (root / "originals" / name / f"{name}.mov").write_bytes(b"synthetic")
+        when = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        with mock.patch.object(build_space, "capture_time", side_effect=[demo.Failure("unreadable_media"), when]):
+            _, sessions, dated, undated, unreadable = build_space.eligible_sessions(root, set(), OPTIONS, 60)
+        self.assertEqual((sessions, dated, undated, unreadable), ([[names[1]]], 1, 0, 1))
+
+    def test_a_gap_that_is_negative_or_not_a_number_is_refused(self):
+        for main in (build_space.main, screen_music.main):
+            for value in ("-1", "nan", "inf"):
+                with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()) as said, \
+                        self.assertRaises(SystemExit):
+                    main(["--root", "r", "--out", "o", "--exclude", "held", f"--gap-minutes={value}"]
+                         + (["--music", "music"] if main is build_space.main else []))
+                self.assertIn("finite number of minutes", said.getvalue())
+
+    def test_the_screen_writes_no_verdict_for_a_clip_it_could_not_read(self):
+        originals = {name: self.work / f"{name}.mov" for name in ("read", "broken")}
+
+        def extract(original, wav):
+            if original.name == "broken.mov":
+                raise RuntimeError("ffmpeg failed to decode")
+            wav.write_bytes(b"wav")
+
+        line = "0001.wav windows=3 speechTop=0 maxSpeech=0.010000 peaks=wind:0.900,music:0.200 | wind:3\n"
+        out = self.work / "verdicts.json"
+        holds = self.work / "held"
+        holds.write_text("", encoding="utf-8")
+        with mock.patch.object(screen_music.build_space, "eligible_sessions",
+                               return_value=(originals, [list(originals)], 2, 0, 0)), \
+                mock.patch.object(screen_music.sound_classify, "compile_classifier", return_value=self.work / "c"), \
+                mock.patch.object(screen_music.sound_classify, "extract_wav", side_effect=extract), \
+                mock.patch.object(screen_music.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, line, "")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            screen_music.main(["--root", str(self.work / "root"), "--out", str(out), "--exclude", str(holds)])
+        written = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(list(written), ["read"])
+        self.assertEqual(written["read"]["peaks"], {"wind": 0.9, "music": 0.2})
+
     def test_high_or_unrated_sharing_sensitivity_is_held(self):
         for level, shown in (("moderate", 1), ("high", 0), (None, 0), ("odd", 0)):
             with self.subTest(level=level):
@@ -123,9 +190,9 @@ class BuildSpaceTests(unittest.TestCase):
 
     def test_singing_counts_as_music_and_a_missing_classifier_writes_nothing(self):
         tops = {"wind": 2, "singing": 1, "music": 1, "piano": 1}
-        entry = {"windows": 5, "speech_top": 0, "max_speech": 0.05, "tops": tops}
-        self.assertEqual(screen_music.verdict(entry),
-                         {"windows": 5, "speech": 0, "max_speech": 0.05, "music": 3, "tops": tops})
+        entry = {"windows": 5, "speech_top": 0, "max_speech": 0.05, "tops": tops, "peaks": {"wind": 0.9}}
+        self.assertEqual(screen_music.verdict(entry), {"windows": 5, "speech": 0, "max_speech": 0.05, "music": 3,
+                                                       "tops": tops, "peaks": {"wind": 0.9}})
         with mock.patch.object(screen_music.sound_classify, "compile_classifier", return_value=None):
             with self.assertRaisesRegex(SystemExit, "no verdict file"):
                 screen_music.classify({}, self.work)

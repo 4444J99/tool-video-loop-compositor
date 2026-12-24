@@ -135,6 +135,27 @@ TURN = """async count => {
 }"""
 
 
+LOSE_DRAWING = """document.getElementById('space').getContext('webgl2')
+  .getExtension('WEBGL_lose_context').loseContext()"""
+
+# Hold the forward key for some frames: distance walked per second of the page's own step time.
+WALK = """async count => {
+  const api = SimvltaneaSpace;
+  const next = () => new Promise(requestAnimationFrame);
+  let last = await next();
+  const from = [api.state.x, api.state.z];
+  let seconds = 0;
+  dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyW'}));
+  for (let i = 0; i < count; i += 1) {
+    const now = await next();
+    seconds += Math.min(0.1, (now - last) / 1000);
+    last = now;
+  }
+  dispatchEvent(new KeyboardEvent('keyup', {code: 'KeyW'}));
+  return Math.hypot(api.state.x - from[0], api.state.z - from[1]) / seconds;
+}"""
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -158,13 +179,14 @@ class SpaceModeTests(unittest.TestCase):
         cls.addClassCleanup(browser.close)
         cls.browser = browser
         cls.url = f'http://127.0.0.1:{server.server_port}/space.html'
-        cls.page = browser.new_page()
+        # The page's policy refuses the string predicates ``wait_for_function`` evaluates; one test runs under it.
+        cls.page = browser.new_page(bypass_csp=True)
         cls.page.goto(f'http://127.0.0.1:{server.server_port}/space.html')
         cls.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
 
     def open(self, *, data=None, init=None, **options):
         """A separate page, with its own session data or start-up script."""
-        context = self.browser.new_context(**options)
+        context = self.browser.new_context(bypass_csp=True, **options)
         self.addCleanup(context.close)
         page = context.new_page()
         if data:
@@ -203,10 +225,57 @@ class SpaceModeTests(unittest.TestCase):
 
     def test_a_lost_drawing_context_is_said_in_words(self):
         page = self.open()
-        page.evaluate("""document.getElementById('space').getContext('webgl2')
-          .getExtension('WEBGL_lose_context').loseContext()""")
+        page.evaluate(LOSE_DRAWING)
         page.wait_for_function('document.getElementById("note").textContent.includes("stopped drawing")')
         self.assertTrue(page.locator('#enter').is_disabled())
+
+    def test_the_page_runs_under_its_own_content_security_policy(self):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.add_init_script("""globalThis.refused = [];
+          addEventListener('securitypolicyviolation', e => refused.push(e.violatedDirective))""")
+        page.goto(self.url)
+        page.click('#enter')
+        for _ in range(100):
+            if page.evaluate('Boolean(globalThis.SimvltaneaSpace?.audio)'):
+                break
+            page.wait_for_timeout(100)
+        self.assertTrue(page.evaluate('Boolean(SimvltaneaSpace.audio) && SimvltaneaSpace.state.draws > 0'))
+        self.assertEqual(page.evaluate('refused.filter(d => !d.startsWith("img"))'), [])
+        self.assertEqual(page.evaluate("fetch('space.js').then(() => 'fetched', () => 'refused')"), 'refused')
+
+    def test_a_lost_drawing_context_stops_the_sound(self):
+        page = self.open()
+        page.click('#enter')
+        page.wait_for_function('SimvltaneaSpace.audio')
+        page.evaluate(LOSE_DRAWING)
+        page.wait_for_function('SimvltaneaSpace.context.state === "closed"')
+
+    def test_sound_still_loading_when_drawing_is_lost_never_starts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder, 'clip.webm')
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=1', '-c:a', 'libopus',
+                       str(clip)], check=True, timeout=120)
+            media = base64.b64encode(clip.read_bytes()).decode('ascii')
+        page = self.open(data={'note': 'synthetic', 'sessions': [{'media': media, 'type': 'video/webm'}]},
+                         init=SLOW_SOUND)
+        page.click('#enter')
+        page.wait_for_function('globalThis.waiting === 1')
+        page.evaluate(LOSE_DRAWING)
+        page.wait_for_function('document.getElementById("note").textContent.includes("stopped drawing")')
+        page.evaluate('releaseSound()')
+        page.evaluate(FRAMES, 20)
+        page.wait_for_timeout(500)
+        self.assertTrue(page.evaluate('SimvltaneaSpace.audio === undefined || SimvltaneaSpace.audio === null'))
+
+    def test_reduced_motion_walks_at_half_pace(self):
+        paces = []
+        for preference in ('no-preference', 'reduce'):
+            page = self.open(reduced_motion=preference)
+            paces.append(page.evaluate(WALK, 30))
+        self.assertGreater(paces[1], 0, paces)
+        self.assertLessEqual(paces[1], paces[0] * 0.6, paces)
 
     def test_reduced_motion_turns_at_half_pace_with_dimmer_pictures(self):
         page = self.open(reduced_motion='reduce')

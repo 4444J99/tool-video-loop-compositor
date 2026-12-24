@@ -307,12 +307,14 @@
   api.videos = videos;
 
   let audio = null;
+  let sound = null;
   let began = 0;
   let lost = false;
   stage.addEventListener('webglcontextlost', () => {
     lost = true;
     $('enter').disabled = true;
     for (const video of videos) video?.pause();
+    sound?.close();
     $('note').textContent = 'The browser stopped drawing the space. Reload the page to see it again.';
   });
 
@@ -321,7 +323,9 @@
     state.entered = true;
     $('enter').disabled = true;
     $('enter').textContent = 'Loading sound';
+    if (lost) return;
     const context = new AudioContext();
+    sound = context;
     await context.resume();
     let silent = 0;
     const buffers = await Promise.all(sessions.map(async session => {
@@ -333,6 +337,7 @@
         return context.createBuffer(1, context.sampleRate, context.sampleRate);
       }
     }));
+    if (lost) return; // drawing was lost while the sound loaded; its context is already closed
     audio = buildAudio(context, buffers, places);
     began = context.currentTime + 0.05;
     for (const voice of audio.voices) { voice.source.start(began); voice.started = true; }

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -29,6 +30,33 @@ from tools.publishing.sound_classify import SPEECH_CONFIDENCE_LIMIT
 
 WIDTH, HEIGHT = 240, 320
 SHAREABLE = ("low", "moderate")
+
+# Names from the sound classifier's own list (version 1). Non-voice body sounds (breathing, coughing, sneezing,
+# footsteps) are not listed: they carry no words and no recognisable voice.
+VOICE_LABELS = frozenset("""
+speech shout yell battle_cry children_shouting screaming whispering laughter baby_laughter giggling snicker belly_laugh
+chuckle_chortle crying_sobbing baby_crying sigh chatter crowd babble cheering booing
+""".split())
+MUSIC_LABELS = frozenset("""
+music singing choir_singing yodeling rapping humming whistling
+plucked_string_instrument guitar electric_guitar bass_guitar acoustic_guitar steel_guitar_slide_guitar
+guitar_tapping guitar_strum banjo sitar mandolin zither ukulele keyboard_musical piano electric_piano organ
+electronic_organ hammond_organ synthesizer harpsichord percussion drum_kit drum snare_drum bass_drum timpani tabla
+cymbal hi_hat tambourine rattle_instrument gong mallet_percussion marimba_xylophone glockenspiel vibraphone steelpan
+orchestra brass_instrument french_horn trumpet trombone bowed_string_instrument violin_fiddle cello double_bass
+wind_instrument flute saxophone clarinet oboe bassoon harp harmonica accordion bagpipes didgeridoo shofar theremin
+singing_bowl disc_scratching bell church_bell cowbell tuning_fork chime wind_chime ringtone
+""".split())
+# The most confidence any one music label may reach in any window and still count as unheard.
+MUSIC_CONFIDENCE_LIMIT = 0.15
+
+
+def gap_length(value: str) -> float:
+    """``--gap-minutes``: a finite number of minutes, zero or more."""
+    minutes = float(value)
+    if not math.isfinite(minutes) or minutes < 0:
+        raise argparse.ArgumentTypeError("must be a finite number of minutes, zero or more")
+    return minutes
 
 
 def capture_time(original: pathlib.Path) -> datetime | None:
@@ -83,11 +111,26 @@ def read_holds(path: pathlib.Path) -> set[str]:
 
 
 def sound_clear(verdict) -> bool:
-    """True only for a verdict that analysed at least one window and heard neither music nor speech.
+    """True only for a verdict that analysed at least one window and heard neither music nor a voice.
 
-    Speech is held even when the transcript screen passed the clip: either screen hearing it is enough.
+    A voice is held even when the transcript screen passed the clip: either screen hearing it is enough. Every
+    label is judged again from ``tops`` and ``peaks``; a verdict file without both was written by an older screen.
     """
-    return (isinstance(verdict, dict) and type(verdict.get("windows")) is int and verdict["windows"] >= 1
+    if not isinstance(verdict, dict):
+        return False
+    tops, peaks = verdict.get("tops"), verdict.get("peaks")
+    if not (isinstance(tops, dict) and tops and isinstance(peaks, dict) and peaks):
+        return False
+    if (VOICE_LABELS | MUSIC_LABELS) & tops.keys():
+        return False
+    for label, peak in peaks.items():
+        if type(peak) not in (int, float) or not 0 <= peak <= 1:
+            return False
+        if label in VOICE_LABELS and peak > SPEECH_CONFIDENCE_LIMIT:
+            return False
+        if label in MUSIC_LABELS and peak > MUSIC_CONFIDENCE_LIMIT:
+            return False
+    return (type(verdict.get("windows")) is int and verdict["windows"] >= 1
             and type(verdict.get("music")) is int and verdict["music"] == 0
             and type(verdict.get("speech")) is int and verdict["speech"] == 0
             and type(verdict.get("max_speech")) in (int, float)
@@ -104,14 +147,18 @@ def read_music(path: pathlib.Path) -> set[str]:
 
 
 def eligible_sessions(root: pathlib.Path, held: set[str], options, gap_minutes: float):
-    """(originals by name, each session's clips that pass every screen but music, dated count, undated count)."""
-    originals, timed, undated = {}, [], 0
+    """(originals by name, each session's clips that pass every screen but music, dated, undated, unreadable counts)."""
+    originals, timed, undated, unreadable = {}, [], 0, 0
     for tag_path in sorted((root / "analysis" / "tags").glob("*.json")):
         name = tag_path.stem
         original = demo.original_path(root, name) if demo.tag_clips.UUID_RE.fullmatch(name) else None
         if original is None:
             continue
-        when = capture_time(original)
+        try:
+            when = capture_time(original)
+        except demo.Failure:
+            unreadable += 1
+            continue
         if when is None:
             undated += 1
             continue
@@ -121,7 +168,7 @@ def eligible_sessions(root: pathlib.Path, held: set[str], options, gap_minutes: 
         demo.load_record(root / "analysis" / "tags" / f"{name}.json"),
         demo.load_record(root / "analysis" / "audio" / f"{name}.json"), options)]
         for members in group_sessions(timed, gap_minutes)]
-    return originals, sessions, len(timed), undated
+    return originals, sessions, len(timed), undated, unreadable
 
 
 def spread(items: list, limit: int) -> list:
@@ -194,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exclude", type=pathlib.Path, required=True,
                         help="file of private clip uuids to hold, one per line; may be empty")
     parser.add_argument("--music", type=pathlib.Path, required=True, help="verdict file written by screen_music.py")
-    parser.add_argument("--gap-minutes", type=float, default=60)
+    parser.add_argument("--gap-minutes", type=gap_length, default=60)
     parser.add_argument("--clips-per-session", type=int, default=6)
     parser.add_argument("--dry-run", action="store_true", help="print counts only")
     args = parser.parse_args(argv)
@@ -206,13 +253,14 @@ def main(argv: list[str] | None = None) -> int:
     clear = read_music(args.music)
     options = demo.build_parser().parse_args(["--root", str(root), "--out", str(out)])
 
-    originals, sessions, dated, undated = eligible_sessions(root, held, options, args.gap_minutes)
+    originals, sessions, dated, undated, unreadable = eligible_sessions(root, held, options, args.gap_minutes)
     kept = []
     for members in sessions:
         clips = [name for name in members if name.casefold() in clear]
         if clips:
             kept.append(spread(clips, args.clips_per_session))
     counts = {"gap_minutes": args.gap_minutes, "clips_dated": dated, "clips_undated": undated,
+              "clips_unreadable": unreadable,
               "sessions_found": len(sessions), "sessions_shown": len(kept),
               "sessions_with_nothing_eligible": len(sessions) - len(kept),
               "clips_shown": sum(map(len, kept))}

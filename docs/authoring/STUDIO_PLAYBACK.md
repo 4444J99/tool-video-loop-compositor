@@ -46,9 +46,13 @@ reasserts `play()` once on the visible element inside the unchanged deadline,
 because some WebKit pipelines present their fresh hidden frames and wait for a
 new play request after becoming visible. A paused or seeking successor never
 receives that request, and a successor that remains frozen still defers at the
-original deadline.
-A stale successor rolls back to the retained outgoing clip; promotion still requires fulfilled
-playback and two distinct decoded media times before retiring the old deck.
+original deadline. A stale successor
+rolls back to the retained outgoing clip; promotion still requires two distinct
+decoded media times before retiring the old deck. It also requires the promotion
+`play()` to be fulfilled, with one exception for a handoff: WebKit can leave that
+promise pending while the visible clip keeps presenting frames, so after 500 ms
+those frames are enough. A refusal inside that time still fails the handoff, and
+a first admission to an empty panel always waits for fulfillment.
 Browsers without video-frame callbacks use ready media-time progress as a fallback.
 
 Video frame callbacks arrive on the page's animation-frame cadence. A hidden or unfocused

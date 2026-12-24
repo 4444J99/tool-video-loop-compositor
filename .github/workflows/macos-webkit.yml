@@ -82,6 +82,13 @@ jobs:
           mkdir -p var/proofs/macos-webkit/sound-check
           SOUND_CHECK_EVIDENCE=var/proofs/macos-webkit/sound-check SILENT_BROWSER_REQUIRE_WEBKIT=1 PYTHONPATH=src "$RUNNER_TEMP/silent-py/bin/python" -m unittest simvltanea.browser.test_webkit_sound_check -v 2>&1 | tee var/proofs/macos-webkit/sound-check/run.log
 
+      - name: Prove paused Lab seek repaints the canvas
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          command -v ffmpeg
+          SILENT_BROWSER_REQUIRE_WEBKIT=1 PYTHONPATH=src "$RUNNER_TEMP/silent-py/bin/python" -m unittest simvltanea.browser.test_browser_lab_engine.LabEngineWebKitTests.test_webkit_paused_seek_repaints_without_a_forced_draw -v 2>&1 | tee var/proofs/macos-webkit/lab-paused-seek.log
+
       - name: Check cached Compose entry with per-clip stills
         timeout-minutes: 8
         run: |

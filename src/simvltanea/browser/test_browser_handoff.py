@@ -210,6 +210,59 @@ assert.equal(plays,0);assert.equal(state.error.name,'DeferredHandoffError');asse
 advance(1000);frame(.1);assert.equal(plays,0);assert.equal(state.error.name,'AbortError');
 assert.equal(incoming.url,'blob:reused');assert.equal(jobs.size,0);''')
 
+    # A successor of 26 frames at 30 fps (the hosted #868 target) that is visible and then stops
+    # presenting. The deferral must say where it stopped; it does not decide why it stopped.
+    SHORT_SUCCESSOR = '''advance(0);await Promise.resolve();
+incoming.item={asset:{fps:30}};media.duration=26/30;
+const show=(n,ms=33)=>{media.currentTime=n/30;frame(n/30,ms)};
+show(1);show(2);await state.ready;state.visible=true;state.phase='fade';
+'''
+
+    def test_successor_stalled_after_its_first_loop_seam_is_observed_as_a_wrap(self):
+        self.run_js(self.SHORT_SUCCESSOR + '''for(let n=3;n<26;n++)show(n);
+state.phase='promotion';show(0);show(1);media.currentTime=.1;
+advance(799);assert.equal(state.error,null,'the progress budget is unchanged');advance(1);
+assert.equal(state.error.name,'DeferredHandoffError');
+assert.equal(state.error.message,'Incoming frames did not keep advancing');
+const detail=state.error.detail;assert.equal(detail.phase,'promotion');assert.equal(detail.budgetMs,800);
+assert.deepEqual(detail.incoming,{currentTime:.1,decoded:1/30,duration:26/30,paused:false,seeking:false,
+ readyState:4,networkState:null,clock:null,played:true,lastProgressPhase:'promotion',reachedEnd:true,wrapped:true});
+assert.equal(jobs.size,0);''')
+
+    def test_successor_stalled_mid_clip_reports_no_seam(self):
+        self.run_js(self.SHORT_SUCCESSOR + '''show(3);state.phase='promotion';advance(800);
+const seen=state.error.detail.incoming;
+assert.equal(seen.reachedEnd,false);assert.equal(seen.wrapped,false);assert.equal(seen.decoded,3/30);
+assert.equal(seen.lastProgressPhase,'fade','progress stopped before promotion began');''')
+
+    def test_successor_parked_on_its_end_frame_is_not_reported_as_wrapped(self):
+        self.run_js(self.SHORT_SUCCESSOR + '''for(let n=3;n<26;n++)show(n);advance(800);
+const seen=state.error.detail.incoming;assert.equal(seen.reachedEnd,true);assert.equal(seen.wrapped,false);''')
+
+    def test_end_frame_already_decoded_when_monitoring_starts_counts_toward_the_wrap(self):
+        self.run_js('''state.stop();incoming.item={asset:{fps:30}};media.duration=26/30;
+incoming.decoded={mediaTime:25/30};const late=session.watchHandoff(node,incoming,outgoing,controller.signal);
+advance(0);await Promise.resolve();wall+=33;late.observe(wall,0);wall+=33;late.observe(wall,1/30);await late.ready;
+late.visible=true;advance(800);const seen=late.error.detail.incoming;
+assert.equal(seen.reachedEnd,true);assert.equal(seen.wrapped,true);''')
+
+    def test_clock_feed_ahead_of_a_decoded_callback_is_not_a_wrap(self):
+        self.run_js('''state.stop();incoming.item={asset:{fps:30}};media.duration=1;let feed;
+session.watchStarvedProgress=(m,fn)=>{feed=fn;return()=>{}};
+const starved=session.watchHandoff(node,incoming,outgoing,controller.signal);
+advance(0);await Promise.resolve();wall+=33;starved.observe(wall,.9);wall+=33;feed(wall,.97);await starved.ready;
+starved.visible=true;wall+=33;starved.observe(wall,.94);advance(800);const seen=starved.error.detail.incoming;
+assert.equal(seen.wrapped,false);assert.equal(seen.decoded,.94);assert.equal(seen.clock,.97);''')
+
+    def test_unknown_frame_rate_and_unreadable_media_never_change_the_deferral(self):
+        self.run_js('''advance(0);await Promise.resolve();media.duration=26/30;frame(.8);frame(.1);await state.ready;
+state.visible=true;advance(800);const seen=state.error.detail.incoming;
+assert.equal(seen.reachedEnd,null);assert.equal(seen.wrapped,null);''')
+        self.run_js('''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;state.visible=true;
+Object.defineProperty(media,'duration',{get(){throw Error('gone')}});advance(800);
+assert.equal(state.error.name,'DeferredHandoffError');
+assert.deepEqual(state.error.detail.incoming,{unread:'Error: gone'});assert.equal(jobs.size,0);''')
+
     def test_actual_decode_error_is_not_readiness_deferral(self):
         self.run_js('''advance(0);await Promise.resolve();media.error={code:3};media.dispatchEvent(new Event('error'));
 assert.equal(state.error.name,'Error');assert.match(state.error.message,/decoded/);assert.equal(jobs.size,0);''')
@@ -260,6 +313,25 @@ assert.equal((await result).name,'DeferredHandoffError');assert.equal(jobs.size,
 state.visible=true;state.phase='promotion';media.play=()=>Promise.reject(new DOMException('Refused','NotAllowedError'));
 const result=await session.playPromoted(incoming,controller.signal,state).catch(error=>error);
 assert.equal(result.name,'NotAllowedError');state.stop();assert.equal(jobs.size,0);''')
+
+    def test_handoff_promotion_commits_on_presented_frames_while_play_stays_pending(self):
+        # WebKit can leave the promotion play() promise pending on an incoming
+        # that already settled play() during freshness while it keeps presenting
+        # new frames. The pending promise must not defer the handoff (#874).
+        self.run_js('''advance(0);await Promise.resolve();frame(.1);frame(.2);await state.ready;
+state.visible=true;state.phase='promotion';
+media.play=()=>new Promise(()=>{});
+let callback,verified=false;
+media.requestVideoFrameCallback=fn=>{callback=fn;return 1};
+media.cancelVideoFrameCallback=()=>{callback=null};
+const present=t=>{const fn=callback;callback=null;fn(wall,{mediaTime:t})};
+const result=session.playPromoted(incoming,controller.signal,state).then(value=>{verified=value});
+await Promise.resolve();present(.3);await Promise.resolve();
+assert.equal(verified,false,'one presented frame cannot commit promotion');
+present(.4);await Promise.resolve();
+assert.equal(verified,false,'a pending play() keeps a short grace so a prompt refusal can still win');
+wall+=600;present(.5);await Promise.resolve();assert.equal(verified,true);
+await result;state.stop();assert.equal(jobs.size,0);''')
 
     def test_initial_promotion_timeout_without_outgoing_defers_for_retry(self):
         # No resident is displaced, so the stall is transient: it defers like a

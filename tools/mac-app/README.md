@@ -151,6 +151,18 @@ Then copy the zip to another Mac, open the app, and confirm Gatekeeper opens it 
 - Developer ID signing and notarisation are one command (above), but need the owner's Apple
   account and have not been run.
 
+## Exporting a few originals (`simv-originals`, issue #887)
+
+`python3 -m tools.media.export_photos_originals --helper <built simv-originals> --dest <new folder> --count 2`
+writes at most 5 Live Photo originals to an external volume. It refuses unless Photos access is already granted.
+The only mode that asks is `simv-originals --request-access`, run by a person at the Mac, never by a scheduled run.
+
+This has never been exercised, because access is not granted. Open questions:
+
+- Which identity macOS records the grant against: the tool, the terminal or the agent host.
+- Whether the grant survives a rebuild.
+- How many bytes an export adds on the internal disk (not measured; #887 stays open until it is).
+
 ## Privacy
 
 Every clip written to `library/clips` is stripped of location, creation-date and device metadata (refs #154). `ClipTranscoder.prepare` always re-exports (even an MP4 that already fits), `MetadataStripper` remuxes the media into a fresh container with no source metadata (`AVAssetExportSession` passes MP4 `udta` GPS/date atoms through), and `MetadataAudit` fails closed on any remaining atom or marker. `LibraryStore.ingest` re-checks, so no path can bypass it.

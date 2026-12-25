@@ -655,7 +655,11 @@ STIMULUS_ATTEMPTS = 3
 
 
 def require_flashing_stimulus(run, options, *, min_flashes=REQUIRED_PRESENTED_FLASHES, attempts=STIMULUS_ATTEMPTS):
-    """Run a flashing-videos trial until all four videos actually present enough flashes, or fail clearly."""
+    """Run a flashing-videos trial until all four videos actually present enough flashes, or fail clearly.
+
+    A short attempt is retried only if it cannot hide a limiter miss. The four videos are stacked, so the last
+    one is the picture on screen: if it flashed, the guard had to grey it, whatever the videos under it did.
+    """
     results = []
     for _ in range(attempts):
         result = run(options)
@@ -663,6 +667,11 @@ def require_flashing_stimulus(run, options, *, min_flashes=REQUIRED_PRESENTED_FL
         presented_flashes = result.get('presentedFlashes') or []
         if len(presented_flashes) == 4 and min(presented_flashes) >= min_flashes:
             return result
+        state = result.get('state') or {}
+        on_screen = presented_flashes[-1] if len(presented_flashes) == 4 else 0
+        unlimited = on_screen >= min_flashes and (result.get('greyedAt') is None or state.get('clamps', 0) < 1)
+        if unlimited or state.get('peakTransitions', 0) > 6:
+            raise AssertionError(f'a rejected attempt showed a flashing picture that was not limited: {result}')
     raise AssertionError(f'the runner did not show the flash ({attempts} attempts): {results}')
 
 
@@ -694,6 +703,36 @@ class StimulusCheckTests(unittest.TestCase):
         result = require_flashing_stimulus(run, {'videoFrames': False, 'hz': 15})
         self.assertEqual(len(calls), 2)
         self.assertEqual(result['greyedAt'], 320.0)
+
+    def test_does_not_retry_past_an_unlimited_flash_on_screen(self):
+        """The top video flashed and was never greyed; a starved video underneath must not earn a retry."""
+        for attempt in (
+            {'presentedFlashes': [1, 8, 8, 8], 'greyedAt': None, 'state': {'clamps': 0}},
+            {'presentedFlashes': [8, 8, 8, 1], 'greyedAt': 300.0, 'state': {'clamps': 1, 'peakTransitions': 7}},
+        ):
+            with self.subTest(attempt=attempt):
+                calls = []
+
+                def run(options):
+                    calls.append(options)
+                    return attempt
+
+                with self.assertRaisesRegex(AssertionError, 'was not limited'):
+                    require_flashing_stimulus(run, {'videoFrames': False, 'hz': 15})
+                self.assertEqual(len(calls), 1)
+
+    def test_retries_a_short_attempt_whose_on_screen_flash_was_limited(self):
+        outcomes = [
+            {'presentedFlashes': [1, 8, 8, 8], 'greyedAt': 210.0, 'state': {'clamps': 1, 'peakTransitions': 6}},
+            {'presentedFlashes': [8, 8, 8, 8], 'greyedAt': 220.0, 'state': {'clamps': 1, 'peakTransitions': 6}},
+        ]
+        calls = []
+
+        def run(options):
+            calls.append(options)
+            return outcomes[len(calls) - 1]
+
+        self.assertIs(require_flashing_stimulus(run, {'videoFrames': False, 'hz': 15}), outcomes[1])
 
     def test_does_not_retry_when_videos_flashed_fast_enough_even_if_not_greyed(self):
         calls = []

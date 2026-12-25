@@ -981,6 +981,24 @@ result.consoleErrors = [{wall: 12100, url: retiredUrl, message: 'A real script e
                 self.assertEqual(errors['recoveredReads'], [], errors)
                 self.assertEqual(len(errors['unexpected']), 1, errors)
 
+    def test_tap_keeps_other_panels_unless_their_own_rescue_replaced_the_element(self):
+        program = r'''
+const {otherPanelsKept} = require(process.argv[1]);
+const swapped = {id: 'loop-2', item: 'clip-b', same: false}, kept = {id: 'loop-3', item: 'clip-c', same: true};
+const receipt = {type: 'native-loop-rescue-committed', id: 'loop-2', item: 'clip-b', wall: 8704};
+const verdict = (receipts, panels = [swapped, kept]) => otherPanelsKept(panels, receipts, 5300);
+process.stdout.write(JSON.stringify({
+  untouched: verdict([], [kept]), rescued: verdict([receipt]), unexplained: verdict([]),
+  queuedOnly: verdict([{...receipt, type: 'native-loop-rescue-queued'}]),
+  otherPanel: verdict([{...receipt, id: 'loop-4'}]), otherClip: verdict([{...receipt, item: 'clip-z'}]),
+  beforeTheTap: verdict([{...receipt, wall: 5299}]),
+  unnamed: verdict([{...receipt, item: undefined}], [{...swapped, item: undefined}]),
+}));
+'''
+        self.assertEqual(run_node(program), {
+            'untouched': True, 'rescued': True, 'unexplained': False, 'queuedOnly': False,
+            'otherPanel': False, 'otherClip': False, 'beforeTheTap': False, 'unnamed': False})
+
     def test_controls_probe_notes_each_gesture_before_the_click(self):
         source = VERIFIER.read_text(encoding='utf-8')
         controls = source[source.index('async function controls('):source.index('async function main(')]

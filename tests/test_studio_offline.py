@@ -115,6 +115,10 @@ WORKER_STEP = '''async name => { const r = await navigator.serviceWorker.getRegi
   return {installing: r?.installing?.state ?? null, waiting: r?.waiting?.state ?? null,
     active: r?.active?.state ?? null, controlled: Boolean(navigator.serviceWorker.controller),
     filesKept: cache ? (await cache.keys()).length : null}; }'''
+# The three worker slots alone: cheap enough to read on every poll, so WORKER_STEP (which lists the new cache's
+# keys) runs only when a slot changes and does not add cache traffic to the wait it is describing.
+WORKER_STATES = '''async () => { const r = await navigator.serviceWorker.getRegistration();
+  return [r?.installing?.state ?? null, r?.waiting?.state ?? null, r?.active?.state ?? null]; }'''
 KEPT_CLIPS = f'''async () => (await (await caches.open({json.dumps(CLIP_CACHE)})).keys())
   .map(request => new URL(request.url).pathname.split('/').pop().replace('.mp4', '')).sort()'''
 
@@ -157,10 +161,27 @@ class StudioOfflineTests(unittest.TestCase):
         return page.evaluate(STUDIO_CACHES)
 
     @staticmethod
-    def until(page, script: str, want, arg=None):
-        """Poll an async page function until it returns ``want`` (wait_for_function takes a promise as truthy)."""
+    def worker_history(page, cache: str, began: float, steps: list):
+        """Return a probe that appends to ``steps`` each time a worker slot changes: seconds since ``began``, the
+        slots, and how many files the new ``cache`` holds by then. A state shorter than the poll can be missed."""
+        last = None
+
+        def record():
+            nonlocal last
+            states = page.evaluate(WORKER_STATES)
+            if states != last:
+                last = states
+                steps.append({'seconds': round(time.monotonic() - began, 1), **page.evaluate(WORKER_STEP, cache)})
+        return record
+
+    @staticmethod
+    def until(page, script: str, want, arg=None, each=None):
+        """Poll an async page function until it returns ``want`` (wait_for_function takes a promise as truthy).
+        ``each`` is called before every poll."""
         deadline = time.monotonic() + SETTLE_MS / 1000
         while True:
+            if each:
+                each()
             got = page.evaluate(script, arg)
             if got == want or time.monotonic() > deadline:
                 return got
@@ -199,13 +220,15 @@ class StudioOfflineTests(unittest.TestCase):
         self.assertNotEqual(second, first)
 
         context.set_offline(False)
+        began, steps = time.monotonic(), []
         page.goto(origin + '/watch.html')
         page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
         self.assertIn(MARKER, page.content(), 'the new build is served on the first online visit')
-        kept = self.until(page, STUDIO_CACHES, [second])
+        kept = self.until(page, STUDIO_CACHES, [second], each=self.worker_history(page, second, began, steps))
         if kept != [second]:
             self.fail(f'the old cache is deleted: {kept}; worker {page.evaluate(WORKER_STEP, second)}, '
-                      f'{len(OFFLINE_FILES)} offline files and {len(studio_files())} Studio files in a build')
+                      f'{len(OFFLINE_FILES)} offline files and {len(studio_files())} Studio files in a build; '
+                      f'worker changes, in seconds after the new deploy was opened: {steps}')
 
         # Offline again, the new build is the one kept.
         context.set_offline(True)

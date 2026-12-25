@@ -884,7 +884,7 @@ class SafetyBrowserTests(unittest.TestCase):
           }
           host.append(layer); document.body.append(host);
           const began = performance.now();
-          let flashing = true, paints = 0;
+          let flashing = true, paints = 0, flips = 0, colour = null;
           (function paint(now) {
             if (!flashing) return;
             paints++;
@@ -892,6 +892,9 @@ class SafetyBrowserTests(unittest.TestCase):
               const context = canvas.getContext('2d');
               context.fillStyle = Math.floor((now - began) / HALF_PERIOD_MS) % 2 ? '#fff' : '#000'; context.fillRect(0, 0, 64, 48);
             }
+            const painting = Math.floor((now - began) / HALF_PERIOD_MS) % 2;
+            if (colour !== null && painting !== colour) flips++;
+            colour = painting;
             requestAnimationFrame(paint);
           })(began);
           for (const video of videos) await video.play();
@@ -911,8 +914,8 @@ class SafetyBrowserTests(unittest.TestCase):
           guard.sample = (...args) => { const before = reads; sample(...args); perSample.push(reads - before); };
           let greyedAt = null;
           const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
-          // How many frames each video presented beside how many were painted (#882): a runner that delivers only
-          // some of them can leave the videos themselves not flashing, which a failure must be able to show.
+          // What flashed (#882): how often the painted colour changed, how many frames were painted and how many each
+          // video presented. A slow or uneven runner can leave too few of either, which a failure must be able to show.
           const presented = videos.map(() => 0);
           videos.forEach((video, index) => {
             let first = null;
@@ -922,16 +925,16 @@ class SafetyBrowserTests(unittest.TestCase):
               if (flashing) video.requestVideoFrameCallback(count);
             });
           });
-          const paintedBefore = paints;
+          const paintedBefore = paints, flipsBefore = flips;
           guard.start();
           await new Promise(resolve => setTimeout(resolve, 2500));
           flashing = false;
-          const painted = paints - paintedBefore;
+          const painted = paints - paintedBefore, flipped = flips - flipsBefore;
           const held = guard.frames.size;
           guard.stop(); clearInterval(watch);
           CanvasRenderingContext2D.prototype.drawImage = draw; VideoFrame.prototype.close = close;
           const state = guard.state(); host.remove();
-          return {greyedAt, painted, presented, reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
+          return {greyedAt, painted, flipped, presented, reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
             budget: Number.isFinite(guard.videoBudget) ? guard.videoBudget : null, mostReads: Math.max(0, ...perSample)};
     """
 

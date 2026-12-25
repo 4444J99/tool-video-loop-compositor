@@ -286,6 +286,34 @@ class SpaceModeTests(unittest.TestCase):
         self.assertGreater(turned['yaw'], 0, turned)
         self.assertLessEqual(turned['yaw'], turned['full'] * 0.6, turned)
 
+    def test_a_canvas_with_no_size_does_not_keep_the_pictures_off(self):
+        page = self.open()
+        note = page.locator('#note').text_content()
+        for side in ('width', 'height'):
+            page.evaluate(f'document.getElementById("space").style.{side} = "0px"')
+            page.wait_for_function(f'document.getElementById("space").{side} === 0')
+            page.evaluate(FRAMES, 4)
+            page.evaluate(f'document.getElementById("space").style.{side} = ""')
+            page.wait_for_function(f'document.getElementById("space").{side} > 0')
+            page.evaluate(FRAMES, 4)
+        self.assertEqual(page.locator('#note').text_content(), note)
+        self.assertGreater(page.evaluate('SimvltaneaSpace.state.level'), 0)
+
+    def test_the_sides_drawn_follow_the_turn_of_the_cube(self):
+        sides = self.page.evaluate("""() => {
+          const place = {x: 0, z: 0, yaw: Math.PI / 4};
+          return [SimvltaneaSpace.facing(place, 0, 1.5), SimvltaneaSpace.facing(place, 1, 1)];
+        }""")
+        self.assertEqual(sides[0], [0, 1, 2, 3])  # inside the turned cube, beyond its unturned footprint
+        self.assertEqual(sides[1], [0])  # inside the unturned footprint, outside the turned cube
+
+    def test_a_first_frame_stamped_before_the_script_does_not_move_the_view(self):
+        # The page takes its first time from performance.now(); a frame's own stamp can be earlier than that.
+        page = self.open(init='(() => { const now = performance.now.bind(performance); '
+                              'performance.now = () => now() + 10000; })()')
+        page.evaluate(FRAMES, 4)
+        self.assertEqual(page.evaluate('[SimvltaneaSpace.state.yaw, SimvltaneaSpace.state.pitch]'), [0, 0])
+
     def test_nearest_is_loudest_and_levels_cross_over(self):
         near_first = self.page.evaluate(RENDER, [0, 0])
         near_second = self.page.evaluate(RENDER, [0, -28])

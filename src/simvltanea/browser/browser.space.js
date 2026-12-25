@@ -104,11 +104,12 @@
 
   /** The cube sides turned towards the eye; all four from inside the cube. */
   function facing(place, x, z) {
-    if (Math.abs(x - place.x) < HALF && Math.abs(z - place.z) < HALF) return [0, 1, 2, 3];
-    return [0, 1, 2, 3].filter(side => {
+    const turned = [0, 1, 2, 3].filter(side => {
       const a = place.yaw + side * Math.PI / 2;
       return Math.sin(a) * (x - place.x) + Math.cos(a) * (z - place.z) > HALF;
     });
+    // No side turned towards the eye means it stands inside the cube, however the cube is turned.
+    return turned.length ? turned : [0, 1, 2, 3];
   }
 
   const api = {PAIRINGS, layout, buildAudio, setListener, visibleSet, facing, MAX_DECODING, TURN_RATE, MARGIN};
@@ -168,7 +169,8 @@
 
   // Call in the same task as draw(): the drawing buffer is not preserved.
   function watch(now) {
-    if (unchecked) return;
+    // A canvas with no size shows nothing and cannot be read; measuring picks up when it has one again.
+    if (unchecked || !stage.width || !stage.height) return;
     try {
       sampling.globalCompositeOperation = 'copy';
       sampling.imageSmoothingQuality = 'high';
@@ -504,7 +506,7 @@
   let last = performance.now();
   function frame(now) {
     if (lost) return;
-    step(Math.min(0.1, (now - last) / 1000));
+    step(Math.max(0, Math.min(0.1, (now - last) / 1000)));
     last = now;
     if (audio) setListener(api.context, state.x, state.z, state.yaw);
     const started = performance.now();

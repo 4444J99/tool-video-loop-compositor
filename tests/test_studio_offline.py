@@ -18,11 +18,13 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import os
 import shutil
 import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from unittest.mock import patch
 from pathlib import Path
 
@@ -43,6 +45,13 @@ MARKER = '<!-- offline test: second build -->'
 class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def send_head(self):
+        # SimpleHTTPRequestHandler checks If-Modified-Since at 1-second mtime resolution with no ETag, so
+        # overwriting sw.js in the same wall-clock second returns a false 304 Not Modified and hides the deploy.
+        if 'If-Modified-Since' in self.headers:
+            del self.headers['If-Modified-Since']
+        return super().send_head()
 
     def end_headers(self):
         self.send_header('Cache-Control', 'no-cache')
@@ -403,6 +412,31 @@ class StudioOfflineTests(unittest.TestCase):
         page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
         page.wait_for_function(PLAYING, timeout=SETTLE_MS)
         self.assertEqual(problems, [])
+
+    def test_no_cache_handler_serves_a_same_second_overwrite_instead_of_304(self):
+        """A file rewritten within the same wall-clock second must return 200 with the new bytes even when
+        the client revalidates with If-Modified-Since."""
+        site = self.root / 'same-second'
+        site.mkdir()
+        target = site / 'sw.js'
+        target.write_bytes(b'first-build')
+        stamp = int(target.stat().st_mtime)
+        os.utime(target, (stamp, stamp))
+        origin = self.start(site)
+
+        with urllib.request.urlopen(origin + '/sw.js') as first_resp:
+            self.assertEqual(first_resp.status, 200)
+            self.assertEqual(first_resp.read(), b'first-build')
+            last_modified = first_resp.headers['Last-Modified']
+        self.assertTrue(last_modified)
+
+        # Overwrite with different bytes at the exact same integer-second mtime.
+        target.write_bytes(b'second-build')
+        os.utime(target, (stamp, stamp))
+        req = urllib.request.Request(origin + '/sw.js', headers={'If-Modified-Since': last_modified})
+        with urllib.request.urlopen(req) as second_resp:
+            self.assertEqual(second_resp.status, 200)
+            self.assertEqual(second_resp.read(), b'second-build')
 
 
 if __name__ == '__main__':

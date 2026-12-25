@@ -368,6 +368,11 @@ class SpaceModeTests(unittest.TestCase):
         self.assertGreater(note['height'], 0)
         self.assertLessEqual(note['y'] + note['height'], buttons['y'])
 
+    def test_no_reflection_is_drawn_stronger_than_the_picture_itself(self):
+        # The highlight ceiling is worked out for the direct pass (0.95); a stronger mirror would exceed it.
+        strongest = self.page.evaluate('Math.max(...SimvltaneaSpace.PAIRINGS.flatMap(p => [p[1][0], p[2][0]]))')
+        self.assertLessEqual(strongest, 0.95)
+
     def test_surfaces_switch_and_reflections_are_two_extra_passes(self):
         self.assertEqual(self.page.locator('#pairing option').count(), 4)
         self.page.select_option('#pairing', '2')
@@ -385,14 +390,18 @@ class SpaceModeTests(unittest.TestCase):
             # High-contrast vertical white/black stripe (reproduces the bright sky + dark trunk turn trigger).
             stripe = ("format=rgb24,geq=r='255*gt(mod(X,80),35)':"
                       "g='255*gt(mod(X,80),35)':b='255*gt(mod(X,80),35)'")
-            vf = f"{stripe},{build_space.highlight_shoulder_filter()},format=yuv420p" if capped else f"{stripe},format=yuv420p"
             with tempfile.TemporaryDirectory() as folder:
-                clip = Path(folder, 'stripe.webm')
+                source, clip = Path(folder, 'stripe.mov'), Path(folder, 'preview.mp4')
                 retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=240x320:r=24:d=2',
-                           '-f', 'lavfi', '-i', 'sine=duration=2', '-vf', vf,
-                           '-c:v', 'libvpx', '-b:v', '400k', '-c:a', 'libopus', str(clip)],
-                          check=True, timeout=120)
-                return {'media': base64.b64encode(clip.read_bytes()).decode('ascii'), 'type': 'video/webm'}
+                           '-f', 'lavfi', '-i', 'sine=duration=2', '-vf', f'{stripe},format=yuv420p',
+                           '-c:v', 'libx264', '-crf', '10', '-c:a', 'aac', str(source)], check=True, timeout=120)
+                if capped:  # through the builder itself, so dropping the shoulder there fails this test
+                    build_space.encode_session([source], clip)
+                    source = clip
+                playable = Path(folder, 'stripe.webm')  # the test browser does not decode H.264
+                retry.run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-c:v', 'libvpx', '-b:v', '400k',
+                           '-c:a', 'libopus', str(playable)], check=True, timeout=120)
+                return {'media': base64.b64encode(playable.read_bytes()).decode('ascii'), 'type': 'video/webm'}
 
         def sweep_place_2(session: dict) -> dict:
             # Six sessions (layout(6)); stand at (-5.1, 2.5) and sweep yaw across place 2 (bearing 5.38, 5.4 units).
@@ -428,7 +437,11 @@ class SpaceModeTests(unittest.TestCase):
               return {clamps: state.clamps - before, peak: state.peakTransitions, minLevel};
             }""", before)
 
-        raw = sweep_place_2(striped_session(capped=False))
+        stripes = striped_session(capped=False)
+        for _ in range(3):  # the sweep runs in real time, so a stalled runner can miss a crossing
+            raw = sweep_place_2(stripes)
+            if raw['clamps']:
+                break
         self.assertGreaterEqual(raw['clamps'], 1, raw)  # control: raw high-contrast stripes really do clamp
         capped = sweep_place_2(striped_session(capped=True))
         self.assertEqual(capped['clamps'], 0, capped)

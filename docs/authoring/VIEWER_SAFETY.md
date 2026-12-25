@@ -92,6 +92,14 @@ When `tools/media/build_space.py` builds session previews, it also applies a
 smooth highlight roll-off above sRGB 100 to a ceiling of 164 (leaving shadows
 and midtones untouched) so turning past high-contrast footage or cube-edge
 seams stays below the 0.10 luminance transition step.
+The ceiling is worked out for the direct pass (0.95 of 0.55), and it covers the
+reflections too: every projection pass is blended as `ONE,
+ONE_MINUS_SRC_ALPHA` with premultiplied colour, so each pixel is a mix of
+`picture x gain x cover` and `1 - cover` of what was there, never a sum of
+two pictures. No reflection gain exceeds 0.95, and the surface glow underneath
+is far darker than the ceiling, so stacked faces and reflections stay within it.
+This bounds what the shader computes from decoded pixels; it is not a
+measurement of every codec's rounding.
 Neither changes the limiter. Fast movement through bright projections can
 still make the page dim itself.
 

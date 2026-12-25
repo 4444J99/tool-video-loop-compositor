@@ -6,6 +6,7 @@ import io
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -49,7 +50,7 @@ class BuildSpaceTests(unittest.TestCase):
                 out = pathlib.Path(folder, "page")
                 with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
                     build_space.main(["--root", folder, "--out", str(out), "--exclude", "held", "--music", "music",
-                                      "--clips-per-session", value, "--dry-run"])
+                                      "--record", "record.json", "--clips-per-session", value, "--dry-run"])
                 self.assertIn("--clips-per-session must be at least 1", said.getvalue())
 
     def test_long_sessions_are_sampled_across_their_length(self):
@@ -61,8 +62,8 @@ class BuildSpaceTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.work = pathlib.Path(directory.name).resolve()
 
-    def build(self, *, held="", verdict=..., sensitivity="low"):
-        """Run ``main()`` on one synthetic clip whose tag stem is upper case; return how many clips it would show."""
+    def synthetic_root(self, *, held="", verdict=..., sensitivity="low"):
+        """A private root with one clip whose tag stem is upper case, and ``main()``'s arguments for it."""
         name = "AAAAAAAA-0000-4000-8000-000000000001"
         root = pathlib.Path(tempfile.mkdtemp(dir=self.work))
         privacy = {**RECORD["analysis"]["privacy"], "sharing_sensitivity": sensitivity}
@@ -78,11 +79,35 @@ class BuildSpaceTests(unittest.TestCase):
         holds.write_text(held, encoding="utf-8")
         verdicts = {name.lower(): CLEAR} if verdict is ... else verdict
         music.write_text(json.dumps(verdicts), encoding="utf-8")
+        records = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, records)
+        return root, ["--root", str(root), "--out", f"{root}-page", "--exclude", str(holds), "--music", str(music),
+                      "--record", str(records / "selection.json")]
+
+    def run_main(self, arguments):
         with mock.patch.object(build_space, "capture_time", return_value=datetime(2000, 1, 1, tzinfo=timezone.utc)):
             with contextlib.redirect_stdout(io.StringIO()) as said:
-                build_space.main(["--root", str(root), "--out", f"{root}-page", "--exclude", str(holds),
-                                  "--music", str(music), "--dry-run"])
-        return json.loads(said.getvalue())["clips_shown"]
+                build_space.main(arguments)
+        return json.loads(said.getvalue())
+
+    def build(self, **options):
+        """Dry-run ``main()`` on the synthetic clip; return how many clips it would show."""
+        _, arguments = self.synthetic_root(**options)
+        return self.run_main([*arguments, "--dry-run"])["clips_shown"]
+
+    def test_a_held_clip_never_reaches_the_encoder_or_the_page(self):
+        name = "aaaaaaaa-0000-4000-8000-000000000001"
+        for held, encoded in (("", 1), (name, 0)):
+            with self.subTest(held=held):
+                root, arguments = self.synthetic_root(held=held)
+                with mock.patch.object(build_space, "encode_session", side_effect=lambda originals, preview:
+                                       preview.write_bytes(b"invented preview")) as encoder:
+                    self.run_main(arguments)
+                self.assertEqual(encoder.call_count, encoded)
+                data = (pathlib.Path(f"{root}-page") / "space-data.js").read_text(encoding="utf-8")
+                self.assertEqual(data.count('"media"'), encoded)
+                selection = json.loads(pathlib.Path(arguments[-1]).read_text(encoding="utf-8"))
+                self.assertEqual(sum(map(len, selection["sessions"])), encoded)
 
     def test_a_screened_clip_is_shown(self):
         self.assertEqual(self.build(), 1)
@@ -101,7 +126,7 @@ class BuildSpaceTests(unittest.TestCase):
         for given in (["--exclude", "held"], ["--music", "music"]):
             with self.subTest(given=given[0]), contextlib.redirect_stderr(io.StringIO()), \
                     self.assertRaises(SystemExit):
-                build_space.main(["--root", "r", "--out", "o", "--dry-run", *given])
+                build_space.main(["--root", "r", "--out", "o", "--record", "record.json", "--dry-run", *given])
 
     def test_a_clip_is_held_unless_its_verdict_heard_no_music(self):
         name = "AAAAAAAA-0000-4000-8000-000000000001"
@@ -166,7 +191,7 @@ class BuildSpaceTests(unittest.TestCase):
                 with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()) as said, \
                         self.assertRaises(SystemExit):
                     main(["--root", "r", "--out", "o", "--exclude", "held", f"--gap-minutes={value}"]
-                         + (["--music", "music"] if main is build_space.main else []))
+                         + (["--music", "music", "--record", "record.json"] if main is build_space.main else []))
                 self.assertIn("finite number of minutes", said.getvalue())
 
     def test_the_screen_writes_no_verdict_for_a_clip_it_could_not_read(self):
@@ -234,29 +259,59 @@ class BuildSpaceTests(unittest.TestCase):
         out = self.work / "page"
         with mock.patch.object(build_space, "encode_session", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
-                build_space.write_generation(out, self.work / "root", [[self.work / "a.mov"]], "note", {})
+                build_space.write_generation(out, self.work / "root", [[self.work / "a.mov"]], "note", {},
+                                             self.record_path())
         self.assertEqual(list(self.work.iterdir()), [])
 
-    def test_the_page_folder_holds_only_the_page(self):
-        out = self.work / "page"
+    def record_path(self):
+        """A record path in its own temporary folder, outside ``self.work``, which holds the test's ``--out``."""
+        records = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, records)
+        return records / "selection.json"
+
+    def write_page(self, out, record):
         with mock.patch.object(build_space, "encode_session",
                                side_effect=lambda originals, preview: preview.write_bytes(b"invented preview")):
             build_space.write_generation(out, self.work / "root", [[self.work / "a.mov"]], "note",
-                                         {"sessions": [["invented-clip"]]})
+                                         {"sessions": [["invented-clip"]]}, record)
+
+    def test_nothing_private_is_written_beside_the_page(self):
+        out, record = self.work / "page", self.record_path()
+        self.write_page(out, record)
         self.assertEqual(sorted(path.name for path in out.rglob("*")),
                          sorted([*build_space.space_files(), "space-data.js"]))
-        record = build_space.selection_record(out)
-        self.assertEqual(record.parent, out.parent)
         self.assertEqual(json.loads(record.read_text(encoding="utf-8")), {"sessions": [["invented-clip"]]})
-        self.assertEqual(sorted(path.name for path in self.work.iterdir()), ["page", record.name])
+        self.assertEqual(list(self.work.iterdir()), [out])
+
+    def test_a_record_anywhere_under_the_folder_holding_the_page_is_refused(self):
+        out = self.work / "page"
+        link = self.record_path().parent / "link"
+        link.symlink_to(self.work)
+        for record in (self.work / "r.json", out / "r.json", self.work / "deeper" / "r.json", link / "r.json"):
+            with self.subTest(record=record.relative_to(record.parents[1])):
+                with self.assertRaisesRegex(SystemExit, "outside the folder that holds --out"):
+                    self.write_page(out, record)
+        self.assertEqual(list(self.work.iterdir()), [])
 
     def test_an_earlier_selection_record_is_not_written_over(self):
-        out = self.work / "page"
-        build_space.selection_record(out).write_text("earlier", encoding="utf-8")
-        with self.assertRaisesRegex(SystemExit, "earlier build"):
-            build_space.write_generation(out, self.work / "root", [], "note", {})
+        out, record = self.work / "page", self.record_path()
+        record.write_text("earlier", encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "already exists"):
+            self.write_page(out, record)
         self.assertFalse(out.exists())
-        self.assertEqual(build_space.selection_record(out).read_text(encoding="utf-8"), "earlier")
+        self.assertEqual(record.read_text(encoding="utf-8"), "earlier")
+
+    def test_the_record_is_written_after_the_page_and_a_failed_write_leaves_neither(self):
+        out, record = self.work / "page", self.record_path()
+
+        def fail(path, selection):
+            self.assertTrue((out / "space-data.js").is_file())  # the page was already in place
+            raise OSError("disk full")
+
+        with mock.patch.object(build_space, "write_record", side_effect=fail), self.assertRaises(OSError):
+            self.write_page(out, record)
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.assertFalse(record.exists())
 
     def test_previews_drop_the_originals_tags(self):
         original, preview = self.work / "tagged.mov", self.work / "preview.mp4"

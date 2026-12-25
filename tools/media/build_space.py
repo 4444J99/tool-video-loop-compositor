@@ -6,7 +6,9 @@ rules pass it, its sharing sensitivity is rated low or moderate, no person is ta
 speech or flags, its ``--music`` verdict (written by ``screen_music.py``) heard no music and no speech, and it is
 not listed in ``--exclude``. Both files are required. Tags and the sound classifier miss things, so look at the contact sheet and
 listen before showing anyone. The output is self-contained and opens from ``file://``; it holds nothing but the page.
-The list of clips used is written beside it, as ``<out>.selection.private.json``, never inside it.
+The list of clips used names private files, so it is written only to the new file ``--record`` names, which must
+be outside ``--out``'s parent folder: serving or syncing that folder cannot carry it. It is written after the page is
+in place; if it cannot be written the page is removed. Choose a folder that is not shared or synced.
 ``--out`` must be new or empty: a build is staged beside it and moved into place only when it is complete.
 """
 from __future__ import annotations
@@ -230,27 +232,42 @@ def resolve_out(value: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
     return out
 
 
-def selection_record(out: pathlib.Path) -> pathlib.Path:
-    """Where the list of clips used goes: beside ``--out``, so serving or sharing that folder cannot include it."""
-    return out.with_name(f"{out.name}.selection.private.json")
+def resolve_record(value: pathlib.Path, out: pathlib.Path) -> pathlib.Path:
+    """``--record``: a new file that names private clips, never anywhere under the folder that holds ``--out``.
 
-
-def resolve_record(out: pathlib.Path) -> pathlib.Path:
-    """The record names private clips: ignored if inside any checkout, and never written over an earlier one."""
-    record = selection_record(out)
+    Returns the resolved path, so a link cannot lead the write back beside the page. Ignored if inside any checkout,
+    refused inside a Photos library, and never written over an earlier record.
+    """
+    if os.path.lexists(value.expanduser()):
+        raise SystemExit("--record already exists; name a new file, earlier records are left as they are")
     try:
-        resolve_private_root(record)
+        record = resolve_private_root(value)
     except SystemExit as refusal:
-        raise SystemExit(str(refusal).replace("--root", "the selection record beside --out")) from None
-    if os.path.lexists(record):
-        raise SystemExit("a selection record from an earlier build is beside --out; choose another --out")
+        raise SystemExit(str(refusal).replace("--root", "--record")) from None
+    if is_within(record, out.parent):
+        raise SystemExit("--record must be outside the folder that holds --out")
     return record
 
 
+def write_record(record: pathlib.Path, selection: dict) -> None:
+    """Create ``record`` and fill it. A partial file is removed; an existing one is never touched."""
+    handle = record.open("x", encoding="utf-8")
+    try:
+        with handle:
+            handle.write(json.dumps(selection, indent=1))
+    except BaseException:
+        record.unlink(missing_ok=True)
+        raise
+
+
 def write_generation(out: pathlib.Path, root: pathlib.Path, sessions: list[list[pathlib.Path]], note: str,
-                     selection: dict) -> None:
-    """Build everything in a staging folder beside ``out`` and move it into place only when it is complete."""
-    record = resolve_record(out)
+                     selection: dict, record: pathlib.Path) -> None:
+    """Build everything in a staging folder beside ``out`` and move it into place only when it is complete.
+
+    ``record`` is written last, so a build that stops partway leaves no list of private clips behind.
+    """
+    record = resolve_record(record, out)
+    record.parent.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = pathlib.Path(tempfile.mkdtemp(prefix=f".{out.name}.building-", dir=out.parent))
     try:
@@ -266,12 +283,11 @@ def write_generation(out: pathlib.Path, root: pathlib.Path, sessions: list[list[
         (staging / "space-data.js").write_text(
             "globalThis.SPACE_DATA=" + json.dumps({"note": note, "sessions": payload}) + ";\n", encoding="utf-8")
         shutil.rmtree(staging / "previews")  # the page plays the copies inside space-data.js
-        with record.open("x", encoding="utf-8") as handle:
-            handle.write(json.dumps(selection, indent=1))
+        os.replace(staging, out)
         try:
-            os.replace(staging, out)
-        except OSError:
-            record.unlink()
+            write_record(record, selection)
+        except BaseException:
+            shutil.rmtree(out)  # this run's own page; a page without its record is not a finished build
             raise
     finally:
         if staging.exists():
@@ -282,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
+    parser.add_argument("--record", type=pathlib.Path, required=True,
+                        help="new private file for the list of clips used, outside the folder that holds --out")
     parser.add_argument("--exclude", type=pathlib.Path, required=True,
                         help="file of private clip uuids to hold, one per line; may be empty")
     parser.add_argument("--music", type=pathlib.Path, required=True, help="verdict file written by screen_music.py")
@@ -293,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--clips-per-session must be at least 1")
     root = resolve_private_root(args.root)
     out = resolve_out(args.out, root)
+    record = resolve_record(args.record, out)
+    if is_within(record, root):
+        raise SystemExit("--record must be outside the private root")
     held = read_holds(args.exclude)
     clear = read_music(args.music)
     options = demo.build_parser().parse_args(["--root", str(root), "--out", str(out)])
@@ -315,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
     note = (f"Private. {len(kept)} of {len(sessions)} sessions; the rest have no clip that passed the privacy, "
             "people, speech and music screens.")
     write_generation(out, root, [[originals[name] for name in clips] for clips in kept], note,
-                     {**counts, "sessions": kept})
+                     {**counts, "sessions": kept}, record)
     return 0
 
 

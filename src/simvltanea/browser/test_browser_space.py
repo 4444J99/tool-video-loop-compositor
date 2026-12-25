@@ -378,6 +378,62 @@ class SpaceModeTests(unittest.TestCase):
         self.page.wait_for_function(f'SimvltaneaSpace.state.draws === {2 + (draws - 2) // 3}')
         self.page.evaluate('SimvltaneaSpace.state.reflections = true')
 
+    def test_turning_past_a_highlight_capped_striped_session_does_not_clamp(self):
+        from tools.media import build_space
+
+        def striped_session(capped: bool) -> dict:
+            # High-contrast vertical white/black stripe (reproduces the bright sky + dark trunk turn trigger).
+            stripe = ("format=rgb24,geq=r='255*gt(mod(X,80),35)':"
+                      "g='255*gt(mod(X,80),35)':b='255*gt(mod(X,80),35)'")
+            vf = f"{stripe},{build_space.highlight_shoulder_filter()},format=yuv420p" if capped else f"{stripe},format=yuv420p"
+            with tempfile.TemporaryDirectory() as folder:
+                clip = Path(folder, 'stripe.webm')
+                retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=240x320:r=24:d=2',
+                           '-f', 'lavfi', '-i', 'sine=duration=2', '-vf', vf,
+                           '-c:v', 'libvpx', '-b:v', '400k', '-c:a', 'libopus', str(clip)],
+                          check=True, timeout=120)
+                return {'media': base64.b64encode(clip.read_bytes()).decode('ascii'), 'type': 'video/webm'}
+
+        def sweep_place_2(session: dict) -> dict:
+            # Six sessions (layout(6)); stand at (-5.1, 2.5) and sweep yaw across place 2 (bearing 5.38, 5.4 units).
+            sessions = [{'tone': 150 + i * 37, 'hue': (i * 47) % 360} for i in range(6)]
+            sessions[2] = session
+            page = self.open(data={'note': 'synthetic', 'sessions': sessions}, viewport={'width': 640, 'height': 360})
+            page.click('#enter')
+            page.wait_for_function('SimvltaneaSpace.audio', timeout=30000)
+            page.select_option('#pairing', '2')
+            page.evaluate('Object.assign(SimvltaneaSpace.state, {x: -5.1, z: 2.5, yaw: 0})')
+            page.wait_for_function('SimvltaneaSpace.videos[2] && SimvltaneaSpace.videos[2].readyState >= 2 '
+                                   '&& !SimvltaneaSpace.videos[2].paused', timeout=20000)
+            page.evaluate(FRAMES, 6)
+            # Freeze the video so only camera rotation can move brightness across the grid.
+            page.evaluate('() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); '
+                          'SimvltaneaSpace.videos.forEach(v => v && v.pause()); }')
+            page.evaluate('Object.assign(SimvltaneaSpace.state, {yaw: 4.0})')
+            page.wait_for_timeout(1200)
+            before = page.evaluate('SimvltaneaSpace.limiter.state().clamps')
+            # Sweep 1.6 rad at standard TURN_RATE (1.2 rad/s), recording level and limiter state.
+            return page.evaluate("""async before => {
+              const api = SimvltaneaSpace;
+              let minLevel = 1, yaw = 4.0, last = performance.now();
+              while (yaw < 5.6) {
+                const now = await new Promise(requestAnimationFrame);
+                const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+                last = now;
+                yaw += api.TURN_RATE * dt;
+                api.state.yaw = yaw;
+                minLevel = Math.min(minLevel, api.state.level);
+              }
+              const state = api.limiter.state();
+              return {clamps: state.clamps - before, peak: state.peakTransitions, minLevel};
+            }""", before)
+
+        raw = sweep_place_2(striped_session(capped=False))
+        self.assertGreaterEqual(raw['clamps'], 1, raw)  # control: raw high-contrast stripes really do clamp
+        capped = sweep_place_2(striped_session(capped=True))
+        self.assertEqual(capped['clamps'], 0, capped)
+        self.assertEqual(capped['minLevel'], 1, capped)
+
 
 if __name__ == '__main__':
     unittest.main()

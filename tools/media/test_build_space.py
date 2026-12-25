@@ -268,6 +268,42 @@ class BuildSpaceTests(unittest.TestCase):
         self.assertIsNone(metadata_problem(preview, demo.run_ffprobe(preview)))
         self.assertNotIn(b"invented", preview.read_bytes())
 
+    def test_previews_cap_highlights_under_the_turn_flash_threshold(self):
+        original, preview = self.work / "bands.mov", self.work / "bands-preview.mp4"
+        # Three vertical bands: black (0), midtone below HIGHLIGHT_KNEE (80), and pure white (255).
+        bands = "format=rgb24,geq=r='if(lt(X,80),0,if(lt(X,160),80,255))':g='if(lt(X,80),0,if(lt(X,160),80,255))':b='if(lt(X,80),0,if(lt(X,160),80,255))'"
+        retry.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=240x320:r=24:d=1",
+                   "-f", "lavfi", "-i", "sine=duration=1", "-vf", f"{bands},format=yuv420p",
+                   "-c:v", "libx264", "-crf", "10", "-c:a", "aac", str(original)], check=True)
+        build_space.encode_session([original], preview)
+        raw = retry.run(["ffmpeg", "-v", "error", "-i", str(preview), "-vframes", "1",
+                         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                        check=True, capture_output=True).stdout
+        self.assertEqual(len(raw), build_space.WIDTH * build_space.HEIGHT * 3)
+
+        def band_mean(x0: int, x1: int) -> float:
+            total, count = 0, 0
+            for y in range(60, 260):
+                row = y * build_space.WIDTH * 3
+                for x in range(x0, x1):
+                    at = row + x * 3
+                    total += raw[at] + raw[at + 1] + raw[at + 2]
+                    count += 3
+            return total / count
+
+        dark = band_mean(10, 70)
+        mid = band_mean(90, 150)
+        bright = band_mean(170, 230)
+        self.assertLess(dark, 10)
+        self.assertGreaterEqual(mid, 74)
+        self.assertLessEqual(mid, 86)
+        self.assertGreaterEqual(bright, 155)
+        self.assertLessEqual(bright, build_space.HIGHLIGHT_CAP + 2)
+        # Drawn at direct face gain (0.95 * 0.55 = 0.5225), relative luminance stays under the 0.10 flash step.
+        drawn = (bright / 255.0) * 0.95 * 0.55
+        luminance = drawn / 12.92 if drawn <= 0.04045 else ((drawn + 0.055) / 1.055) ** 2.4
+        self.assertLess(luminance, 0.10)
+
 
 if __name__ == "__main__":
     unittest.main()

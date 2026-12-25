@@ -31,6 +31,13 @@ from tools.publishing.sound_classify import SPEECH_CONFIDENCE_LIMIT
 
 WIDTH, HEIGHT = 240, 320
 SHAREABLE = ("low", "moderate")
+# Smooth C1 highlight shoulder for session previews: bytes up to HIGHLIGHT_KNEE pass unchanged, and brighter
+# highlights roll off to HIGHLIGHT_CAP. At the space page's direct projection strength (0.95 * 0.55 = 0.5225),
+# sRGB 164 draws at 0.336 sRGB (relative luminance 0.092 < 0.10, leaving headroom under the 0.10 flash-transition
+# threshold across H.264 rounding), so turning past high-contrast footage or cube-edge seams does not trip the
+# flash limiter while dark and midtone sessions stay at full strength. The limiter itself is unchanged.
+HIGHLIGHT_KNEE = 100
+HIGHLIGHT_CAP = 164
 
 # Names from the sound classifier's own list (version 1). Non-voice body sounds (breathing, coughing, sneezing,
 # footsteps) are not listed: they carry no words and no recognisable voice.
@@ -179,14 +186,26 @@ def spread(items: list, limit: int) -> list:
     return [items[i * len(items) // limit] for i in range(limit)]
 
 
+def highlight_shoulder_filter() -> str:
+    """FFmpeg video filter for the smooth C1 highlight roll-off on [0, 255] -> [0, HIGHLIGHT_CAP]."""
+    span = 255 - HIGHLIGHT_KNEE
+    head = HIGHLIGHT_CAP - HIGHLIGHT_KNEE
+    num = span * head
+    den = span - head
+    expr = (f"if(lte(val,{HIGHLIGHT_KNEE}),val,"
+            f"{HIGHLIGHT_KNEE}+(val-{HIGHLIGHT_KNEE})/(1+(val-{HIGHLIGHT_KNEE})*{den}/{num}))")
+    return f"format=rgb24,lutrgb=r='{expr}':g='{expr}':b='{expr}'"
+
+
 def encode_session(originals: list[pathlib.Path], destination: pathlib.Path) -> None:
     command = ["ffmpeg", "-v", "error", "-y", "-nostdin"]
     for original in originals:
         command += ["-i", str(original)]
+    shoulder = highlight_shoulder_filter()
     chains, pads = [], ""
     for i in range(len(originals)):
         chains.append(f"[{i}:v:0]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
-                      f"crop={WIDTH}:{HEIGHT},fps=24,format=yuv420p,setsar=1[v{i}]")
+                      f"crop={WIDTH}:{HEIGHT},fps=24,{shoulder},format=yuv420p,setsar=1[v{i}]")
         chains.append(f"[{i}:a:0]aresample=48000,aformat=channel_layouts=mono[a{i}]")
         pads += f"[v{i}][a{i}]"
     chains.append(f"{pads}concat=n={len(originals)}:v=1:a=1[v][a]")

@@ -176,6 +176,7 @@ class ExportOriginalsTest(unittest.TestCase):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertEqual(self.run_main(dest, "--id", IDS[0]), originals.EXIT_LOCKED)
         self.assertEqual(self.helper.calls, [])
+        self.assertTrue(marker.is_file())
 
     def test_existing_folders_and_export_roots_are_refused(self):
         album = self.base / "album"

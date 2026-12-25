@@ -181,16 +181,6 @@ def _acquire_destination_lock(dest: pathlib.Path, *, create: bool) -> tuple[int,
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             os.close(fd)
-            if created_marker:
-                try:
-                    marker.unlink()
-                except OSError:
-                    pass
-            if created_dest:
-                try:
-                    dest.rmdir()
-                except OSError:
-                    pass
             raise
     return fd, created_dest, created_marker
 
@@ -335,9 +325,11 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
         print(f"exported {done} of {wanted}", flush=True)
         return code or (0 if done == wanted else 1)
     finally:
-        os.close(lock_fd)
-        if done == 0 and (code == 3 or (created_dest and not (dest / "originals").exists())):
-            _rollback_new_dest(dest, created_dest, created_marker)
+        try:
+            if done == 0 and (code == 3 or (created_dest and not (dest / "originals").exists())):
+                _rollback_new_dest(dest, created_dest, created_marker)
+        finally:
+            os.close(lock_fd)
 
 
 if __name__ == "__main__":

@@ -137,13 +137,13 @@ var createdOriginals = false
 var ownedLockFd: Int32 = -1
 
 func rollbackInit() {
+    if createdOriginals { _ = rmdir(originalsURL.path) }
+    if createdMarker { _ = unlink(markerPath) }
+    if createdRoot { _ = rmdir(root.path) }
     if ownedLockFd >= 0 {
         close(ownedLockFd)
         ownedLockFd = -1
     }
-    if createdOriginals { _ = rmdir(originalsURL.path) }
-    if createdMarker { _ = unlink(markerPath) }
-    if createdRoot { _ = rmdir(root.path) }
 }
 
 do {
@@ -194,10 +194,10 @@ do {
         if flock(fd, LOCK_EX | LOCK_NB) != 0 {
             let err = errno
             close(fd)
-            rollbackInit()
             if err == EWOULDBLOCK || err == EAGAIN {
                 stop("Another export is already running for this destination.", 4)
             }
+            rollbackInit()
             stop("The destination lock could not be acquired (POSIX \(err)).", 5)
         }
         ownedLockFd = fd

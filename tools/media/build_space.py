@@ -5,7 +5,8 @@ A session is a run of captures with no gap longer than ``--gap-minutes``. A clip
 rules pass it, its sharing sensitivity is rated low or moderate, no person is tagged, its sound was screened without
 speech or flags, its ``--music`` verdict (written by ``screen_music.py``) heard no music and no speech, and it is
 not listed in ``--exclude``. Both files are required. Tags and the sound classifier miss things, so look at the contact sheet and
-listen before showing anyone. The output is self-contained and opens from ``file://``.
+listen before showing anyone. The output is self-contained and opens from ``file://``; it holds nothing but the page.
+The list of clips used is written beside it, as ``<out>.selection.private.json``, never inside it.
 ``--out`` must be new or empty: a build is staged beside it and moved into place only when it is complete.
 """
 from __future__ import annotations
@@ -210,9 +211,27 @@ def resolve_out(value: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
     return out
 
 
+def selection_record(out: pathlib.Path) -> pathlib.Path:
+    """Where the list of clips used goes: beside ``--out``, so serving or sharing that folder cannot include it."""
+    return out.with_name(f"{out.name}.selection.private.json")
+
+
+def resolve_record(out: pathlib.Path) -> pathlib.Path:
+    """The record names private clips: ignored if inside any checkout, and never written over an earlier one."""
+    record = selection_record(out)
+    try:
+        resolve_private_root(record)
+    except SystemExit as refusal:
+        raise SystemExit(str(refusal).replace("--root", "the selection record beside --out")) from None
+    if os.path.lexists(record):
+        raise SystemExit("a selection record from an earlier build is beside --out; choose another --out")
+    return record
+
+
 def write_generation(out: pathlib.Path, root: pathlib.Path, sessions: list[list[pathlib.Path]], note: str,
                      selection: dict) -> None:
     """Build everything in a staging folder beside ``out`` and move it into place only when it is complete."""
+    record = resolve_record(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = pathlib.Path(tempfile.mkdtemp(prefix=f".{out.name}.building-", dir=out.parent))
     try:
@@ -227,8 +246,14 @@ def write_generation(out: pathlib.Path, root: pathlib.Path, sessions: list[list[
             (staging / filename).write_bytes(content)
         (staging / "space-data.js").write_text(
             "globalThis.SPACE_DATA=" + json.dumps({"note": note, "sessions": payload}) + ";\n", encoding="utf-8")
-        (staging / "selection.private.json").write_text(json.dumps(selection, indent=1), encoding="utf-8")
-        os.replace(staging, out)
+        shutil.rmtree(staging / "previews")  # the page plays the copies inside space-data.js
+        with record.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(selection, indent=1))
+        try:
+            os.replace(staging, out)
+        except OSError:
+            record.unlink()
+            raise
     finally:
         if staging.exists():
             shutil.rmtree(staging)  # only ever this run's own unfinished output

@@ -237,6 +237,27 @@ class BuildSpaceTests(unittest.TestCase):
                 build_space.write_generation(out, self.work / "root", [[self.work / "a.mov"]], "note", {})
         self.assertEqual(list(self.work.iterdir()), [])
 
+    def test_the_page_folder_holds_only_the_page(self):
+        out = self.work / "page"
+        with mock.patch.object(build_space, "encode_session",
+                               side_effect=lambda originals, preview: preview.write_bytes(b"invented preview")):
+            build_space.write_generation(out, self.work / "root", [[self.work / "a.mov"]], "note",
+                                         {"sessions": [["invented-clip"]]})
+        self.assertEqual(sorted(path.name for path in out.rglob("*")),
+                         sorted([*build_space.space_files(), "space-data.js"]))
+        record = build_space.selection_record(out)
+        self.assertEqual(record.parent, out.parent)
+        self.assertEqual(json.loads(record.read_text(encoding="utf-8")), {"sessions": [["invented-clip"]]})
+        self.assertEqual(sorted(path.name for path in self.work.iterdir()), ["page", record.name])
+
+    def test_an_earlier_selection_record_is_not_written_over(self):
+        out = self.work / "page"
+        build_space.selection_record(out).write_text("earlier", encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "earlier build"):
+            build_space.write_generation(out, self.work / "root", [], "note", {})
+        self.assertFalse(out.exists())
+        self.assertEqual(build_space.selection_record(out).read_text(encoding="utf-8"), "earlier")
+
     def test_previews_drop_the_originals_tags(self):
         original, preview = self.work / "tagged.mov", self.work / "preview.mp4"
         retry.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:duration=1",

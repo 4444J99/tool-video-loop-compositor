@@ -9,30 +9,60 @@ import unittest
 from tools.media import export_photos_originals as originals
 from tools.media.play_state import clip_receipt
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 IDS = [f"{n:08d}-0000-0000-0000-000000000000/L0/001" for n in range(1, 7)]
 EXTERNAL = originals.Volume("/Volumes/Synthetic", False, False, False)
 
 
 class FakeHelper:
-    def __init__(self, code: int = 0) -> None:
-        self.code, self.calls = code, []
+    def __init__(self, code: int = 0, *, still_bytes: bytes = b"still") -> None:
+        self.code, self.still_bytes = code, still_bytes
+        self.calls: list[list[str]] = []
+        self.inputs: list[str | None] = []
+        self.pass_fds: list[tuple[int, ...]] = []
 
-    def __call__(self, command):
+    def __call__(self, command, *, stdin_text: str | None = None, pass_fds: tuple[int, ...] = ()):
         self.calls.append(command)
+        self.inputs.append(stdin_text)
+        self.pass_fds.append(pass_fds)
         if self.code:
             return self.code, ""
+        if command[1:] == ["--check-access"]:
+            return 0, ""
         dest = pathlib.Path(command[command.index("--dest") + 1])
         dest.mkdir(exist_ok=True)
-        (dest / originals.MARKER).touch()
-        lines = []
+        marker = dest / originals.MARKER
+        if not marker.exists():
+            marker.touch()
+        skipped = {line.strip() for line in (stdin_text or "").splitlines() if line.strip()}
         for flag, value in zip(command, command[1:]):
-            if flag == "--id":
-                uuid = value.split("/")[0]
-                folder = dest / "originals" / uuid
-                folder.mkdir(parents=True)
-                (folder / f"{uuid}.mov").write_bytes(b"movie")
-                (folder / f"{uuid}.heic").write_bytes(b"still")
-                lines.append(f"ok {value}")
+            if flag == "--skip":
+                skipped.add(value)
+        chosen: list[str] = []
+        if "--count" in command:
+            count = int(command[command.index("--count") + 1])
+            for photos_id in IDS:
+                uuid = photos_id.split("/")[0]
+                if uuid not in skipped and not (dest / "originals" / uuid / ".done").exists():
+                    chosen.append(photos_id)
+                if len(chosen) == count:
+                    break
+        else:
+            for flag, value in zip(command, command[1:]):
+                if flag == "--id":
+                    chosen.append(value)
+        lines = []
+        for value in chosen:
+            uuid = value.split("/")[0]
+            folder = dest / "originals" / uuid
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{uuid}.mov").write_bytes(b"movie")
+            (folder / f"{uuid}.heic").write_bytes(self.still_bytes)
+            lines.append(f"ok {value}")
         return 0, "\n".join(lines)
 
 
@@ -59,6 +89,20 @@ class ExportOriginalsTest(unittest.TestCase):
         self.assertEqual(self.run_main(dest, "--id", IDS[0]), 0)
         clip_receipt(dest, IDS[0].split("/")[0], verify=True)
 
+    def test_fresh_count_request_reaches_helper_and_streams_skips_over_stdin(self):
+        have = self.base / "have"
+        self.assertEqual(self.run_main(have, "--id", IDS[0]), 0)
+        dest = self.base / "counted"
+        self.assertEqual(self.run_main(dest, "--count", "2", "--have", str(have)), 0)
+        export_call = self.helper.calls[-1]
+        self.assertIn("--count", export_call)
+        self.assertNotIn("--skip", export_call)
+        self.assertIn("--skip-stdin", export_call)
+        self.assertEqual(self.helper.inputs[-1], f"{IDS[0].split('/')[0]}\n")
+        self.assertTrue((dest / "originals" / IDS[1].split("/")[0] / ".done").is_file())
+        self.assertTrue((dest / "originals" / IDS[2].split("/")[0] / ".done").is_file())
+        self.assertFalse((dest / "originals" / IDS[0].split("/")[0]).exists())
+
     def test_volume_refusals(self):
         for facts, reason in ((EXTERNAL._replace(internal=True), "internal disk"),
                               (EXTERNAL._replace(system_device=True), "internal disk"),
@@ -67,6 +111,19 @@ class ExportOriginalsTest(unittest.TestCase):
                               (None, "could not be identified")):
             with self.subTest(facts=facts):
                 self.assert_refused(self.base / "new", reason, facts)
+
+    def test_synced_folders_and_markers_are_refused(self):
+        for name in ("Dropbox", "iCloud Drive", "Google Drive", "OneDrive", "OneDrive - Personal", "CloudStorage"):
+            with self.subTest(folder=name):
+                parent = self.base / name
+                parent.mkdir()
+                self.assert_refused(parent / "new", "synced folder")
+        for marker in (".dropbox", ".dropbox.cache"):
+            with self.subTest(marker=marker):
+                parent = self.base / f"sync-{marker.strip('.')}"
+                parent.mkdir()
+                (parent / marker).mkdir()
+                self.assert_refused(parent / "new", "synced folder")
 
     def test_git_checkout_is_refused_for_a_directory_and_a_worktree_file(self):
         (self.base / "repo" / ".git").mkdir(parents=True)
@@ -93,6 +150,33 @@ class ExportOriginalsTest(unittest.TestCase):
         (marked / "originals").symlink_to(self.base / "real", target_is_directory=True)
         self.assert_refused(marked, "symlink")
 
+    def test_symlinked_marker_is_refused_and_target_is_untouched(self):
+        target = self.base / "notes.txt"
+        target.write_text("keep these bytes", encoding="utf-8")
+        marked = self.base / "marked-link"
+        marked.mkdir()
+        (marked / originals.MARKER).symlink_to(target)
+        self.assert_refused(marked, "symlink")
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep these bytes")
+
+    def test_zero_byte_still_does_not_receive_a_receipt(self):
+        self.helper = FakeHelper(still_bytes=b"")
+        dest = self.base / "empty-still"
+        self.assertEqual(self.run_main(dest, "--id", IDS[0]), 1)
+        self.assertFalse((dest / "originals" / IDS[0].split("/")[0] / ".done").exists())
+
+    @unittest.skipIf(fcntl is None, "POSIX flock only")
+    def test_locked_destination_refuses_overlapping_run(self):
+        dest = self.base / "locked"
+        dest.mkdir()
+        marker = dest / originals.MARKER
+        marker.touch()
+        fd = os.open(marker, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertEqual(self.run_main(dest, "--id", IDS[0]), originals.EXIT_LOCKED)
+        self.assertEqual(self.helper.calls, [])
+
     def test_existing_folders_and_export_roots_are_refused(self):
         album = self.base / "album"
         (album / "originals").mkdir(parents=True)
@@ -112,7 +196,7 @@ class ExportOriginalsTest(unittest.TestCase):
         self.assertEqual(list(self.base.iterdir()), [])
 
     def test_file_errors_print_the_type_and_no_path(self):
-        def broken(_):
+        def broken(*_args, **_kwargs):
             raise FileNotFoundError(2, "gone", "/secret/path")
 
         self.helper = broken
@@ -127,12 +211,17 @@ class ExportOriginalsTest(unittest.TestCase):
     def test_receipted_assets_are_not_requested_again(self):
         first = self.base / "first"
         self.run_main(first, "--id", IDS[0])
+        export_calls_before = [c for c in self.helper.calls if "--dest" in c]
         self.run_main(first, "--id", IDS[0])
         self.run_main(first, "--count", "1")
-        self.assertEqual(len(self.helper.calls), 1)
+        export_calls_after = [c for c in self.helper.calls if "--dest" in c]
+        self.assertEqual(len(export_calls_before), 1)
+        self.assertEqual(len(export_calls_after), 1)
         self.run_main(self.base / "second", "--id", IDS[0], "--id", IDS[1], "--have", str(first))
         call = self.helper.calls[-1]
         self.assertEqual([value for flag, value in zip(call, call[1:]) if flag == "--id"], [IDS[1]])
+        self.assertNotIn("--skip", call)
+        self.assertNotIn("--skip-stdin", call)
 
 
 if __name__ == "__main__":

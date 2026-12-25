@@ -154,8 +154,12 @@ Then copy the zip to another Mac, open the app, and confirm Gatekeeper opens it 
 ## Exporting a few originals (`simv-originals`, issue #887)
 
 `python3 -m tools.media.export_photos_originals --helper <built simv-originals> --dest <new folder> --count 2`
-writes at most 5 Live Photo originals to an external volume. It refuses unless Photos access is already granted.
-The only mode that asks is `simv-originals --request-access`, run by a person at the Mac, never by a scheduled run.
+writes at most 5 Live Photo originals to an external volume. It refuses unless Photos access is already granted,
+holds an exclusive lock on the destination from selection through receipt writing, and refuses common synced-folder
+names and markers (`Dropbox`, `iCloud Drive`, `Google Drive`, `OneDrive`, `CloudStorage`, `.dropbox`, `.dropbox.cache`;
+this list is not complete — do not point `--dest` at any other cloud-synced folder).
+The only mode that asks is `simv-originals --request-access`, which requires an interactive terminal and typing `allow`
+before calling PhotoKit, so an unattended run cannot raise the macOS permission dialog.
 
 This has never been exercised, because access is not granted. Open questions:
 

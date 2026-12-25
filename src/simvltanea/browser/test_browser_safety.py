@@ -884,9 +884,10 @@ class SafetyBrowserTests(unittest.TestCase):
           }
           host.append(layer); document.body.append(host);
           const began = performance.now();
-          let flashing = true;
+          let flashing = true, paints = 0;
           (function paint(now) {
             if (!flashing) return;
+            paints++;
             for (const canvas of canvases) {
               const context = canvas.getContext('2d');
               context.fillStyle = Math.floor((now - began) / HALF_PERIOD_MS) % 2 ? '#fff' : '#000'; context.fillRect(0, 0, 64, 48);
@@ -910,14 +911,27 @@ class SafetyBrowserTests(unittest.TestCase):
           guard.sample = (...args) => { const before = reads; sample(...args); perSample.push(reads - before); };
           let greyedAt = null;
           const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
+          // How many frames each video presented beside how many were painted (#882): a runner that delivers only
+          // some of them can leave the videos themselves not flashing, which a failure must be able to show.
+          const presented = videos.map(() => 0);
+          videos.forEach((video, index) => {
+            let first = null;
+            video.requestVideoFrameCallback(function count(now, {presentedFrames}) {
+              first ??= presentedFrames - 1;
+              presented[index] = presentedFrames - first;
+              if (flashing) video.requestVideoFrameCallback(count);
+            });
+          });
+          const paintedBefore = paints;
           guard.start();
           await new Promise(resolve => setTimeout(resolve, 2500));
           flashing = false;
+          const painted = paints - paintedBefore;
           const held = guard.frames.size;
           guard.stop(); clearInterval(watch);
           CanvasRenderingContext2D.prototype.drawImage = draw; VideoFrame.prototype.close = close;
           const state = guard.state(); host.remove();
-          return {greyedAt, reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
+          return {greyedAt, painted, presented, reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
             budget: Number.isFinite(guard.videoBudget) ? guard.videoBudget : null, mostReads: Math.max(0, ...perSample)};
     """
 

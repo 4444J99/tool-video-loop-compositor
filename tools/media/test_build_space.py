@@ -359,6 +359,50 @@ class BuildSpaceTests(unittest.TestCase):
         luminance = drawn / 12.92 if drawn <= 0.04045 else ((drawn + 0.055) / 1.055) ** 2.4
         self.assertLess(luminance, 0.10)
 
+    def test_previews_preserve_hue_under_the_highlight_shoulder(self):
+        original, preview = self.work / "colours.mov", self.work / "colours-preview.mp4"
+        # Three vertical bands: bright blue sky (120,165,240), bright red (240,60,40), midtone (50,80,100).
+        bands = (
+            "format=rgb24,"
+            "geq=r='if(lt(X,80),120,if(lt(X,160),240,50))':"
+            "g='if(lt(X,80),165,if(lt(X,160),60,80))':"
+            "b='if(lt(X,80),240,if(lt(X,160),40,100))'"
+        )
+        retry.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=240x320:r=24:d=1",
+                   "-f", "lavfi", "-i", "sine=duration=1", "-vf", f"{bands},format=yuv420p",
+                   "-c:v", "libx264", "-crf", "10", "-c:a", "aac", str(original)], check=True)
+        build_space.encode_session([original], preview)
+        raw = retry.run(["ffmpeg", "-v", "error", "-i", str(preview), "-vframes", "1",
+                         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                        check=True, capture_output=True).stdout
+
+        def band_rgb(x0: int, x1: int) -> tuple[float, float, float]:
+            totals = [0, 0, 0]
+            count = 0
+            for y in range(60, 260):
+                row = y * build_space.WIDTH * 3
+                for x in range(x0, x1):
+                    at = row + x * 3
+                    totals[0] += raw[at]
+                    totals[1] += raw[at + 1]
+                    totals[2] += raw[at + 2]
+                    count += 1
+            return tuple(t / count for t in totals)
+
+        sky = band_rgb(10, 70)
+        red = band_rgb(90, 150)
+        mid = band_rgb(170, 230)
+        # Every output channel stays capped at or below HIGHLIGHT_CAP (allowing small H.264 rounding).
+        self.assertLessEqual(max(*sky, *red), build_space.HIGHLIGHT_CAP + 2, (sky, red))
+        # Hue-preserving scaling keeps B/R ~ 2.0 on the sky (per-channel compression collapses it to ~1.38).
+        self.assertGreater(sky[2] / sky[0], 1.80, sky)
+        self.assertLess(sky[2] / sky[0], 2.20, sky)
+        # Bright red keeps R/G ~ 4.0 (per-channel compression collapses it to ~2.7).
+        self.assertGreater(red[0] / red[1], 3.3, red)
+        # Midtone below HIGHLIGHT_KNEE stays untouched.
+        for channel, expected in zip(mid, (50, 80, 100)):
+            self.assertAlmostEqual(channel, expected, delta=6, msg=(mid, expected))
+
 
 if __name__ == "__main__":
     unittest.main()

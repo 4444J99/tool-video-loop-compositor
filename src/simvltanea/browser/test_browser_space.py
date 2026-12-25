@@ -415,9 +415,11 @@ class SpaceModeTests(unittest.TestCase):
         from tools.media import build_space
 
         def striped_session(capped: bool) -> dict:
-            # High-contrast vertical white/black stripe (reproduces the bright sky + dark trunk turn trigger).
-            stripe = ("format=rgb24,geq=r='255*gt(mod(X,80),35)':"
-                      "g='255*gt(mod(X,80),35)':b='255*gt(mod(X,80),35)'")
+            # High-contrast vertical white/black stripes (reproduces the bright sky + dark trunk turn trigger).
+            # Four 60 px cycles across 240 px (~0.09 rad per half-stripe at 3.1 units), wide enough that even
+            # a slow 10 fps software-rendered CI frame (dt <= 0.1 s at 0.65 rad/s -> 0.065 rad) cannot skip one.
+            stripe = ("format=rgb24,geq=r='255*gte(mod(X,60),30)':"
+                      "g='255*gte(mod(X,60),30)':b='255*gte(mod(X,60),30)'")
             with tempfile.TemporaryDirectory() as folder:
                 source, clip = Path(folder, 'stripe.mov'), Path(folder, 'preview.mp4')
                 retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=240x320:r=24:d=2',
@@ -432,32 +434,33 @@ class SpaceModeTests(unittest.TestCase):
                 return {'media': base64.b64encode(playable.read_bytes()).decode('ascii'), 'type': 'video/webm'}
 
         def sweep_place_2(session: dict) -> dict:
-            # Six sessions (layout(6)); stand at (-5.1, 2.5) and sweep yaw across place 2 (bearing 5.38, 5.4 units).
+            # Six sessions (layout(6)); stand at (-7.0, 1.2), 3.1 units from place 2 (bearing 5.42), and sweep
+            # across it at 0.65 rad/s (within TURN_RATE) so slow software runners still sample every stripe.
             sessions = [{'tone': 150 + i * 37, 'hue': (i * 47) % 360} for i in range(6)]
             sessions[2] = session
             page = self.open(data={'note': 'synthetic', 'sessions': sessions}, viewport={'width': 640, 'height': 360})
             page.click('#enter')
             page.wait_for_function('SimvltaneaSpace.audio', timeout=30000)
             page.select_option('#pairing', '2')
-            page.evaluate('Object.assign(SimvltaneaSpace.state, {x: -5.1, z: 2.5, yaw: 0})')
+            page.evaluate('Object.assign(SimvltaneaSpace.state, {x: -7.0, z: 1.2, yaw: 5.4})')
             page.wait_for_function('SimvltaneaSpace.videos[2] && SimvltaneaSpace.videos[2].readyState >= 2 '
                                    '&& !SimvltaneaSpace.videos[2].paused', timeout=20000)
             page.evaluate(FRAMES, 6)
             # Freeze the video so only camera rotation can move brightness across the grid.
             page.evaluate('() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); '
                           'SimvltaneaSpace.videos.forEach(v => v && v.pause()); }')
-            page.evaluate('Object.assign(SimvltaneaSpace.state, {yaw: 4.0})')
+            page.evaluate('Object.assign(SimvltaneaSpace.state, {yaw: 4.2})')
             page.wait_for_timeout(1200)
             before = page.evaluate('SimvltaneaSpace.limiter.state().clamps')
-            # Sweep 1.6 rad at standard TURN_RATE (1.2 rad/s), recording level and limiter state.
             return page.evaluate("""async before => {
               const api = SimvltaneaSpace;
-              let minLevel = 1, yaw = 4.0, last = performance.now();
-              while (yaw < 5.6) {
+              const rate = Math.min(api.TURN_RATE, 0.65);
+              let minLevel = 1, yaw = 4.2, last = performance.now();
+              while (yaw < 6.3) {
                 const now = await new Promise(requestAnimationFrame);
                 const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
                 last = now;
-                yaw += api.TURN_RATE * dt;
+                yaw += rate * dt;
                 api.state.yaw = yaw;
                 minLevel = Math.min(minLevel, api.state.level);
               }

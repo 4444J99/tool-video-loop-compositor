@@ -649,6 +649,64 @@ process.stdout.write(JSON.stringify({
         self.assertTrue(out['chromeFullyMeasured'], out)
 
 
+# Minimum flashes per second each video must actually present (above the 3/s limit) for a run to count as evidence.
+REQUIRED_PRESENTED_FLASHES = 4
+STIMULUS_ATTEMPTS = 3
+
+
+def require_flashing_stimulus(run, options, *, min_flashes=REQUIRED_PRESENTED_FLASHES, attempts=STIMULUS_ATTEMPTS):
+    """Run a flashing-videos trial until all four videos actually present enough flashes, or fail clearly."""
+    results = []
+    for _ in range(attempts):
+        result = run(options)
+        results.append(result)
+        presented_flashes = result.get('presentedFlashes') or []
+        if len(presented_flashes) == 4 and min(presented_flashes) >= min_flashes:
+            return result
+    raise AssertionError(f'the runner did not show the flash ({attempts} attempts): {results}')
+
+
+class StimulusCheckTests(unittest.TestCase):
+    """Unit tests for the independent presented-flash stimulus gate (#882)."""
+
+    def test_retries_fixed_times_and_fails_when_videos_never_flash_fast_enough(self):
+        calls = []
+
+        def run(options):
+            calls.append(options)
+            return {'presentedFlashes': [1, 1, 1, 1], 'greyedAt': None}
+
+        with self.assertRaisesRegex(AssertionError, 'the runner did not show the flash'):
+            require_flashing_stimulus(run, {'videoFrames': False, 'hz': 15})
+        self.assertEqual(len(calls), STIMULUS_ATTEMPTS)
+
+    def test_retries_when_any_video_falls_short_then_returns_first_valid_attempt(self):
+        outcomes = [
+            {'presentedFlashes': [8, 8, 8, 1], 'greyedAt': None},
+            {'presentedFlashes': [6, 7, 6, 6], 'greyedAt': 320.0},
+        ]
+        calls = []
+
+        def run(options):
+            calls.append(options)
+            return outcomes[len(calls) - 1]
+
+        result = require_flashing_stimulus(run, {'videoFrames': False, 'hz': 15})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result['greyedAt'], 320.0)
+
+    def test_does_not_retry_when_videos_flashed_fast_enough_even_if_not_greyed(self):
+        calls = []
+
+        def run(options):
+            calls.append(options)
+            return {'presentedFlashes': [10, 10, 10, 10], 'greyedAt': None, 'state': {'clamps': 0}}
+
+        result = require_flashing_stimulus(run, {'videoFrames': False, 'hz': 15})
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(result['greyedAt'])
+
+
 class SafetyBrowserTests(unittest.TestCase):
     """The staged Studio in headless Chrome, through the same harness as test_browser_studio."""
 
@@ -914,33 +972,75 @@ class SafetyBrowserTests(unittest.TestCase):
           guard.sample = (...args) => { const before = reads; sample(...args); perSample.push(reads - before); };
           let greyedAt = null;
           const watch = setInterval(() => { if (greyedAt === null && host.style.filter === 'contrast(0)') greyedAt = performance.now() - began; }, 10);
-          // What flashed (#882): how often the painted colour changed, how many frames were painted and how many each
-          // video presented. A slow or uneven runner can leave too few of either, which a failure must be able to show.
+          // What flashed (#882): how often the painted colour changed, how many frames were painted, how many each
+          // video presented, and how many flashes each video actually presented in a trailing second (measured from
+          // each video's own pixels through the unpatched drawImage, apart from the limiter and its read counter).
+          const probe = document.createElement('canvas'); probe.width = 2; probe.height = 2;
+          const probeContext = probe.getContext('2d', {willReadFrequently: true});
           const presented = videos.map(() => 0);
+          const presentedPeakTransitions = videos.map(() => 0);
+          const presentedFlashes = videos.map(() => 0);
+          const handles = videos.map(() => null);
           videos.forEach((video, index) => {
-            let first = null;
-            video.requestVideoFrameCallback(function count(now, {presentedFrames}) {
+            let first = null, lastFrame = null, lastPhase = null;
+            const transitionTimes = [];
+            handles[index] = video.requestVideoFrameCallback(function count(now, {presentedFrames}) {
+              handles[index] = null;
+              if (!flashing) return;
               first ??= presentedFrames - 1;
               presented[index] = presentedFrames - first;
-              if (flashing) video.requestVideoFrameCallback(count);
+              if (presentedFrames !== lastFrame) {
+                lastFrame = presentedFrames;
+                draw.call(probeContext, video, 24, 16, 16, 16, 0, 0, 2, 2);
+                const {data} = probeContext.getImageData(0, 0, 2, 2);
+                let sum = 0;
+                for (let at = 0; at < data.length; at += 4) sum += data[at] + data[at + 1] + data[at + 2];
+                const mean = sum / (data.length / 4 * 3);
+                const phase = mean >= 192 ? 1 : mean <= 64 ? 0 : null;
+                if (phase !== null) {
+                  if (lastPhase !== null && phase !== lastPhase) {
+                    transitionTimes.push(now);
+                    while (transitionTimes.length && now - transitionTimes[0] >= 1000) transitionTimes.shift();
+                    if (transitionTimes.length > presentedPeakTransitions[index]) {
+                      presentedPeakTransitions[index] = transitionTimes.length;
+                      presentedFlashes[index] = Math.floor(transitionTimes.length / 2);
+                    }
+                  }
+                  lastPhase = phase;
+                }
+              }
+              if (flashing) handles[index] = video.requestVideoFrameCallback(count);
             });
           });
           const paintedBefore = paints, flipsBefore = flips;
           guard.start();
           await new Promise(resolve => setTimeout(resolve, 2500));
           flashing = false;
+          videos.forEach((video, index) => {
+            if (handles[index] !== null) video.cancelVideoFrameCallback(handles[index]);
+          });
           const painted = paints - paintedBefore, flipped = flips - flipsBefore;
           const held = guard.frames.size;
           guard.stop(); clearInterval(watch);
+          for (const video of videos) {
+            video.pause();
+            for (const track of video.srcObject?.getTracks() || []) track.stop();
+            video.srcObject = null;
+          }
           CanvasRenderingContext2D.prototype.drawImage = draw; VideoFrame.prototype.close = close;
           const state = guard.state(); host.remove();
-          return {greyedAt, painted, flipped, presented, reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
+          return {greyedAt, painted, flipped, presented, presentedPeakTransitions, presentedFlashes,
+            reads, frameDraws, closes, held, left: guard.frames.size, taken: guard.framesTaken, state,
             budget: Number.isFinite(guard.videoBudget) ? guard.videoBudget : null, mostReads: Math.max(0, ...perSample)};
     """
 
-    def flashing_videos(self, options):
-        page = self.open()
+    def flashing_videos(self, options, page=None):
+        page = page or self.open()
         return page.evaluate('async () => { const OPTIONS = %s; %s }' % (json.dumps(options), self.FLASHING_VIDEOS))
+
+    def flashing_videos_with_stimulus(self, options):
+        page = self.open()
+        return require_flashing_stimulus(lambda opts: self.flashing_videos(opts, page=page), options)
 
     def test_videos_are_measured_from_presented_frames_and_never_read_back(self):
         """Where VideoFrame and requestVideoFrameCallback exist, no <video> element is drawn into a canvas."""
@@ -1120,7 +1220,7 @@ class SafetyBrowserTests(unittest.TestCase):
     def test_without_video_frames_a_flash_at_the_videos_own_read_rate_is_still_limited(self):
         """#280: with four videos and two reads a sample, each video was read every fourth frame at 60 Hz, so
         four videos flashing in step at 15 Hz were seen in the same phase every time and never limited."""
-        result = self.flashing_videos({'videoFrames': False, 'hz': 15})
+        result = self.flashing_videos_with_stimulus({'videoFrames': False, 'hz': 15})
         state = result['state']
         self.assertEqual(state['videoSource'], 'elements', result)
         self.assertGreater(state['samples'], 20, result)

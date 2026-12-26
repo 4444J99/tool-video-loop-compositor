@@ -224,10 +224,23 @@ def pending_uuids(root: pathlib.Path) -> set[str]:
     return uuids
 
 
+def being_repaired(root: pathlib.Path, uuid: str) -> bool:
+    """True when the export receipt is marked ``repairing``: the files beside it may be a mix of two exports.
+
+    A receipt that cannot be read is not judged here, so ``prepare`` still reports it as it always has.
+    """
+    try:
+        receipt = read_receipt(root, uuid)
+    except (OSError, ValueError):
+        return False
+    return isinstance(receipt, dict) and bool(receipt.get("repairing"))
+
+
 def ready_clips(root: pathlib.Path) -> list[str]:
     """UUIDs with an export receipt, no final tag record, no failed marker and no upload waiting.
 
     A clip with a marker in ``analysis/failed/`` is never retried automatically; delete the marker to retry.
+    A clip whose receipt is marked ``repairing`` waits, unmarked, until the exporter finishes it.
     """
     tags = root / "analysis" / "tags"
     failed = root / "analysis" / "failed"
@@ -235,7 +248,8 @@ def ready_clips(root: pathlib.Path) -> list[str]:
     return [receipt.parent.name for receipt in sorted((root / "originals").glob("*/.done"))
             if UUID_RE.fullmatch(receipt.parent.name) and receipt.parent.name not in waiting
             and not (tags / f"{receipt.parent.name}.json").exists()
-            and not (failed / f"{receipt.parent.name}.json").exists()]
+            and not (failed / f"{receipt.parent.name}.json").exists()
+            and not being_repaired(root, receipt.parent.name)]
 
 
 def read_receipt(root: pathlib.Path, uuid: str) -> dict:
@@ -730,7 +744,7 @@ def cmd_refresh_local(args) -> dict:
         try:
             receipt = read_receipt(args.root, uuid)
             mov = original_video(args.root, uuid, receipt)
-            has_original = mov.is_file()
+            has_original = mov.is_file() and not receipt.get("repairing")  # a mix of two exports is no original
         except (ValueError, KeyError, TypeError, AttributeError, FileNotFoundError):
             has_original = False
         if not has_original:

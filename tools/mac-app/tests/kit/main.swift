@@ -29,6 +29,8 @@ let registry: [(String, XCTestCase.Type, (XCTestCase) async throws -> Void)] = [
     ("ManifestTests.testClipTagsRoundTripThroughJSON", ManifestTests.self, { try await ($0 as! ManifestTests).testClipTagsRoundTripThroughJSON() }),
     ("MetadataStripTests.testAGpsTaggedSmallMp4IsReExportedCleanNotPassedThrough", MetadataStripTests.self, { try await ($0 as! MetadataStripTests).testAGpsTaggedSmallMp4IsReExportedCleanNotPassedThrough() }),
     ("MetadataStripTests.testIngestRefusesAFileThatStillCarriesLocation", MetadataStripTests.self, { try await ($0 as! MetadataStripTests).testIngestRefusesAFileThatStillCarriesLocation() }),
+    ("ProbeRuleTests.testVerdictIsLocalOnlyWhenEveryResourceWasRead", ProbeRuleTests.self, { try await ($0 as! ProbeRuleTests).testVerdictIsLocalOnlyWhenEveryResourceWasRead() }),
+    ("ProbeRuleTests.testOnlyAssetIdentifiersAreAccepted", ProbeRuleTests.self, { try await ($0 as! ProbeRuleTests).testOnlyAssetIdentifiersAreAccepted() }),
     ("SelectionTests.testDurationBoundsFavouritesAndLibraryLimitsApply", SelectionTests.self, { try await ($0 as! SelectionTests).testDurationBoundsFavouritesAndLibraryLimitsApply() }),
     ("SelectionTests.testNewestFirstWithAStableTieBreakAndALimit", SelectionTests.self, { try await ($0 as! SelectionTests).testNewestFirstWithAStableTieBreakAndALimit() }),
     ("SelectionTests.testAlreadyImportedAndRefusedVideosAreNotPlannedAgain", SelectionTests.self, { try await ($0 as! SelectionTests).testAlreadyImportedAndRefusedVideosAreNotPlannedAgain() }),

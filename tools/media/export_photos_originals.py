@@ -26,6 +26,7 @@ import sys
 from typing import Callable, NamedTuple
 
 from tools.media.export_photos_album import (EXIT_LOCKED, ID_RE, IMAGE_EXT, RECEIPT_SCHEMA, probe, sha256, uuid_of)
+from tools.media.play_state import receipt_digests
 from tools.media.private_root import _real, inside_photos_library
 
 try:  # POSIX only.
@@ -35,6 +36,7 @@ except ImportError:  # Windows
 
 MAX_ASSETS = 5
 MARKER = ".photos-originals-export"  # regular file marking a destination created by this command
+STAGING_PREFIX = ".staging-"  # <dest>/.staging-<uuid>/: where the helper writes a pair (main.swift too)
 # Files that mark a folder as some export's root.
 ROOT_SIGNS = (MARKER, "originals", "album-ids.json", "export-manifest.jsonl", ".export.lock")
 # Synced-folder names and markers (not exhaustive; documented in tools/mac-app/README.md).
@@ -139,8 +141,38 @@ def checked_destination(value: str, volume: Callable[[pathlib.Path], Volume | No
     return resolved
 
 
+def receipt_holds(done: pathlib.Path) -> bool:
+    """Whether every file a ``.done`` receipt names is still a regular file beside it, at the recorded size."""
+    if done.is_symlink():
+        return False
+    try:
+        receipt = json.loads(done.read_text(encoding="utf-8"))
+        if receipt.get("repairing"):  # install_pair was stopped partway: the files may be a mix
+            return False
+        files = receipt["files"]
+        for entry in files:
+            name = entry["name"]
+            if name != os.path.basename(name):
+                return False
+            info = os.lstat(done.parent / name)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != entry["bytes"]:
+                return False
+    except (AttributeError, FileNotFoundError, KeyError, TypeError, ValueError):
+        return False
+    return bool(files)
+
+
 def receipted(root: pathlib.Path) -> set[str]:
-    return {done.parent.name for done in root.glob("originals/*/.done")}
+    return {done.parent.name for done in root.glob("originals/*/.done") if receipt_holds(done)}
+
+
+def clear_staging(dest: pathlib.Path) -> None:
+    """Remove the helper's staging folders (a link is removed itself, never its target). Needs the lock."""
+    for staged in dest.glob(f"{STAGING_PREFIX}*"):
+        if staged.is_symlink() or not staged.is_dir():
+            staged.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(staged, ignore_errors=True)
 
 
 def _acquire_destination_lock(dest: pathlib.Path, *, create: bool) -> tuple[int, bool, bool]:
@@ -203,12 +235,20 @@ def _rollback_new_dest(dest: pathlib.Path, created_dest: bool, created_marker: b
             pass
 
 
-def write_receipt(dest: pathlib.Path, photos_id: str, probe_video: Callable[[pathlib.Path], dict]) -> bool:
-    """Write ``originals/<uuid>/.done`` for a pair the helper reported; False when the pair is not usable."""
+def install_pair(dest: pathlib.Path, photos_id: str, probe_video: Callable[[pathlib.Path], dict]) -> bool:
+    """Move a staged pair into ``originals/<uuid>/`` and write its ``.done``; False when the pair is not usable.
+
+    Nothing under ``originals/`` changes until both staged files are non-empty and the movie reads. ``.done`` is
+    then written twice, atomically: first marked ``repairing`` (it never holds, so a stopped run is retried),
+    then, after the files are in place, without the mark. Both name every digest an earlier receipt did, so a
+    digest that exclusions read is never dropped, and no file is removed before its replacement is in place.
+    """
     uuid = uuid_of(photos_id)
-    folder = dest / "originals" / uuid
-    movie = folder / f"{uuid}.mov"
-    files = sorted(p for p in folder.glob(f"{uuid}.*") if p.is_file() and not p.is_symlink())
+    staged = dest / f"{STAGING_PREFIX}{uuid}"
+    if staged.is_symlink() or not staged.is_dir():
+        return False
+    movie = staged / f"{uuid}.mov"
+    files = sorted(p for p in staged.glob(f"{uuid}.*") if p.is_file() and not p.is_symlink())
     stills = [p for p in files if p.suffix.lower() in IMAGE_EXT]
     if movie not in files or not stills or any(p.stat().st_size <= 0 for p in (movie, *stills)):
         return False
@@ -220,9 +260,30 @@ def write_receipt(dest: pathlib.Path, photos_id: str, probe_video: Callable[[pat
         "files": [{"name": p.name, "bytes": p.stat().st_size, "sha256": sha256(p)} for p in files],
         "video": {"name": movie.name, **facts},
     }
-    temporary = folder / ".done.tmp"
-    temporary.write_text(json.dumps(receipt, indent=1), encoding="utf-8")
-    temporary.replace(folder / ".done")
+    folder = dest / "originals" / uuid
+    if folder.is_symlink():
+        return False
+    folder.mkdir(parents=True, exist_ok=True)
+    earlier = receipt_digests(folder / ".done") - {entry["sha256"] for entry in receipt["files"]}
+    if earlier:
+        receipt["earlier_sha256"] = sorted(earlier)
+
+    def save(record: dict) -> None:
+        pending = staged / ".done.tmp"
+        pending.unlink(missing_ok=True)  # removes a leftover or a link itself, never what a link points to
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, indent=1))
+        os.replace(pending, folder / ".done")
+
+    save({**receipt, "repairing": True})
+    for path in files:
+        os.replace(path, folder / path.name)
+    names = {path.name for path in files}
+    for leftover in folder.glob(f"{uuid}.*"):  # an earlier still under another extension
+        if leftover.name not in names and not leftover.is_dir():
+            leftover.unlink()
+    save(receipt)
     return True
 
 
@@ -270,9 +331,6 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
     missing = [root for root in args.have if not (root / "originals").is_dir()]
     if missing:
         raise SystemExit("Each --have must be an export root holding originals/.")
-    if probe_video is probe and shutil.which("ffprobe") is None:
-        raise SystemExit("ffprobe is required to write receipts.")
-
     existed = os.path.lexists(dest)
     if not existed:
         have_skip = set().union(*(receipted(root) for root in args.have))
@@ -293,6 +351,7 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
     done = 0
     code = 0
     try:
+        clear_staging(dest)  # left by a killed run
         here = receipted(dest)
         skip = here.union(*(receipted(root) for root in args.have))
         command = [args.helper, "--dest", str(dest), "--lock-fd", str(lock_fd)]
@@ -312,12 +371,14 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
             print("nothing to request: already receipted.", flush=True)
             return 0
 
+        if probe_video is probe and shutil.which("ffprobe") is None:
+            raise SystemExit("ffprobe is required to write receipts.")
         code, output = helper(command, stdin_text=stdin_text, pass_fds=(lock_fd,))
         for line in output.splitlines():
             status, _, photos_id = line.partition(" ")
             if status != "ok" or not ID_RE.fullmatch(photos_id):
                 continue
-            if write_receipt(dest, photos_id, probe_video):
+            if install_pair(dest, photos_id, probe_video):
                 done += 1
                 print(f"ok {uuid_of(photos_id)}", flush=True)
             else:
@@ -326,6 +387,7 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
         return code or (0 if done == wanted else 1)
     finally:
         try:
+            clear_staging(dest)
             if done == 0 and (code == 3 or (created_dest and not (dest / "originals").exists())):
                 _rollback_new_dest(dest, created_dest, created_marker)
         finally:

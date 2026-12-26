@@ -454,6 +454,19 @@ class ShortAndBrokenClipTests(TaggerTestCase):
         (self.root / "analysis" / "failed" / f"{UUID_B}.json").unlink()
         self.assertEqual(tag_clips.ready_clips(self.root), [UUID_A, UUID_B])
 
+    def test_a_receipt_being_repaired_waits_without_a_failed_marker(self):
+        self.put_clip(UUID_A, "normal", width=640, height=360, duration=2.0)
+        self.put_clip(UUID_B, "normal", width=640, height=360, duration=2.0)
+        done = self.root / "originals" / UUID_B / ".done"
+        receipt = json.loads(done.read_text())
+        done.write_text(json.dumps({**receipt, "repairing": True}))
+        self.assertEqual(tag_clips.ready_clips(self.root), [UUID_A])
+        self.assertEqual(self.run_main("prepare"), 0)
+        self.assertFalse((self.root / "analysis" / "failed" / f"{UUID_B}.json").exists())
+        self.assertFalse((self.root / "analysis" / "features" / f"{UUID_B}.json").exists())
+        done.write_text(json.dumps(receipt))
+        self.assertEqual(tag_clips.ready_clips(self.root), [UUID_A, UUID_B])
+
     def test_a_malformed_receipt_or_a_feature_failure_only_skips_that_clip(self):
         self.put_clip(UUID_A, "normal", width=640, height=360, duration=2.0)
         self.put_clip(UUID_B, "normal", width=640, height=360, duration=2.0)
@@ -1365,6 +1378,16 @@ class RefreshLocalTests(RefreshLocalTestCase):
         for name, data in keep.items():
             self.assertEqual((self.root / name).read_bytes(), data, name)
         self.assertEqual(json.loads((analysis / "tags.jsonl").read_text())["features"]["orientation"], "landscape")
+
+    def test_a_clip_being_repaired_is_not_measured_and_its_record_is_left_alone(self):
+        self.add_tagged(UUID_A, rotation=-90)
+        self.add_tagged(UUID_B, rotation=-90)
+        done = self.root / "originals" / UUID_A / ".done"
+        done.write_text(json.dumps({**json.loads(done.read_text()), "repairing": True}))
+        before = self.digest(UUID_A), self.digest(UUID_A, "features")
+        self.run_main("refresh-local")
+        self.assertEqual(self.counts(), {"examined": 2, "changed": 1, "unchanged": 0, "missing": 1, "unreadable": 0})
+        self.assertEqual((self.digest(UUID_A), self.digest(UUID_A, "features")), before)
 
     def test_a_missing_original_is_skipped_and_counted_and_its_record_is_left_alone(self):
         self.add_tagged(UUID_A, rotation=-90, with_original=False)

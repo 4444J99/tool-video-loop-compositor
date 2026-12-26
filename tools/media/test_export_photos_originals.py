@@ -4,12 +4,13 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import tempfile
 import unittest
 from unittest import mock
 
 from tools.media import export_photos_originals as originals
-from tools.media.play_state import clip_receipt
+from tools.media.play_state import clip_receipt, excluded_receipts
 
 try:
     import fcntl
@@ -21,8 +22,10 @@ EXTERNAL = originals.Volume("/Volumes/Synthetic", False, False, False)
 
 
 class FakeHelper:
-    def __init__(self, code: int = 0, *, still_bytes: bytes = b"still") -> None:
+    def __init__(self, code: int = 0, *, still_bytes: bytes = b"still", still_suffix: str = "heic",
+                 fail_still: bool = False) -> None:
         self.code, self.still_bytes = code, still_bytes
+        self.still_suffix, self.fail_still = still_suffix, fail_still
         self.calls: list[list[str]] = []
         self.inputs: list[str | None] = []
         self.pass_fds: list[tuple[int, ...]] = []
@@ -49,7 +52,7 @@ class FakeHelper:
             count = int(command[command.index("--count") + 1])
             for photos_id in IDS:
                 uuid = photos_id.split("/")[0]
-                if uuid not in skipped and not (dest / "originals" / uuid / ".done").exists():
+                if uuid not in skipped:
                     chosen.append(photos_id)
                 if len(chosen) == count:
                     break
@@ -60,12 +63,16 @@ class FakeHelper:
         lines = []
         for value in chosen:
             uuid = value.split("/")[0]
-            folder = dest / "originals" / uuid
-            folder.mkdir(parents=True, exist_ok=True)
+            (dest / "originals").mkdir(exist_ok=True)
+            folder = dest / f".staging-{uuid}"
+            folder.mkdir()
             (folder / f"{uuid}.mov").write_bytes(b"movie")
-            (folder / f"{uuid}.heic").write_bytes(self.still_bytes)
+            if self.fail_still:
+                lines.append(f"fail {value}")  # the movie is left behind, as by a killed helper
+                continue
+            (folder / f"{uuid}.{self.still_suffix}").write_bytes(self.still_bytes)
             lines.append(f"ok {value}")
-        return 0, "\n".join(lines)
+        return 1 if self.fail_still else 0, "\n".join(lines)
 
 
 class ExportOriginalsTest(unittest.TestCase):
@@ -238,12 +245,13 @@ class ExportOriginalsTest(unittest.TestCase):
         target = self.base / "notes.txt"
         target.write_text("keep these bytes", encoding="utf-8")
         uuid = IDS[0].split("/")[0]
-        folder = self.base / "dest" / "originals" / uuid
+        folder = self.base / "dest" / f".staging-{uuid}"
         folder.mkdir(parents=True)
         (folder / f"{uuid}.mov").write_bytes(b"movie")
         (folder / f"{uuid}.heic").write_bytes(b"still")
-        (folder / ".done.tmp").symlink_to(target)
-        self.assertTrue(originals.write_receipt(self.base / "dest", IDS[0], lambda _: {"duration": 2.5}))
+        (folder / ".done").symlink_to(target)
+        self.assertTrue(originals.install_pair(self.base / "dest", IDS[0], lambda _: {"duration": 2.5}))
+        folder = self.base / "dest" / "originals" / uuid
         self.assertEqual(target.read_text(encoding="utf-8"), "keep these bytes")
         self.assertFalse((folder / ".done").is_symlink())
 
@@ -278,6 +286,57 @@ class ExportOriginalsTest(unittest.TestCase):
         self.assertEqual([value for flag, value in zip(call, call[1:]) if flag == "--id"], [IDS[1]])
         self.assertNotIn("--skip", call)
         self.assertNotIn("--skip-stdin", call)
+
+    def damaged_export(self):
+        """A receipted export whose movie is then cut short: (root, folder of the asset, tree as it stands)."""
+        root = self.base / "damaged"
+        self.assertEqual(self.run_main(root, "--id", IDS[0]), 0)
+        uuid = IDS[0].split("/")[0]
+        folder = root / "originals" / uuid
+        (folder / f"{uuid}.mov").write_bytes(b"m")
+        return root, folder, self.tree(root)
+
+    @staticmethod
+    def tree(root):
+        return {str(p.relative_to(root)): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+
+    def test_failed_repair_keeps_the_surviving_files_and_the_old_receipt(self):
+        for name, helper in (("helper fails", FakeHelper(fail_still=True)),
+                             ("empty still", FakeHelper(still_bytes=b"")), ("no access", FakeHelper(code=3))):
+            with self.subTest(failure=name):
+                self.helper = FakeHelper()
+                root, _, before = self.damaged_export()
+                self.helper = helper
+                self.assertNotEqual(self.run_main(root, "--id", IDS[0]), 0)
+                self.assertEqual(self.tree(root), before)
+                shutil.rmtree(root)
+
+    def test_an_unrequested_stale_receipt_still_excludes_by_digest(self):
+        root, folder, _ = self.damaged_export()
+        receipt = (folder / ".done").read_bytes()
+        self.assertEqual(self.run_main(root, "--id", IDS[1]), 0)
+        self.assertEqual((folder / ".done").read_bytes(), receipt)
+        digests, _ = excluded_receipts(root, [folder.name])
+        self.assertEqual(len(digests), 2)
+
+    def test_repair_replaces_the_pair_and_drops_an_earlier_still_and_staging(self):
+        root, folder, _ = self.damaged_export()
+        self.helper = FakeHelper(still_suffix="jpg")
+        self.assertEqual(self.run_main(root, "--count", "1"), 0)
+        uuid = folder.name
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), [".done", f"{uuid}.jpg", f"{uuid}.mov"])
+        clip_receipt(root, uuid, verify=True)
+        self.assertEqual(list(root.glob(".staging-*")), [])
+
+    def test_a_killed_runs_staging_is_removed_without_following_a_link(self):
+        root, _, _ = self.damaged_export()
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("keep", encoding="utf-8")
+        (root / ".staging-linked").symlink_to(outside)
+        self.assertEqual(self.run_main(root, "--id", IDS[0]), 0)
+        self.assertEqual(list(root.glob(".staging-*")), [])
+        self.assertTrue((outside / "keep").is_file())
 
 
 if __name__ == "__main__":

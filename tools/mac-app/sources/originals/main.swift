@@ -200,8 +200,8 @@ if let originalsInfo = lstatInfo(originalsURL.path) {
 func uuid(of identifier: String) -> String { String(identifier.prefix { $0 != "/" }) }
 
 func isWanted(_ asset: PHAsset) -> Bool {
-    let name = uuid(of: asset.localIdentifier)
-    return !skipped.contains(name) && !files.fileExists(atPath: root.appendingPathComponent("originals/\(name)/.done").path)
+    // The caller skips the assets whose receipts still hold. A .done alone does not: its files may be gone.
+    return !skipped.contains(uuid(of: asset.localIdentifier))
 }
 
 var chosen: [PHAsset] = []
@@ -240,10 +240,8 @@ func write(_ resource: PHAssetResource, to url: URL) throws {
 
 for asset in chosen {
     let name = uuid(of: asset.localIdentifier)
-    let folder = originalsURL.appendingPathComponent(name, isDirectory: true)
-    if files.fileExists(atPath: folder.appendingPathComponent(".done").path) {
-        continue
-    }
+    // Staged beside originals/: the caller moves the pair in only once both files are complete.
+    let folder = root.appendingPathComponent(".staging-\(name)", isDirectory: true)
     let resources = PHAssetResource.assetResources(for: asset)
     guard let movie = resources.first(where: { $0.type == .pairedVideo }),
           let still = resources.first(where: { $0.type == .photo }) else {
@@ -258,7 +256,7 @@ for asset in chosen {
         continue
     }
     do {
-        try? files.removeItem(at: folder)  // locked destination and no receipt, so an earlier attempt did not finish
+        try? files.removeItem(at: folder)  // locked destination, so this is a killed attempt's staging
         try files.createDirectory(at: folder, withIntermediateDirectories: false)
         try write(movie, to: folder.appendingPathComponent("\(name).mov"))
         try write(still, to: folder.appendingPathComponent("\(name).\(extensionOfStill)"))

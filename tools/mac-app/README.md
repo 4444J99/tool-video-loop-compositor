@@ -157,7 +157,9 @@ Then copy the zip to another Mac, open the app, and confirm Gatekeeper opens it 
 writes at most 5 Live Photo originals to an external volume. It refuses unless Photos access is already granted.
 The helper exports only with the lock descriptor this command passes (`--lock-fd`), so it cannot be run directly
 past the destination rules by mistake. A `.done` receipt counts only while the files it names are there at the
-recorded sizes. `simv-originals --probe < ids.txt` prints `local`, `icloud` or `unknown` for each asset identifier,
+recorded sizes. The helper writes each pair to `<dest>/.staging-<uuid>/`; the command moves it into
+`originals/<uuid>/` only when both files are complete, so a failed repair keeps the earlier files and receipt.
+`simv-originals --probe < ids.txt` prints `local`, `icloud` or `unknown` for each asset identifier,
 reading with the network off; it writes nothing. The command
 holds an exclusive lock on the destination from selection through receipt writing, and refuses common synced-folder
 names and markers (`Dropbox`, `iCloud Drive`, `Google Drive`, `OneDrive`, `CloudStorage`, `.dropbox`, `.dropbox.cache`;

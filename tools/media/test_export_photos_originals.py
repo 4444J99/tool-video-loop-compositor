@@ -328,6 +328,32 @@ class ExportOriginalsTest(unittest.TestCase):
         clip_receipt(root, uuid, verify=True)
         self.assertEqual(list(root.glob(".staging-*")), [])
 
+    def test_a_repair_stopped_at_any_replace_is_retried_and_loses_no_digest(self):
+        real = os.replace
+        for stop_at in range(1, 5):  # pending receipt, movie, still, final receipt
+            with self.subTest(replace=stop_at):
+                self.helper = FakeHelper()
+                root, folder, _ = self.damaged_export()
+                old, _ = excluded_receipts(root, [folder.name])
+                self.helper = FakeHelper(still_bytes=b"STILL", still_suffix="jpg")  # other bytes, same sizes
+                calls = []
+
+                def stopping(source, target):
+                    calls.append(target)
+                    if len(calls) == stop_at:
+                        raise OSError("stopped")
+                    real(source, target)
+
+                with mock.patch.object(originals.os, "replace", stopping):
+                    self.assertEqual(self.run_main(root, "--id", IDS[0]), 5)
+                self.assertEqual(originals.receipted(root), set())
+                self.assertLessEqual(old, excluded_receipts(root, [folder.name])[0])
+                self.assertEqual(self.run_main(root, "--id", IDS[0]), 0)
+                clip_receipt(root, folder.name, verify=True)
+                self.assertEqual(originals.receipted(root), {folder.name})
+                self.assertLessEqual(old, excluded_receipts(root, [folder.name])[0])
+                shutil.rmtree(root)
+
     def test_a_killed_runs_staging_is_removed_without_following_a_link(self):
         root, _, _ = self.damaged_export()
         outside = self.base / "outside"

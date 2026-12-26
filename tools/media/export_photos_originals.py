@@ -26,6 +26,7 @@ import sys
 from typing import Callable, NamedTuple
 
 from tools.media.export_photos_album import (EXIT_LOCKED, ID_RE, IMAGE_EXT, RECEIPT_SCHEMA, probe, sha256, uuid_of)
+from tools.media.play_state import receipt_digests
 from tools.media.private_root import _real, inside_photos_library
 
 try:  # POSIX only.
@@ -145,7 +146,10 @@ def receipt_holds(done: pathlib.Path) -> bool:
     if done.is_symlink():
         return False
     try:
-        files = json.loads(done.read_text(encoding="utf-8"))["files"]
+        receipt = json.loads(done.read_text(encoding="utf-8"))
+        if receipt.get("repairing"):  # install_pair was stopped partway: the files may be a mix
+            return False
+        files = receipt["files"]
         for entry in files:
             name = entry["name"]
             if name != os.path.basename(name):
@@ -153,7 +157,7 @@ def receipt_holds(done: pathlib.Path) -> bool:
             info = os.lstat(done.parent / name)
             if not stat.S_ISREG(info.st_mode) or info.st_size != entry["bytes"]:
                 return False
-    except (FileNotFoundError, KeyError, TypeError, ValueError):
+    except (AttributeError, FileNotFoundError, KeyError, TypeError, ValueError):
         return False
     return bool(files)
 
@@ -234,9 +238,10 @@ def _rollback_new_dest(dest: pathlib.Path, created_dest: bool, created_marker: b
 def install_pair(dest: pathlib.Path, photos_id: str, probe_video: Callable[[pathlib.Path], dict]) -> bool:
     """Move a staged pair into ``originals/<uuid>/`` and write its ``.done``; False when the pair is not usable.
 
-    Nothing under ``originals/`` changes until both staged files are non-empty and the movie reads. Each file is
-    then replaced atomically and the receipt last, so an older file or receipt is never removed ahead of its
-    replacement: a failed or killed repair keeps the surviving files and the digests that exclusions read.
+    Nothing under ``originals/`` changes until both staged files are non-empty and the movie reads. ``.done`` is
+    then written twice, atomically: first marked ``repairing`` (it never holds, so a stopped run is retried),
+    then, after the files are in place, without the mark. Both name every digest an earlier receipt did, so a
+    digest that exclusions read is never dropped, and no file is removed before its replacement is in place.
     """
     uuid = uuid_of(photos_id)
     staged = dest / f"{STAGING_PREFIX}{uuid}"
@@ -255,22 +260,30 @@ def install_pair(dest: pathlib.Path, photos_id: str, probe_video: Callable[[path
         "files": [{"name": p.name, "bytes": p.stat().st_size, "sha256": sha256(p)} for p in files],
         "video": {"name": movie.name, **facts},
     }
-    pending = staged / ".done"
-    pending.unlink(missing_ok=True)  # removes a leftover or a link itself, never what a link points to
-    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(receipt, indent=1))
     folder = dest / "originals" / uuid
     if folder.is_symlink():
         return False
     folder.mkdir(parents=True, exist_ok=True)
+    earlier = receipt_digests(folder / ".done") - {entry["sha256"] for entry in receipt["files"]}
+    if earlier:
+        receipt["earlier_sha256"] = sorted(earlier)
+
+    def save(record: dict) -> None:
+        pending = staged / ".done.tmp"
+        pending.unlink(missing_ok=True)  # removes a leftover or a link itself, never what a link points to
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, indent=1))
+        os.replace(pending, folder / ".done")
+
+    save({**receipt, "repairing": True})
     for path in files:
         os.replace(path, folder / path.name)
-    os.replace(pending, folder / ".done")
     names = {path.name for path in files}
     for leftover in folder.glob(f"{uuid}.*"):  # an earlier still under another extension
         if leftover.name not in names and not leftover.is_dir():
             leftover.unlink()
+    save(receipt)
     return True
 
 

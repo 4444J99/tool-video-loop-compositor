@@ -264,7 +264,8 @@ def clip_dir_names(originals: Path, clip_id: str, index: dict[str, list[str]] | 
 
 
 def receipt_digests(path: Path) -> set[str]:
-    """Every normalised ``files[].sha256`` of the export receipt at ``path``, read leniently; empty if unusable.
+    """Every normalised ``files[].sha256`` and ``earlier_sha256`` of the export receipt at ``path``, read
+    leniently; empty if unusable.
 
     Only for the exclusion direction, where a digest can only be added to the hidden set. Unlike
     ``receipt_media`` it does not need the media file to exist, a numeric duration, a video suffix or a
@@ -279,7 +280,9 @@ def receipt_digests(path: Path) -> set[str]:
         return set()
     files = receipt.get("files") if isinstance(receipt, dict) else None
     entries = (e for e in (files if isinstance(files, list) else ()) if isinstance(e, dict))
-    return {sha for sha in (play_pool.norm_sha256(e.get("sha256")) for e in entries) if sha}
+    earlier = receipt.get("earlier_sha256") if isinstance(receipt, dict) else None  # of files since replaced
+    values = [e.get("sha256") for e in entries] + (earlier if isinstance(earlier, list) else [])
+    return {sha for sha in (play_pool.norm_sha256(value) for value in values) if sha}
 
 
 def excluded_receipts(root: Path, ids: list[str], index: dict | None = None) -> tuple[set[str], set[str]]:

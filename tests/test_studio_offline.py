@@ -96,6 +96,16 @@ class HoldingHandler(NoCacheHandler):
         return super().send_head()
 
 
+class LateWorkerHandler(NoCacheHandler):
+    """The new worker script reaches the browser ``delay`` seconds late, so its install starts late."""
+    delay = 0.0
+
+    def send_head(self):
+        if self.headers.get('Service-Worker'):
+            time.sleep(type(self).delay)
+        return super().send_head()
+
+
 class StallingHandler(NoCacheHandler):
     """Clip requests can be left open: ``mode`` 'silent' sends the headers and a first byte, then nothing until
     released; 'slow' sends the whole clip in six pieces 0.8 s apart."""
@@ -219,10 +229,10 @@ class StudioOfflineTests(unittest.TestCase):
         return record
 
     @staticmethod
-    def until(page, script: str, want, arg=None, each=None):
+    def until(page, script: str, want, arg=None, each=None, timeout_ms=SETTLE_MS):
         """Poll an async page function until it returns ``want`` (wait_for_function takes a promise as truthy).
         ``each`` is called before every poll."""
-        deadline = time.monotonic() + SETTLE_MS / 1000
+        deadline = time.monotonic() + timeout_ms / 1000
         while True:
             if each:
                 each()
@@ -230,6 +240,48 @@ class StudioOfflineTests(unittest.TestCase):
             if got == want or time.monotonic() > deadline:
                 return got
             page.wait_for_timeout(100)
+
+    def caches_after_deploy(self, page, second: str, each=None, start_ms=3 * SETTLE_MS, settle_ms=SETTLE_MS):
+        """The Studio caches once the ``second`` build has replaced the first, or as they stand at the deadline.
+        When the browser looks for a new worker is its own choice (once 60 s after the visit, #893), so that
+        wait has its own budget; the time to replace the old cache starts when the new install does."""
+        self.until(page, 'async name => caches.has(name)', True, arg=second, each=each, timeout_ms=start_ms)
+        return self.until(page, STUDIO_CACHES, [second], each=each, timeout_ms=settle_ms)
+
+    def deploy_over_first_build(self, folder: str, handler=NoCacheHandler):
+        """A page under the first build's worker, then the second build written over it."""
+        site = self.root / folder
+        stage_studio(site)
+        first = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))['cache']
+        origin = self.start(site, handler)
+        context, page, problems = self.context()
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertTrue(page.evaluate(WORKER_ACTIVE))
+        for name, body in second_build().items():
+            (site / name).write_bytes(body)
+        second = read_worker_build((site / 'sw.js').read_text(encoding='utf-8'))['cache']
+        self.assertNotEqual(second, first)
+        return site, origin, page, first, second
+
+    def test_a_new_worker_the_browser_fetches_late_still_gets_the_full_time_to_replace_the_cache(self):
+        LateWorkerHandler.delay = 0.0
+        self.addCleanup(setattr, LateWorkerHandler, 'delay', 0.0)
+        _, origin, page, _, second = self.deploy_over_first_build('late', LateWorkerHandler)
+        LateWorkerHandler.delay = 12.0  # longer than the time allowed for the replacement below
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertEqual(self.caches_after_deploy(page, second, settle_ms=10000), [second])
+
+    def test_an_activation_that_keeps_the_old_cache_is_still_reported(self):
+        site, origin, page, first, second = self.deploy_over_first_build('kept')
+        worker = (site / 'sw.js').read_text(encoding='utf-8')
+        deletion = '.map(name => caches.delete(name))'
+        self.assertEqual(worker.count(deletion), 1)
+        (site / 'sw.js').write_text(worker.replace(deletion, ''), encoding='utf-8')
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        self.assertEqual(sorted(self.caches_after_deploy(page, second, settle_ms=5000)), sorted([first, second]))
 
     def test_built_in_loops_play_offline_and_a_new_deploy_replaces_the_cache(self):
         site = self.root / 'builtins'
@@ -268,7 +320,7 @@ class StudioOfflineTests(unittest.TestCase):
         page.goto(origin + '/watch.html')
         page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
         self.assertIn(MARKER, page.content(), 'the new build is served on the first online visit')
-        kept = self.until(page, STUDIO_CACHES, [second], each=self.worker_history(page, second, began, steps))
+        kept = self.caches_after_deploy(page, second, each=self.worker_history(page, second, began, steps))
         if kept != [second]:
             self.fail(f'the old cache is deleted: {kept}; worker {page.evaluate(WORKER_STEP, second)}, '
                       f'{len(OFFLINE_FILES)} offline files and {len(studio_files())} Studio files in a build; '

@@ -359,6 +359,8 @@ class StudioSettlementTests(unittest.TestCase):
         self.settled(page)
         self.assertEqual(self.reattempts(page), 0)
         self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().selection[0]'), before['selection'][0])
+        # The words follow the settled handoff by ANNOUNCE_MS, so wait for them before reading (#893).
+        page.wait_for_function("() => settlementSaid.includes('Panel 2: new clip.')")
         self.assertEqual(self.new_clip_words(page), ['Panel 2: new clip.'])
 
     def test_a_newer_edit_supersedes_a_tap_retry_in_flight(self):
@@ -376,6 +378,8 @@ class StudioSettlementTests(unittest.TestCase):
         page.wait_for_timeout(3500)
         self.settled(page)
         self.assertEqual(self.reattempts(page), 1)
+        # The words follow the settled handoff by ANNOUNCE_MS, so wait for them before reading (#893).
+        page.wait_for_function("() => settlementSaid.includes('Panel 2: new clip.')")
         self.assertNotIn('Panel 1: new clip.', self.new_clip_words(page)[1:])
         self.assertIn('Panel 2: new clip.', self.new_clip_words(page))
         self.assert_plan_matches_residents(self.report(page, 'superseded-tap-retry'))

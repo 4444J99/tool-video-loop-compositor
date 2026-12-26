@@ -90,6 +90,15 @@ class FrameTimingTests(unittest.TestCase):
             self.assertTrue(result['failed'], seconds)
             self.assertAlmostEqual(result['violations'][0][0], 0.08)
 
+    def test_zero_median_does_not_hide_a_long_gap(self):
+        stacked = [0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0]
+        result = ftc.analyse(stacked)
+        self.assertEqual(result['median'], 0.0)
+        self.assertEqual(result['violations'], [(0.0, 5.0)])
+        self.assertTrue(result['failed'])
+        # The same jump starting inside the span and ending past it.
+        self.assertEqual(ftc.analyse(stacked, seconds=1.0)['violations'], [(0.0, 5.0)])
+
     def test_unreadable_exits_2(self):
         self.assertEqual(run(FOLDER / 'missing.mp4')[0], 2)
         bad = FOLDER / 'bad.mp4'

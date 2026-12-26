@@ -17,7 +17,7 @@ let package = Package(
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
                                                          "-Xlinker", "__info_plist", "-Xlinker",
                                                          "\(Context.packageDirectory)/originals_info.plist"])]),
-        .target(name: "SimvProbeRule", path: "sources/probe_rule"),
+        .target(name: "SimvProbeRule", path: "sources/probe-rule"),
         .target(name: "SimvltaneaKit", path: "sources/kit"),
         .executableTarget(name: "SimvltaneaMac", dependencies: ["SimvltaneaKit"], path: "sources/app"),
         .executableTarget(name: "SimvLibrary", dependencies: ["SimvltaneaKit"], path: "sources/tool"),

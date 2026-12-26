@@ -480,6 +480,28 @@ class StudioOfflineTests(unittest.TestCase):
                 break
         self.assertTrue(set(held) & set(page.evaluate('SimvltaneaStudio.snapshot().library.cached')), held)
 
+    def test_a_clip_left_open_across_a_reconnection_is_not_dropped(self):
+        context, page, problems = self.stalling_studio(4000)
+        StallingHandler.mode = 'silent'
+        page.click('#shuffle')
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().library.inflight.length > 0', timeout=SETTLE_MS)
+        held = set(page.evaluate('SimvltaneaStudio.snapshot().library.inflight'))
+        # The network drops and returns before the stall limit; the requests stay open.
+        context.set_offline(True)
+        page.wait_for_function('() => navigator.onLine === false', timeout=SETTLE_MS)
+        context.set_offline(False)
+        page.wait_for_function('() => navigator.onLine === true', timeout=SETTLE_MS)
+        StallingHandler.mode = None
+        page.wait_for_function('() => !SimvltaneaStudio.snapshot().library.inflight.length', timeout=SETTLE_MS)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().library.broken'), 0, held)
+        for _ in range(40):
+            if held & set(page.evaluate('SimvltaneaStudio.snapshot().library.cached')):
+                break
+            page.click('#shuffle')
+            page.wait_for_timeout(500)
+        self.assertTrue(held & set(page.evaluate('SimvltaneaStudio.snapshot().library.cached')), held)
+        self.assertEqual(problems, [])
+
     def test_a_slow_clip_that_keeps_arriving_is_not_cut_off(self):
         _, page, problems = self.stalling_studio(2000)
         StallingHandler.mode = 'slow'  # about 4.8 s a clip, never 2 s without bytes

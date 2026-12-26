@@ -3504,9 +3504,9 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const attempt = new AbortController(), cancel = () => attempt.abort();
     controller.signal.addEventListener('abort', cancel, {once: true});
     let stalled = false, timer = 0;
-    const waitForBytes = () => {
+    const waitForBytes = (more = true) => {
       clearTimeout(timer);
-      timer = setTimeout(() => { stalled = true; attempt.abort(); }, STALL_MS);
+      if (more) timer = setTimeout(() => { stalled = true; attempt.abort(); }, STALL_MS);
     };
     try {
       let response;
@@ -3547,7 +3547,10 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   }
   /* The response body, read in chunks so the loading line can count bytes as they arrive. */
   async function readCounted(response, name, arrived) {
-    if (!response.body || typeof response.body.getReader !== 'function') return response.arrayBuffer();
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      arrived(false); // no byte progress to watch here, and a limit on the total would cut off a slow download
+      return response.arrayBuffer();
+    }
     const reader = response.body.getReader(), chunks = [];
     let received = 0;
     for (;;) {
@@ -3590,7 +3593,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         return fetchAsset(item, item.clip, controller);
       }
     }, priority).catch(error => {
-      if (!controller.signal.aborted) {
+      // Silent across a reconnection: the old request is dead, not the clip, so it may be asked for again.
+      if (!controller.signal.aborted && !(error.stalled && job.reconnected)) {
         library.broken.add(item.index);
         library.failures.set(item.name, clipFailure(error));
         if (error.stalled) library.stalled.add(item.index);
@@ -3635,6 +3639,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
 
   // Back online, a clip given up for silence may be fetched again.
   root.addEventListener('online', () => {
+    for (const job of library.inflight.values()) job.reconnected = true;
     for (const index of library.stalled) {
       library.broken.delete(index);
       library.failures.delete(library.items[index]?.name);

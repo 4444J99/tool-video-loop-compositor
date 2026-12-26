@@ -9,8 +9,14 @@ let package = Package(
         .executable(name: "simvltanea-mac", targets: ["SimvltaneaMac"]),
         .executable(name: "simv-library", targets: ["SimvLibrary"]),
         .executable(name: "simv-tests", targets: ["SimvTests"]),
+        .executable(name: "simv-originals", targets: ["SimvOriginals"]),
     ],
     targets: [
+        // Standalone, with its Info.plist embedded so macOS can read the Photos usage description from the binary.
+        .executableTarget(name: "SimvOriginals", path: "sources/originals",
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
+                                                         "-Xlinker", "__info_plist", "-Xlinker",
+                                                         "\(Context.packageDirectory)/originals_info.plist"])]),
         .target(name: "SimvltaneaKit", path: "sources/kit"),
         .executableTarget(name: "SimvltaneaMac", dependencies: ["SimvltaneaKit"], path: "sources/app"),
         .executableTarget(name: "SimvLibrary", dependencies: ["SimvltaneaKit"], path: "sources/tool"),

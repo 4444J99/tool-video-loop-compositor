@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>io.github.4444j99.simvltanea.originals</string>
+  <key>CFBundleName</key><string>simv-originals</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>Simvltanea copies the few Live Photo originals you choose to a folder on your external disk. Your library is not changed and nothing is uploaded.</string>
+</dict>
+</plist>

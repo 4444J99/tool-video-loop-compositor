@@ -1,10 +1,12 @@
 """Destination policy and receipts of the PhotoKit originals export, on synthetic folders with a fake helper."""
 import contextlib
 import io
+import json
 import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from tools.media import export_photos_originals as originals
 from tools.media.play_state import clip_receipt
@@ -208,6 +210,59 @@ class ExportOriginalsTest(unittest.TestCase):
         self.assertEqual(code, 5)
         self.assertIn("FileNotFoundError", output.getvalue())
         self.assertNotIn("secret", output.getvalue())
+
+    def test_a_receipt_counts_only_while_its_files_are_there_at_their_sizes(self):
+        uuid = IDS[0].split("/")[0]
+        for name, damage in (("deleted", lambda p: p.unlink()), ("cut", lambda p: p.write_bytes(b"m"))):
+            with self.subTest(damage=name):
+                self.helper = FakeHelper()
+                first = self.base / name
+                self.assertEqual(self.run_main(first, "--id", IDS[0]), 0)
+                damage(first / "originals" / uuid / f"{uuid}.mov")
+                self.assertEqual(originals.receipted(first), set())
+                self.assertEqual(self.run_main(self.base / f"{name}-next", "--id", IDS[0], "--have", str(first)), 0)
+                self.assertTrue((first / "originals" / uuid / ".done").is_file())  # --have is only read
+                self.assertEqual(self.run_main(first, "--id", IDS[0]), 0)
+                clip_receipt(first, uuid, verify=True)
+                self.assertEqual(originals.receipted(first), {uuid})
+
+    def test_receipt_that_names_nothing_or_is_not_json_does_not_count(self):
+        folder = self.base / "root" / "originals" / IDS[0].split("/")[0]
+        folder.mkdir(parents=True)
+        for text in ("", "[]", "{}", json.dumps({"files": []}), json.dumps({"files": [{"name": "../x", "bytes": 1}]})):
+            with self.subTest(receipt=text):
+                (folder / ".done").write_text(text, encoding="utf-8")
+                self.assertFalse(originals.receipt_holds(folder / ".done"))
+
+    def test_receipt_is_not_written_through_a_planted_link(self):
+        target = self.base / "notes.txt"
+        target.write_text("keep these bytes", encoding="utf-8")
+        uuid = IDS[0].split("/")[0]
+        folder = self.base / "dest" / "originals" / uuid
+        folder.mkdir(parents=True)
+        (folder / f"{uuid}.mov").write_bytes(b"movie")
+        (folder / f"{uuid}.heic").write_bytes(b"still")
+        (folder / ".done.tmp").symlink_to(target)
+        self.assertTrue(originals.write_receipt(self.base / "dest", IDS[0], lambda _: {"duration": 2.5}))
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep these bytes")
+        self.assertFalse((folder / ".done").is_symlink())
+
+    def test_ffprobe_is_asked_for_only_when_a_receipt_will_be_written(self):
+        first = self.base / "first"
+        self.assertEqual(self.run_main(first, "--id", IDS[0]), 0)
+        calls = len(self.helper.calls)
+
+        def run(dest, photos_id):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return originals.main(["--helper", "fake", "--dest", str(dest), "--id", photos_id],
+                                      volume=lambda _: EXTERNAL, helper=self.helper)
+
+        with mock.patch.object(originals.shutil, "which", return_value=None):
+            self.assertEqual(run(first, IDS[0]), 0)
+            with self.assertRaises(SystemExit):
+                run(self.base / "second", IDS[1])
+        self.assertEqual([c[1:] for c in self.helper.calls[calls:]], [["--check-access"]])
+        self.assertFalse((self.base / "second").exists())
 
     def test_receipted_assets_are_not_requested_again(self):
         first = self.base / "first"

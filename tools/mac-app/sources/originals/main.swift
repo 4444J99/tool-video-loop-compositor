@@ -1,5 +1,6 @@
 // simv-originals: writes a few Live Photo originals with PhotoKit (issue #887). Run it through
-// tools/media/export_photos_originals.py, which holds the destination policy.
+// tools/media/export_photos_originals.py, which holds the destination policy: an export is refused without the
+// lock descriptor that command passes.
 // Only identifiers, error domains and codes are printed: never names or paths.
 import Foundation
 #if canImport(Darwin)
@@ -8,9 +9,11 @@ import Darwin
 #if canImport(Photos)
 import Photos
 #endif
+import SimvProbeRule
 
 let usage = """
-usage: simv-originals --dest <folder> (--id <asset id>... | --count <1-5>) [--skip <uuid>...] [--skip-stdin] [--lock-fd <fd>]
+usage: simv-originals --dest <folder> --lock-fd <fd> (--id <asset id>... | --count <1-5>) [--skip <uuid>...] [--skip-stdin]
+       simv-originals --probe            (asset ids on stdin; says local or icloud with the network off; writes nothing)
        simv-originals --check-access     (checks status without prompting; writes nothing)
        simv-originals --request-access   (may show a macOS dialog; a person in an interactive terminal only)
        simv-originals --help
@@ -44,7 +47,8 @@ if arguments == ["--help"] {
 }
 let checkOnly = arguments == ["--check-access"]
 let requestOnly = arguments == ["--request-access"]
-if checkOnly || requestOnly { arguments = [] }
+let probeOnly = arguments == ["--probe"]
+if checkOnly || requestOnly || probeOnly { arguments = [] }
 while !arguments.isEmpty {
     let flag = arguments.removeFirst()
     if flag == "--skip-stdin" {
@@ -66,19 +70,21 @@ while !arguments.isEmpty {
     default: stop(usage, 64)
     }
 }
-if !requestOnly && !checkOnly && (destination == nil || identifiers.isEmpty == (count == nil) || identifiers.count > maximum) {
+if !requestOnly && !checkOnly && !probeOnly
+    && (destination == nil || lockFd == nil || identifiers.isEmpty == (count == nil) || identifiers.count > maximum) {
     stop(usage, 64)
 }
-// An existing folder without this tool's non-symlink regular marker may be another export's root or a symlink trap.
-if let destination, let destInfo = lstatInfo(destination) {
+// The destination must already hold this tool's non-symlink regular marker, and the passed descriptor must be that
+// marker: an existing folder without it may be another export's root or a symlink trap.
+if let destination, let lockFd {
+    guard let destInfo = lstatInfo(destination) else { stop("--dest does not exist.", 64) }
     if fileType(destInfo) == S_IFLNK {
         stop("--dest is a symlink.", 64)
     }
     if fileType(destInfo) != S_IFDIR {
         stop("--dest already exists and is not a folder.", 64)
     }
-    let markerPath = destination + "/" + markerName
-    guard let markerInfo = lstatInfo(markerPath) else {
+    guard let markerInfo = lstatInfo(destination + "/" + markerName) else {
         stop("--dest already exists and was not made by this tool.", 64)
     }
     if fileType(markerInfo) == S_IFLNK {
@@ -86,6 +92,18 @@ if let destination, let destInfo = lstatInfo(destination) {
     }
     if fileType(markerInfo) != S_IFREG {
         stop("--dest already exists and was not made by this tool.", 64)
+    }
+    var fdInfo = stat()
+    guard fstat(lockFd, &fdInfo) == 0, fdInfo.st_dev == markerInfo.st_dev, fdInfo.st_ino == markerInfo.st_ino else {
+        stop("The destination lock descriptor does not match the export marker.", 64)
+    }
+    // The descriptor shares the caller's open file, so this keeps the caller's lock; never unlock it here.
+    if flock(lockFd, LOCK_EX | LOCK_NB) != 0 {
+        let err = errno
+        if err == EWOULDBLOCK || err == EAGAIN {
+            stop("Another export is already running for this destination.", 4)
+        }
+        stop("The destination lock could not be acquired (POSIX \(err)).", 5)
     }
 }
 
@@ -119,6 +137,21 @@ guard status == .authorized else {
 if checkOnly {
     exit(0)
 }
+/// Reads a resource with the network off and keeps nothing: an error means it is not wholly on this Mac.
+func readLocally(_ resource: PHAssetResource) -> NSError? {
+    let options = PHAssetResourceRequestOptions()
+    options.isNetworkAccessAllowed = false
+    let finished = DispatchSemaphore(value: 0)
+    var failure: Error?
+    PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { _ in },
+                                                 completionHandler: { error in
+        failure = error
+        finished.signal()
+    })
+    finished.wait()
+    return failure.map { $0 as NSError }
+}
+
 if readSkipFromStdin {
     while let line = readLine() {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -126,95 +159,42 @@ if readSkipFromStdin {
     }
 }
 
-let files = FileManager.default
-let root = URL(fileURLWithPath: destination!, isDirectory: true)
-let markerPath = root.appendingPathComponent(markerName).path
-let originalsURL = root.appendingPathComponent("originals", isDirectory: true)
-
-var createdRoot = false
-var createdMarker = false
-var createdOriginals = false
-var ownedLockFd: Int32 = -1
-
-func rollbackInit() {
-    if createdOriginals { _ = rmdir(originalsURL.path) }
-    if createdMarker { _ = unlink(markerPath) }
-    if createdRoot { _ = rmdir(root.path) }
-    if ownedLockFd >= 0 {
-        close(ownedLockFd)
-        ownedLockFd = -1
+if probeOnly {
+    var wanted: [String] = []
+    while let line = readLine() {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { continue }
+        guard isAssetIdentifier(trimmed) else { stop("--probe reads one asset identifier per line.", 64) }
+        wanted.append(trimmed)
     }
+    var unknown = false
+    for identifier in wanted {
+        var errors: [NSError?] = []
+        if let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject {
+            let resources = PHAssetResource.assetResources(for: asset)
+            if let movie = resources.first(where: { $0.type == .pairedVideo }),
+               let still = resources.first(where: { $0.type == .photo }) {
+                errors = [readLocally(movie), readLocally(still)]
+            }
+        }
+        let verdict = probeVerdict(errors)
+        if verdict == "unknown" { unknown = true }
+        print("\(verdict) \(identifier)")
+    }
+    exit(unknown ? 1 : 0)
 }
 
-do {
-    if let rootInfo = lstatInfo(root.path) {
-        guard fileType(rootInfo) == S_IFDIR else {
-            stop("--dest already exists and is not a folder.", 64)
-        }
-    } else {
-        try files.createDirectory(at: root, withIntermediateDirectories: false)
-        createdRoot = true
-    }
-
-    if let markerInfo = lstatInfo(markerPath) {
-        if fileType(markerInfo) == S_IFLNK {
-            rollbackInit()
-            stop("The export marker is a symlink.", 64)
-        }
-        if fileType(markerInfo) != S_IFREG {
-            rollbackInit()
-            stop("--dest already exists and was not made by this tool.", 64)
-        }
-    } else {
-        let mfd = open(markerPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
-        if mfd < 0 {
-            let err = errno
-            rollbackInit()
-            stop("The export marker could not be created (POSIX \(err)).", 5)
-        }
-        close(mfd)
-        createdMarker = true
-    }
-
-    if let inheritedFd = lockFd {
-        var fdInfo = stat()
-        guard fstat(inheritedFd, &fdInfo) == 0,
-              let markerInfo = lstatInfo(markerPath),
-              fdInfo.st_dev == markerInfo.st_dev && fdInfo.st_ino == markerInfo.st_ino else {
-            rollbackInit()
-            stop("The destination lock descriptor does not match the export marker.", 64)
-        }
-    } else {
-        let fd = open(markerPath, O_RDONLY | O_NOFOLLOW)
-        if fd < 0 {
-            let err = errno
-            rollbackInit()
-            stop("The destination lock could not be opened (POSIX \(err)).", 5)
-        }
-        if flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            let err = errno
-            close(fd)
-            if err == EWOULDBLOCK || err == EAGAIN {
-                stop("Another export is already running for this destination.", 4)
-            }
-            rollbackInit()
-            stop("The destination lock could not be acquired (POSIX \(err)).", 5)
-        }
-        ownedLockFd = fd
-    }
-
-    if let originalsInfo = lstatInfo(originalsURL.path) {
-        guard fileType(originalsInfo) == S_IFDIR else {
-            rollbackInit()
-            stop("The originals path is not a folder.", 64)
-        }
-    } else {
+let files = FileManager.default
+let root = URL(fileURLWithPath: destination!, isDirectory: true)
+let originalsURL = root.appendingPathComponent("originals", isDirectory: true)
+if let originalsInfo = lstatInfo(originalsURL.path) {
+    guard fileType(originalsInfo) == S_IFDIR else { stop("The originals path is not a folder.", 64) }
+} else {
+    do {
         try files.createDirectory(at: originalsURL, withIntermediateDirectories: false)
-        createdOriginals = true
+    } catch {
+        stop("The destination could not be created (\((error as NSError).domain) \((error as NSError).code)).", 5)
     }
-} catch {
-    rollbackInit()
-    stop("The destination could not be created (\((error as NSError).domain) \((error as NSError).code)).", 5)
 }
 
 func uuid(of identifier: String) -> String { String(identifier.prefix { $0 != "/" }) }
@@ -290,7 +270,6 @@ for asset in chosen {
         failed = true
     }
 }
-if ownedLockFd >= 0 { close(ownedLockFd) }
 exit(failed ? 1 : 0)
 #else
 stop("PhotoKit is not available on this platform.", 69)

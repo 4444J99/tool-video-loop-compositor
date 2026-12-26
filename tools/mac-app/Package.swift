@@ -13,14 +13,16 @@ let package = Package(
     ],
     targets: [
         // Standalone, with its Info.plist embedded so macOS can read the Photos usage description from the binary.
-        .executableTarget(name: "SimvOriginals", path: "sources/originals",
+        .executableTarget(name: "SimvOriginals", dependencies: ["SimvProbeRule"], path: "sources/originals",
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
                                                          "-Xlinker", "__info_plist", "-Xlinker",
                                                          "\(Context.packageDirectory)/originals_info.plist"])]),
+        .target(name: "SimvProbeRule", path: "sources/probe_rule"),
         .target(name: "SimvltaneaKit", path: "sources/kit"),
         .executableTarget(name: "SimvltaneaMac", dependencies: ["SimvltaneaKit"], path: "sources/app"),
         .executableTarget(name: "SimvLibrary", dependencies: ["SimvltaneaKit"], path: "sources/tool"),
         // The Command Line Tools ship no XCTest, so the suite is a self-contained executable: `swift run simv-tests`.
-        .executableTarget(name: "SimvTests", dependencies: ["SimvltaneaKit"], path: "tests/kit"),
+        .executableTarget(name: "SimvTests", dependencies: ["SimvltaneaKit", "SimvProbeRule"],
+                          path: "tests/kit"),
     ]
 )

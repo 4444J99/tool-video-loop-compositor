@@ -139,8 +139,33 @@ def checked_destination(value: str, volume: Callable[[pathlib.Path], Volume | No
     return resolved
 
 
+def receipt_holds(done: pathlib.Path) -> bool:
+    """Whether every file a ``.done`` receipt names is still a regular file beside it, at the recorded size."""
+    if done.is_symlink():
+        return False
+    try:
+        files = json.loads(done.read_text(encoding="utf-8"))["files"]
+        for entry in files:
+            name = entry["name"]
+            if name != os.path.basename(name):
+                return False
+            info = os.lstat(done.parent / name)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != entry["bytes"]:
+                return False
+    except (FileNotFoundError, KeyError, TypeError, ValueError):
+        return False
+    return bool(files)
+
+
 def receipted(root: pathlib.Path) -> set[str]:
-    return {done.parent.name for done in root.glob("originals/*/.done")}
+    return {done.parent.name for done in root.glob("originals/*/.done") if receipt_holds(done)}
+
+
+def drop_stale_receipts(dest: pathlib.Path) -> None:
+    """The helper skips any folder that has a ``.done``, so remove those that no longer hold. Needs the lock."""
+    for done in dest.glob("originals/*/.done"):
+        if not receipt_holds(done):
+            done.unlink()
 
 
 def _acquire_destination_lock(dest: pathlib.Path, *, create: bool) -> tuple[int, bool, bool]:
@@ -221,8 +246,15 @@ def write_receipt(dest: pathlib.Path, photos_id: str, probe_video: Callable[[pat
         "video": {"name": movie.name, **facts},
     }
     temporary = folder / ".done.tmp"
-    temporary.write_text(json.dumps(receipt, indent=1), encoding="utf-8")
-    temporary.replace(folder / ".done")
+    temporary.unlink(missing_ok=True)  # removes a leftover or a link itself, never what a link points to
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(receipt, indent=1))
+        temporary.replace(folder / ".done")
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return True
 
 
@@ -270,9 +302,6 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
     missing = [root for root in args.have if not (root / "originals").is_dir()]
     if missing:
         raise SystemExit("Each --have must be an export root holding originals/.")
-    if probe_video is probe and shutil.which("ffprobe") is None:
-        raise SystemExit("ffprobe is required to write receipts.")
-
     existed = os.path.lexists(dest)
     if not existed:
         have_skip = set().union(*(receipted(root) for root in args.have))
@@ -293,6 +322,7 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
     done = 0
     code = 0
     try:
+        drop_stale_receipts(dest)
         here = receipted(dest)
         skip = here.union(*(receipted(root) for root in args.have))
         command = [args.helper, "--dest", str(dest), "--lock-fd", str(lock_fd)]
@@ -312,6 +342,8 @@ def export(argv: list[str] | None, volume: Callable[[pathlib.Path], Volume | Non
             print("nothing to request: already receipted.", flush=True)
             return 0
 
+        if probe_video is probe and shutil.which("ffprobe") is None:
+            raise SystemExit("ffprobe is required to write receipts.")
         code, output = helper(command, stdin_text=stdin_text, pass_fds=(lock_fd,))
         for line in output.splitlines():
             status, _, photos_id = line.partition(" ")

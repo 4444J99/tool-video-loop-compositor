@@ -347,6 +347,9 @@ class ExportOriginalsTest(unittest.TestCase):
                 with mock.patch.object(originals.os, "replace", stopping):
                     self.assertEqual(self.run_main(root, "--id", IDS[0]), 5)
                 self.assertEqual(originals.receipted(root), set())
+                if json.loads((folder / ".done").read_text(encoding="utf-8")).get("repairing"):
+                    with self.assertRaises(ValueError):  # playback must not take a half-installed pair
+                        clip_receipt(root, folder.name)
                 self.assertLessEqual(old, excluded_receipts(root, [folder.name])[0])
                 self.assertEqual(self.run_main(root, "--id", IDS[0]), 0)
                 clip_receipt(root, folder.name, verify=True)

@@ -198,6 +198,8 @@ def receipt_media(receipt: Any, clip_id: str, originals: Path, verify: bool = Fa
     default it is trusted, because hashing every media file is proportional to the whole corpus. With
     ``verify`` the file's size and SHA-256 must match the receipt, or the clip is refused.
     """
+    if isinstance(receipt, dict) and receipt.get("repairing"):  # install_pair stopped partway
+        raise ValueError("export repair unfinished")
     if not isinstance(receipt, dict) or not isinstance(receipt.get("video"), dict):
         raise ValueError("no video")
     video = receipt["video"]

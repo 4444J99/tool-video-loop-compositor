@@ -172,30 +172,23 @@ def low_band_peak_db(samples: array, low_hz: float = LOW_BAND_HZ) -> float:
     return accent_peak_db(lowpass(samples, low_hz))
 
 
-def accent_anchors(signal: array, levels: list[float]) -> list[int]:
-    """The loudest sample of every window that reaches the accent limit.
-
-    The sample, not the window's centre: an accent at a clip edge must stay inside the clip.
-    """
+def accent_anchors(levels: list[float]) -> list[int]:
+    """The first sample of every window that reaches the accent limit."""
     if not levels:
         return []
     limit = statistics.median(levels) * 10.0 ** (PEAK_LIMIT_DB / 20.0)
-    anchors = set()
-    for index, level in enumerate(levels):
-        if level >= limit:
-            start = index * WINDOW_HOP
-            anchors.add(max(range(start, start + WINDOW_SAMPLES), key=lambda i: abs(signal[i])))
-    return sorted(anchors)
+    return [index * WINDOW_HOP for index, level in enumerate(levels) if level >= limit]
 
 
 def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float]) -> int:
     """The most landings any accent really makes when looked for every ``lag`` samples.
 
-    Every accent is tried, not only the loudest one, so a one-off sound cannot
-    hide a quieter beat. A landing is counted when a 20 ms window ending at,
-    centred on or starting at the expected sample stands out from the median
-    window. The windows are read from ``signal`` itself, so an accent in the
-    clip's last few milliseconds, past the final ``levels`` window, still counts.
+    Every accent window is tried, not only the loudest one, so a one-off sound
+    cannot hide a quieter beat. A landing is counted when the window at the same
+    place one or more lags away, or one hop to either side of it, stands out from
+    the median window, so a qualifying window always counts itself. The windows
+    are read from ``signal``, so an accent in the clip's last few milliseconds,
+    past the final ``levels`` window, still counts.
     """
     if not anchors:
         return 0
@@ -204,7 +197,7 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
     last = len(signal) - WINDOW_SAMPLES
 
     def lands(at: int) -> bool:
-        for start in (at - WINDOW_SAMPLES + 1, at - WINDOW_HOP, at):
+        for start in (at, at - WINDOW_HOP, at + WINDOW_HOP):
             start = min(max(start, 0), last)
             if sum(value * value for value in signal[start:start + WINDOW_SAMPLES]) >= energy_floor:
                 return True
@@ -231,11 +224,11 @@ def analyze(diff: array, peak_db: float | None = None,
     if peak_db is None:
         peak_db = accent_peak_db(diff, levels)
     accent = peak_db >= PEAK_LIMIT_DB
-    anchors = accent_anchors(diff, levels) if accent else []
+    anchors = accent_anchors(levels) if accent else []
     low_accent = low_peak_db is not None and low_peak_db >= PEAK_LIMIT_DB
     low_signal = diff if low is None else low
     low_levels = levels if low is None else window_levels(low)
-    low_anchors = accent_anchors(low_signal, low_levels) if low_accent else []
+    low_anchors = accent_anchors(low_levels) if low_accent else []
     results = []
     for lag_seconds in LAGS_SECONDS:
         lag = round(lag_seconds * SAMPLE_RATE)

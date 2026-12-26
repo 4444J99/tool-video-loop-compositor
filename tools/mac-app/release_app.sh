@@ -35,7 +35,7 @@ esac
 
 # The single version source is [project] version in pyproject.toml.
 version="$(awk '/^\[/ { section = $0 } section == "[project]" && /^version[ \t]*=/ { sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit }' "$repo/pyproject.toml")"
-if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}$'; then
+if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
   echo "release_app.sh: no numeric [project] version in pyproject.toml." >&2
   exit 2
 fi

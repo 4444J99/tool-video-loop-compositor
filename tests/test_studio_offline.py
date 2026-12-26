@@ -130,6 +130,9 @@ WORKER_STATES = '''async () => { const r = await navigator.serviceWorker.getRegi
   return [r?.installing?.state ?? null, r?.waiting?.state ?? null, r?.active?.state ?? null]; }'''
 KEPT_CLIPS = f'''async () => (await (await caches.open({json.dumps(CLIP_CACHE)})).keys())
   .map(request => new URL(request.url).pathname.split('/').pop().replace('.mp4', '')).sort()'''
+# The idle prefetch for the next shuffle has finished into the page (not into the device's clip cache).
+PREFETCHED = '''() => { const l = SimvltaneaStudio.snapshot().library;
+  return l.prefetch.length && !l.inflight.length && l.prefetch.every(id => l.cached.includes(id)); }'''
 
 
 class StudioOfflineTests(unittest.TestCase):
@@ -320,6 +323,10 @@ class StudioOfflineTests(unittest.TestCase):
         self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().source'), 'library')
         self.assertTrue(page.evaluate(WORKER_ACTIVE))
         playing = sorted(page.evaluate('[...compositionRuntime.nodes.values()].map(n => n.item.name)'))
+        # Let the idle prefetch for the next shuffle settle before the network goes away. A fetch cut off
+        # mid-flight can stay pending rather than fail, and every shuffle that needs a clip would queue behind
+        # it; the spares, once in the page, are the first offline shuffle's clips.
+        page.wait_for_function(PREFETCHED, timeout=SETTLE_MS)
         # Only the clips that played: the spares prefetched for the next shuffle are not kept.
         kept = self.until(page, KEPT_CLIPS, playing)
         self.assertEqual(kept, playing)
@@ -328,16 +335,19 @@ class StudioOfflineTests(unittest.TestCase):
         # Offline mid-session, shuffles soon need clips this device has not kept (the first may still play the
         # spares already fetched into the page): each is left out, said in one line.
         context.set_offline(True)
+        page.wait_for_function('() => navigator.onLine === false', timeout=SETTLE_MS)
         notice = ("() => /^Offline: (a clip|[0-9]+ clips) not saved on this device (was|were) left out\\.$/"
                   ".test(document.querySelector('#toast').textContent)")
         for _ in range(len(manifest['clips'])):
             page.click('#shuffle')
             try:
-                page.wait_for_function(notice, timeout=5000)
+                page.wait_for_function(notice, timeout=5000, polling=100)
                 break
             except PlaywrightTimeout:
                 continue
-        self.assertTrue(page.evaluate(notice), 'an unkept clip is left out with the offline line')
+        self.assertTrue(page.evaluate(notice), 'an unkept clip is left out with the offline line; '
+                        f'toast={page.locator("#toast").text_content()!r}, '
+                        f'library={page.evaluate("SimvltaneaStudio.snapshot().library")}')
 
         # An offline reload offers only the kept clips.
         page.reload()

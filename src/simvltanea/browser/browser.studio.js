@@ -1753,7 +1753,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
   const own = [];
   /* Library mode: library/manifest.json beside the page lists published clips, which replace the
    * built-ins. Only the clips a roll uses are fetched; a small LRU keeps recent ones for rerolls. */
-  const library = {active: false, clips: [], items: [], broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
+  const library = {active: false, clips: [], items: [], broken: new Set(), stalled: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
     requested: 0, next: null, prefetch: [], probe: null, local: null,
     // The public manifest's clips and count as loaded at start (null until then): a folder of your own replaces
     // `clips`, not these, and offline pruning leaves `publicClips` filtered while `publicCount` stays published.
@@ -3487,6 +3487,8 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
    * caching a spare clip does not allocate another temporary video decoder. */
   // Panel clips first, in panel order; spares for the next shuffle only when no panel waits.
   const fetchQueue = createFetchQueue(2);
+  // A download is given up after this long without a new byte (#891); a slow one that keeps arriving is not.
+  const STALL_MS = 20000;
   async function fetchAsset(item, asset, controller) {
     if (controller.signal.aborted) return false;
     if (item.clip.local) return readLocal(item, controller, asset);
@@ -3498,19 +3500,33 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     let buffer;
     library.expected.set(item.name, asset.bytes);
     library.received.set(item.name, 0);
+    // The attempt has its own controller: giving up on a silent download is a failure, not a newer roll's abort.
+    const attempt = new AbortController(), cancel = () => attempt.abort();
+    controller.signal.addEventListener('abort', cancel, {once: true});
+    let stalled = false, timer = 0;
+    const waitForBytes = (more = true) => {
+      clearTimeout(timer);
+      if (more) timer = setTimeout(() => { stalled = true; attempt.abort(); }, STALL_MS);
+    };
     try {
       let response;
+      waitForBytes();
       // Clip URLs are content-addressed and their bytes are checked below. Reuse a cached copy even
       // if the browser would otherwise revalidate it when the iframe is revealed.
       try {
-        response = await fetch(requestUrl, {signal: controller.signal, redirect: 'error', cache: 'force-cache'});
+        response = await fetch(requestUrl, {signal: attempt.signal, redirect: 'error', cache: 'force-cache'});
       } catch (error) {
         if (error && error.name === 'AbortError') throw error;
         throw failure('network', 'the network failed');
       }
       if (!response.ok) throw failure('network', `HTTP ${response.status}`);
-      buffer = await readCounted(response, item.name);
+      buffer = await readCounted(response, item.name, waitForBytes);
+    } catch (error) {
+      if (!stalled || controller.signal.aborted) throw error;
+      throw Object.assign(failure('network', 'the download stopped'), {stalled: true});
     } finally {
+      clearTimeout(timer);
+      controller.signal.removeEventListener('abort', cancel);
       if (live.proof) controller.signal.removeEventListener('abort', recordAbort);
       library.expected.delete(item.name);
       library.received.delete(item.name);
@@ -3530,8 +3546,11 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     return true;
   }
   /* The response body, read in chunks so the loading line can count bytes as they arrive. */
-  async function readCounted(response, name) {
-    if (!response.body || typeof response.body.getReader !== 'function') return response.arrayBuffer();
+  async function readCounted(response, name, arrived) {
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      arrived(false); // no byte progress to watch here, and a limit on the total would cut off a slow download
+      return response.arrayBuffer();
+    }
     const reader = response.body.getReader(), chunks = [];
     let received = 0;
     for (;;) {
@@ -3541,6 +3560,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
         throw Object.assign(new Error('the network failed'), {kind: 'network', detail: 'the network failed'});
       }
       if (step.done) break;
+      arrived();
       chunks.push(step.value);
       received += step.value.byteLength;
       if (library.received.has(name)) library.received.set(name, received);
@@ -3567,15 +3587,17 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     job.promise = fetchQueue.run(item.name, async () => {
       try { return await fetchAsset(item, asset, controller); }
       catch (error) {
-        if (controller.signal.aborted || asset === item.clip) throw error;
+        if (controller.signal.aborted || error.stalled || asset === item.clip) throw error;
         // A failed derivative does not exclude its admitted forward source.
         library.failedAssets.add(asset.id);
         return fetchAsset(item, item.clip, controller);
       }
     }, priority).catch(error => {
-      if (!controller.signal.aborted) {
+      // Silent across a reconnection: the old request is dead, not the clip, so it may be asked for again.
+      if (!controller.signal.aborted && !(error.stalled && job.reconnected)) {
         library.broken.add(item.index);
         library.failures.set(item.name, clipFailure(error));
+        if (error.stalled) library.stalled.add(item.index);
       }
       return false;
     }).finally(() => { if (library.inflight.get(item.name) === job) library.inflight.delete(item.name); });
@@ -3614,6 +3636,16 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
       (clip.variants && clip.variants.boomerang && kept.has(url(clip.variants.boomerang))));
     return saved.length ? saved : null;
   }
+
+  // Back online, a clip given up for silence may be fetched again.
+  root.addEventListener('online', () => {
+    for (const job of library.inflight.values()) job.reconnected = true;
+    for (const index of library.stalled) {
+      library.broken.delete(index);
+      library.failures.delete(library.items[index]?.name);
+    }
+    library.stalled.clear();
+  });
 
   async function loadClips(items) {
     abortStale(new Set([...items.map(item => item.name), ...library.prefetch]));
@@ -4126,7 +4158,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     const thumbs = new Map();
     for (const [id, source] of sources) if (source.thumb) thumbs.set(id, URL.createObjectURL(source.thumb));
     own.length = 0;
-    Object.assign(library, {broken: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
+    Object.assign(library, {broken: new Set(), stalled: new Set(), failedAssets: new Set(), cache: new Map(), inflight: new Map(),
       next: null, prefetch: [], local: {name: manifest.name, kind: choice.kind, manifest, files: sources, thumbs,
         checked: new Map(), owners: new Map(), boomerangs: new Map(), boomerangAssets: new Map(), ...counts}});
     // Any choice of a folder settles a composition that was waiting for one.
@@ -4774,7 +4806,7 @@ if (typeof window !== 'undefined' && typeof history !== 'undefined') {
     clearTimeout(repairTimer); clearTimeout(panelRepairTimer); panelRepairBudget = null; deferredHeld.clear(); cancelTapPick();
     loopMode = loopMode === 'boomerang' ? 'forward' : 'boomerang';
     for (const job of library.inflight.values()) job.controller.abort();
-    library.inflight.clear(); library.cache.clear(); library.broken.clear(); library.prefetch = []; library.next = null;
+    library.inflight.clear(); library.cache.clear(); library.broken.clear(); library.stalled.clear(); library.prefetch = []; library.next = null;
     library.items = library.clips.map((clip, index) => ({name: clip.id, index, clip, file: null, sha256: null}));
     if (selection) selection = {...selection, retained: new Map()};
     const params = new URLSearchParams(root.location.search); params.set('loop', loopMode);

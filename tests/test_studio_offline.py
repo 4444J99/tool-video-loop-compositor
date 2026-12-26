@@ -96,6 +96,38 @@ class HoldingHandler(NoCacheHandler):
         return super().send_head()
 
 
+class StallingHandler(NoCacheHandler):
+    """Clip requests can be left open: ``mode`` 'silent' sends the headers and a first byte, then nothing until
+    released; 'slow' sends the whole clip in six pieces 0.8 s apart."""
+    mode = None
+    release = threading.Event()
+
+    def do_GET(self):
+        cls = type(self)
+        path = Path(self.translate_path(self.path))
+        if cls.mode is None or path.suffix != '.mp4' or not path.is_file():
+            return super().do_GET()
+        body = path.read_bytes()
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header('Content-Type', 'video/mp4')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        try:
+            if cls.mode == 'silent':
+                self.wfile.write(body[:1])
+                self.wfile.flush()
+                cls.release.wait(90)
+                return
+            step = len(body) // 6 + 1
+            for at in range(0, len(body), step):
+                self.wfile.write(body[at:at + step])
+                self.wfile.flush()
+                time.sleep(0.8)
+        except OSError:
+            pass  # the page gave the request up
+
+
 def serve(directory: Path, handler=NoCacheHandler):
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(handler, directory=str(directory)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -396,6 +428,91 @@ class StudioOfflineTests(unittest.TestCase):
         page.wait_for_function(PLAYING, timeout=SETTLE_MS)
         reopened = page.evaluate('(({panels, selection}) => ({panels, selection}))(SimvltaneaStudio.snapshot())')
         self.assertEqual((reopened['panels'], sorted(reopened['selection'])), (2, sorted(wanted)), page.url)
+        self.assertEqual(problems, [])
+
+    def stalling_studio(self, stall_ms: int):
+        """A published library on a server that can leave clips open, with the page's stall limit shortened."""
+        folder = self.root / f'stall-{stall_ms}'
+        with patch('tests.test_studio_e2e.CLIPS', LIBRARY_CLIPS):
+            make_library(folder)
+        stage_studio(folder / 'studio')
+        site = folder / 'site'
+        stage_library_site(folder / 'studio', folder / 'forward', site)
+        limit = 'const STALL_MS = 20000;'
+        holders = [p for p in site.rglob('*') if p.suffix in ('.js', '.html') and limit in p.read_text('utf-8')]
+        self.assertTrue(holders, 'the staged Studio states its stall limit')
+        for path in holders:
+            path.write_text(path.read_text('utf-8').replace(limit, f'const STALL_MS = {stall_ms};'), 'utf-8')
+        StallingHandler.mode = None
+        StallingHandler.release = threading.Event()
+        origin = self.start(site, StallingHandler)
+        self.addCleanup(StallingHandler.release.set)
+        context, page, problems = self.context()
+        page.goto(origin + '/watch.html')
+        page.wait_for_function(STUDIO_READY, timeout=SETTLE_MS)
+        page.wait_for_function(PLAYING, timeout=SETTLE_MS)
+        page.wait_for_function(PREFETCHED, timeout=SETTLE_MS)
+        return context, page, problems
+
+    def test_a_clip_left_open_when_the_network_drops_is_given_up(self):
+        context, page, problems = self.stalling_studio(3000)
+        # The next shuffle plays the spares already in the page; the one after is prefetched and left open.
+        StallingHandler.mode = 'silent'
+        page.click('#shuffle')
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().library.inflight.length > 0', timeout=SETTLE_MS)
+        held = page.evaluate('SimvltaneaStudio.snapshot().library.inflight')
+        context.set_offline(True)
+        page.wait_for_function('() => navigator.onLine === false', timeout=SETTLE_MS)
+        page.click('#shuffle')
+        # Within the stall limit and a margin: the open requests are given up and the offline line appears.
+        page.wait_for_function("() => /^Offline: (a clip|[0-9]+ clips) not saved on this device (was|were) left out"
+                               "\\.$/.test(document.querySelector('#toast').textContent)", timeout=12000, polling=100)
+        self.assertEqual(problems, [])
+
+        # Back online, a clip given up this way is fetched again.
+        StallingHandler.mode = None
+        context.set_offline(False)
+        page.wait_for_function('() => navigator.onLine === true', timeout=SETTLE_MS)
+        for _ in range(40):
+            page.click('#shuffle')
+            page.wait_for_timeout(500)
+            if set(held) & set(page.evaluate('SimvltaneaStudio.snapshot().library.cached')):
+                break
+        self.assertTrue(set(held) & set(page.evaluate('SimvltaneaStudio.snapshot().library.cached')), held)
+
+    def test_a_clip_left_open_across_a_reconnection_is_not_dropped(self):
+        context, page, problems = self.stalling_studio(4000)
+        StallingHandler.mode = 'silent'
+        page.click('#shuffle')
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().library.inflight.length > 0', timeout=SETTLE_MS)
+        held = set(page.evaluate('SimvltaneaStudio.snapshot().library.inflight'))
+        # The network drops and returns before the stall limit; the requests stay open.
+        context.set_offline(True)
+        page.wait_for_function('() => navigator.onLine === false', timeout=SETTLE_MS)
+        context.set_offline(False)
+        page.wait_for_function('() => navigator.onLine === true', timeout=SETTLE_MS)
+        StallingHandler.mode = None
+        page.wait_for_function('() => !SimvltaneaStudio.snapshot().library.inflight.length', timeout=SETTLE_MS)
+        self.assertEqual(page.evaluate('SimvltaneaStudio.snapshot().library.broken'), 0, held)
+        for _ in range(40):
+            if held & set(page.evaluate('SimvltaneaStudio.snapshot().library.cached')):
+                break
+            page.click('#shuffle')
+            page.wait_for_timeout(500)
+        self.assertTrue(held & set(page.evaluate('SimvltaneaStudio.snapshot().library.cached')), held)
+        self.assertEqual(problems, [])
+
+    def test_a_slow_clip_that_keeps_arriving_is_not_cut_off(self):
+        _, page, problems = self.stalling_studio(2000)
+        StallingHandler.mode = 'slow'  # about 4.8 s a clip, never 2 s without bytes
+        before = set(page.evaluate('SimvltaneaStudio.snapshot().library.cached'))
+        page.click('#shuffle')
+        page.wait_for_function('() => SimvltaneaStudio.snapshot().library.inflight.length > 0', timeout=SETTLE_MS)
+        slow = page.evaluate('SimvltaneaStudio.snapshot().library.inflight')
+        page.wait_for_function('() => !SimvltaneaStudio.snapshot().library.inflight.length', timeout=SETTLE_MS)
+        cached = set(page.evaluate('SimvltaneaStudio.snapshot().library.cached'))
+        self.assertTrue(set(slow) <= cached - before, (slow, sorted(cached - before)))
+        self.assertNotIn('skipped', page.locator('#toast').text_content() or '')
         self.assertEqual(problems, [])
 
     def test_pages_style_html_redirects_still_install_the_worker(self):

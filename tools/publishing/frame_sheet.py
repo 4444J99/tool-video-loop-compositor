@@ -352,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('videos', type=Path, nargs='+',
                         help='one video, or the old video then the new video')
     parser.add_argument('--restarts', required=True, metavar='N[,N...]',
-                        help='restart frame numbers, comma or space separated')
+                        help='restart frame numbers, comma separated (or one quoted, space-separated value)')
     parser.add_argument('--crop', required=True, metavar='X,Y,W,H',
                         help='crop applied to every frame before it is placed')
     parser.add_argument('--output', type=Path, required=True, help='sheet PNG to write')

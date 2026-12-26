@@ -280,6 +280,37 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(by_lag[2.0]['low_count'], 4)
         self.assertTrue(by_lag[2.0]['failed'])
 
+    def test_one_click_over_a_looped_bed_is_one_landing(self):
+        clip = make_clip([make_block(11)] * 4)
+        rng = random.Random(1)
+        for i in range(SAMPLE_RATE // 50):
+            clip[SAMPLE_RATE * 3 + i] += rng.uniform(-0.12, 0.12)
+        results = rsc.analyze(rsc.first_difference(clip))
+        by_lag = {r['lag']: r for r in results}
+        self.assertGreaterEqual(by_lag[2.0]['correlation'], rsc.CORRELATION_LIMIT)
+        self.assertGreaterEqual(by_lag[2.0]['peak_db'], rsc.PEAK_LIMIT_DB)
+        self.assertEqual(by_lag[2.0]['count'], 1)
+        self.assertFalse(any(r['failed'] for r in results))
+
+    def test_a_louder_one_off_does_not_hide_the_beat(self):
+        diff = array('f', [0.001, -0.001]) * (4 * SAMPLE_RATE)
+        for second in (0, 2, 4, 6):
+            diff[second * SAMPLE_RATE + 1000] = 0.5
+        diff[3 * SAMPLE_RATE] = 0.8
+        by_lag = {r['lag']: r for r in rsc.analyze(diff)}
+        self.assertEqual(by_lag[2.0]['count'], 4)
+
+    def test_a_spread_out_accent_counts_its_own_window(self):
+        # Energy at both ends of one window, with the tallest sample near its start.
+        block = array('f', [0.001, -0.001]) * (BLOCK_FRAMES // 2)
+        for offset in [*range(0, 60), *range(900, 960)]:
+            block[9600 + offset] = 0.0088 if offset % 2 == 0 else -0.0088
+        block[9600 + 240], block[9600 + 241] = 0.01, -0.01
+        by_lag = {r['lag']: r for r in rsc.analyze(make_clip([block] * 4))}
+        self.assertGreaterEqual(by_lag[2.0]['peak_db'], rsc.PEAK_LIMIT_DB)
+        self.assertEqual(by_lag[2.0]['count'], 4)
+        self.assertTrue(by_lag[2.0]['failed'])
+
     def test_fewer_than_four_accents_pass(self):
         block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
         results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))

@@ -375,8 +375,9 @@ class StagedLaunchFilesTests(unittest.TestCase):
                     self.assertEqual(sent, policies[0].rstrip().rstrip(';') + "; frame-ancestors 'self'")
                     self.assertTrue(at_least_as_strict(sent, policies[0]))
             declared += bool(policies)
-        self.assertGreaterEqual(declared, 6)  # the shell, Watch, Compose, Lab, the catalog and 404
-        for name in ('index.html', 'watch.html', 'workspace.html', 'lab.html', 'iterations.html', '404.html'):
+        self.assertGreaterEqual(declared, 7)  # the shell, Watch, Compose, Lab, the catalog, space and 404
+        for name in ('index.html', 'watch.html', 'workspace.html', 'lab.html', 'iterations.html', 'space.html',
+                     '404.html'):
             self.assertTrue(lf.meta_policies((self.site / name).read_text(encoding='utf-8')), name)
 
     def test_cache_lifetimes_follow_content_addressing(self):

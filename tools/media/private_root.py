@@ -34,12 +34,21 @@ def _real(path: Path | str) -> Path:
 
 
 def _folded(path: Path) -> Path:
-    """Case-folded form for comparisons: the default macOS volume ignores case, ``resolve`` does not fix it."""
-    return Path(os.path.normcase(str(path)).casefold())
+    """Normalised, case-folded form for comparisons: the default macOS volume ignores case and Unicode
+    composition, and ``resolve`` fixes neither."""
+    return Path(unicodedata.normalize("NFC", os.path.normcase(str(path))).casefold())
 
 
 def _under(path: Path, parent: Path) -> bool:
     return path == parent or parent in path.parents
+
+
+def is_within(path: Path, parent: Path) -> bool:
+    """True when ``path`` is ``parent`` or below it in any spelling. Both must already be symlink-free.
+
+    It compares spellings, so neither needs to exist. On a case-sensitive volume it can only refuse more.
+    """
+    return _under(_folded(path), _folded(parent))
 
 
 def _nearest_existing_directory(path: Path) -> Path:
@@ -109,7 +118,7 @@ def resolve_private_root(value: Path | str) -> Path:
     if inside_photos_library(root.absolute()) or inside_photos_library(resolved):
         raise SystemExit("Refusing to use a path inside a Photos library package as --root.")
     checkout, var_dir = _real(REPO_ROOT), _real(VAR_DIR)
-    if _under(_folded(resolved), _folded(checkout)) and not _under(resolved, var_dir):
+    if is_within(resolved, checkout) and not _under(resolved, var_dir):
         raise SystemExit(
             "--root inside the checkout must stay under var/ (ignored by Git); "
             "keep large personal media outside the repository."

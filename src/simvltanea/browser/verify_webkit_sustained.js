@@ -2010,9 +2010,21 @@ async function main() {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     receipt.finishedAtUtc = new Date().toISOString(); save(out, 'receipt.json', receipt);
     console.log(JSON.stringify({pass: receipt.pass, head: receipt.head, receipt: path.join(out, 'receipt.json')}));
-    if (!receipt.pass) process.exitCode = 1;
+    if (!receipt.pass) {
+      process.exitCode = 1;
+      const phases = [receipt.seeded, receipt.fresh, receipt.heldSources,
+        receipt.seekCohort?.control.result, receipt.seekCohort?.candidate.result];
+      if (!receipt.failure && samplingUnavailable(phases)) {
+        console.error('UNAVAILABLE: all five phases below the sample minimum. Raw playback failures retained.');
+        process.exitCode = 75;
+      }
+    }
   }
 }
 
+function samplingUnavailable(phases) {
+  return phases.length === 5 && phases.every(phase => phase?.checks?.enoughSamples === false);
+}
+
 if (require.main === module) main();
-module.exports = {sustained, analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click, otherPanelsKept};
+module.exports = {samplingUnavailable, sustained, analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click, otherPanelsKept};

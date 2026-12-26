@@ -548,7 +548,6 @@ for(const c of cases){
         """A failed history fetch must not stick the disclosure closed forever (#642)."""
         self.assertIn('deploymentHistoryLoading=false', SHELL_JS)
         self.assertIn('.finally(()=>{deploymentHistoryLoading=false;})', SHELL_JS)
-        self.assertRegex(SHELL_JS, r'\.then\(items=>\{\s*deploymentHistoryLoaded=true;')
         self.run_node(r"""
 (async()=>{
  const s=makeShell('iterations');
@@ -578,6 +577,29 @@ for(const c of cases){
  s.openHistory();
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(calls,2,'successful load must not refetch');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+    def test_deployment_history_retries_after_a_reply_that_is_not_a_list(self):
+        """A 200 reply that is not a list is a failed load, not a finished one."""
+        self.run_node(r"""
+(async()=>{
+ const s=makeShell('iterations');
+ const replies=[{},'',null,[]];
+ let calls=0;
+ s.setFetch(()=>{const body=replies[calls++];return Promise.resolve({ok:true,json:()=>Promise.resolve(body)});});
+ for(const attempt of [1,2,3]){
+  s.openHistory();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,attempt);
+  assert.equal(s.value('deploymentHistoryLoaded'),false);
+  assert.equal(s.nodes.builds.textContent,
+   'The deployment history could not load. The versions above remain available.');
+ }
+ s.openHistory();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,4);
+ assert.equal(s.value('deploymentHistoryLoaded'),true);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)
 

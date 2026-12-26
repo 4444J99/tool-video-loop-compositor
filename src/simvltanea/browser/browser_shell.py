@@ -649,7 +649,7 @@ function loadDeploymentHistory(){
  deploymentHistoryLoading=true;
  document.getElementById('builds').textContent='Loading the deployment history…';
  fetch(deploymentHistory.dataset.history).then(r=>{if(!r.ok)throw Error();return r.json();}).then(items=>{
-  deploymentHistoryLoaded=true;
+  if(!Array.isArray(items))throw Error();
   const list=document.getElementById('builds');list.textContent='';
   for(const item of items){
    const row=document.createElement('li');const link=document.createElement('a');
@@ -659,6 +659,7 @@ function loadDeploymentHistory(){
    const detail=document.createElement('small');detail.textContent=item.date+' · '+(item.revision||'revision unrecorded');
    row.append(link,detail);list.append(row);
   }
+  deploymentHistoryLoaded=true;
  }).catch(()=>{document.getElementById('builds').textContent='The deployment history could not load. The versions above remain available.';
  }).finally(()=>{deploymentHistoryLoading=false;});
 }

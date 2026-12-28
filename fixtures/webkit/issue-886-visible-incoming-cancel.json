@@ -1,0 +1,365 @@
+{
+  "schema": "simvltanea.webkit-resource-regression-fixture.v1",
+  "synthetic": true,
+  "issue": 886,
+  "provenance": {
+    "publicIssue": "https://github.com/4444J99/tool-video-loop-compositor/issues/886",
+    "description": "Synthetic reconstruction of the public issue #886 sequence for the real resource-error classifier. Timings and event types are from the public report; all sample rows, progress objects, URLs and unstated fields are fabricated for deterministic offline testing. This is not a WebKit capture.",
+    "publicSequenceWallsMs": {
+      "visiblePlay": 10439,
+      "cancellation": 10949,
+      "retirement": 11040,
+      "deferredFade": 11043
+    },
+    "reportedRequestFailureIndex": 4,
+    "scope": "Only the reported cancellation entry is included, as requestFailures[0]; the public issue does not describe requestFailures[0..3]."
+  },
+  "scenarios": {
+    "visibleIncomingCancellation": {
+      "progressSchema": 1,
+      "errors": [],
+      "httpErrors": [],
+      "consoleErrors": [],
+      "events": [
+        {
+          "type": "handoff-visible-play",
+          "id": "loop-2",
+          "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+          "wall": 10439
+        },
+        {
+          "type": "resource-retired",
+          "id": "loop-2",
+          "role": "deck",
+          "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+          "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+          "readyState": 0,
+          "paused": true,
+          "wall": 11040
+        },
+        {
+          "type": "handoff-deferred",
+          "id": "loop-2",
+          "reason": "Incoming frames did not keep advancing",
+          "phase": "fade",
+          "visible": true,
+          "noProgressMs": 800,
+          "wall": 11043
+        }
+      ],
+      "requestFailures": [
+        {
+          "wall": 10949,
+          "phase": "controls",
+          "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+          "method": "GET",
+          "resourceType": "other",
+          "failure": {
+            "errorText": "cancelled"
+          }
+        }
+      ],
+      "samples": [
+        {
+          "wall": 10440,
+          "running": true,
+          "hidden": false,
+          "audioState": "running",
+          "lastFailure": null,
+          "decks": [
+            {
+              "id": "loop-2",
+              "deck": 1,
+              "active": false,
+              "populated": true,
+              "src": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "ready": 4,
+              "weight": 0.5,
+              "muted": false,
+              "paused": false,
+              "seeking": false,
+              "nativeError": null,
+              "decoded": 0.8333333333333334,
+              "callbacks": 34,
+              "progress": {
+                "schema": 1,
+                "supported": true,
+                "live": true,
+                "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+                "epoch": 1,
+                "changes": 34,
+                "sourceChanges": 34,
+                "lastChangeWall": 10243,
+                "mediaTime": 0.8333333333333334,
+                "foreground": true,
+                "running": true,
+                "foregroundSince": 10320,
+                "lastForegroundChangeWall": 10320,
+                "maxGapMs": 120,
+                "currentGapMs": 120,
+                "lifetimeMaxGapMs": 120
+              }
+            }
+          ]
+        },
+        {
+          "wall": 10948,
+          "running": true,
+          "hidden": false,
+          "audioState": "running",
+          "lastFailure": null,
+          "decks": [
+            {
+              "id": "loop-2",
+              "deck": 1,
+              "active": false,
+              "populated": true,
+              "src": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "ready": 4,
+              "weight": 0.5,
+              "muted": false,
+              "paused": false,
+              "seeking": false,
+              "nativeError": null,
+              "decoded": 0.8333333333333334,
+              "callbacks": 34,
+              "progress": {
+                "schema": 1,
+                "supported": true,
+                "live": true,
+                "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+                "epoch": 1,
+                "changes": 34,
+                "sourceChanges": 34,
+                "lastChangeWall": 10243,
+                "mediaTime": 0.8333333333333334,
+                "foreground": true,
+                "running": true,
+                "foregroundSince": 10320,
+                "lastForegroundChangeWall": 10320,
+                "maxGapMs": 628,
+                "currentGapMs": 628,
+                "lifetimeMaxGapMs": 628
+              }
+            }
+          ]
+        },
+        {
+          "wall": 11039,
+          "running": true,
+          "hidden": false,
+          "audioState": "running",
+          "lastFailure": null,
+          "decks": [
+            {
+              "id": "loop-2",
+              "deck": 1,
+              "active": false,
+              "populated": true,
+              "src": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "ready": 4,
+              "weight": 0.5,
+              "muted": false,
+              "paused": false,
+              "seeking": false,
+              "nativeError": null,
+              "decoded": 0.8333333333333334,
+              "callbacks": 34,
+              "progress": {
+                "schema": 1,
+                "supported": true,
+                "live": true,
+                "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+                "epoch": 1,
+                "changes": 34,
+                "sourceChanges": 34,
+                "lastChangeWall": 10243,
+                "mediaTime": 0.8333333333333334,
+                "foreground": true,
+                "running": true,
+                "foregroundSince": 10320,
+                "lastForegroundChangeWall": 10320,
+                "maxGapMs": 719,
+                "currentGapMs": 719,
+                "lifetimeMaxGapMs": 719
+              }
+            }
+          ]
+        },
+        {
+          "wall": 11100,
+          "running": true,
+          "hidden": false,
+          "audioState": "running",
+          "lastFailure": null,
+          "decks": [
+            {
+              "id": "loop-2",
+              "deck": 1,
+              "active": false,
+              "populated": false,
+              "src": "",
+              "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "ready": 0,
+              "weight": 0,
+              "muted": true,
+              "paused": true,
+              "seeking": false,
+              "nativeError": null,
+              "decoded": null,
+              "callbacks": 34,
+              "progress": null
+            }
+          ]
+        }
+      ]
+    },
+    "hiddenStandbyControl": {
+      "progressSchema": 1,
+      "errors": [],
+      "httpErrors": [],
+      "consoleErrors": [],
+      "events": [
+        {
+          "type": "resource-retired",
+          "id": "loop-2",
+          "role": "deck",
+          "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+          "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+          "readyState": 0,
+          "paused": true,
+          "wall": 11040
+        }
+      ],
+      "requestFailures": [
+        {
+          "wall": 10949,
+          "phase": "controls",
+          "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+          "method": "GET",
+          "resourceType": "other",
+          "failure": {
+            "errorText": "cancelled"
+          }
+        }
+      ],
+      "samples": [
+        {
+          "wall": 10440,
+          "running": true,
+          "hidden": false,
+          "audioState": "running",
+          "lastFailure": null,
+          "decks": [
+            {
+              "id": "loop-2",
+              "deck": 1,
+              "active": false,
+              "populated": true,
+              "src": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "ready": 0,
+              "weight": 0,
+              "muted": true,
+              "paused": true,
+              "seeking": false,
+              "nativeError": null,
+              "decoded": 0,
+              "callbacks": 0,
+              "progress": {
+                "schema": 1,
+                "supported": true,
+                "live": true,
+                "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+                "epoch": 1,
+                "changes": 0,
+                "sourceChanges": 0,
+                "lastChangeWall": null,
+                "mediaTime": 0,
+                "foreground": false,
+                "running": false,
+                "foregroundSince": null,
+                "lastForegroundChangeWall": null,
+                "maxGapMs": 0,
+                "currentGapMs": 0,
+                "lifetimeMaxGapMs": 0
+              }
+            }
+          ]
+        },
+        {
+          "wall": 10948,
+          "running": true,
+          "hidden": false,
+          "audioState": "running",
+          "lastFailure": null,
+          "decks": [
+            {
+              "id": "loop-2",
+              "deck": 1,
+              "active": false,
+              "populated": true,
+              "src": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "ready": 0,
+              "weight": 0,
+              "muted": true,
+              "paused": true,
+              "seeking": false,
+              "nativeError": null,
+              "decoded": 0,
+              "callbacks": 0,
+              "progress": {
+                "schema": 1,
+                "supported": true,
+                "live": true,
+                "url": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+                "epoch": 1,
+                "changes": 0,
+                "sourceChanges": 0,
+                "lastChangeWall": null,
+                "mediaTime": 0,
+                "foreground": false,
+                "running": false,
+                "foregroundSince": null,
+                "lastForegroundChangeWall": null,
+                "maxGapMs": 0,
+                "currentGapMs": 0,
+                "lifetimeMaxGapMs": 0
+              }
+            }
+          ]
+        },
+        {
+          "wall": 11100,
+          "running": true,
+          "hidden": false,
+          "audioState": "running",
+          "lastFailure": null,
+          "decks": [
+            {
+              "id": "loop-2",
+              "deck": 1,
+              "active": false,
+              "populated": false,
+              "src": "",
+              "currentSrc": "blob:http://127.0.0.1/issue-886-synthetic-incoming",
+              "ready": 0,
+              "weight": 0,
+              "muted": true,
+              "paused": true,
+              "seeking": false,
+              "nativeError": null,
+              "decoded": null,
+              "callbacks": 0,
+              "progress": null
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,208 @@
+{
+  "name": "controls",
+  "phase": "controls",
+  "samples": [
+    {
+      "wall": 10439,
+      "decks": [
+        {
+          "id": "loop-2",
+          "deck": 0,
+          "active": false,
+          "populated": true,
+          "paused": false,
+          "weight": 0.9,
+          "src": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+          "currentSrc": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+          "progress": {
+            "url": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+            "epoch": 1,
+            "foreground": true,
+            "mediaTime": 0.1
+          }
+        },
+        {
+          "id": "loop-2",
+          "deck": 1,
+          "active": false,
+          "populated": true,
+          "paused": false,
+          "weight": 0.47,
+          "src": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+          "currentSrc": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+          "progress": {
+            "url": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+            "epoch": 1,
+            "foreground": true,
+            "mediaTime": 0.1
+          }
+        }
+      ]
+    },
+    {
+      "wall": 10900,
+      "decks": [
+        {
+          "id": "loop-2",
+          "deck": 0,
+          "active": false,
+          "populated": true,
+          "paused": false,
+          "weight": 1,
+          "src": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+          "currentSrc": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+          "progress": {
+            "url": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+            "epoch": 1,
+            "foreground": true,
+            "mediaTime": 0.1
+          }
+        },
+        {
+          "id": "loop-2",
+          "deck": 1,
+          "active": false,
+          "populated": true,
+          "paused": false,
+          "weight": 0.5,
+          "src": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+          "currentSrc": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+          "progress": {
+            "url": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+            "epoch": 1,
+            "foreground": true,
+            "mediaTime": 0.12
+          }
+        }
+      ]
+    },
+    {
+      "wall": 11203,
+      "decks": [
+        {
+          "id": "loop-2",
+          "deck": 0,
+          "active": false,
+          "populated": true,
+          "paused": false,
+          "weight": 1,
+          "src": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+          "currentSrc": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+          "progress": {
+            "url": "blob:http://127.0.0.1:51272/9afd30cfaa79-0000-4000-8000-000000000001",
+            "epoch": 1,
+            "foreground": true,
+            "mediaTime": 0.1
+          }
+        },
+        {
+          "id": "loop-2",
+          "deck": 1,
+          "active": false,
+          "populated": false,
+          "paused": true,
+          "weight": 0,
+          "src": "",
+          "currentSrc": "",
+          "progress": {
+            "url": "",
+            "epoch": 1,
+            "foreground": false,
+            "mediaTime": 0.12
+          }
+        }
+      ]
+    },
+    {
+      "wall": 13000,
+      "decks": [
+        {
+          "id": "loop-2",
+          "deck": 1,
+          "active": false,
+          "populated": true,
+          "paused": false,
+          "weight": 0,
+          "src": "blob:http://127.0.0.1:51272/06292d1f-9a7b-4a79-98cd-f780df44c121",
+          "currentSrc": "blob:http://127.0.0.1:51272/06292d1f-9a7b-4a79-98cd-f780df44c121",
+          "progress": {
+            "url": "blob:http://127.0.0.1:51272/06292d1f-9a7b-4a79-98cd-f780df44c121",
+            "epoch": 1,
+            "foreground": false,
+            "mediaTime": 0.0
+          }
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "type": "handoff-visible-play",
+      "id": "loop-2",
+      "wall": 10439,
+      "url": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+      "sourceEpoch": 1
+    },
+    {
+      "type": "resource-retired",
+      "id": "loop-2",
+      "wall": 11040,
+      "url": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+      "role": "deck",
+      "readyState": 0,
+      "paused": true
+    },
+    {
+      "type": "handoff-deferred",
+      "id": "loop-2",
+      "wall": 11043,
+      "url": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+      "phase": "fade",
+      "visible": true,
+      "noProgressMs": 800
+    },
+    {
+      "type": "resource-retired",
+      "id": "loop-4",
+      "wall": 10100,
+      "url": "blob:http://127.0.0.1:51272/06292d1f-9a7b-4a79-98cd-f780df44c121",
+      "role": "deck",
+      "readyState": 0,
+      "paused": true
+    }
+  ],
+  "requestFailures": [
+    {
+      "wall": 10949,
+      "phase": "controls",
+      "url": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+      "failure": {
+        "errorText": "cancelled"
+      }
+    },
+    {
+      "wall": 10176,
+      "phase": "controls",
+      "url": "blob:http://127.0.0.1:51272/06292d1f-9a7b-4a79-98cd-f780df44c121",
+      "failure": {
+        "errorText": "cancelled"
+      }
+    },
+    {
+      "wall": 12000,
+      "phase": "controls",
+      "url": "blob:http://127.0.0.1:51272/00000000-0000-4000-8000-000000000000",
+      "failure": {
+        "errorText": "net::ERR_ABORTED"
+      }
+    },
+    {
+      "wall": 13000,
+      "phase": "controls",
+      "url": "blob:http://127.0.0.1:51272/f3118769-7630-4d52-b7c7-38e682d1cd42",
+      "failure": {
+        "errorText": "The operation couldn\u2019t be completed. (WebKitBlobResource error 1.)"
+      }
+    }
+  ]
+}

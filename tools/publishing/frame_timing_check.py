@@ -54,7 +54,8 @@ def analyse(times: list[float], *, start: float = 0.0, seconds: float | None = N
     A gap is measured from one frame time to the next. Only gaps whose start
     timestamp lies inside the span are reported as violations. The median gap uses
     every consecutive pair among frames with ``start <= t < start + seconds`` when
-    ``seconds`` is set, otherwise frames with ``t >= start``.
+    ``seconds`` is set, otherwise frames with ``t >= start``. When most frames
+    share a timestamp the median is zero and every real gap is a violation.
     """
     if seconds is not None:
         end = start + seconds
@@ -65,8 +66,6 @@ def analyse(times: list[float], *, start: float = 0.0, seconds: float | None = N
         return dict(frames=len(span_times), median=0.0, violations=[], failed=False)
     gaps = [(span_times[i - 1], span_times[i] - span_times[i - 1]) for i in range(1, len(span_times))]
     median = float(np.median([gap for _, gap in gaps]))
-    if median <= 0.0:
-        return dict(frames=len(span_times), median=median, violations=[], failed=False)
     # The frame after the last in-span one may lie past the span end; keep it so a gap
     # that starts inside the span but ends outside it is still measured.
     following = [t for t in times if seconds is not None and t >= start + seconds]

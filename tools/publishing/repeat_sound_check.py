@@ -5,7 +5,9 @@ lands four or more times in a clip. Looped steady rain or running water
 correlates with itself just as strongly, so correlation alone cannot convict:
 the clip fails only when the audio also has an accent that stands out (the
 loudest 20 ms RMS window at least 10 dB above the median window) and lands at
-least four times in the clip at that lag.
+least four times in the clip at that lag. A landing counts only where the sound
+is really there: a 20 ms window at the expected time must itself stand out, with 2 dB of room below the limit for repeats that are a little quieter.
+One accent over a looped bed is one landing, however many would fit.
 
 Accent is measured twice: on the first-differenced 48 kHz mono audio, and on
 the undifferenced audio limited to a low band (below ``LOW_BAND_HZ``). The
@@ -46,6 +48,8 @@ LOW_BAND_HZ = 500.0
 MIN_OVERLAP_SECONDS = 1.0
 MIN_WINDOWS = 8
 MIN_ACCENTS = 4
+# A repeat may be this much quieter than the limit an accent has to reach.
+REPEAT_MARGIN_DB = 2.0
 RMS_FLOOR = 1e-12
 
 
@@ -168,20 +172,39 @@ def low_band_peak_db(samples: array, low_hz: float = LOW_BAND_HZ) -> float:
     return accent_peak_db(lowpass(samples, low_hz))
 
 
-def accent_count(peak_at: int, lag: int, length: int) -> int:
-    """How many times an accent at sample ``peak_at`` lands in the clip when it repeats every ``lag``."""
-    return peak_at // lag + (length - 1 - peak_at) // lag + 1
-
-
-def loudest_sample(signal: array, levels: list[float]) -> int:
-    """Index of the loudest sample inside the loudest window.
-
-    The sample, not the window's centre: an accent at a clip edge must stay inside the clip.
-    """
+def accent_anchors(levels: list[float]) -> list[int]:
+    """The first sample of every window that reaches the accent limit."""
     if not levels:
+        return []
+    limit = statistics.median(levels) * 10.0 ** (PEAK_LIMIT_DB / 20.0)
+    return [index * WINDOW_HOP for index, level in enumerate(levels) if level >= limit]
+
+
+def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float]) -> int:
+    """The most landings any accent really makes when looked for every ``lag`` samples.
+
+    Every accent window is tried, not only the loudest one, so a one-off sound
+    cannot hide a quieter beat. A landing is counted when the window at the same
+    place one or more lags away, or one hop to either side of it, stands out from
+    the median window, so a qualifying window always counts itself. The windows
+    are read from ``signal``, so an accent in the clip's last few milliseconds,
+    past the final ``levels`` window, still counts.
+    """
+    if not anchors:
         return 0
-    start = levels.index(max(levels)) * WINDOW_HOP
-    return max(range(start, start + WINDOW_SAMPLES), key=lambda i: abs(signal[i]))
+    floor = statistics.median(levels) * 10.0 ** ((PEAK_LIMIT_DB - REPEAT_MARGIN_DB) / 20.0)
+    energy_floor = floor * floor * WINDOW_SAMPLES
+    last = len(signal) - WINDOW_SAMPLES
+
+    def lands(at: int) -> bool:
+        for start in (at, at - WINDOW_HOP, at + WINDOW_HOP):
+            start = min(max(start, 0), last)
+            if sum(value * value for value in signal[start:start + WINDOW_SAMPLES]) >= energy_floor:
+                return True
+        return False
+
+    return max(sum(lands(at) for at in range(phase, len(signal), lag))
+               for phase in {anchor % lag for anchor in anchors})
 
 
 def analyze(diff: array, peak_db: float | None = None,
@@ -201,13 +224,11 @@ def analyze(diff: array, peak_db: float | None = None,
     if peak_db is None:
         peak_db = accent_peak_db(diff, levels)
     accent = peak_db >= PEAK_LIMIT_DB
-    peak_at = loudest_sample(diff, levels) if accent else 0
+    anchors = accent_anchors(levels) if accent else []
     low_accent = low_peak_db is not None and low_peak_db >= PEAK_LIMIT_DB
-    low_at = 0
-    if low_accent and low is not None:
-        low_at = loudest_sample(low, window_levels(low))
-    elif low_accent:
-        low_at = peak_at
+    low_signal = diff if low is None else low
+    low_levels = levels if low is None else window_levels(low)
+    low_anchors = accent_anchors(low_levels) if low_accent else []
     results = []
     for lag_seconds in LAGS_SECONDS:
         lag = round(lag_seconds * SAMPLE_RATE)
@@ -215,9 +236,9 @@ def analyze(diff: array, peak_db: float | None = None,
         low_correlation = pearson_overlap(low, lag) if low is not None else None
         low_repeats = low_accent and (low is None or (
             low_correlation is not None and low_correlation >= CORRELATION_LIMIT))
-        count = accent_count(peak_at, lag, len(diff)) if accent else 0
-        low_length = len(low) if low is not None else len(diff)
-        low_count = accent_count(low_at, lag, low_length) if low_repeats else 0
+        count = accent_count(anchors, lag, diff, levels)
+        low_count = (accent_count(low_anchors, lag, low_signal, low_levels)
+                     if low_repeats else 0)
         results.append({
             'lag': lag_seconds,
             'lag_samples': lag,

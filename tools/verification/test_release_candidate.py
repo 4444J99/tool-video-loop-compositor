@@ -205,6 +205,20 @@ def test_a_link_inside_a_candidate_is_refused(tmp_path):
     assert any("is a link" in problem for problem in verify_candidate(directory))
 
 
+def test_a_symlinked_verify_py_does_not_follow_another_candidate(tmp_path):
+    honest = tmp_path / "honest"
+    make(honest)
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "verify.py").symlink_to(honest / "verify.py")
+    completed = subprocess.run(
+        [sys.executable, str(decoy / "verify.py")],
+        cwd=tmp_path, text=True, capture_output=True, check=False)
+    assert completed.returncode != 0
+    assert "release candidate ok" not in completed.stdout
+    assert "link" in (completed.stdout + completed.stderr).lower()
+
+
 def test_a_missing_or_unreadable_manifest_is_refused(tmp_path):
     assert verify_candidate(tmp_path / "absent")
     (tmp_path / "c").mkdir()

@@ -320,8 +320,11 @@ class SpaceModeTests(unittest.TestCase):
         self.assertLessEqual(page.evaluate('plays') - before, 3)  # paced, not once per frame
         # A key press is a gesture: the refused picture is tried inside it, without waiting.
         tried = page.evaluate("""() => { refusal = ''; const n = plays;
+            dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter', repeat: true}));
+            if (plays !== n) return -1;
             dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'})); return plays - n; }""")
         self.assertEqual(tried, 1)
+        self.assertLess(page.evaluate(APART), 0.4)  # started at its place, not where it was refused
         page.wait_for_function(f'!({STUCK})')
         self.assert_picture_plays(page)
         self.assertEqual(page.errors, [])

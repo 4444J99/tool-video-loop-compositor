@@ -482,8 +482,20 @@
   function play(i) {
     videos[i].play().then(() => refused.delete(i), error => {
       // AbortError is our own pause (a picture turned out of view) cutting a start short, not a refusal.
-      if (error.name !== 'AbortError') refused.set(i, performance.now() + RETRY_MS);
+      if (error.name === 'AbortError') refused.delete(i);
+      else refused.set(i, performance.now() + RETRY_MS);
     });
+  }
+
+  /** Start a paused picture at its place in the loop. */
+  function start(i, elapsed) {
+    const video = videos[i];
+    if (video.playbackRate !== 1) video.playbackRate = 1;
+    if (video.duration) {
+      const startAt = elapsed % video.duration;
+      if (Math.abs(video.currentTime - startAt) > 0.05) video.currentTime = startAt;
+    }
+    play(i);
   }
 
   function sayRefused(wanted) {
@@ -493,9 +505,11 @@
   }
 
   // Some browsers allow play() only inside a gesture, so the refused pictures are tried in the handler itself.
-  function retryRefused() {
-    if (lost) return;
-    for (const i of state.decoding) if (refused.has(i)) play(i);
+  function retryRefused(event) {
+    if (lost || event.repeat) return; // a held key is one gesture, not thirty tries a second
+    const elapsed = pictureTime();
+    if (elapsed < 0) return;
+    for (const i of state.decoding) if (refused.has(i) && videos[i].paused) start(i, elapsed);
   }
   addEventListener('pointerup', retryRefused);
   addEventListener('keydown', retryRefused);
@@ -542,12 +556,7 @@
         return;
       }
       if (refused.has(i) && performance.now() < refused.get(i)) return;
-      if (video.playbackRate !== 1) video.playbackRate = 1;
-      if (video.duration) {
-        const startAt = elapsed % video.duration;
-        if (Math.abs(video.currentTime - startAt) > 0.05) video.currentTime = startAt;
-      }
-      play(i);
+      start(i, elapsed);
     });
     sayRefused(wanted);
   }

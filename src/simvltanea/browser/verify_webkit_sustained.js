@@ -2014,17 +2014,26 @@ async function main() {
       process.exitCode = 1;
       const phases = [receipt.seeded, receipt.fresh, receipt.heldSources,
         receipt.seekCohort?.control.result, receipt.seekCohort?.candidate.result];
-      if (!receipt.failure && samplingUnavailable(phases)) {
-        console.error('UNAVAILABLE: all five phases below the sample minimum. Raw playback failures retained.');
+      if (!receipt.failure && receipt.controls?.pass && receipt.audio?.pass && samplingUnavailable(phases)) {
+        const also = otherFailedChecks(phases);
+        console.error(`UNDERSAMPLED: all five phases are below the sample minimum. Also failed: ${also.join(', ') || 'nothing'}.`);
         process.exitCode = 75;
       }
     }
   }
 }
 
+// Asks for a second capture; it does not excuse the first. A starved machine fails other phase checks as
+// well (run 51926814962), so those are named, not used to refuse the retry. The retry decides the exit code.
 function samplingUnavailable(phases) {
   return phases.length === 5 && phases.every(phase => phase?.checks?.enoughSamples === false);
 }
 
+function otherFailedChecks(phases) {
+  return phases.flatMap(phase => Object.entries(phase.checks)
+    .filter(([check, passed]) => check !== 'enoughSamples' && passed === false)
+    .map(([check]) => `${phase.name} ${check}`));
+}
+
 if (require.main === module) main();
-module.exports = {samplingUnavailable, sustained, analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click, otherPanelsKept};
+module.exports = {samplingUnavailable, otherFailedChecks, sustained, analyse, capabilityGate, classifyPlaybackCapability, playbackCapability, PROBE_PATH, clearPriorEvidence, stagedMediaProblem, classifyResourceErrors, collectInitializationSnapshot, playbackAvailability, unavailableInfrastructure, applyUnavailableInfrastructure, proofJournal, preludeJournalMetadata, seekCohortRetrySignature, runSeekCohortArm, observeSession, observationTiming, sample, staticServer, studioPageUrl, ready, click, otherPanelsKept};

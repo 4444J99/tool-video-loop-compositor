@@ -114,7 +114,11 @@ jobs:
           prove "$proof" || status=$?
           if [[ $status == 75 ]]; then
             mkdir -p "$proof/retry"
-            prove "$proof/retry" || echo "Retry failed ($?)"
+            retry=0
+            prove "$proof/retry" || retry=$?
+            echo "Retry exit $retry"
+            # 75 stays only when the retry passed or was starved again. Any other failure is the result.
+            if [[ $retry != 0 && $retry != 75 ]]; then status=$retry; fi
           fi
           exit "$status"
 

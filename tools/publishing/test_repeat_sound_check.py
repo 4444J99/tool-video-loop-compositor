@@ -311,6 +311,27 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(by_lag[2.0]['count'], 4)
         self.assertTrue(by_lag[2.0]['failed'])
 
+    def test_an_accent_cut_by_the_clip_start_counts(self):
+        # Each accent starts 480 samples before a 2 s boundary and ends 240 after
+        # it, so only its tail opens the clip: above the repeat floor, below the
+        # accent limit, and at no anchor's phase.
+        diff = array('f', [0.001, -0.001]) * (3 * SAMPLE_RATE + 120)
+        for boundary in (BLOCK_FRAMES, 2 * BLOCK_FRAMES, 3 * BLOCK_FRAMES):
+            for i in range(boundary - 480, boundary):
+                diff[i] = 0.006 if i % 2 == 0 else -0.006
+        for boundary in (0, BLOCK_FRAMES, 2 * BLOCK_FRAMES, 3 * BLOCK_FRAMES):
+            for i in range(boundary, boundary + 240):
+                diff[i] = 0.00481 if i % 2 == 0 else -0.00481
+        self.assertEqual(len(diff), 288240)
+        by_lag = {r['lag']: r for r in rsc.analyze(diff)}
+        self.assertEqual(by_lag[2.0]['count'], 4)
+        self.assertTrue(by_lag[2.0]['failed'])
+        # Without the tail at the start there are three landings, not four.
+        diff[:240] = array('f', [0.001, -0.001]) * 120
+        by_lag = {r['lag']: r for r in rsc.analyze(diff)}
+        self.assertEqual(by_lag[2.0]['count'], 3)
+        self.assertFalse(by_lag[2.0]['failed'])
+
     def test_fewer_than_four_accents_pass(self):
         block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
         results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))

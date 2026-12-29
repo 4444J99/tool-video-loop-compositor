@@ -312,6 +312,14 @@
   let sound = null;
   let began = 0;
   let lost = false;
+  // Pictures wait this long from the click for the sound clock, then run without it; it must outlast a slow start.
+  const START_WAIT_MS = 2000;
+  // A sound clock that has not moved for STALL_MS is not followed; it leads again after STEADY_MS of movement.
+  const STALL_MS = 200;
+  const STEADY_MS = 250;
+  const NO_SOUND = 'Sound has not started. Pictures are playing without it.';
+  let entered = Infinity;
+  const clock = {value: null, movedAt: 0, steadyAt: Infinity, leads: false, elapsed: 0, free: null, note: ''};
   stage.addEventListener('webglcontextlost', () => {
     lost = true;
     $('enter').disabled = true;
@@ -326,9 +334,11 @@
     $('enter').disabled = true;
     $('enter').textContent = 'Loading sound';
     if (lost) return;
+    entered = performance.now();
     const context = new AudioContext();
     sound = context;
-    await context.resume();
+    // Not awaited: a resume that never settles or is refused must not hold up loading. The pictures watch the clock.
+    context.resume().catch(() => {});
     let silent = 0;
     const buffers = await Promise.all(sessions.map(async session => {
       if (!session.media) return toneBuffer(context, session.tone || 220);
@@ -341,8 +351,14 @@
     }));
     if (lost) return; // drawing was lost while the sound loaded; its context is already closed
     audio = buildAudio(context, buffers, places);
-    began = context.currentTime + 0.05;
-    for (const voice of audio.voices) { voice.source.start(began); voice.started = true; }
+    // Sound that arrives after the pictures set off without it joins them where they are.
+    const at = context.currentTime + 0.05;
+    const into = clock.free ? clock.free.from + (performance.now() - clock.free.at) / 1000 + 0.05 : 0;
+    began = at - into;
+    for (const voice of audio.voices) {
+      voice.source.start(at, into % voice.source.buffer.duration);
+      voice.started = true;
+    }
     api.context = context;
     api.began = began;
     api.audio = audio;
@@ -424,15 +440,86 @@
     return new Float32Array([0, 1, 2, 3].flatMap(column => rows.map(row => row[column])));
   }
 
+  /** Seconds the pictures should be into their loops, or -1 while they still wait for the sound. */
+  function pictureTime() {
+    const now = performance.now();
+    let running = false;
+    if (audio) {
+      const value = api.context.currentTime;
+      if (value !== clock.value) {
+        if (clock.steadyAt === Infinity) clock.steadyAt = now;
+        clock.value = value;
+        clock.movedAt = now;
+      } else if (now - clock.movedAt > STALL_MS) {
+        clock.steadyAt = Infinity;
+      }
+      running = value >= began && now - clock.movedAt <= STALL_MS;
+    }
+    if (clock.leads && !running) { // the sound stopped: carry on from where it did
+      clock.leads = false;
+      clock.free = {at: clock.movedAt, from: clock.elapsed};
+    } else if (!clock.leads && running && (!clock.free || now - clock.steadyAt >= STEADY_MS)) {
+      clock.leads = true;
+      clock.free = null;
+      if ($('note').textContent === NO_SOUND) $('note').textContent = clock.note;
+    } else if (!clock.leads && !clock.free && now - entered >= START_WAIT_MS) {
+      clock.free = {at: now, from: 0};
+      clock.note = $('note').textContent;
+      $('note').textContent = NO_SOUND;
+      $('enter').hidden = true;
+    }
+    if (clock.leads) {
+      clock.elapsed = api.context.currentTime - began;
+      return clock.elapsed;
+    }
+    return clock.free ? clock.free.from + (now - clock.free.at) / 1000 : -1;
+  }
+
   function syncPictures(wanted) {
     const on = new Set(wanted);
+    const elapsed = pictureTime();
     videos.forEach((video, i) => {
       if (!video) return;
-      // Pictures wait for the sound graph, so that both start on one clock.
-      if (!audio || !on.has(i)) { if (!video.paused) video.pause(); return; }
-      if (!video.paused) return;
+      // Pictures wait for the sound clock, so that both start on one clock, but never for good.
+      if (elapsed < 0 || !on.has(i)) {
+        if (video.playbackRate !== 1) video.playbackRate = 1;
+        if (!video.paused) video.pause();
+        return;
+      }
+      if (!video.paused) {
+        if (!video.duration || video.seeking) {
+          if (video.playbackRate !== 1) video.playbackRate = 1;
+          return;
+        }
+        const target = elapsed % video.duration;
+        const error = target - video.currentTime;
+        // Correct only the shortest signed distance across the circular timeline.
+        const phase = error - Math.round(error / video.duration) * video.duration;
+        const seam = Math.min(0.20, video.duration * 0.15);
+        const awayFromSeam = target > seam && target < video.duration - seam
+          && video.currentTime > seam && video.currentTime < video.duration - seam;
+        if (!awayFromSeam) return;
+        if (Math.abs(phase) > 0.35) {
+          if (video.playbackRate !== 1) video.playbackRate = 1;
+          video.currentTime = target;
+          return;
+        }
+        // Hysteresis rate nudge; the wrap seam is left to native looping.
+        const rate = video.playbackRate;
+        if (rate === 1) {
+          if (phase > 0.055) video.playbackRate = 1.06;
+          else if (phase < -0.055) video.playbackRate = 0.94;
+        } else if (rate > 1 && phase <= 0.015) {
+          video.playbackRate = 1;
+        } else if (rate < 1 && phase >= -0.015) {
+          video.playbackRate = 1;
+        }
+        return;
+      }
+      if (video.playbackRate !== 1) video.playbackRate = 1;
       if (video.duration) {
-        video.currentTime = Math.max(0, api.context.currentTime - began) % video.duration;
+        const startAt = elapsed % video.duration;
+        if (Math.abs(video.currentTime - startAt) > 0.05) video.currentTime = startAt;
       }
       video.play().catch(() => {});
     });

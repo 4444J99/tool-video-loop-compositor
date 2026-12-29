@@ -156,6 +156,48 @@ WALK = """async count => {
 }"""
 
 
+# Every place the script writes a picture's currentTime (native loop wraps do not come through here).
+WRITES = """(() => {
+  const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+  globalThis.writes = [];
+  Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+    configurable: true, get: d.get,
+    set(v) { writes.push([d.get.call(this), v, this.duration]); d.set.call(this, v); },
+  });
+})()"""
+
+# The sound clock: 'zero' holds it at 0, 'frozen' stops it where it is, 'live' lets it run on from there, and
+# 'slow' holds it at 0 for 900 ms from its first read.
+CLOCK = """(() => {
+  const d = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime');
+  let offset = 0, shown = 0, until = null;
+  globalThis.clockMode = 'MODE';
+  Object.defineProperty(BaseAudioContext.prototype, 'currentTime', {
+    configurable: true,
+    get() {
+      const raw = d.get.call(this);
+      if (clockMode === 'slow') {
+        until ??= performance.now() + 900;
+        if (performance.now() >= until) globalThis.clockMode = 'live';
+      }
+      if (clockMode === 'live') shown = raw - offset;
+      else offset = raw - shown;
+      return shown;
+    },
+  });
+})()"""
+
+NEVER_RESUMES = 'AudioContext.prototype.resume = () => new Promise(() => {});'
+REFUSES_RESUME = "AudioContext.prototype.resume = () => Promise.reject(new DOMException('no', 'NotAllowedError'));"
+
+# How far the first picture is from the sound's place in its loop, either way round.
+APART = """() => {
+  const api = SimvltaneaSpace, v = api.videos[0];
+  const delta = v.currentTime - (api.context.currentTime - api.began) % v.duration;
+  return Math.abs(delta - Math.round(delta / v.duration) * v.duration);
+}"""
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -222,6 +264,80 @@ class SpaceModeTests(unittest.TestCase):
         lag = page.evaluate(f'{SOUND_PLACE} - SimvltaneaSpace.videos[0].currentTime')
         duration = page.evaluate('SimvltaneaSpace.videos[0].duration')
         self.assertLess(min(lag % duration, -lag % duration), 0.5)
+
+    def enter_with_a_clip(self, *scripts):
+        """Press Enter on a page with one synthetic clip in view, with the given start-up scripts."""
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder, 'clip.webm')
+            retry.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=120x160:rate=24:duration=3',
+                       '-f', 'lavfi', '-i', 'sine=duration=3', '-c:v', 'libvpx', '-c:a', 'libopus', str(clip)],
+                      check=True, timeout=120)
+            session = {'media': base64.b64encode(clip.read_bytes()).decode('ascii'), 'type': 'video/webm'}
+        page = self.open(data={'note': 'synthetic', 'sessions': [session, session]},
+                         init=';'.join((WRITES, *scripts)))
+        page.errors = []
+        page.on('pageerror', lambda error: page.errors.append(str(error)))
+        page.click('#enter')
+        return page
+
+    def assert_picture_plays(self, page):
+        before = page.evaluate('SimvltaneaSpace.videos[0].currentTime')
+        page.wait_for_timeout(300)
+        self.assertFalse(page.evaluate('SimvltaneaSpace.videos[0].paused'))
+        self.assertNotEqual(page.evaluate('SimvltaneaSpace.videos[0].currentTime'), before)
+
+    def test_sound_that_never_starts_leaves_the_pictures_playing(self):
+        for name, scripts in (('resume never settles', (NEVER_RESUMES,)), ('resume refused', (REFUSES_RESUME,)),
+                              ('clock stays at zero', ())):
+            with self.subTest(name):
+                page = self.enter_with_a_clip(*scripts, CLOCK.replace('MODE', 'zero'))
+                page.wait_for_timeout(1200)
+                self.assertTrue(page.evaluate('SimvltaneaSpace.videos[0].paused'))  # still waiting for the sound
+                page.wait_for_function('!SimvltaneaSpace.videos[0].paused', timeout=5000)
+                self.assert_picture_plays(page)
+                self.assertIn('without it', page.locator('#note').text_content())
+                self.assertFalse(page.locator('#enter').is_visible())
+                self.assertEqual(page.errors, [])
+
+    def test_a_sound_clock_that_starts_late_takes_the_pictures_back_once(self):
+        page = self.enter_with_a_clip(CLOCK.replace('MODE', 'zero'))
+        page.wait_for_timeout(3500)
+        self.assert_picture_plays(page)
+        page.evaluate("writes.length = 0; globalThis.clockMode = 'live'")
+        page.wait_for_timeout(2000)
+        self.assertLessEqual(len(page.evaluate('writes')), 1)
+        self.assertLess(page.evaluate(APART), 0.4)
+        self.assertNotIn('without it', page.locator('#note').text_content())
+
+    def test_a_sound_clock_that_stops_does_not_pull_the_pictures_back(self):
+        page = self.enter_with_a_clip(CLOCK.replace('MODE', 'live'))
+        page.wait_for_function('SimvltaneaSpace.audio')
+        page.wait_for_timeout(1500)
+        page.evaluate("writes.length = 0; globalThis.clockMode = 'frozen'")
+        page.wait_for_timeout(3000)
+        backward = [w for w in page.evaluate('writes') if -w[2] / 2 < w[1] - w[0] < -0.05]
+        self.assertEqual(backward, [])
+        self.assert_picture_plays(page)
+        page.evaluate("writes.length = 0; globalThis.clockMode = 'live'")
+        page.wait_for_timeout(2000)
+        self.assertLessEqual(len(page.evaluate('writes')), 1)
+        self.assertLess(page.evaluate(APART), 0.4)
+
+    def test_sound_that_loads_late_joins_the_pictures_where_they_are(self):
+        page = self.enter_with_a_clip(SLOW_SOUND)
+        page.wait_for_timeout(3500)
+        self.assert_picture_plays(page)
+        page.evaluate('writes.length = 0; releaseSound()')
+        page.wait_for_function('SimvltaneaSpace.audio')
+        page.wait_for_timeout(1500)
+        self.assertEqual(page.evaluate('writes'), [])
+        self.assertLess(page.evaluate(APART), 0.4)
+        self.assertNotIn('without it', page.locator('#note').text_content())
+
+    def test_a_slow_sound_start_does_not_seek_the_pictures(self):
+        page = self.enter_with_a_clip(CLOCK.replace('MODE', 'slow'))
+        page.wait_for_function('SimvltaneaSpace.videos[0].currentTime > 0.5')
+        self.assertEqual(page.evaluate('writes'), [])
 
     def test_a_lost_drawing_context_is_said_in_words(self):
         page = self.open()

@@ -190,6 +190,18 @@ CLOCK = """(() => {
 NEVER_RESUMES = 'AudioContext.prototype.resume = () => new Promise(() => {});'
 REFUSES_RESUME = "AudioContext.prototype.resume = () => Promise.reject(new DOMException('no', 'NotAllowedError'));"
 
+# Every play() is counted, and refused with ``refusal`` while that is set.
+REFUSES_PLAY = """(() => {
+  const play = HTMLMediaElement.prototype.play;
+  globalThis.refusal = 'MODE';
+  globalThis.plays = 0;
+  HTMLMediaElement.prototype.play = function () {
+    plays += 1;
+    return refusal ? Promise.reject(new DOMException('refused by the test', refusal)) : play.call(this);
+  };
+})()"""
+STUCK = 'document.getElementById("stuck")?.textContent || ""'
+
 # How far the first picture is from the sound's place in its loop, either way round.
 APART = """() => {
   const api = SimvltaneaSpace, v = api.videos[0];
@@ -298,6 +310,40 @@ class SpaceModeTests(unittest.TestCase):
                 self.assertIn('without it', page.locator('#note').text_content())
                 self.assertFalse(page.locator('#enter').is_visible())
                 self.assertEqual(page.errors, [])
+
+    def test_a_refused_picture_is_said_in_words_and_tried_again(self):
+        page = self.enter_with_a_clip(REFUSES_PLAY.replace('MODE', 'NotAllowedError'))
+        page.wait_for_timeout(1500)
+        self.assertIn('could not play', page.evaluate(STUCK))
+        before = page.evaluate('plays')
+        page.wait_for_timeout(2000)
+        self.assertLessEqual(page.evaluate('plays') - before, 3)  # paced, not once per frame
+        # A key press is a gesture: the refused picture is tried inside it, without waiting.
+        tried = page.evaluate("""() => { refusal = ''; const n = plays;
+            dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'})); return plays - n; }""")
+        self.assertEqual(tried, 1)
+        page.wait_for_function(f'!({STUCK})')
+        self.assert_picture_plays(page)
+        self.assertEqual(page.errors, [])
+
+    def test_the_refusal_stays_below_the_header_on_a_phone(self):
+        page = self.enter_with_a_clip(REFUSES_PLAY.replace('MODE', 'NotAllowedError'))
+        page.set_viewport_size({'width': 320, 'height': 640})
+        page.wait_for_function(f'({STUCK}).includes("could not play")')
+        self.assertTrue(page.evaluate("""document.getElementById('stuck').getBoundingClientRect().top
+            >= document.querySelector('header').getBoundingClientRect().bottom"""))
+
+    def test_a_refused_picture_recovers_without_a_gesture(self):
+        page = self.enter_with_a_clip(REFUSES_PLAY.replace('MODE', 'NotAllowedError'))
+        page.wait_for_function(f'({STUCK}).includes("could not play")')
+        page.evaluate("refusal = ''")
+        page.wait_for_function(f'!({STUCK}) && !SimvltaneaSpace.videos[0].paused', timeout=5000)
+
+    def test_an_interrupted_play_is_not_reported(self):
+        page = self.enter_with_a_clip(REFUSES_PLAY.replace('MODE', 'AbortError'))
+        page.wait_for_timeout(2000)
+        self.assertGreater(page.evaluate('plays'), 0)
+        self.assertEqual(page.evaluate(STUCK), '')
 
     def test_a_sound_clock_that_starts_late_takes_the_pictures_back_once(self):
         page = self.enter_with_a_clip(CLOCK.replace('MODE', 'zero'))

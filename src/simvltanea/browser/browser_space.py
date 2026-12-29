@@ -30,6 +30,7 @@ nav{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));tran
 display:grid;grid-template-columns:repeat(5,52px);gap:6px}
 nav button{padding:0;touch-action:none;user-select:none;-webkit-user-select:none}
 #note{position:fixed;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));margin:0;color:#888;font-size:12px;pointer-events:none;max-width:24rem}
+#stuck{position:fixed;left:12px;right:12px;top:96px;margin:0;color:#ccc;font-size:12px;pointer-events:none;max-width:24rem}
 </style>
 </head>
 <body>
@@ -38,6 +39,7 @@ nav button{padding:0;touch-action:none;user-select:none;-webkit-user-select:none
 <label>Surfaces <select id="pairing"></select></label></header>
 <button id="enter" type="button">Enter</button>
 <p id="note"></p>
+<p id="stuck" role="status"></p>
 <nav aria-label="Move">
 <button type="button" data-move="turnLeft" aria-label="Turn left">&#8634;</button>
 <button type="button" data-move="left" aria-label="Step left">&#8592;</button>

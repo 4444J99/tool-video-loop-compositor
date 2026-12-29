@@ -318,12 +318,16 @@
   const STALL_MS = 200;
   const STEADY_MS = 250;
   const NO_SOUND = 'Sound has not started. Pictures are playing without it.';
+  // A picture the browser refuses to play is said on the page and tried again after RETRY_MS, or at once on a gesture.
+  const RETRY_MS = 1000;
+  const refused = new Map(); // session index -> when to try again
   let entered = Infinity;
   const clock = {value: null, movedAt: 0, steadyAt: Infinity, leads: false, elapsed: 0, free: null, note: ''};
   stage.addEventListener('webglcontextlost', () => {
     lost = true;
     $('enter').disabled = true;
     for (const video of videos) video?.pause();
+    sayRefused([]);
     sound?.close();
     $('note').textContent = 'The browser stopped drawing the space. Reload the page to see it again.';
   });
@@ -475,6 +479,27 @@
     return clock.free ? clock.free.from + (now - clock.free.at) / 1000 : -1;
   }
 
+  function play(i) {
+    videos[i].play().then(() => refused.delete(i), error => {
+      // AbortError is our own pause (a picture turned out of view) cutting a start short, not a refusal.
+      if (error.name !== 'AbortError') refused.set(i, performance.now() + RETRY_MS);
+    });
+  }
+
+  function sayRefused(wanted) {
+    const count = wanted.filter(i => refused.has(i)).length;
+    const words = !count ? '' : `${count === 1 ? 'A picture' : `${count} pictures`} could not play. Tap or press a key to try again.`;
+    if ($('stuck').textContent !== words) $('stuck').textContent = words;
+  }
+
+  // Some browsers allow play() only inside a gesture, so the refused pictures are tried in the handler itself.
+  function retryRefused() {
+    if (lost) return;
+    for (const i of state.decoding) if (refused.has(i)) play(i);
+  }
+  addEventListener('pointerup', retryRefused);
+  addEventListener('keydown', retryRefused);
+
   function syncPictures(wanted) {
     const on = new Set(wanted);
     const elapsed = pictureTime();
@@ -516,13 +541,15 @@
         }
         return;
       }
+      if (refused.has(i) && performance.now() < refused.get(i)) return;
       if (video.playbackRate !== 1) video.playbackRate = 1;
       if (video.duration) {
         const startAt = elapsed % video.duration;
         if (Math.abs(video.currentTime - startAt) > 0.05) video.currentTime = startAt;
       }
-      video.play().catch(() => {});
+      play(i);
     });
+    sayRefused(wanted);
   }
 
   function draw() {

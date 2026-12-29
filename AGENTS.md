@@ -14,10 +14,13 @@ file a short map: a new rule goes in the document that owns the subject, with a 
   request, with a linked issue.
 - The layout is a contract. Root files and folders are fixed by `src/simvltanea/layout.toml`; a new script
   goes under `tools/` or `src/simvltanea/`. A file in an unapproved place fails the structure gate.
-- Everything generated goes under `var/` and is never committed.
-- Every Playwright launch goes through `silent_launch` (`src/simvltanea/browser/silent_browser.py`) or
-  `silentLaunch` (`src/simvltanea/browser/silent_browser.js`). Nothing here may make sound on the host, and a
-  lint fails a launch that skips the helper.
+- Generated output goes under `var/` and is never committed. The few generated files that are tracked, such as
+  `src/simvltanea/browser/terms.json`, are registered source exceptions: `docs/governance/STRUCTURE.md` lists
+  them and the command that regenerates each, and a change to their source must regenerate them.
+- Every Playwright launch goes through a helper in `src/simvltanea/browser/silent_browser.py` (`silent_launch`,
+  `silent_launch_persistent_context`) or `src/simvltanea/browser/silent_browser.js` (`silentLaunch`,
+  `silentLaunchPersistentContext`). Nothing here may make sound on the host, and a lint fails a launch that
+  skips them.
 - A test that spawns a render, an ffmpeg or ffprobe decode, or a node fixture runs it through
   `simvltanea.subprocess_retry.run`.
 - Names: Python and JavaScript files in snake_case; Markdown in SCREAMING_SNAKE_CASE or kebab-case; folders

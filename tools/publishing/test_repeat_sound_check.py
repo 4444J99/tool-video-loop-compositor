@@ -326,6 +326,10 @@ class UnitTests(unittest.TestCase):
         by_lag = {r['lag']: r for r in rsc.analyze(diff)}
         self.assertEqual(by_lag[2.0]['count'], 4)
         self.assertTrue(by_lag[2.0]['failed'])
+        # Three lags long, the start and end are two halves of one loop-seam accent.
+        by_lag = {r['lag']: r for r in rsc.analyze(diff[:3 * BLOCK_FRAMES])}
+        self.assertEqual(by_lag[2.0]['count'], 3)
+        self.assertFalse(by_lag[2.0]['failed'])
         # Without the tail at the start there are three landings, not four.
         diff[:240] = array('f', [0.001, -0.001]) * 120
         by_lag = {r['lag']: r for r in rsc.analyze(diff)}

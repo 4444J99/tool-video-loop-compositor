@@ -205,9 +205,12 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
 
     # A window one lag before the phase that still overlaps the clip start holds
     # an accent cut by that edge; ``lands`` clips it to the clip's first window.
-    return max(sum(lands(at) for at in range(
-                   phase - lag if phase - lag > -WINDOW_SAMPLES else phase, len(signal), lag))
-               for phase in {anchor % lag for anchor in anchors})
+    # Each run spans under one clip length, so the two halves of an accent split
+    # across the loop seam are not counted twice.
+    phases = {anchor % lag for anchor in anchors}
+    starts = phases | {phase - lag for phase in phases if phase - lag > -WINDOW_SAMPLES}
+    return max(sum(lands(at) for at in range(start, min(len(signal), start + len(signal)), lag))
+               for start in starts)
 
 
 def analyze(diff: array, peak_db: float | None = None,

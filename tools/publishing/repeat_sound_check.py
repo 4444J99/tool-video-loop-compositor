@@ -180,7 +180,8 @@ def accent_anchors(levels: list[float]) -> list[int]:
     return [index * WINDOW_HOP for index, level in enumerate(levels) if level >= limit]
 
 
-def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float]) -> int:
+def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float],
+                 edge: int = SAMPLE_RATE // 1000) -> int:
     """The most landings any accent really makes when looked for every ``lag`` samples.
 
     Every accent window is tried, not only the loudest one, so a one-off sound
@@ -188,7 +189,8 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
     place one or more lags away, or one hop to either side of it, stands out from
     the median window, so a qualifying window always counts itself. The windows
     are read from ``signal``, so an accent in the clip's last few milliseconds,
-    past the final ``levels`` window, still counts.
+    past the final ``levels`` window, still counts. ``edge`` is the span read at
+    each end of the clip to tell whether one sound runs across the loop seam.
     """
     if not anchors:
         return 0
@@ -203,9 +205,8 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
                 return True
         return False
 
-    # Sound in both the clip's last and first millisecond runs across the loop
-    # seam. Quiet at either edge means the landings there are separate accents.
-    edge = SAMPLE_RATE // 1000
+    # Sound in both the clip's last and first ``edge`` samples runs across the
+    # loop seam. Quiet at either end means the landings there are separate accents.
     wraps = all(sum(value * value for value in part) >= floor * floor * edge
                 for part in (signal[:edge], signal[-edge:]))
 
@@ -255,7 +256,9 @@ def analyze(diff: array, peak_db: float | None = None,
         low_repeats = low_accent and (low is None or (
             low_correlation is not None and low_correlation >= CORRELATION_LIMIT))
         count = accent_count(anchors, lag, diff, levels)
-        low_count = (accent_count(low_anchors, lag, low_signal, low_levels)
+        # A slow swell passes through zero for longer than a millisecond, so the
+        # low band needs a whole hop at each end to read its level.
+        low_count = (accent_count(low_anchors, lag, low_signal, low_levels, WINDOW_HOP)
                      if low_repeats else 0)
         results.append({
             'lag': lag_seconds,

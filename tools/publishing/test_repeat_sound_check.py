@@ -354,6 +354,24 @@ class UnitTests(unittest.TestCase):
                 self.assertEqual(by_lag[2.0]['count'], expected)
                 self.assertEqual(by_lag[2.0]['failed'], expected >= 4)
 
+    def test_a_slow_swell_crossing_zero_at_the_seam_is_one_landing(self):
+        # A 40 Hz swell is centred on every 2 s boundary and passes through zero
+        # there, over a steady bed. One millisecond each side of the seam reads
+        # below the repeat floor, yet it is one swell heard at both ends.
+        for extra in (0, 1, 48, 240):
+            with self.subTest(extra=extra):
+                length = 3 * BLOCK_FRAMES + extra
+                low = array('f', [0.001, -0.001]) * (length // 2) + array('f', [0.001] * (length % 2))
+                for boundary in range(0, length + 1, BLOCK_FRAMES):
+                    for i in range(max(boundary - 600, 0), min(boundary + 600, length)):
+                        low[i] += 0.008 * math.sin(2 * math.pi * 40 * (i - boundary) / SAMPLE_RATE)
+                diff = array('f', [0.0]) * (length - 1)
+                results = rsc.analyze(diff, peak_db=0.0,
+                                      low_peak_db=rsc.PEAK_LIMIT_DB, low=low)
+                by_lag = {r['lag']: r for r in results}
+                self.assertEqual(by_lag[2.0]['low_count'], 3)
+                self.assertFalse(by_lag[2.0]['failed'])
+
     def test_fewer_than_four_accents_pass(self):
         block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
         results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))

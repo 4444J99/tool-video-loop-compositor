@@ -372,6 +372,32 @@ class UnitTests(unittest.TestCase):
                 self.assertEqual(by_lag[2.0]['low_count'], 3)
                 self.assertFalse(by_lag[2.0]['failed'])
 
+    def test_separate_low_accents_with_a_quiet_seam_count_both(self):
+        # Four 5 ms low-band pulses on a quiet bed: when the signal returns to
+        # the bed for 5 ms across the loop seam (at the end, at the start, or
+        # split across both ends), the first and fourth pulses are separate
+        # landings and must count 4 and fail. Ending right on the fourth pulse
+        # leaves no bed between them, so it stays 3.
+        cases = (
+            ('trailing-5ms-bed', 480, 0, 4, True),
+            ('trailing-10ms-bed', 720, 0, 4, True),
+            ('leading-5ms-bed', 480, 240, 4, True),
+            ('split-5ms-bed', 480, 120, 4, True),
+            ('touching-at-seam', 240, 0, 3, False),
+        )
+        for label, extra, shift, expected, should_fail in cases:
+            with self.subTest(case=label):
+                low = array('f', [0.001]) * (3 * BLOCK_FRAMES + extra)
+                for boundary in (0, BLOCK_FRAMES, 2 * BLOCK_FRAMES, 3 * BLOCK_FRAMES):
+                    for i in range(240):
+                        low[boundary + shift + i] += 0.04 * math.sin(math.pi * i / 240) ** 2
+                diff = array('f', [0.0]) * (len(low) - 1)
+                low_peak = rsc.accent_peak_db(low, rsc.window_levels(low))
+                results = rsc.analyze(diff, low_peak_db=low_peak, low=low)
+                by_lag = {r['lag']: r for r in results}
+                self.assertEqual(by_lag[2.0]['low_count'], expected)
+                self.assertEqual(by_lag[2.0]['failed'], should_fail)
+
     def test_fewer_than_four_accents_pass(self):
         block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
         results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))

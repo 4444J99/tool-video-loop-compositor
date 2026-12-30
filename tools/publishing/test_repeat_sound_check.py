@@ -398,6 +398,37 @@ class UnitTests(unittest.TestCase):
                 self.assertEqual(by_lag[2.0]['low_count'], expected)
                 self.assertEqual(by_lag[2.0]['failed'], should_fail)
 
+    def test_flat_low_pulses_with_asymmetric_quiet_splits_count_four(self):
+        # Four flat 5 ms pulses with a 5 ms quiet bed split asymmetrically across
+        # the loop seam (including fewer than 0.5 ms on one end next to a sharp
+        # onset) must stay shift-invariant: 4 landings and failed=True for every
+        # split. A shorter gap (under 5 ms) still merges across the seam.
+        gap = rsc.LOW_SEAM_QUIET
+        base = array('f', [0.001]) * (3 * BLOCK_FRAMES + 240 + gap)
+        for i in range(4):
+            base[i * BLOCK_FRAMES:i * BLOCK_FRAMES + 240] = array('f', [0.041]) * 240
+        for shift in (0, 1, 12, 120, 228, 239, 240):
+            with self.subTest(gap=gap, shift=shift):
+                low = base[-shift:] + base[:-shift] if shift else array('f', base)
+                diff = array('f', [0.0]) * (len(low) - 1)
+                low_peak = rsc.accent_peak_db(low, rsc.window_levels(low))
+                by_lag = {r['lag']: r for r in rsc.analyze(diff, low_peak_db=low_peak, low=low)}
+                self.assertEqual(by_lag[2.0]['low_count'], 4)
+                self.assertTrue(by_lag[2.0]['failed'])
+
+        short_gap = gap - 1
+        short_base = array('f', [0.001]) * (3 * BLOCK_FRAMES + 240 + short_gap)
+        for i in range(4):
+            short_base[i * BLOCK_FRAMES:i * BLOCK_FRAMES + 240] = array('f', [0.041]) * 240
+        for shift in (0, 12, 120, short_gap - 12, short_gap):
+            with self.subTest(gap=short_gap, shift=shift):
+                low = short_base[-shift:] + short_base[:-shift] if shift else array('f', short_base)
+                diff = array('f', [0.0]) * (len(low) - 1)
+                low_peak = rsc.accent_peak_db(low, rsc.window_levels(low))
+                by_lag = {r['lag']: r for r in rsc.analyze(diff, low_peak_db=low_peak, low=low)}
+                self.assertEqual(by_lag[2.0]['low_count'], 3)
+                self.assertFalse(by_lag[2.0]['failed'])
+
     def test_fewer_than_four_accents_pass(self):
         block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
         results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))

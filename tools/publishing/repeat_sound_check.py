@@ -182,21 +182,22 @@ def accent_anchors(levels: list[float]) -> list[int]:
     return [index * WINDOW_HOP for index, level in enumerate(levels) if level >= limit]
 
 
-def _edge_quiet(part: array, floor: float, unit: int) -> int:
-    """Leading samples in ``part`` before the first ``unit``-sample window reaches ``floor``."""
-    if len(part) < unit:
-        return len(part)
+def _seam_has_quiet_run(signal: array, floor: float, quiet_samples: int, unit: int) -> bool:
+    """Whether ``quiet_samples`` consecutive samples across the loop seam stay below ``floor``."""
+    if len(signal) < quiet_samples:
+        return False
+    seam = signal[-quiet_samples:] + signal[:quiet_samples]
     target = floor * floor * unit
-    energy = sum(value * value for value in part[:unit])
-    if energy >= target:
-        return 0
-    for end in range(unit + 1, len(part) + 1):
-        new = part[end - 1]
-        old = part[end - 1 - unit]
-        energy += new * new - old * old
-        if energy >= target:
-            return end - 1
-    return len(part)
+    need = quiet_samples - unit + 1
+    run = 0
+    for start in range(len(seam) - unit + 1):
+        if sum(value * value for value in seam[start:start + unit]) < target:
+            run += 1
+            if run >= need:
+                return True
+        else:
+            run = 0
+    return False
 
 
 def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float],
@@ -210,8 +211,9 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
     are read from ``signal``, so an accent in the clip's last few milliseconds,
     past the final ``levels`` window, still counts. ``max_seam_quiet`` is the
     longest quiet run allowed across the loop seam (0 requires both the first
-    and last millisecond to stand above the repeat floor; positive values sum
-    the quiet runs touching both ends before treating the seam as one sound).
+    and last millisecond to stand above the repeat floor; positive values look
+    across the joined loop seam for a quiet run of that length before treating
+    the seam as one sound).
     """
     if not anchors:
         return 0
@@ -233,10 +235,7 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
                     for part in (signal[:EDGE_SAMPLES], signal[-EDGE_SAMPLES:]))
     else:
         unit = min(max(EDGE_SAMPLES // 2, 1), max_seam_quiet)
-        span = min(max_seam_quiet + unit, len(signal))
-        lead = _edge_quiet(signal[:span], floor, unit)
-        trail = _edge_quiet(signal[-span:][::-1], floor, unit)
-        wraps = lead + trail < max_seam_quiet
+        wraps = not _seam_has_quiet_run(signal, floor, max_seam_quiet, unit)
 
     def count_from(start: int) -> int:
         stop = min(len(signal), start + len(signal))

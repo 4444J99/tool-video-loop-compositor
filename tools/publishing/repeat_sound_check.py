@@ -203,14 +203,26 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
                 return True
         return False
 
+    # Sound in both the clip's last and first millisecond runs across the loop
+    # seam. Quiet at either edge means the landings there are separate accents.
+    edge = SAMPLE_RATE // 1000
+    wraps = all(sum(value * value for value in part) >= floor * floor * edge
+                for part in (signal[:edge], signal[-edge:]))
+
+    def count_from(start: int) -> int:
+        stop = min(len(signal), start + len(signal))
+        hits = [at for at in range(start, stop, lag) if lands(at)]
+        # When such a sound is a run's first and last landing, less than one
+        # window apart around the seam, it is one landing heard at both ends.
+        seam = (wraps and len(hits) > 1 and hits[0] == start
+                and start + len(signal) - hits[-1] < WINDOW_SAMPLES)
+        return len(hits) - seam
+
     # A window one lag before the phase that still overlaps the clip start holds
     # an accent cut by that edge; ``lands`` clips it to the clip's first window.
-    # Each run spans under one clip length, so the two halves of an accent split
-    # across the loop seam are not counted twice.
     phases = {anchor % lag for anchor in anchors}
     starts = phases | {phase - lag for phase in phases if phase - lag > -WINDOW_SAMPLES}
-    return max(sum(lands(at) for at in range(start, min(len(signal), start + len(signal)), lag))
-               for start in starts)
+    return max(count_from(start) for start in starts)
 
 
 def analyze(diff: array, peak_db: float | None = None,

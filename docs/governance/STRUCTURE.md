@@ -60,8 +60,12 @@ exception.
 
 ## Approved root
 
-The root files are `README.md`, `CHANGELOG.md`, `LICENSE`, `pyproject.toml`,
-`.gitignore`, `MANIFEST.in` (it ships `constraints/verification.txt` in the sdist so a release candidate's SBOM can be checked against its exact pins), and `ace-manifest.json`. `CHANGELOG.md` is the release record; its
+The root files are `README.md`, `CHANGELOG.md`, `VERSIONS.md`, `LICENSE`, `pyproject.toml`,
+`.gitignore`, `MANIFEST.in` (it ships `constraints/verification.txt` in the sdist so a release candidate's SBOM can be checked against its exact pins), `ace-manifest.json`, and the two agent entry files, `AGENTS.md` and `CLAUDE.md`.
+A coding agent starts from an entry file it finds at the root, which is why these two are not under `docs/`:
+`AGENTS.md` holds the notes (the rules that fail a pull request, the checks to run, and which document to read for
+what), and `CLAUDE.md` only imports it for Claude Code, so the notes live in one place. Keep `AGENTS.md` a short map;
+a new rule goes in the document that owns its subject. `CHANGELOG.md` is the release record; its
 version sections are checked against `pyproject.toml` by
 `python3 -m tools.verification.verify_version`.
 Python packaging, the `verification` optional dependencies, and pytest settings

@@ -332,6 +332,8 @@ class SpaceModeTests(unittest.TestCase):
     def test_the_refusal_stays_below_the_header_on_a_phone(self):
         page = self.enter_with_a_clip(REFUSES_PLAY.replace('MODE', 'NotAllowedError'))
         page.set_viewport_size({'width': 320, 'height': 640})
+        # Wider fonts wrap the header onto more rows; force that here rather than depend on the machine's fonts.
+        page.evaluate("document.querySelector('header').style.fontSize = '28px'")
         page.wait_for_function(f'({STUCK}).includes("could not play")')
         self.assertTrue(page.evaluate("""document.getElementById('stuck').getBoundingClientRect().top
             >= document.querySelector('header').getBoundingClientRect().bottom"""))
@@ -348,13 +350,14 @@ class SpaceModeTests(unittest.TestCase):
         self.assertGreater(page.evaluate('plays'), 0)
         self.assertEqual(page.evaluate(STUCK), '')
 
-    def test_a_sound_clock_that_starts_late_takes_the_pictures_back_once(self):
+    def test_a_sound_clock_that_starts_late_joins_the_pictures_where_they_are(self):
         page = self.enter_with_a_clip(CLOCK.replace('MODE', 'zero'))
         page.wait_for_timeout(3500)
         self.assert_picture_plays(page)
         page.evaluate("writes.length = 0; globalThis.clockMode = 'live'")
         page.wait_for_timeout(2000)
-        self.assertLessEqual(len(page.evaluate('writes')), 1)
+        self.assertEqual(page.evaluate('writes'), [])  # the sound moves to the pictures, not they to it
+        self.assertGreater(page.evaluate('SimvltaneaSpace.context.currentTime - SimvltaneaSpace.began'), 3)
         self.assertLess(page.evaluate(APART), 0.4)
         self.assertNotIn('without it', page.locator('#note').text_content())
 

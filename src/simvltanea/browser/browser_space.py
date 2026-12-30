@@ -21,7 +21,8 @@ SPACE_HTML = """<!doctype html>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#eee;font:14px/1.4 system-ui,sans-serif}
 #space{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
-header{position:fixed;left:12px;right:12px;top:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#top{position:fixed;left:12px;right:12px;top:12px;pointer-events:none}
+header{pointer-events:auto;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 header a{color:#eee}
 button,select{font:inherit;color:#eee;background:#161618;border:1px solid #333;border-radius:999px;min-height:44px;padding:0 16px}
 #enter{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);min-height:64px;padding:0 34px;font-size:18px}
@@ -30,16 +31,16 @@ nav{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));tran
 display:grid;grid-template-columns:repeat(5,52px);gap:6px}
 nav button{padding:0;touch-action:none;user-select:none;-webkit-user-select:none}
 #note{position:fixed;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));margin:0;color:#888;font-size:12px;pointer-events:none;max-width:24rem}
-#stuck{position:fixed;left:12px;right:12px;top:96px;margin:0;color:#ccc;font-size:12px;pointer-events:none;max-width:24rem}
+#stuck{margin:8px 0 0;color:#ccc;font-size:12px;max-width:24rem}
 </style>
 </head>
 <body>
 <canvas id="space" aria-label="Sessions projected around you. Drag to look. W A S D move, arrows turn."></canvas>
-<header><a href="./" target="_top">Studio</a><span id="count"></span>
+<div id="top"><header><a href="./" target="_top">Studio</a><span id="count"></span>
 <label>Surfaces <select id="pairing"></select></label></header>
+<p id="stuck" role="status"></p></div>
 <button id="enter" type="button">Enter</button>
 <p id="note"></p>
-<p id="stuck" role="status"></p>
 <nav aria-label="Move">
 <button type="button" data-move="turnLeft" aria-label="Turn left">&#8634;</button>
 <button type="button" data-move="left" aria-label="Step left">&#8592;</button>

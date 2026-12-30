@@ -322,7 +322,7 @@
   const RETRY_MS = 1000;
   const refused = new Map(); // session index -> when to try again
   let entered = Infinity;
-  const clock = {value: null, movedAt: 0, steadyAt: Infinity, leads: false, elapsed: 0, free: null, note: ''};
+  const clock = {value: null, movedAt: 0, steadyAt: Infinity, leads: false, hasLed: false, elapsed: 0, free: null, note: ''};
   stage.addEventListener('webglcontextlost', () => {
     lost = true;
     $('enter').disabled = true;
@@ -444,6 +444,24 @@
     return new Float32Array([0, 1, 2, 3].flatMap(column => rows.map(row => row[column])));
   }
 
+  /** Restart the sources ``into`` seconds into their loops, unless they are already there. */
+  function placeSound(into) {
+    const context = api.context;
+    if (Math.abs(context.currentTime - began - into) <= 0.1) return;
+    const at = context.currentTime + 0.05;
+    began = at - (into + 0.05);
+    api.began = began;
+    for (const voice of audio.voices) {
+      const source = context.createBufferSource();
+      source.buffer = voice.source.buffer;
+      source.loop = true;
+      source.connect(voice.panner);
+      voice.source.stop();
+      source.start(at, (into + 0.05) % source.buffer.duration);
+      voice.source = source;
+    }
+  }
+
   /** Seconds the pictures should be into their loops, or -1 while they still wait for the sound. */
   function pictureTime() {
     const now = performance.now();
@@ -463,6 +481,9 @@
       clock.leads = false;
       clock.free = {at: clock.movedAt, from: clock.elapsed};
     } else if (!clock.leads && running && (!clock.free || now - clock.steadyAt >= STEADY_MS)) {
+      // Sound that never led was placed before the pictures set off: it joins them, not they it.
+      if (clock.free && !clock.hasLed) placeSound(clock.free.from + (now - clock.free.at) / 1000);
+      clock.hasLed = true;
       clock.leads = true;
       clock.free = null;
       if ($('note').textContent === NO_SOUND) $('note').textContent = clock.note;

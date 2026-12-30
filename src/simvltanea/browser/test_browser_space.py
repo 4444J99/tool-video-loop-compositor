@@ -167,7 +167,8 @@ WRITES = """(() => {
 })()"""
 
 # The sound clock: 'zero' holds it at 0, 'frozen' stops it where it is, 'live' lets it run on from there, and
-# 'slow' holds it at 0 for 900 ms from its first read.
+# 'slow' holds it at 0 for 900 ms from its first read and then lets it run from 0: a long frame across that
+# moment must not count as sound already heard.
 CLOCK = """(() => {
   const d = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime');
   let offset = 0, shown = 0, until = null;
@@ -178,7 +179,7 @@ CLOCK = """(() => {
       const raw = d.get.call(this);
       if (clockMode === 'slow') {
         until ??= performance.now() + 900;
-        if (performance.now() >= until) globalThis.clockMode = 'live';
+        if (performance.now() >= until) { globalThis.clockMode = 'live'; offset = raw - shown; }
       }
       if (clockMode === 'live') shown = raw - offset;
       else offset = raw - shown;

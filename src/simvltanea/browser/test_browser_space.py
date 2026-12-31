@@ -191,7 +191,7 @@ WRITES = """(() => {
 # The sound clock: 'zero' holds it at 0, 'frozen' stops it where it is, 'live' lets it run on from there, and
 # 'slow' holds it at 0 for 900 ms from its first read and then lets it run from 0: a long frame across that
 # moment must not count as sound already heard. The first time it reaches the scheduled start (began) it is
-# held exactly there until the next frame has run, however far the real clock stepped past it.
+# held exactly there for the rest of that task, however far the real clock stepped past it.
 CLOCK = """(() => {
   const d = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime');
   let offset = 0, shown = 0, until = null, pin = 'MODE' === 'slow' ? 'armed' : null;
@@ -209,8 +209,9 @@ CLOCK = """(() => {
       else offset = raw - shown;
       const began = globalThis.SimvltaneaSpace?.began;
       if (pin && began && shown >= began) {
-        // Two frames: the page's cycle runs at least once more on the held clock, whichever callback goes first.
-        if (pin === 'armed') { pin = 'held'; requestAnimationFrame(() => requestAnimationFrame(() => { pin = null; })); }
+        // Held for this task only, so that every read in the page's cycle agrees and no real time passes:
+        // a hold across long frames would look like a stopped sound clock.
+        if (pin === 'armed') { pin = 'held'; queueMicrotask(() => { pin = null; }); }
         shown = began;
         offset = raw - began;
       }

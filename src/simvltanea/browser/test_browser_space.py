@@ -87,7 +87,8 @@ STROBE = """async ([limit, colour]) => {
   const surfaces = api.PAIRINGS[api.state.pairing].slice(1);
   const tints = surfaces.map(look => look[3]);
   const started = performance.now();
-  let frames = 0;
+  let frames = 0, seenEdge = false, stimulusTransitions = 0, firstSecondTransitions = 0;
+  const edgeTimes = [];
   // Drop missed edges after a stall, then resume at the intended frequency.
   let nextEdge = started, lit = false;
   while (performance.now() - started < 2500) {
@@ -97,12 +98,24 @@ STROBE = """async ([limit, colour]) => {
       lit = !lit;
       nextEdge = now + 90;
       surfaces.forEach(look => { look[3] = lit ? colour : [0, 0, 0]; });
+      if (seenEdge) {
+        if (now - started < 1000) firstSecondTransitions += 1;
+        edgeTimes.push(now);
+        while (edgeTimes.length && now - edgeTimes[0] >= 1000) edgeTimes.shift();
+        stimulusTransitions = Math.max(stimulusTransitions, edgeTimes.length);
+      } else {
+        seenEdge = true;
+      }
     }
     await new Promise(requestAnimationFrame);
   }
   surfaces.forEach((look, i) => { look[3] = tints[i]; });
   delete limiter.observeCells;
-  return {worst, brightest, lowest, earlyReturn, frames, elapsed: performance.now() - started};
+  return {
+    worst, brightest, lowest, earlyReturn, frames,
+    stimulusTransitions, firstSecondTransitions,
+    elapsed: performance.now() - started,
+  };
 }"""
 
 
@@ -182,6 +195,7 @@ CLOCK = """(() => {
   const d = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime');
   let offset = 0, shown = 0, until = null;
   globalThis.clockMode = 'MODE';
+  globalThis.advanceClock = delta => { offset -= delta; shown += delta; globalThis.clockMode = 'live'; };
   Object.defineProperty(BaseAudioContext.prototype, 'currentTime', {
     configurable: true,
     get() {
@@ -401,6 +415,32 @@ class SpaceModeTests(unittest.TestCase):
         page.wait_for_function('SimvltaneaSpace.videos[0].currentTime > 0.5')
         self.assertEqual(page.evaluate('writes'), [])
 
+    def test_a_long_frame_after_sound_advances_seeks_a_paused_picture_once(self):
+        page = self.enter_with_a_clip(CLOCK.replace('MODE', 'zero'))
+        page.wait_for_function('Boolean(SimvltaneaSpace.audio)')
+        page.evaluate(FRAMES, 2)
+        self.assertTrue(page.evaluate('SimvltaneaSpace.videos[0].paused'))
+        self.assertEqual(page.evaluate('writes'), [])
+        # Sound actually advances across a long frame while the picture is still paused at 0.
+        page.evaluate('advanceClock(0.6)')
+        page.wait_for_function(
+            '!SimvltaneaSpace.videos[0].paused && !SimvltaneaSpace.videos[0].seeking '
+            '&& SimvltaneaSpace.videos[0].currentTime > 0.8',
+            timeout=10000,
+        )
+        page.wait_for_timeout(1000)
+        writes = page.evaluate('writes')
+        self.assertEqual(len(writes), 1, writes)  # one forward catch-up, no repeated seeks
+        before, target, _ = writes[0]
+        self.assertEqual(before, 0, writes)
+        self.assertGreater(target, 0.4, writes)
+        self.assertLess(target, 1.2, writes)
+        backward = [w for w in writes if -w[2] / 2 < w[1] - w[0] < -0.05]
+        self.assertEqual(backward, [], writes)
+        self.assertLess(page.evaluate(APART), 0.4)
+        self.assert_picture_plays(page)
+        self.assertEqual(page.errors, [])
+
     def test_a_lost_drawing_context_is_said_in_words(self):
         page = self.open()
         page.evaluate(LOSE_DRAWING)
@@ -516,37 +556,53 @@ class SpaceModeTests(unittest.TestCase):
         self.assertGreater(page.evaluate(PEAK, hidden), 0)
         self.assertEqual(page.evaluate(voices), 12)
 
+    def assert_adequate_strobe_stimulus(self, sample, label):
+        self.assertGreater(
+            sample['stimulusTransitions'], 6,
+            f'{label}: inadequate strobe stimulus (slow frames, not a limiter failure): {sample}',
+        )
+
     def test_flash_cadence_on_slow_frames(self):
-        # Replay 100 ms frames without waiting for a slow machine.
-        result = self.page.evaluate("""async () => {
-          let now = 0, transitions = 0, previous;
-          const performance = {now: () => now};
-          const requestAnimationFrame = resolve => {
-            const tint = SimvltaneaSpace.PAIRINGS[SimvltaneaSpace.state.pairing][1][3][0];
-            if (previous !== undefined && tint !== previous && now < 1000) transitions++;
-            previous = tint;
-            now += 100;
-            resolve(now);
-          };
-          const sample = await (""" + STROBE + """)([false, [1, 1, 1]]);
-          return {...sample, transitions};
-        }""")
-        self.assertGreater(result['transitions'], 6, result)
+        # Replay fixed frame steps without waiting for a slow machine: 100 ms stays above 6 edges/s,
+        # 150 ms yields only 6 first-second edges after initial light, and 170 ms cannot exceed 6 in any second.
+        def replay(step_ms):
+            return self.page.evaluate("""async stepMs => {
+              let now = 0;
+              const performance = {now: () => now};
+              const requestAnimationFrame = resolve => { now += stepMs; resolve(now); };
+              return await (""" + STROBE + """)([false, [1, 1, 1]]);
+            }""", step_ms)
+
+        slow_100 = replay(100)
+        self.assertGreater(slow_100['firstSecondTransitions'], 6, slow_100)
+        self.assert_adequate_strobe_stimulus(slow_100, '100 ms replay')
+
+        slow_150 = replay(150)
+        self.assertEqual(slow_150['firstSecondTransitions'], 6, slow_150)
+        self.assertEqual(slow_150['stimulusTransitions'], 7, slow_150)
+
+        slow_170 = replay(170)
+        self.assertLessEqual(slow_170['stimulusTransitions'], 6, slow_170)
+        with self.assertRaisesRegex(AssertionError, 'inadequate strobe stimulus'):
+            self.assert_adequate_strobe_stimulus(slow_170, '170 ms replay')
 
     def test_flashing_is_dimmed_below_the_threshold(self):
         self.page.reload()  # a fresh limiter, not one an earlier test has already dimmed
         self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
         unheld = self.page.evaluate(STROBE, [False, [1, 1, 1]])
+        self.assert_adequate_strobe_stimulus(unheld, 'control')
         self.assertGreater(unheld['worst'], 6, unheld)  # the control really does flash
         self.page.reload()
         self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
         held = self.page.evaluate(STROBE, [True, [1, 1, 1]])
+        self.assert_adequate_strobe_stimulus(held, 'white')
         self.assertLessEqual(held['worst'], 6, held)
         self.assertGreater(held['brightest'], 0.3, held)  # the meter saw a lit picture, not a blank buffer
         self.assertAlmostEqual(held['lowest'], 0.34, msg=held)  # white is dimmed, not blacked out
         self.page.reload()
         self.page.wait_for_function('globalThis.SimvltaneaSpace && SimvltaneaSpace.state.draws > 0')
         red = self.page.evaluate(STROBE, [True, [1, 0, 0]])
+        self.assert_adequate_strobe_stimulus(red, 'red')
         self.assertLessEqual(red['worst'], 6, red)
         self.assertEqual(red['lowest'], 0, red)  # red flashes at any brightness, so it goes to black
         self.assertFalse(red['earlyReturn'], red)  # red blackout stays latched for a full quiet second

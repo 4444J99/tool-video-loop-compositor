@@ -190,10 +190,11 @@ WRITES = """(() => {
 
 # The sound clock: 'zero' holds it at 0, 'frozen' stops it where it is, 'live' lets it run on from there, and
 # 'slow' holds it at 0 for 900 ms from its first read and then lets it run from 0: a long frame across that
-# moment must not count as sound already heard.
+# moment must not count as sound already heard. The first time it reaches the scheduled start (began) it is
+# held exactly there until the next frame has run, however far the real clock stepped past it.
 CLOCK = """(() => {
   const d = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime');
-  let offset = 0, shown = 0, until = null;
+  let offset = 0, shown = 0, until = null, pin = 'MODE' === 'slow' ? 'armed' : null;
   globalThis.clockMode = 'MODE';
   globalThis.advanceClock = delta => { offset -= delta; shown += delta; globalThis.clockMode = 'live'; };
   Object.defineProperty(BaseAudioContext.prototype, 'currentTime', {
@@ -206,6 +207,13 @@ CLOCK = """(() => {
       }
       if (clockMode === 'live') shown = raw - offset;
       else offset = raw - shown;
+      const began = globalThis.SimvltaneaSpace?.began;
+      if (pin && began && shown >= began) {
+        // Two frames: the page's cycle runs at least once more on the held clock, whichever callback goes first.
+        if (pin === 'armed') { pin = 'held'; requestAnimationFrame(() => requestAnimationFrame(() => { pin = null; })); }
+        shown = began;
+        offset = raw - began;
+      }
       return shown;
     },
   });
@@ -411,9 +419,14 @@ class SpaceModeTests(unittest.TestCase):
         self.assertNotIn('without it', page.locator('#note').text_content())
 
     def test_a_slow_sound_start_does_not_seek_the_pictures(self):
-        page = self.enter_with_a_clip(CLOCK.replace('MODE', 'slow'))
-        page.wait_for_function('SimvltaneaSpace.videos[0].currentTime > 0.5')
-        self.assertEqual(page.evaluate('writes'), [])
+        # A sound clock may move in steps far longer than the lead began is scheduled by (0.1016 s was seen).
+        coarse = ('const raw = d.get.call(this);', 'const raw = Math.floor(d.get.call(this) * 88200 / 8960) * 8960 / 88200;')
+        for name, edit in (('fine steps', ('', '')), ('coarse steps', coarse)):
+            with self.subTest(name):
+                page = self.enter_with_a_clip(CLOCK.replace(*edit).replace('MODE', 'slow'))
+                page.wait_for_function('SimvltaneaSpace.videos[0].currentTime > 0.5')
+                self.assertEqual(page.evaluate('writes'), [])
+                self.assertNotIn('without it', page.locator('#note').text_content())
 
     def test_a_long_frame_after_sound_advances_seeks_a_paused_picture_once(self):
         page = self.enter_with_a_clip(CLOCK.replace('MODE', 'zero'))

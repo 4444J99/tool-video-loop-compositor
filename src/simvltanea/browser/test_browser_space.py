@@ -63,7 +63,7 @@ PEAK = """async i => {
   return peak;
 }"""
 
-# Floor and ceiling swung between black and one colour every second frame, far faster than three flashes a second.
+# Floor and ceiling swung between black and one colour every 90 ms, far faster than three flashes a second.
 # ``limit`` False leaves the limiter measuring nothing, as a control. A separate meter reads what was shown.
 STROBE = """async ([limit, colour]) => {
   const api = SimvltaneaSpace;
@@ -86,14 +86,23 @@ STROBE = """async ([limit, colour]) => {
   };
   const surfaces = api.PAIRINGS[api.state.pairing].slice(1);
   const tints = surfaces.map(look => look[3]);
-  const until = performance.now() + 2500;
-  for (let frame = 0; performance.now() < until; frame += 1) {
-    surfaces.forEach(look => { look[3] = frame % 4 < 2 ? colour : [0, 0, 0]; });
+  const started = performance.now();
+  let frames = 0;
+  // Drop missed edges after a stall, then resume at the intended frequency.
+  let nextEdge = started, lit = false;
+  while (performance.now() - started < 2500) {
+    frames += 1;
+    const now = performance.now();
+    if (now >= nextEdge) {
+      lit = !lit;
+      nextEdge = now + 90;
+      surfaces.forEach(look => { look[3] = lit ? colour : [0, 0, 0]; });
+    }
     await new Promise(requestAnimationFrame);
   }
   surfaces.forEach((look, i) => { look[3] = tints[i]; });
   delete limiter.observeCells;
-  return {worst, brightest, lowest, earlyReturn};
+  return {worst, brightest, lowest, earlyReturn, frames, elapsed: performance.now() - started};
 }"""
 
 
@@ -506,6 +515,23 @@ class SpaceModeTests(unittest.TestCase):
         hidden = next(i for i in range(12) if i not in behind)
         self.assertGreater(page.evaluate(PEAK, hidden), 0)
         self.assertEqual(page.evaluate(voices), 12)
+
+    def test_flash_cadence_on_slow_frames(self):
+        # Replay 100 ms frames without waiting for a slow machine.
+        result = self.page.evaluate("""async () => {
+          let now = 0, transitions = 0, previous;
+          const performance = {now: () => now};
+          const requestAnimationFrame = resolve => {
+            const tint = SimvltaneaSpace.PAIRINGS[SimvltaneaSpace.state.pairing][1][3][0];
+            if (previous !== undefined && tint !== previous && now < 1000) transitions++;
+            previous = tint;
+            now += 100;
+            resolve(now);
+          };
+          const sample = await (""" + STROBE + """)([false, [1, 1, 1]]);
+          return {...sample, transitions};
+        }""")
+        self.assertGreater(result['transitions'], 6, result)
 
     def test_flashing_is_dimmed_below_the_threshold(self):
         self.page.reload()  # a fresh limiter, not one an earlier test has already dimmed

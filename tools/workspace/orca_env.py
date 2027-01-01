@@ -26,6 +26,11 @@ from pathlib import Path
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 PROVIDER = "local-orca-serve"
+# SIGHUP and SIGKILL do not exist on Windows; getattr keeps this module importable there while the
+# signals still apply wherever the platform has them (the portability audit reads the AST, not getattr).
+HANGUP = getattr(signal, "SIGHUP", signal.SIGTERM)
+KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+HANDLED_SIGNALS = tuple(dict.fromkeys((signal.SIGTERM, signal.SIGINT, HANGUP)))
 RECORD = "instance.json"
 KEY = re.compile(r"[0-9a-f]{12}")
 SERVE_TIMEOUT = 180
@@ -111,7 +116,7 @@ def stop_processes(profile: Path) -> None:
             raise EnvironmentFailure(f"processes did not stop: {sorted(remaining)}")
         for pid in remaining if force else remaining - known.keys():
             try:
-                os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+                os.kill(pid, KILL if force else signal.SIGTERM)
             except ProcessLookupError:
                 pass
         known.update((pid, table[pid][1]) for pid in remaining)
@@ -239,7 +244,7 @@ def create() -> int:
     instance_id = os.environ.get("ORCA_VM_INSTANCE_ID", "")
     key, root = instance_key(instance_id), state_root()
     instance = root / key
-    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    for number in HANDLED_SIGNALS:
         signal.signal(number, interrupted)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if instance.exists() and remove_instance(root, key):
@@ -253,7 +258,7 @@ def create() -> int:
         result["userData"] = {"provider": PROVIDER, "resourceId": key, "root": str(root)}
         print(json.dumps(result), flush=True)
     except BaseException:
-        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        for number in HANDLED_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
         log("create failed; removing the instance")
         remove_instance(root, key)

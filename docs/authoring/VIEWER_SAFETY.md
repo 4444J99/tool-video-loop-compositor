@@ -69,6 +69,40 @@ has applied to the picture when it measures.
 Still pictures, slow fades and occasional cuts are never touched. If the page
 cannot read its own picture, measuring stops and every cut is softened instead.
 
+### The space page
+
+`space.html` draws every session with WebGL, so there are no DOM panels to
+collect. It measures its own canvas on every frame, in the same task as the
+draw, with the same `FlashLimiter`, and holds by brightness instead of
+contrast, which would turn its black room grey. While held, the picture is
+never drawn below 0.34 of full brightness: even white then has a relative
+luminance under 0.1, the smallest step a luminance flash is made of. Red
+flashes do not depend on brightness, so when the limiter holds on red — or
+when a region reaches one red transition short of the trigger while already
+held at 0.34 — the picture goes to black and stays black until a quiet second
+passes with no transition.
+
+The page also keeps flashing low at its source, so that the hold is rarely
+needed: pictures are drawn at 0.55 of the strength they
+would otherwise have, and the view turns or
+tilts no faster than 1.2 radians a second, whether by key, button or drag.
+With reduced motion asked for, the view also turns, tilts and walks at half
+that pace, and pictures are drawn at a further 0.6 of that strength.
+When `tools/media/build_space.py` builds session previews, it also applies a
+smooth highlight roll-off above sRGB 100 to a ceiling of 164 (leaving shadows
+and midtones untouched) so turning past high-contrast footage or cube-edge
+seams stays below the 0.10 luminance transition step.
+The ceiling is worked out for the direct pass (0.95 of 0.55), and it covers the
+reflections too: every projection pass is blended as `ONE,
+ONE_MINUS_SRC_ALPHA` with premultiplied colour, so each pixel is a mix of
+`picture x gain x cover` and `1 - cover` of what was there, never a sum of
+two pictures. No reflection gain exceeds 0.95, and the surface glow underneath
+is far darker than the ceiling, so stacked faces and reflections stay within it.
+This bounds what the shader computes from decoded pixels; it is not a
+measurement of every codec's rounding.
+Neither changes the limiter. Fast movement through bright projections can
+still make the page dim itself.
+
 ### How a video is sampled, and why Safari needs it
 
 Reading a playing video back out of its `<video>` element (drawing the element

@@ -50,7 +50,7 @@ SWIFT_SOURCE = Path(__file__).resolve().with_name('classify.swift')
 
 LINE = re.compile(
     r'^(?P<name>.*?) windows=(?P<windows>\d+) speechTop=(?P<speech_top>\d+) '
-    r'maxSpeech=(?P<max_speech>[\d.]+) \|(?P<tops>.*)$')
+    r'maxSpeech=(?P<max_speech>[\d.]+) (?:peaks=(?P<peaks>\S*) )?\|(?P<tops>.*)$')
 TOP_LABEL = re.compile(r'(?P<label>[A-Za-z_]+):(?P<count>\d+)')
 
 
@@ -67,6 +67,8 @@ def parse_line(line: str) -> dict | None:
         'speech_top': int(match.group('speech_top')),
         'max_speech': float(match.group('max_speech')),
         'tops': tops,
+        'peaks': {label: float(value) for label, value in
+                  (pair.split(':') for pair in (match.group('peaks') or '').split(',') if pair)},
     }
 
 

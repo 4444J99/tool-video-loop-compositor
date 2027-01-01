@@ -186,9 +186,16 @@ class LaunchSiteBrowserTests(unittest.TestCase):
         frame.wait_for_load_state()
         frame.wait_for_function('() => window.compositionRuntime', timeout=SETTLE_MS)
         self.wait_playing(frame)
-        # The front door hides Watch's own Compose link (it has a tab of its own) without inline style.
-        frame.wait_for_function('() => document.querySelector(".lab-link").hidden', timeout=SETTLE_MS)
-        self.assertFalse(frame.locator('.lab-link').is_visible())
+        # The front door hides Watch's own navigation links (.lab-link) without inline style.
+        frame.wait_for_function(
+            '() => { const links = [...document.querySelectorAll(".lab-link")];'
+            ' return links.length > 0 && links.every(link => link.hidden); }',
+            timeout=SETTLE_MS,
+        )
+        links = frame.locator('.lab-link')
+        self.assertGreater(links.count(), 0)
+        for index in range(links.count()):
+            self.assertFalse(links.nth(index).is_visible())
         self.assertEqual(self.violations(page), [])
         self.assertEqual(problems, [])
 

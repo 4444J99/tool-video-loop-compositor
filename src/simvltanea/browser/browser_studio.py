@@ -42,6 +42,7 @@ from independent_loop_compositor.version import get_version
 from simvltanea.browser.layout_bundle import layout_bundle_v2
 from simvltanea.browser.browser_lab import LAB_FILES, lab_files
 from simvltanea.browser.browser_check import CHECK_FILES, check_files
+from simvltanea.browser.browser_space import SPACE_FILES, space_files
 from simvltanea.browser.browser_offline import HEAD_TAGS as OFFLINE_HEAD_TAGS, OFFLINE_FILES, offline_files
 from simvltanea.browser.browser_starting_points import gallery_bytes as starting_points_gallery
 from simvltanea.browser.browser_iterations import ENGINEERED_ITERATIONS
@@ -60,7 +61,7 @@ EDITION_DIAGRAM_FILES = tuple(path for item in ENGINEERED_ITERATIONS if item.get
                               for path in (diagram_path(item['slug']), diagram_path(item['slug'], 'png')))
 STUDIO_FILES = ('shell.js', 'watch.html', 'support.js', 'iterations.html', 'process.html', PROCESS_PNG_PATH, 'engineered-iterations.json',
                 'iterations.json', 'index.html', 'runtime.js', 'compiler.js',
-                'studio.js', 'layouts.json', 'starting-points.json', *EDITION_DIAGRAM_FILES, *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES)
+                'studio.js', 'layouts.json', 'starting-points.json', *EDITION_DIAGRAM_FILES, *LAB_FILES, *CHECK_FILES, *OFFLINE_FILES, *SPACE_FILES)
 
 STYLE = '''
 :root{color-scheme:dark;--bg:#0a0a0b;--fg:rgba(255,255,255,.88);--dim:rgba(255,255,255,.55);
@@ -407,6 +408,7 @@ flashes a second. Calm mode makes no automatic changes, crossfades slowly and al
 </div>
 <div id="corner" role="toolbar" aria-label="Page">
 <a class="lab-link" href="./#compose" target="_top" aria-label="Open Composition Workspace">Compose</a>
+<a class="lab-link" id="space-link" href="./space.html" target="_top" aria-label="Open the sessions space">Space</a>
 <button id="activity" type="button" aria-label="Hold changes" aria-pressed="false" title="Hold changes" aria-keyshortcuts="H">∞</button>
 <button id="effects" type="button" aria-label="Filters" aria-pressed="true" title="Filters on" aria-keyshortcuts="E">ƒx</button>
 <button id="filter-tune" type="button" aria-label="Filter settings" aria-haspopup="dialog"
@@ -646,6 +648,7 @@ def studio_files() -> dict[str, bytes]:
         **{diagram_path(item['slug'], 'png'): configuration_png(item['configuration']) for item in ENGINEERED_ITERATIONS if item.get('configuration')},
         **lab_files(),
         **check_files(),
+        **space_files(),
     }
     # The manifest, icons and offline worker come last: the worker lists every other file's digest.
     return {**files, **offline_files(files)}

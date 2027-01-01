@@ -2,7 +2,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from tools.verification import verify_version_controls as version_controls
 from tools.verification.verify_version_controls import CONFIG, load_and_verify
 
 class VersionControlsTest(unittest.TestCase):
@@ -40,6 +42,26 @@ class VersionControlsTest(unittest.TestCase):
         path = self.altered(lambda data: data["versions"][0]["controls"][0].update(source="missing.js"))
         with self.assertRaisesRegex(ValueError, "does not exist"):
             load_and_verify(path)
+
+    def test_a_cited_symlink_that_leaves_the_source_tree_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "archive" / "demo" / "source"
+            source.mkdir(parents=True)
+            outside = root / "outside.js"
+            outside.write_text("outside", encoding="utf-8")
+            (source / "linked.js").symlink_to(outside)
+            config = root / "controls.json"
+            config.write_text(json.dumps({
+                "versions": [{"slug": "demo", "controls": [
+                    {"text": "Play", "source": "linked.js"}]}]
+            }), encoding="utf-8")
+            with mock.patch.object(version_controls, "ARCHIVE", root / "archive"), \
+                    mock.patch.object(version_controls, "EARLY", set()), \
+                    mock.patch.object(version_controls, "ARCHIVED", {"demo"}), \
+                    mock.patch.object(version_controls, "DEPLOYED", set()):
+                with self.assertRaisesRegex(ValueError, "cited source"):
+                    load_and_verify(config)
 
 if __name__ == "__main__":
     unittest.main()

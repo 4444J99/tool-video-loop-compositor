@@ -165,6 +165,7 @@ clock.boundTick = () => {
   }
   clock.frameId = clock.requestFrame(clock.boundTick);
 };
+const originalBoundTick = clock.boundTick;
 const onFrame = () => {
   if (otherOn()) world.otherFrames += 1;
   if (world.phase === 'fetch') {
@@ -211,7 +212,7 @@ sandbox.StudioBenchmark.evolve(seconds, 60000).then(result => {
   stopped = true;
   process.stdout.write(JSON.stringify({rejected: String(error && error.message || error),
     callbacksUnchanged: runtime.report === originalReport && clock.requestFrame === originalRequestFrame &&
-      clock.cancelFrame === originalCancelFrame,
+      clock.cancelFrame === originalCancelFrame && clock.boundTick === originalBoundTick,
     callbackCalls, callbackAssignments}));
   process.exit(0);
 });
@@ -306,6 +307,15 @@ class EvolvePacingTests(unittest.TestCase):
         self.assertTrue(out['callbacksUnchanged'], out)
         self.assertEqual(out['callbackCalls'], {'requestFrame': 0, 'cancelFrame': 0, 'report': 0}, out)
         self.assertEqual(out['callbackAssignments'], {'requestFrame': 0, 'cancelFrame': 0, 'report': 0}, out)
+
+    def test_replacing_bound_tick_is_reported_as_a_changed_callback(self):
+        script = sb.PAGE_SCRIPT + (
+            '\nStudioBenchmark.evolve = async () => {'
+            ' compositionRuntime.clock.boundTick = () => {};'
+            ' throw new Error("boundTick replaced"); };\n')
+        out = evolve_in_node(script)
+        self.assertIn('boundTick replaced', out.get('rejected', ''), out)
+        self.assertFalse(out['callbacksUnchanged'], out)
 
     def test_the_real_studio_exposes_a_live_selection_pending_accessor(self):
         # The benchmark throws without this accessor (test above); this keeps the Studio publishing it on

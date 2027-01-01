@@ -48,7 +48,9 @@ def load_and_verify(path: Path = CONFIG) -> dict:
             if not isinstance(citation, str) or Path(citation).is_absolute() or ".." in Path(citation).parts:
                 raise ValueError(f"{slug}: invalid source citation {citation!r}")
             target = source_root / citation
-            if not target.is_file() or (not early and not target.is_relative_to(root / "source")):
+            resolved = target.resolve()
+            containment = (root if early else root / "source").resolve()
+            if not resolved.is_file() or not resolved.is_relative_to(containment):
                 raise ValueError(f"{slug}: cited source does not exist: {citation}")
     for slug in DEPLOYED:
         if by_slug[slug].get("controls") is not None or by_slug[slug].get("reason") != REASON:

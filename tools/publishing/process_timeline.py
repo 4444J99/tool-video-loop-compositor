@@ -20,6 +20,7 @@ PR_LINK = re.compile(rf"{re.escape(REPOSITORY)}/pull/[1-9][0-9]*\Z")
 PROCESS_RECORD_URLS = frozenset({"https://github.com/organvm/portvs/pull/9"})
 SLUG = re.compile(r"p-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 ERA_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 
 def load_timeline(path: Path = SOURCE) -> list[dict]:
@@ -60,6 +61,8 @@ def validate(entries: list[dict], catalog: list[dict] | None = None) -> None:
             raise ValueError(f"entry {index} has a duplicate slug: {slug}")
         slugs.add(slug)
         try:
+            if not isinstance(entry["date"], str) or not DATE.fullmatch(entry["date"]):
+                raise ValueError
             stamp = date.fromisoformat(entry["date"])
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(f"entry {index} has an invalid date") from error

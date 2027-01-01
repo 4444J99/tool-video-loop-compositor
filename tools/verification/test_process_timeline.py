@@ -65,6 +65,12 @@ class ProcessTimelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ascending"):
             timeline.validate(changed)
 
+    def test_basic_iso_dates_are_rejected(self):
+        changed = copy.deepcopy(self.entries)
+        changed[0]["date"] = changed[0]["date"].replace("-", "")
+        with self.assertRaisesRegex(ValueError, "invalid date"):
+            timeline.validate(changed)
+
     def test_pull_request_links_use_the_canonical_repository_shape(self):
         changed = copy.deepcopy(self.entries)
         changed[0]["evidence"][0]["url"] = "https://github.com/another/project/pull/1"

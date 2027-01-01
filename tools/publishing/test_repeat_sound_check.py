@@ -311,6 +311,124 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(by_lag[2.0]['count'], 4)
         self.assertTrue(by_lag[2.0]['failed'])
 
+    def test_an_accent_cut_by_the_clip_start_counts(self):
+        # Each accent starts 480 samples before a 2 s boundary and ends 240 after
+        # it, so only its tail opens the clip: above the repeat floor, below the
+        # accent limit, and at no anchor's phase.
+        diff = array('f', [0.001, -0.001]) * (3 * SAMPLE_RATE + 2400)
+        for boundary in (BLOCK_FRAMES, 2 * BLOCK_FRAMES, 3 * BLOCK_FRAMES):
+            for i in range(boundary - 480, boundary):
+                diff[i] = 0.006 if i % 2 == 0 else -0.006
+        for boundary in (0, BLOCK_FRAMES, 2 * BLOCK_FRAMES, 3 * BLOCK_FRAMES):
+            for i in range(boundary, boundary + 240):
+                diff[i] = 0.00481 if i % 2 == 0 else -0.00481
+        # 100 ms of bed follows the last accent, so the opening tail is its own landing.
+        self.assertEqual(len(diff), 3 * BLOCK_FRAMES + 4800)
+        by_lag = {r['lag']: r for r in rsc.analyze(diff)}
+        self.assertEqual(by_lag[2.0]['count'], 4)
+        self.assertTrue(by_lag[2.0]['failed'])
+        # Ending 240 samples after the last boundary, the last accent runs straight
+        # into the opening tail when the clip loops: one sound, three landings.
+        by_lag = {r['lag']: r for r in rsc.analyze(diff[:3 * BLOCK_FRAMES + 240])}
+        self.assertEqual(by_lag[2.0]['count'], 3)
+        self.assertFalse(by_lag[2.0]['failed'])
+        # Three lags long, the start and end are two halves of one loop-seam accent.
+        by_lag = {r['lag']: r for r in rsc.analyze(diff[:3 * BLOCK_FRAMES])}
+        self.assertEqual(by_lag[2.0]['count'], 3)
+        self.assertFalse(by_lag[2.0]['failed'])
+        # Without the tail at the start there are three landings, not four.
+        diff[:240] = array('f', [0.001, -0.001]) * 120
+        by_lag = {r['lag']: r for r in rsc.analyze(diff)}
+        self.assertEqual(by_lag[2.0]['count'], 3)
+        self.assertFalse(by_lag[2.0]['failed'])
+
+    def test_a_loop_seam_accent_is_one_landing_however_the_clip_ends(self):
+        # Three accents in a loop, one of them across the seam. A clip a little
+        # longer than three lags must not count the seam accent at both ends.
+        for extra, expected in ((0, 3), (1, 3), (240, 3), (4800, 4)):
+            with self.subTest(extra=extra):
+                length = 3 * BLOCK_FRAMES + extra
+                diff = array('f', ((0.01 if min(i % BLOCK_FRAMES, BLOCK_FRAMES - i % BLOCK_FRAMES) < 240
+                                    else 0.0001) * (-1) ** i for i in range(length)))
+                by_lag = {r['lag']: r for r in rsc.analyze(diff)}
+                self.assertEqual(by_lag[2.0]['count'], expected)
+                self.assertEqual(by_lag[2.0]['failed'], expected >= 4)
+
+    def test_a_slow_swell_crossing_zero_at_the_seam_is_one_landing(self):
+        # A 40 Hz swell is centred on every 2 s boundary and passes through zero
+        # there, over a steady bed. One millisecond each side of the seam reads
+        # below the repeat floor, yet it is one swell heard at both ends.
+        for extra in (0, 1, 48, 240):
+            with self.subTest(extra=extra):
+                length = 3 * BLOCK_FRAMES + extra
+                low = array('f', [0.001, -0.001]) * (length // 2) + array('f', [0.001] * (length % 2))
+                for boundary in range(0, length + 1, BLOCK_FRAMES):
+                    for i in range(max(boundary - 600, 0), min(boundary + 600, length)):
+                        low[i] += 0.008 * math.sin(2 * math.pi * 40 * (i - boundary) / SAMPLE_RATE)
+                diff = array('f', [0.0]) * (length - 1)
+                results = rsc.analyze(diff, peak_db=0.0,
+                                      low_peak_db=rsc.PEAK_LIMIT_DB, low=low)
+                by_lag = {r['lag']: r for r in results}
+                self.assertEqual(by_lag[2.0]['low_count'], 3)
+                self.assertFalse(by_lag[2.0]['failed'])
+
+    def test_separate_low_accents_with_a_quiet_seam_count_both(self):
+        # Four 5 ms low-band pulses on a quiet bed: when the signal returns to
+        # the bed for 5 ms across the loop seam (at the end, at the start, or
+        # split across both ends), the first and fourth pulses are separate
+        # landings and must count 4 and fail. Ending right on the fourth pulse
+        # leaves no bed between them, so it stays 3.
+        cases = (
+            ('trailing-5ms-bed', 480, 0, 4, True),
+            ('trailing-10ms-bed', 720, 0, 4, True),
+            ('leading-5ms-bed', 480, 240, 4, True),
+            ('split-5ms-bed', 480, 120, 4, True),
+            ('touching-at-seam', 240, 0, 3, False),
+        )
+        for label, extra, shift, expected, should_fail in cases:
+            with self.subTest(case=label):
+                low = array('f', [0.001]) * (3 * BLOCK_FRAMES + extra)
+                for boundary in (0, BLOCK_FRAMES, 2 * BLOCK_FRAMES, 3 * BLOCK_FRAMES):
+                    for i in range(240):
+                        low[boundary + shift + i] += 0.04 * math.sin(math.pi * i / 240) ** 2
+                diff = array('f', [0.0]) * (len(low) - 1)
+                low_peak = rsc.accent_peak_db(low, rsc.window_levels(low))
+                results = rsc.analyze(diff, low_peak_db=low_peak, low=low)
+                by_lag = {r['lag']: r for r in results}
+                self.assertEqual(by_lag[2.0]['low_count'], expected)
+                self.assertEqual(by_lag[2.0]['failed'], should_fail)
+
+    def test_flat_low_pulses_with_asymmetric_quiet_splits_count_four(self):
+        # Four flat 5 ms pulses with a 5 ms quiet bed split asymmetrically across
+        # the loop seam (including fewer than 0.5 ms on one end next to a sharp
+        # onset) must stay shift-invariant: 4 landings and failed=True for every
+        # split. A shorter gap (under 5 ms) still merges across the seam.
+        gap = rsc.LOW_SEAM_QUIET
+        base = array('f', [0.001]) * (3 * BLOCK_FRAMES + 240 + gap)
+        for i in range(4):
+            base[i * BLOCK_FRAMES:i * BLOCK_FRAMES + 240] = array('f', [0.041]) * 240
+        for shift in (0, 1, 12, 120, 228, 239, 240):
+            with self.subTest(gap=gap, shift=shift):
+                low = base[-shift:] + base[:-shift] if shift else array('f', base)
+                diff = array('f', [0.0]) * (len(low) - 1)
+                low_peak = rsc.accent_peak_db(low, rsc.window_levels(low))
+                by_lag = {r['lag']: r for r in rsc.analyze(diff, low_peak_db=low_peak, low=low)}
+                self.assertEqual(by_lag[2.0]['low_count'], 4)
+                self.assertTrue(by_lag[2.0]['failed'])
+
+        short_gap = gap - 1
+        short_base = array('f', [0.001]) * (3 * BLOCK_FRAMES + 240 + short_gap)
+        for i in range(4):
+            short_base[i * BLOCK_FRAMES:i * BLOCK_FRAMES + 240] = array('f', [0.041]) * 240
+        for shift in (0, 12, 120, short_gap - 12, short_gap):
+            with self.subTest(gap=short_gap, shift=shift):
+                low = short_base[-shift:] + short_base[:-shift] if shift else array('f', short_base)
+                diff = array('f', [0.0]) * (len(low) - 1)
+                low_peak = rsc.accent_peak_db(low, rsc.window_levels(low))
+                by_lag = {r['lag']: r for r in rsc.analyze(diff, low_peak_db=low_peak, low=low)}
+                self.assertEqual(by_lag[2.0]['low_count'], 3)
+                self.assertFalse(by_lag[2.0]['failed'])
+
     def test_fewer_than_four_accents_pass(self):
         block = make_block(11, clicks=(BLOCK_FRAMES // 3,))
         results = rsc.analyze(rsc.first_difference(make_clip([block] * 2)))

@@ -133,7 +133,11 @@ def main(argv: list[str] | None = None) -> int:
     if len(arguments) > 1:
         print("usage: python3 verify.py [CANDIDATE_DIR]", file=sys.stderr)
         return 2
-    directory = Path(arguments[0]) if arguments else Path(__file__).resolve().parent
+    script = Path(__file__)
+    if script.is_symlink():
+        print("verify.py: is a link", file=sys.stderr)
+        return 1
+    directory = Path(arguments[0]) if arguments else script.resolve().parent
     document, problems = verify(directory)
     if document:
         print(f"version: {document.get('version', '<invalid>')}")

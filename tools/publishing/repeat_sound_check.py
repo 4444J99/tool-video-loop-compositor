@@ -43,6 +43,8 @@ CORRELATION_LIMIT = 0.9
 WINDOW_SECONDS = 0.02
 WINDOW_SAMPLES = round(WINDOW_SECONDS * SAMPLE_RATE)
 WINDOW_HOP = WINDOW_SAMPLES // 2
+EDGE_SAMPLES = SAMPLE_RATE // 1000
+LOW_SEAM_QUIET = WINDOW_HOP // 2
 PEAK_LIMIT_DB = 10.0
 LOW_BAND_HZ = 500.0
 MIN_OVERLAP_SECONDS = 1.0
@@ -180,7 +182,26 @@ def accent_anchors(levels: list[float]) -> list[int]:
     return [index * WINDOW_HOP for index, level in enumerate(levels) if level >= limit]
 
 
-def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float]) -> int:
+def _seam_has_quiet_run(signal: array, floor: float, quiet_samples: int, unit: int) -> bool:
+    """Whether ``quiet_samples`` consecutive samples across the loop seam stay below ``floor``."""
+    if len(signal) < quiet_samples:
+        return False
+    seam = signal[-quiet_samples:] + signal[:quiet_samples]
+    target = floor * floor * unit
+    need = quiet_samples - unit + 1
+    run = 0
+    for start in range(len(seam) - unit + 1):
+        if sum(value * value for value in seam[start:start + unit]) < target:
+            run += 1
+            if run >= need:
+                return True
+        else:
+            run = 0
+    return False
+
+
+def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float],
+                 max_seam_quiet: int = 0) -> int:
     """The most landings any accent really makes when looked for every ``lag`` samples.
 
     Every accent window is tried, not only the loudest one, so a one-off sound
@@ -188,7 +209,11 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
     place one or more lags away, or one hop to either side of it, stands out from
     the median window, so a qualifying window always counts itself. The windows
     are read from ``signal``, so an accent in the clip's last few milliseconds,
-    past the final ``levels`` window, still counts.
+    past the final ``levels`` window, still counts. ``max_seam_quiet`` is the
+    longest quiet run allowed across the loop seam (0 requires both the first
+    and last millisecond to stand above the repeat floor; positive values look
+    across the joined loop seam for a quiet run of that length before treating
+    the seam as one sound).
     """
     if not anchors:
         return 0
@@ -203,8 +228,29 @@ def accent_count(anchors: list[int], lag: int, signal: array, levels: list[float
                 return True
         return False
 
-    return max(sum(lands(at) for at in range(phase, len(signal), lag))
-               for phase in {anchor % lag for anchor in anchors})
+    # Sound across the loop seam is one landing only when there is no real quiet
+    # run separating the end of the clip from the start.
+    if max_seam_quiet <= 0:
+        wraps = all(sum(value * value for value in part) >= floor * floor * EDGE_SAMPLES
+                    for part in (signal[:EDGE_SAMPLES], signal[-EDGE_SAMPLES:]))
+    else:
+        unit = min(max(EDGE_SAMPLES // 2, 1), max_seam_quiet)
+        wraps = not _seam_has_quiet_run(signal, floor, max_seam_quiet, unit)
+
+    def count_from(start: int) -> int:
+        stop = min(len(signal), start + len(signal))
+        hits = [at for at in range(start, stop, lag) if lands(at)]
+        # When such a sound is a run's first and last landing, less than one
+        # window apart around the seam, it is one landing heard at both ends.
+        seam = (wraps and len(hits) > 1 and hits[0] == start
+                and start + len(signal) - hits[-1] < WINDOW_SAMPLES)
+        return len(hits) - seam
+
+    # A window one lag before the phase that still overlaps the clip start holds
+    # an accent cut by that edge; ``lands`` clips it to the clip's first window.
+    phases = {anchor % lag for anchor in anchors}
+    starts = phases | {phase - lag for phase in phases if phase - lag > -WINDOW_SAMPLES}
+    return max(count_from(start) for start in starts)
 
 
 def analyze(diff: array, peak_db: float | None = None,
@@ -237,7 +283,11 @@ def analyze(diff: array, peak_db: float | None = None,
         low_repeats = low_accent and (low is None or (
             low_correlation is not None and low_correlation >= CORRELATION_LIMIT))
         count = accent_count(anchors, lag, diff, levels)
-        low_count = (accent_count(low_anchors, lag, low_signal, low_levels)
+        # A slow low-band swell can dip below the repeat floor for a couple of
+        # milliseconds while crossing zero at the seam, but a 5 ms quiet run
+        # across the seam separates two distinct landings.
+        low_seam_quiet = 0 if low is None else LOW_SEAM_QUIET
+        low_count = (accent_count(low_anchors, lag, low_signal, low_levels, low_seam_quiet)
                      if low_repeats else 0)
         results.append({
             'lag': lag_seconds,

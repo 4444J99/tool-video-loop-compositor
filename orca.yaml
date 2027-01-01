@@ -1,0 +1,23 @@
+# Orca workspace setup and the per-workspace environment recipe.
+# Guide: docs/governance/ORCA_WORKSPACE_ENV.md
+scripts:
+  setup: python3 tools/workspace/orca_env.py setup
+
+environmentRecipes:
+  - id: local-isolated
+    name: Local isolated (this machine)
+    create: ./tools/workspace/orca_env.py create
+    destroy: ./tools/workspace/orca_env.py destroy
+    timeoutSeconds:
+      create: 900
+      destroy: 120
+    # Only these variables, the shell basics and Orca's own recipe variables reach the scripts, so
+    # no API key or token in the desktop app's environment does.
+    passEnv:
+      - SSH_AUTH_SOCK
+      - 'XDG_*'
+      - 'UV_*'
+      - PIP_CACHE_DIR
+      - CLAUDE_CONFIG_DIR
+      - CODEX_HOME
+      - 'SIMVLTANEA_ENV_*'
